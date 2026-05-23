@@ -205,22 +205,18 @@ async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or update.message.caption or ""
 
-    # Check if there's a forwarded message with a caption override
     forwarded_text = ""
     caption_odds = None
 
-    if update.message.forward_date:
-        # It's a forwarded message — text IS the forwarded content
-        forwarded_text = text
-    elif update.message.reply_to_message:
-        # It's a reply to a previous alert
+    if update.message.reply_to_message:
+        # Reply to a previous alert with odds override
         forwarded_text = update.message.reply_to_message.text or ""
-        # Current message is the odds override
         try:
             caption_odds = float(text.strip().replace(",", "."))
         except ValueError:
             pass
     else:
+        # Normal message or forward — always try to parse the text directly
         forwarded_text = text
 
     # Try to parse as OddsNotifier alert
