@@ -94,12 +94,14 @@ def format_response(parsed: dict, calc: dict) -> str:
         verdict = "❌ SKIP — Negative EV"
     elif calc["ev"] < settings["min_ev"]:
         verdict = "⚠️ SKIP — Below threshold"
-    elif calc["ev"] < 0.06:
-        verdict = "🟡 BORDERLINE"
     else:
         verdict = "✅ BET"
 
     capped_note = f" (capped at {settings['max_units']}u)" if calc["capped"] else ""
+
+    implied_prob = 1 / parsed['my_odds'] * 100
+    real_prob = calc['prob'] * 100
+    edge = real_prob - implied_prob
 
     lines = [
         f"{verdict}",
@@ -109,9 +111,12 @@ def format_response(parsed: dict, calc: dict) -> str:
         f"",
         f"📈 Value: `{value:.1f}%`",
         f"📈 EV: `{ev_pct:+.2f}%`",
-        f"🎲 True prob: `{calc['prob']*100:.1f}%`",
         f"",
-        f"💰 *Stake: €{stake:.2f} ({units:.2f}u){capped_note}*",
+        f"🎲 Real probability: `{real_prob:.1f}%`",
+        f"📉 Implied probability: `{implied_prob:.1f}%`",
+        f"⚡ Edge: `{edge:+.1f}%`",
+        f"",
+        f"💰 *Stake: €{round(stake)} ({units:.2f}u){capped_note}*",
     ]
 
     return "\n".join(lines)
@@ -200,18 +205,48 @@ async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or update.message.caption or ""
 
-    parsed = parse_alert(text)
+    # Check if there's a forwarded message with a caption override
+    forwarded_text = ""
+    caption_odds = None
+
+    if update.message.forward_date:
+        # It's a forwarded message — text IS the forwarded content
+        forwarded_text = text
+    elif update.message.reply_to_message:
+        # It's a reply to a previous alert
+        forwarded_text = update.message.reply_to_message.text or ""
+        # Current message is the odds override
+        try:
+            caption_odds = float(text.strip().replace(",", "."))
+        except ValueError:
+            pass
+    else:
+        forwarded_text = text
+
+    # Try to parse as OddsNotifier alert
+    parsed = parse_alert(forwarded_text)
     if parsed:
+        # Override odds if user provided them in caption or reply
+        if caption_odds and caption_odds > 1:
+            original_odds = parsed["my_odds"]
+            parsed["my_odds"] = caption_odds
+            note = f"_(odds adjusted: {original_odds} → {caption_odds})_"
+        else:
+            note = ""
+
         calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"])
         response = format_response(parsed, calc)
+        if note:
+            response += f"\n\n{note}"
         await update.message.reply_text(response, parse_mode="Markdown")
         return
 
+    # Try manual input: "fair_odds my_odds" e.g. "1.478 1.55"
     parts = text.strip().split()
     if len(parts) == 2:
         try:
-            fair_odds = float(parts[0])
-            my_odds = float(parts[1])
+            fair_odds = float(parts[0].replace(",", "."))
+            my_odds = float(parts[1].replace(",", "."))
             if fair_odds > 1 and my_odds > 1:
                 calc = calculate_ev(fair_odds, my_odds)
                 parsed_manual = {
@@ -227,11 +262,27 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except ValueError:
             pass
 
+    # Single number — might be odds override but no context
+    if len(parts) == 1:
+        try:
+            val = float(parts[0].replace(",", "."))
+            if val > 1:
+                await update.message.reply_text(
+                    "💡 To use different odds, *reply to the alert message* with just the odds.\n"
+                    "Example: reply to the alert with `4.20`",
+                    parse_mode="Markdown"
+                )
+                return
+        except ValueError:
+            pass
+
     await update.message.reply_text(
         "📋 *How to use:*\n\n"
-        "1️⃣ Forward any OddsNotifier alert\n"
-        "2️⃣ Or send: `fair_odds my_odds` e.g. `1.478 1.55`\n"
-        "3️⃣ Or `/settings` to view/update settings",
+        "1️⃣ *Forward* any OddsNotifier alert → instant calc\n"
+        "2️⃣ *Forward* alert + write your odds in caption\n"
+        "3️⃣ *Reply* to a forwarded alert with your odds e.g. `4.20`\n"
+        "4️⃣ *Manual:* send `fair_odds my_odds` e.g. `1.478 1.55`\n"
+        "5️⃣ `/settings` to view/update settings",
         parse_mode="Markdown"
     )
 
