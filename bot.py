@@ -16,6 +16,9 @@ settings = {
 }
 # ──────────────────────────────────────────────────────────────────────────────
 
+# Cache last parsed alert per user for odds override
+last_parsed = {}
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -219,10 +222,32 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Normal message or forward — always try to parse the text directly
         forwarded_text = text
 
+    user_id = update.message.from_user.id
+
+    # Check if this is a single number odds override for last alert
+    parts_check = forwarded_text.strip().split()
+    if len(parts_check) == 1:
+        try:
+            odds_override = float(forwarded_text.strip().replace(",", "."))
+            if odds_override > 1 and user_id in last_parsed:
+                cached = last_parsed[user_id]
+                original_odds = cached["my_odds"]
+                cached["my_odds"] = odds_override
+                calc = calculate_ev(cached["fair_odds"], cached["my_odds"])
+                response = format_response(cached, calc)
+                response += f"\n\n_(odds adjusted: {original_odds} → {odds_override})_"
+                await update.message.reply_text(response, parse_mode="Markdown")
+                return
+        except ValueError:
+            pass
+
     # Try to parse as OddsNotifier alert
     parsed = parse_alert(forwarded_text)
     if parsed:
-        # Override odds if user provided them in caption or reply
+        # Cache for potential odds override on next message
+        last_parsed[user_id] = dict(parsed)
+
+        # Override odds if reply
         if caption_odds and caption_odds > 1:
             original_odds = parsed["my_odds"]
             parsed["my_odds"] = caption_odds
