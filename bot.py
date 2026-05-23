@@ -8,7 +8,7 @@ TOKEN = "8611884933:AAETTOuM34wsE8WuwOGr09rWHGRYbnwtD7U"
 
 # Default settings (can be changed via commands)
 settings = {
-    "bank": 300,
+    "bank": 500,
     "unit_size": 10,
     "max_units": 2,
     "kelly": 0.50,
@@ -18,6 +18,12 @@ settings = {
 
 # Cache last parsed alert per user for odds override
 last_parsed = {}
+
+# Cache last calculated result per user for tracking
+last_result = {}
+
+# Bet tracker storage per user
+bet_tracker = {}
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -236,6 +242,28 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 calc = calculate_ev(cached["fair_odds"], cached["my_odds"])
                 response = format_response(cached, calc)
                 response += f"\n\n_(odds adjusted: {original_odds} → {odds_override})_"
+
+                # Update last_result with new odds
+                from datetime import datetime
+                fair_prob = 1 / cached["fair_odds"] * 100
+                soft_prob = 1 / cached["my_odds"] * 100
+                last_result[user_id] = {
+                    "datetime": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    "match": cached.get("match", ""),
+                    "bet": cached["bet"],
+                    "alerted_odds": original_odds,
+                    "my_odds": odds_override,
+                    "fair_odds": cached["fair_odds"],
+                    "ev_pct": calc["ev"] * 100,
+                    "value_pct": calc["value_pct"],
+                    "pinnacle_prob": fair_prob,
+                    "soft_prob": soft_prob,
+                    "edge": fair_prob - soft_prob,
+                    "stake": round(calc["stake"]),
+                    "result": "Pending",
+                    "pnl": "",
+                }
+
                 await update.message.reply_text(response, parse_mode="Markdown")
                 return
         except ValueError:
@@ -259,6 +287,28 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         response = format_response(parsed, calc)
         if note:
             response += f"\n\n{note}"
+
+        # Save to last_result for tracking
+        from datetime import datetime
+        fair_prob = 1 / parsed["fair_odds"] * 100
+        soft_prob = 1 / parsed["my_odds"] * 100
+        last_result[user_id] = {
+            "datetime": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "match": parsed.get("match", ""),
+            "bet": parsed["bet"],
+            "alerted_odds": parsed.get("alerted_odds", parsed["my_odds"]),
+            "my_odds": parsed["my_odds"],
+            "fair_odds": parsed["fair_odds"],
+            "ev_pct": calc["ev"] * 100,
+            "value_pct": calc["value_pct"],
+            "pinnacle_prob": fair_prob,
+            "soft_prob": soft_prob,
+            "edge": fair_prob - soft_prob,
+            "stake": round(calc["stake"]),
+            "result": "Pending",
+            "pnl": "",
+        }
+
         await update.message.reply_text(response, parse_mode="Markdown")
         return
 
@@ -297,15 +347,145 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except ValueError:
             pass
 
+    # Handle plain text commands
+    text_lower = forwarded_text.strip().lower()
+    if text_lower == "track":
+        await cmd_track(update, context)
+        return
+    if text_lower == "export":
+        await cmd_export(update, context)
+        return
+
     await update.message.reply_text(
         "📋 *How to use:*\n\n"
         "1️⃣ *Forward* any OddsNotifier alert → instant calc\n"
-        "2️⃣ *Forward* alert + write your odds in caption\n"
-        "3️⃣ *Reply* to a forwarded alert with your odds e.g. `4.20`\n"
-        "4️⃣ *Manual:* send `fair_odds my_odds` e.g. `1.478 1.55`\n"
-        "5️⃣ `/settings` to view/update settings",
+        "2️⃣ Send a number after alert to override odds e.g. `4.20`\n"
+        "3️⃣ Say *track* to save the last bet\n"
+        "4️⃣ Say *export* to download all tracked bets\n"
+        "5️⃣ `/result W` or `/result L` to log outcome\n"
+        "6️⃣ `/settings` to view/update settings",
         parse_mode="Markdown"
     )
+
+
+async def cmd_track(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    if user_id not in last_result:
+        await update.message.reply_text("⚠️ No recent bet to track. Forward an alert first.", parse_mode="Markdown")
+        return
+
+    bet = last_result[user_id]
+    if user_id not in bet_tracker:
+        bet_tracker[user_id] = []
+
+    bet_tracker[user_id].append(bet)
+    count = len(bet_tracker[user_id])
+
+    await update.message.reply_text(
+        f"✅ *Bet tracked!* (#{count})
+
+"
+        f"🎯 {bet['bet']} @ {bet['my_odds']}
+"
+        f"📊 Fair: {bet['fair_odds']} | EV: {bet['ev_pct']:+.2f}%
+"
+        f"💰 Stake: €{bet['stake']}
+"
+        f"📅 {bet['datetime']}",
+        parse_mode="Markdown"
+    )
+
+
+async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    if user_id not in bet_tracker or not bet_tracker[user_id]:
+        await update.message.reply_text("⚠️ No tracked bets yet. Forward alerts and say *track* to save them.", parse_mode="Markdown")
+        return
+
+    bets = bet_tracker[user_id]
+
+    # Build CSV
+    import csv
+    import io
+    from datetime import datetime
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Date", "Match", "Bet", "Alerted Odds", "My Odds",
+        "Fair Odds", "EV%", "Value%", "Pinnacle Prob%",
+        "Softbook Prob%", "Edge%", "Stake (€)", "Result", "P&L (€)"
+    ])
+
+    for b in bets:
+        writer.writerow([
+            b.get("datetime", ""),
+            b.get("match", ""),
+            b.get("bet", ""),
+            b.get("alerted_odds", ""),
+            b.get("my_odds", ""),
+            b.get("fair_odds", ""),
+            f"{b.get('ev_pct', 0):+.2f}%",
+            f"{b.get('value_pct', 0):.1f}%",
+            f"{b.get('pinnacle_prob', 0):.1f}%",
+            f"{b.get('soft_prob', 0):.1f}%",
+            f"{b.get('edge', 0):+.1f}%",
+            b.get("stake", ""),
+            b.get("result", "Pending"),
+            b.get("pnl", ""),
+        ])
+
+    output.seek(0)
+    csv_bytes = output.getvalue().encode("utf-8")
+    csv_file = io.BytesIO(csv_bytes)
+    csv_file.name = f"bets_{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
+
+    await update.message.reply_document(
+        document=csv_file,
+        caption=f"📊 *{len(bets)} tracked bets exported*",
+        parse_mode="Markdown"
+    )
+
+
+async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    if not context.args:
+        await update.message.reply_text("Usage: `/result W` or `/result L` or `/result V` (void)", parse_mode="Markdown")
+        return
+
+    result = context.args[0].upper()
+    if result not in ["W", "L", "V", "WIN", "LOSS", "VOID"]:
+        await update.message.reply_text("⚠️ Use W (win), L (loss) or V (void)", parse_mode="Markdown")
+        return
+
+    result_map = {"W": "Win", "WIN": "Win", "L": "Loss", "LOSS": "Loss", "V": "Void", "VOID": "Void"}
+    result_label = result_map[result]
+
+    # Find last pending bet for this user
+    if user_id not in bet_tracker or not bet_tracker[user_id]:
+        await update.message.reply_text("⚠️ No tracked bets found.", parse_mode="Markdown")
+        return
+
+    # Update last pending bet
+    for bet in reversed(bet_tracker[user_id]):
+        if bet.get("result") == "Pending":
+            bet["result"] = result_label
+            if result_label == "Win":
+                bet["pnl"] = round((bet["my_odds"] - 1) * bet["stake"], 2)
+            elif result_label == "Loss":
+                bet["pnl"] = -bet["stake"]
+            else:
+                bet["pnl"] = 0
+
+            await update.message.reply_text(
+                f"✅ Result saved: *{result_label}*
+"
+                f"💰 P&L: €{bet['pnl']:+.2f}",
+                parse_mode="Markdown"
+            )
+            return
+
+    await update.message.reply_text("⚠️ No pending bets to update.", parse_mode="Markdown")
 
 
 def main():
@@ -317,6 +497,9 @@ def main():
     app.add_handler(CommandHandler("kelly", cmd_kelly))
     app.add_handler(CommandHandler("maxunits", cmd_maxunits))
     app.add_handler(CommandHandler("minev", cmd_minev))
+    app.add_handler(CommandHandler("track", cmd_track))
+    app.add_handler(CommandHandler("export", cmd_export))
+    app.add_handler(CommandHandler("result", cmd_result))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
     app.run_polling()
