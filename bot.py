@@ -99,9 +99,9 @@ def format_response(parsed: dict, calc: dict) -> str:
 
     capped_note = f" (capped at {settings['max_units']}u)" if calc["capped"] else ""
 
-    implied_prob = 1 / parsed['my_odds'] * 100
-    real_prob = calc['prob'] * 100
-    edge = real_prob - implied_prob
+    fair_prob = 1 / parsed['fair_odds'] * 100
+    soft_prob = 1 / parsed['my_odds'] * 100
+    edge = fair_prob - soft_prob
 
     lines = [
         f"{verdict}",
@@ -112,8 +112,8 @@ def format_response(parsed: dict, calc: dict) -> str:
         f"📈 Value: `{value:.1f}%`",
         f"📈 EV: `{ev_pct:+.2f}%`",
         f"",
-        f"🎲 Real probability: `{real_prob:.1f}%`",
-        f"📉 Implied probability: `{implied_prob:.1f}%`",
+        f"🔬 Pinnacle prob: `{fair_prob:.1f}%`",
+        f"📚 Softbook prob: `{soft_prob:.1f}%`",
         f"⚡ Edge: `{edge:+.1f}%`",
         f"",
         f"💰 *Stake: €{round(stake)} ({units:.2f}u){capped_note}*",
