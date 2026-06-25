@@ -14,8 +14,8 @@ from telegram.ext import Application, MessageHandler, filters, ContextTypes, Com
 TOKEN = os.environ["BOT_TOKEN"]
 
 settings = {
-    "bank": 500,
-    "unit_size": 10,
+    "bank": 1650,
+    "unit_size": 25,
     "max_units": 2,
     "kelly": 0.50,
     "min_ev": 0.03,
@@ -27,6 +27,7 @@ bet_tracker = {}
 
 DATA_DIR = "/data" if os.path.isdir("/data") else "."
 TRACKER_FILE = os.path.join(DATA_DIR, "bet_tracker.json")
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 
 def load_tracker():
     global bet_tracker
@@ -41,6 +42,23 @@ def load_tracker():
 def persist_tracker():
     with open(TRACKER_FILE, "w") as f:
         json.dump(bet_tracker, f)
+
+def load_settings():
+    """Loads persisted settings on top of the code defaults above, so a
+    previous /bank or /unit change survives a restart/redeploy. If no
+    settings.json exists yet (first run, or after the defaults above were
+    changed in code), the in-code defaults are used as-is."""
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r") as f:
+                saved = json.load(f)
+            settings.update(saved)
+        except (json.JSONDecodeError, ValueError):
+            pass
+
+def persist_settings():
+    with open(SETTINGS_FILE, "w") as f:
+        json.dump(settings, f)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -234,7 +252,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/pending — tap through your open bets to mark Win/Loss/Void\n"
         "/bets to see all tracked bets\n"
         "/result 3 W to mark bet #3 as won (or /pending for the tappable version)\n"
-        "Say 'export' to download a Bet-Analytix-ready CSV\n\n"
+        "Say 'export' for new settled bets since last time (or /export all to resync everything)\n\n"
         "The buttons below stay on screen for quick access.\n\n"
         + settings_text(),
         parse_mode="Markdown",
@@ -249,6 +267,7 @@ async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         settings["bank"] = float(context.args[0])
+        persist_settings()
         await update.message.reply_text("Bank updated to EUR" + str(settings["bank"]))
     except (IndexError, ValueError):
         await update.message.reply_text("Usage: `/bank 500`", parse_mode="Markdown")
@@ -257,6 +276,7 @@ async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_unit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         settings["unit_size"] = float(context.args[0])
+        persist_settings()
         await update.message.reply_text("Unit size updated to EUR" + str(settings["unit_size"]))
     except (IndexError, ValueError):
         await update.message.reply_text("Usage: `/unit 10`", parse_mode="Markdown")
@@ -269,6 +289,7 @@ async def cmd_kelly(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("Kelly must be 25, 50, 75 or 100")
             return
         settings["kelly"] = value / 100
+        persist_settings()
         await update.message.reply_text("Kelly updated to " + str(int(value)) + "%")
     except (IndexError, ValueError):
         await update.message.reply_text("Usage: `/kelly 50`", parse_mode="Markdown")
@@ -277,6 +298,7 @@ async def cmd_kelly(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_maxunits(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         settings["max_units"] = float(context.args[0])
+        persist_settings()
         await update.message.reply_text("Max units updated to " + str(settings["max_units"]) + "u")
     except (IndexError, ValueError):
         await update.message.reply_text("Usage: `/maxunits 2`", parse_mode="Markdown")
@@ -285,6 +307,7 @@ async def cmd_maxunits(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         settings["min_ev"] = float(context.args[0]) / 100
+        persist_settings()
         await update.message.reply_text("Min EV updated to " + str(context.args[0]) + "%")
     except (IndexError, ValueError):
         await update.message.reply_text("Usage: `/minev 3`", parse_mode="Markdown")
@@ -444,6 +467,7 @@ async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYP
     result_label = result_map[code]
     b = bets[idx]
     b["result"] = result_label
+    b["exported"] = False
     if result_label == "Win":
         b["pnl"] = round((b["my_odds"] - 1) * b["stake"], 2)
     elif result_label == "Loss":
@@ -505,25 +529,15 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 BETANALYTIX_STATE = {"Win": "Won", "Loss": "Lost", "Void": "Canceled", "Pending": "Pending"}
 
-async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.message.from_user.id
-    if user_id not in bet_tracker or not bet_tracker[user_id]:
-        await update.message.reply_text("No tracked bets yet.")
-        return
-
-    bets = bet_tracker[user_id]
+def build_betanalytix_csv(bets):
     output = io.StringIO()
     writer = csv.writer(output, delimiter=';', quoting=csv.QUOTE_ALL)
-
-    # Matches Bet-Analytix's own export/import column order exactly, so this
-    # file can be bulk-imported directly with no manual re-entry.
     writer.writerow([
         "Date", "Type", "Sport", "Label of bet", "Odds", "Stake", "Gain", "Profit",
         "State", "Bookmaker", "Tipster", "Category", "Competition", "Type of bet",
         "Closing Odds", "Estimated probability %", "EV", "Commission", "Winning bonus",
         "Live", "Free bet", "Cashout", "Eachway", "Comment",
     ])
-
     for b in bets:
         result = b.get("result", "Pending")
         state = BETANALYTIX_STATE.get(result, "Pending")
@@ -564,14 +578,47 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
             round(b.get("ev_pct", 0), 2),           # EV
             "", "", "No", "No", "No", "No", "",     # Commission..Comment
         ])
-
     output.seek(0)
-    csv_bytes = output.getvalue().encode("utf-8")
+    return output.getvalue().encode("utf-8")
+
+
+async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    if user_id not in bet_tracker or not bet_tracker[user_id]:
+        await update.message.reply_text("No tracked bets yet.")
+        return
+
+    bets = bet_tracker[user_id]
+    full_mode = bool(context.args) and context.args[0].lower() == "all"
+
+    if full_mode:
+        to_export = [b for b in bets if b.get("result", "Pending") != "Pending"]
+        caption_suffix = " — FULL re-export (use only for a one-off resync, your normal Bet-Analytix import will get duplicates if you already imported these)"
+    else:
+        to_export = [b for b in bets if b.get("result", "Pending") != "Pending" and not b.get("exported", False)]
+        caption_suffix = " — new settled bets since your last export"
+
+    pending_count = sum(1 for b in bets if b.get("result", "Pending") == "Pending")
+
+    if not to_export:
+        msg = "No new settled bets to export."
+        if pending_count:
+            msg += " (" + str(pending_count) + " still pending — they'll show up here once resolved.)"
+        await update.message.reply_text(msg)
+        return
+
+    csv_bytes = build_betanalytix_csv(to_export)
     csv_file = io.BytesIO(csv_bytes)
     csv_file.name = "betanalytix_import_" + datetime.now().strftime("%Y%m%d_%H%M") + ".csv"
+
+    if not full_mode:
+        for b in to_export:
+            b["exported"] = True
+        persist_tracker()
+
     await update.message.reply_document(
         document=csv_file,
-        caption=str(len(bets)) + " bets exported — ready for Bet-Analytix CSV import"
+        caption=str(len(to_export)) + " bets exported" + caption_suffix
     )
 
 
@@ -627,6 +674,7 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
     bet["result"] = result_label
+    bet["exported"] = False
     if result_label == "Win":
         bet["pnl"] = round((bet["my_odds"] - 1) * bet["stake"], 2)
     elif result_label == "Loss":
@@ -739,7 +787,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "4. Tap \"✅ Track this bet\" on the response to log it\n"
         "5. /pending — tap through open bets to mark Win/Loss/Void\n"
         "6. /bets to see everything tracked\n"
-        "7. Say 'export' for a Bet-Analytix-ready CSV\n"
+        "7. Say 'export' for new settled bets only (/export all to resync everything)\n"
         "8. /settings to view or update settings\n\n"
         "Or just use the buttons below.",
         reply_markup=main_menu_keyboard()
@@ -748,6 +796,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     load_tracker()
+    load_settings()
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("settings", cmd_settings))
