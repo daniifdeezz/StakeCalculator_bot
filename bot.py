@@ -5,7 +5,7 @@ import csv
 import io
 import json
 from datetime import datetime
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
 from telegram.ext import Application, MessageHandler, filters, ContextTypes, CommandHandler, CallbackQueryHandler
 
 # CONFIG
@@ -16,18 +16,17 @@ TOKEN = os.environ["BOT_TOKEN"]
 settings = {
     "bank": 500,
     "unit_size": 10,
-    "max_units": 2,        # standard stake cap, in units
+    "max_units": 2,
     "kelly": 0.50,
     "min_ev": 0.03,
-    "high_ev_threshold": 0.20,  # EV (as fraction) above which the higher cap applies
-    "high_ev_max_units": 3,     # stake cap, in units, for bets at/above high_ev_threshold
 }
 
 last_parsed = {}
 last_result = {}
 bet_tracker = {}
 
-TRACKER_FILE = "bet_tracker.json"
+DATA_DIR = "/data" if os.path.isdir("/data") else "."
+TRACKER_FILE = os.path.join(DATA_DIR, "bet_tracker.json")
 
 def load_tracker():
     global bet_tracker
@@ -56,15 +55,7 @@ def calculate_ev(fair_odds, my_odds):
     else:
         raw_stake = 0
 
-    # Tiered cap: bets at/above the high-EV threshold get a higher unit ceiling.
-    if ev >= settings["high_ev_threshold"]:
-        applied_max_units = settings["high_ev_max_units"]
-        tier = "high-EV"
-    else:
-        applied_max_units = settings["max_units"]
-        tier = "standard"
-
-    max_stake = applied_max_units * settings["unit_size"]
+    max_stake = settings["max_units"] * settings["unit_size"]
     capped_stake = min(raw_stake, max_stake)
     units = capped_stake / settings["unit_size"]
     return {
@@ -75,8 +66,6 @@ def calculate_ev(fair_odds, my_odds):
         "stake": capped_stake,
         "units": units,
         "capped": raw_stake > max_stake,
-        "tier": tier,
-        "applied_max_units": applied_max_units,
     }
 
 
@@ -178,7 +167,6 @@ def format_response(parsed, calc, note=""):
         "Softbook prob: " + str(round(soft_prob, 1)) + "%",
         "Edge: +" + str(round(edge, 1)) + "%",
         "",
-        "Tier: " + calc["tier"] + " (cap " + str(calc["applied_max_units"]) + "u)",
         "Stake: EUR" + str(stake) + " (" + str(round(units, 2)) + "u)" + capped_note,
     ]
 
@@ -207,7 +195,6 @@ def save_result(user_id, parsed, calc):
         "soft_prob": soft_prob,
         "edge": fair_prob - soft_prob,
         "stake": round(calc["stake"]),
-        "tier": calc["tier"],
         "result": "Pending",
         "pnl": "",
     }
@@ -219,17 +206,21 @@ def settings_text():
         "Bank: EUR" + str(settings["bank"]) + "\n"
         "Unit size: EUR" + str(settings["unit_size"]) + "\n"
         "Kelly: " + str(int(settings["kelly"] * 100)) + "%\n"
-        "Max units (standard): " + str(settings["max_units"]) + "\n"
-        "Min EV: " + str(int(settings["min_ev"] * 100)) + "%\n"
-        "High-EV threshold: " + str(round(settings["high_ev_threshold"] * 100, 1)) + "%\n"
-        "Max units (high-EV): " + str(settings["high_ev_max_units"]) + "\n\n"
+        "Max units: " + str(settings["max_units"]) + "\n"
+        "Min EV: " + str(int(settings["min_ev"] * 100)) + "%\n\n"
         "*Commands to update:*\n"
         "`/bank 500` - set bank\n"
         "`/unit 10` - set unit size\n"
         "`/kelly 50` - set kelly % (25/50/75/100)\n"
-        "`/maxunits 2` - set standard max units\n"
-        "`/minev 3` - set min EV %\n"
-        "`/tier 20 3` - bets at/above 20% EV get a 3-unit cap"
+        "`/maxunits 2` - set max units\n"
+        "`/minev 3` - set min EV %"
+    )
+
+
+def main_menu_keyboard():
+    return ReplyKeyboardMarkup(
+        [["📊 Pending", "📋 My Bets"], ["📁 Export", "⚙️ Settings"]],
+        resize_keyboard=True
     )
 
 
@@ -244,8 +235,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/bets to see all tracked bets\n"
         "/result 3 W to mark bet #3 as won (or /pending for the tappable version)\n"
         "Say 'export' to download a Bet-Analytix-ready CSV\n\n"
+        "The buttons below stay on screen for quick access.\n\n"
         + settings_text(),
-        parse_mode="Markdown"
+        parse_mode="Markdown",
+        reply_markup=main_menu_keyboard()
     )
 
 
@@ -295,24 +288,6 @@ async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Min EV updated to " + str(context.args[0]) + "%")
     except (IndexError, ValueError):
         await update.message.reply_text("Usage: `/minev 3`", parse_mode="Markdown")
-
-
-async def cmd_tier(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    try:
-        threshold = float(context.args[0])
-        max_units = float(context.args[1])
-        settings["high_ev_threshold"] = threshold / 100
-        settings["high_ev_max_units"] = max_units
-        await update.message.reply_text(
-            "High-EV tier updated: bets at/above " + str(threshold) + "% EV "
-            "now get a " + str(max_units) + "u cap (standard stays at "
-            + str(settings["max_units"]) + "u)."
-        )
-    except (IndexError, ValueError):
-        await update.message.reply_text(
-            "Usage: `/tier 20 3`\n(bets at/above 20% EV get a 3-unit cap)",
-            parse_mode="Markdown"
-        )
 
 
 def track_keyboard():
@@ -687,8 +662,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if text_lower == "track":
         await cmd_track(update, context)
         return
-    if text_lower == "export":
+    if text_lower == "export" or forwarded_text.strip() == "📁 Export":
         await cmd_export(update, context)
+        return
+    if forwarded_text.strip() == "📊 Pending":
+        await cmd_pending(update, context)
+        return
+    if forwarded_text.strip() == "📋 My Bets":
+        await cmd_bets(update, context)
+        return
+    if forwarded_text.strip() == "⚙️ Settings":
+        await cmd_settings(update, context)
         return
 
     # Single number — odds override for last alert
@@ -751,11 +735,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "How to use:\n\n"
         "1. Forward any OddsNotifier alert\n"
         "2. Send a number to override odds e.g. 4.20\n"
-        "3. Say 'track' to save the last bet\n"
-        "4. /bets to see all tracked bets\n"
-        "5. /result 3 W to mark bet number 3 as won\n"
-        "6. Say 'export' to download CSV\n"
-        "7. /settings to view or update settings"
+        "3. /stake 35 to override the stake separately\n"
+        "4. Tap \"✅ Track this bet\" on the response to log it\n"
+        "5. /pending — tap through open bets to mark Win/Loss/Void\n"
+        "6. /bets to see everything tracked\n"
+        "7. Say 'export' for a Bet-Analytix-ready CSV\n"
+        "8. /settings to view or update settings\n\n"
+        "Or just use the buttons below.",
+        reply_markup=main_menu_keyboard()
     )
 
 
@@ -769,7 +756,6 @@ def main():
     app.add_handler(CommandHandler("kelly", cmd_kelly))
     app.add_handler(CommandHandler("maxunits", cmd_maxunits))
     app.add_handler(CommandHandler("minev", cmd_minev))
-    app.add_handler(CommandHandler("tier", cmd_tier))
     app.add_handler(CommandHandler("track", cmd_track))
     app.add_handler(CommandHandler("export", cmd_export))
     app.add_handler(CommandHandler("result", cmd_result))
