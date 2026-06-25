@@ -4,7 +4,7 @@ import re
 import csv
 import io
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
 from telegram.ext import Application, MessageHandler, filters, ContextTypes, CommandHandler, CallbackQueryHandler
 
@@ -419,6 +419,72 @@ def build_pending_keyboard(user_id):
     return InlineKeyboardMarkup(rows), len(pending)
 
 
+def summarize(bets, since=None):
+    """Settled-only stats (Win/Loss), matching the convention used
+    throughout this whole analysis: Void bets are excluded from ROI
+    since the stake was returned, not actually at risk."""
+    n = staked = profit = wins = losses = 0
+    for b in bets:
+        result = b.get("result")
+        if result not in ("Win", "Loss"):
+            continue
+        if since:
+            try:
+                ts = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+            except ValueError:
+                continue
+            if ts < since:
+                continue
+        n += 1
+        staked += b.get("stake", 0)
+        profit += b.get("pnl", 0) or 0
+        if result == "Win":
+            wins += 1
+        else:
+            losses += 1
+    roi = (profit / staked * 100) if staked else 0
+    winrate = (wins / n * 100) if n else 0
+    return n, staked, profit, roi, winrate
+
+
+async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    bets = bet_tracker.get(user_id, [])
+    if not bets:
+        await update.message.reply_text("No tracked bets yet.")
+        return
+
+    now = datetime.now()
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start = now - timedelta(days=7)
+
+    def fmt(label, n, staked, profit, roi, winrate):
+        if n == 0:
+            return label + ": no settled bets"
+        sign = "+" if profit >= 0 else ""
+        return (
+            label + ": " + str(n) + " bets | Staked EUR" + str(round(staked, 2)) +
+            " | P&L " + sign + str(round(profit, 2)) +
+            " | ROI " + sign + str(round(roi, 1)) + "%" +
+            " | Win rate " + str(round(winrate, 1)) + "%"
+        )
+
+    today = summarize(bets, since=today_start)
+    week = summarize(bets, since=week_start)
+    all_time = summarize(bets)
+    pending = sum(1 for b in bets if b.get("result", "Pending") == "Pending")
+
+    lines = [
+        "*📊 Summary*\n",
+        fmt("Today", *today),
+        fmt("Last 7 days", *week),
+        fmt("All-time", *all_time),
+        "",
+        "Pending: " + str(pending) + " bet" + ("s" if pending != 1 else ""),
+    ]
+    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
 async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     kb, total = build_pending_keyboard(user_id)
@@ -446,6 +512,7 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("❌ Loss", callback_data="res_" + str(idx) + "_L"),
             InlineKeyboardButton("➖ Void", callback_data="res_" + str(idx) + "_V"),
         ],
+        [InlineKeyboardButton("🗑️ Delete (tracked by mistake)", callback_data="delask_" + str(idx))],
         [InlineKeyboardButton("« Back", callback_data="pending_back")],
     ])
     await query.edit_message_text(
@@ -454,6 +521,51 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Result?",
         reply_markup=kb
     )
+
+
+async def on_delete_ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    idx = int(query.data.split("_")[1])
+    bets = bet_tracker.get(user_id, [])
+    if idx >= len(bets):
+        await query.edit_message_text("Bet not found — it may have been removed.")
+        return
+    b = bets[idx]
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("⚠️ Yes, delete it", callback_data="delyes_" + str(idx)),
+            InlineKeyboardButton("« Cancel", callback_data="selbet_" + str(idx)),
+        ],
+    ])
+    await query.edit_message_text(
+        "Delete #" + str(idx + 1) + " " + b["bet"] + " @ " + str(b["my_odds"]) + "?\n\n"
+        "This removes it from /bets and /pending. It won't be exported to Bet-Analytix.",
+        reply_markup=kb
+    )
+
+
+async def on_delete_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    idx = int(query.data.split("_")[1])
+    bets = bet_tracker.get(user_id, [])
+    if idx >= len(bets):
+        await query.edit_message_text("Bet not found — it may have been removed.")
+        return
+    b = bets[idx]
+    b["result"] = "Deleted"
+    b["exported"] = True  # belt-and-suspenders: never pick this up in an export
+    persist_tracker()
+
+    header = "🗑️ Deleted #" + str(idx + 1) + " " + b["bet"] + "\n\n"
+    kb, total = build_pending_keyboard(user_id)
+    if kb:
+        await query.edit_message_text(header + "Tap the next one:", reply_markup=kb)
+    else:
+        await query.edit_message_text(header + "No more pending bets 🎉")
 
 
 async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -507,9 +619,13 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     bets = bet_tracker[user_id]
     total_pnl = 0
+    deleted_count = 0
     lines = ["*Tracked Bets*\n"]
 
     for i, b in enumerate(bets, 1):
+        if b.get("result") == "Deleted":
+            deleted_count += 1
+            continue
         pnl = b.get("pnl", "")
         pnl_str = ""
         if pnl != "":
@@ -527,6 +643,8 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lines.append("")
     lines.append("Total P&L: EUR" + str(round(total_pnl, 2)))
     lines.append("Use /result [number] W/L/V to update a bet")
+    if deleted_count:
+        lines.append("(" + str(deleted_count) + " deleted bet" + ("s" if deleted_count != 1 else "") + " hidden)")
 
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
@@ -596,10 +714,10 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
     full_mode = bool(context.args) and context.args[0].lower() == "all"
 
     if full_mode:
-        to_export = [b for b in bets if b.get("result", "Pending") != "Pending"]
+        to_export = [b for b in bets if b.get("result", "Pending") not in ("Pending", "Deleted")]
         caption_suffix = " — FULL re-export (use only for a one-off resync, your normal Bet-Analytix import will get duplicates if you already imported these)"
     else:
-        to_export = [b for b in bets if b.get("result", "Pending") != "Pending" and not b.get("exported", False)]
+        to_export = [b for b in bets if b.get("result", "Pending") not in ("Pending", "Deleted") and not b.get("exported", False)]
         caption_suffix = " — new settled bets since your last export"
 
     pending_count = sum(1 for b in bets if b.get("result", "Pending") == "Pending")
@@ -693,6 +811,32 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+def find_recent_duplicate(user_id, bet_desc, odds, minutes=60):
+    """Looks for an already-tracked bet with the same description and
+    near-identical odds within the last `minutes` — catches OddsNotifier
+    re-sending the same alert twice."""
+    bets = bet_tracker.get(user_id, [])
+    if not bets:
+        return None
+    now = datetime.now()
+    for i in range(len(bets) - 1, max(-1, len(bets) - 1 - 20), -1):  # check the last 20 only
+        b = bets[i]
+        if b.get("result") == "Deleted":
+            continue
+        if b.get("bet", "").strip().lower() != bet_desc.strip().lower():
+            continue
+        try:
+            ts = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        if (now - ts).total_seconds() > minutes * 60:
+            continue
+        existing_odds = b.get("my_odds", 0)
+        if existing_odds and abs(existing_odds - odds) / existing_odds <= 0.05:
+            return i, b
+    return None
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or update.message.caption or ""
     user_id = update.message.from_user.id
@@ -758,6 +902,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"])
         response = format_response(parsed, calc, note)
         save_result(user_id, parsed, calc)
+
+        dup = find_recent_duplicate(user_id, parsed["bet"], parsed["my_odds"])
+        if dup:
+            dup_idx, dup_bet = dup
+            response += (
+                "\n\n⚠️ *Possible duplicate alert* — looks like #" + str(dup_idx + 1) +
+                " (" + dup_bet.get("bet", "") + " @ " + str(dup_bet.get("my_odds", "")) +
+                "), tracked recently. Track again only if this is genuinely a separate bet "
+                "(e.g. a different bookmaker)."
+            )
+
         await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
         return
 
@@ -792,7 +947,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "5. /pending — tap through open bets to mark Win/Loss/Void\n"
         "6. /bets to see everything tracked\n"
         "7. Say 'export' for new settled bets only (/export all to resync everything)\n"
-        "8. /settings to view or update settings\n\n"
+        "8. /settings to view or update settings\n9. /summary for today/week/all-time stats\n\n"
         "Or just use the buttons below.",
         reply_markup=main_menu_keyboard()
     )
@@ -815,10 +970,13 @@ def main():
     app.add_handler(CommandHandler("bets", cmd_bets))
     app.add_handler(CommandHandler("stake", cmd_stake))
     app.add_handler(CommandHandler("pending", cmd_pending))
+    app.add_handler(CommandHandler("summary", cmd_summary))
     app.add_handler(CallbackQueryHandler(on_track_button, pattern="^track_last$"))
     app.add_handler(CallbackQueryHandler(on_noop_button, pattern="^noop$"))
     app.add_handler(CallbackQueryHandler(on_select_bet, pattern="^selbet_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_set_result_button, pattern="^res_\\d+_[WLV]$"))
+    app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
