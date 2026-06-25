@@ -92,6 +92,8 @@ SPORT_EMOJI = {
     '⚾': 'Baseball', '🏈': 'American football', '🏐': 'Volleyball',
     '🏉': 'Rugby', '🏓': 'Table tennis', '🤾': 'Handball', '🏏': 'Cricket',
 }
+SPORT_EMOJI_BY_NAME = {name: emoji for emoji, name in SPORT_EMOJI.items()}
+SPORT_EMOJI_BY_NAME["Other"] = "🎲"
 
 def parse_alert(text):
     value_match = re.search(r'(\d+\.?\d*)%\s+value bet', text)
@@ -411,7 +413,8 @@ def build_pending_keyboard(user_id):
     rows = []
     for idx in shown:
         b = bets[idx]
-        label = "#" + str(idx + 1) + " " + b["bet"][:20] + " @ " + str(b["my_odds"])
+        emoji = SPORT_EMOJI_BY_NAME.get(b.get("sport", "Other"), "🎲")
+        label = emoji + " #" + str(idx + 1) + " " + b["bet"][:18] + " @ " + str(b["my_odds"])
         rows.append([InlineKeyboardButton(label, callback_data="selbet_" + str(idx))])
     return InlineKeyboardMarkup(rows), len(pending)
 
@@ -436,6 +439,7 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Bet not found — it may have been removed.")
         return
     b = bets[idx]
+    emoji = SPORT_EMOJI_BY_NAME.get(b.get("sport", "Other"), "🎲")
     kb = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("✅ Win", callback_data="res_" + str(idx) + "_W"),
@@ -445,7 +449,7 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("« Back", callback_data="pending_back")],
     ])
     await query.edit_message_text(
-        "#" + str(idx + 1) + " " + b["bet"] + " @ " + str(b["my_odds"]) + "\n"
+        emoji + " #" + str(idx + 1) + " " + b["bet"] + " @ " + str(b["my_odds"]) + "\n"
         "Stake: EUR" + str(b["stake"]) + " | EV: " + str(round(b.get("ev_pct", 0), 2)) + "%\n\n"
         "Result?",
         reply_markup=kb
