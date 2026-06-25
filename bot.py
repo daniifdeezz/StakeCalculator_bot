@@ -1,25 +1,47 @@
 import logging
+import os
 import re
 import csv
 import io
+import json
 from datetime import datetime
-from telegram import Update
-from telegram.ext import Application, MessageHandler, filters, ContextTypes, CommandHandler
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, MessageHandler, filters, ContextTypes, CommandHandler, CallbackQueryHandler
 
 # CONFIG
-TOKEN = "8611884933:AAETTOuM34wsE8WuwOGr09rWHGRYbnwtD7U"
+# SECURITY: token now loaded from environment, never hardcoded.
+# Set it before running, e.g.:  export BOT_TOKEN="your-token-here"
+TOKEN = os.environ["BOT_TOKEN"]
 
 settings = {
     "bank": 500,
     "unit_size": 10,
-    "max_units": 2,
+    "max_units": 2,        # standard stake cap, in units
     "kelly": 0.50,
     "min_ev": 0.03,
+    "high_ev_threshold": 0.20,  # EV (as fraction) above which the higher cap applies
+    "high_ev_max_units": 3,     # stake cap, in units, for bets at/above high_ev_threshold
 }
 
 last_parsed = {}
 last_result = {}
 bet_tracker = {}
+
+TRACKER_FILE = "bet_tracker.json"
+
+def load_tracker():
+    global bet_tracker
+    if os.path.exists(TRACKER_FILE):
+        try:
+            with open(TRACKER_FILE, "r") as f:
+                raw = json.load(f)
+            bet_tracker = {int(k): v for k, v in raw.items()}
+        except (json.JSONDecodeError, ValueError):
+            bet_tracker = {}
+
+def persist_tracker():
+    with open(TRACKER_FILE, "w") as f:
+        json.dump(bet_tracker, f)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -33,7 +55,16 @@ def calculate_ev(fair_odds, my_odds):
         raw_stake = (ev / (my_odds - 1)) * settings["kelly"] * settings["bank"]
     else:
         raw_stake = 0
-    max_stake = settings["max_units"] * settings["unit_size"]
+
+    # Tiered cap: bets at/above the high-EV threshold get a higher unit ceiling.
+    if ev >= settings["high_ev_threshold"]:
+        applied_max_units = settings["high_ev_max_units"]
+        tier = "high-EV"
+    else:
+        applied_max_units = settings["max_units"]
+        tier = "standard"
+
+    max_stake = applied_max_units * settings["unit_size"]
     capped_stake = min(raw_stake, max_stake)
     units = capped_stake / settings["unit_size"]
     return {
@@ -44,8 +75,16 @@ def calculate_ev(fair_odds, my_odds):
         "stake": capped_stake,
         "units": units,
         "capped": raw_stake > max_stake,
+        "tier": tier,
+        "applied_max_units": applied_max_units,
     }
 
+
+SPORT_EMOJI = {
+    '⚽': 'Football', '🎾': 'Tennis', '🏀': 'Basketball', '🏒': 'Ice hockey',
+    '⚾': 'Baseball', '🏈': 'American football', '🏐': 'Volleyball',
+    '🏉': 'Rugby', '🏓': 'Table tennis', '🤾': 'Handball', '🏏': 'Cricket',
+}
 
 def parse_alert(text):
     value_match = re.search(r'(\d+\.?\d*)%\s+value bet', text)
@@ -58,8 +97,22 @@ def parse_alert(text):
     bet_description = bet_match.group(1).strip()
     my_odds = float(bet_match.group(2))
 
-    match_match = re.search(r'([\w\s]+ vs [\w\s]+)', text)
-    match_name = match_match.group(1).strip() if match_match else ""
+    league = ""
+    match_name = ""
+    for line in text.split('\n'):
+        m = re.search(r"([A-Za-z0-9.\-' ]+ vs [A-Za-z0-9.\-' ]+)", line)
+        if m:
+            match_name = m.group(1).strip()
+            break
+    league_match = re.search(r'\n[^\w\n]*([A-Za-z][\w .\-]+ - [\w0-9 .\-]+)\n', text)
+    if league_match:
+        league = league_match.group(1).strip()
+
+    sport = "Other"
+    for emoji, name in SPORT_EMOJI.items():
+        if emoji in text:
+            sport = name
+            break
 
     fair_match = re.search(r'Fair Odds\)\s*\n([\d.]+ - [\d.]+(?:\s*-\s*[\d.]+)?)', text)
     if not fair_match:
@@ -86,6 +139,8 @@ def parse_alert(text):
         "fair_parts": fair_parts,
         "header_value": header_value,
         "match": match_name,
+        "league": league,
+        "sport": sport,
     }
 
 
@@ -123,6 +178,7 @@ def format_response(parsed, calc, note=""):
         "Softbook prob: " + str(round(soft_prob, 1)) + "%",
         "Edge: +" + str(round(edge, 1)) + "%",
         "",
+        "Tier: " + calc["tier"] + " (cap " + str(calc["applied_max_units"]) + "u)",
         "Stake: EUR" + str(stake) + " (" + str(round(units, 2)) + "u)" + capped_note,
     ]
 
@@ -139,6 +195,8 @@ def save_result(user_id, parsed, calc):
     last_result[user_id] = {
         "datetime": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "match": parsed.get("match", ""),
+        "league": parsed.get("league", ""),
+        "sport": parsed.get("sport", "Other"),
         "bet": parsed["bet"],
         "alerted_odds": parsed.get("alerted_odds", parsed["my_odds"]),
         "my_odds": parsed["my_odds"],
@@ -149,6 +207,7 @@ def save_result(user_id, parsed, calc):
         "soft_prob": soft_prob,
         "edge": fair_prob - soft_prob,
         "stake": round(calc["stake"]),
+        "tier": calc["tier"],
         "result": "Pending",
         "pnl": "",
     }
@@ -160,14 +219,17 @@ def settings_text():
         "Bank: EUR" + str(settings["bank"]) + "\n"
         "Unit size: EUR" + str(settings["unit_size"]) + "\n"
         "Kelly: " + str(int(settings["kelly"] * 100)) + "%\n"
-        "Max units: " + str(settings["max_units"]) + "\n"
-        "Min EV: " + str(int(settings["min_ev"] * 100)) + "%\n\n"
+        "Max units (standard): " + str(settings["max_units"]) + "\n"
+        "Min EV: " + str(int(settings["min_ev"] * 100)) + "%\n"
+        "High-EV threshold: " + str(round(settings["high_ev_threshold"] * 100, 1)) + "%\n"
+        "Max units (high-EV): " + str(settings["high_ev_max_units"]) + "\n\n"
         "*Commands to update:*\n"
         "`/bank 500` - set bank\n"
         "`/unit 10` - set unit size\n"
         "`/kelly 50` - set kelly % (25/50/75/100)\n"
-        "`/maxunits 2` - set max units\n"
-        "`/minev 3` - set min EV %"
+        "`/maxunits 2` - set standard max units\n"
+        "`/minev 3` - set min EV %\n"
+        "`/tier 20 3` - bets at/above 20% EV get a 3-unit cap"
     )
 
 
@@ -176,10 +238,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Stake Calculator Bot\n\n"
         "Forward any OddsNotifier alert for instant stake calculation.\n\n"
         "Send a number after to override odds e.g. 4.20\n"
-        "Say 'track' to save the last bet\n"
-        "Say 'export' to download all tracked bets\n"
+        "/stake 35 to override the stake separately (e.g. split across bookmakers)\n"
+        "Tap \"✅ Track this bet\" on the response to log it — no typing needed\n"
+        "/pending — tap through your open bets to mark Win/Loss/Void\n"
         "/bets to see all tracked bets\n"
-        "/result 3 W to mark bet #3 as won\n\n"
+        "/result 3 W to mark bet #3 as won (or /pending for the tappable version)\n"
+        "Say 'export' to download a Bet-Analytix-ready CSV\n\n"
         + settings_text(),
         parse_mode="Markdown"
     )
@@ -233,15 +297,101 @@ async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Usage: `/minev 3`", parse_mode="Markdown")
 
 
+async def cmd_tier(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        threshold = float(context.args[0])
+        max_units = float(context.args[1])
+        settings["high_ev_threshold"] = threshold / 100
+        settings["high_ev_max_units"] = max_units
+        await update.message.reply_text(
+            "High-EV tier updated: bets at/above " + str(threshold) + "% EV "
+            "now get a " + str(max_units) + "u cap (standard stays at "
+            + str(settings["max_units"]) + "u)."
+        )
+    except (IndexError, ValueError):
+        await update.message.reply_text(
+            "Usage: `/tier 20 3`\n(bets at/above 20% EV get a 3-unit cap)",
+            parse_mode="Markdown"
+        )
+
+
+def track_keyboard():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("✅ Track this bet", callback_data="track_last")]])
+
+
+async def on_track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = query.from_user.id
+    await query.answer()
+
+    if user_id not in last_result:
+        await query.edit_message_reply_markup(reply_markup=None)
+        return
+
+    bet = last_result[user_id]
+    bet_tracker.setdefault(user_id, []).append(dict(bet))
+    persist_tracker()
+    count = len(bet_tracker[user_id])
+
+    try:
+        await query.edit_message_reply_markup(
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Tracked (#" + str(count) + ")", callback_data="noop")]])
+        )
+    except Exception:
+        pass
+
+
+async def on_noop_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.callback_query.answer()
+
+
+def sync_last_tracked(user_id):
+    """If the most recent tracked (and still-pending) bet matches the
+    current last_result, propagate odds/stake/EV edits into it too —
+    so adjusting after tapping Track doesn't leave it stale."""
+    if user_id not in bet_tracker or not bet_tracker[user_id]:
+        return
+    if user_id not in last_result:
+        return
+    tracked = bet_tracker[user_id][-1]
+    current = last_result[user_id]
+    if tracked.get("bet") == current.get("bet") and tracked.get("result", "Pending") == "Pending":
+        tracked.update(current)
+        persist_tracker()
+
+
+async def cmd_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    try:
+        new_stake = float(context.args[0].replace(",", "."))
+    except (IndexError, ValueError):
+        await update.message.reply_text("Usage: `/stake 35`\n(sets the stake on your last calculated bet — independent of odds)", parse_mode="Markdown")
+        return
+    if user_id not in last_result:
+        await update.message.reply_text("No recent bet to adjust. Forward an alert first.")
+        return
+
+    bet = last_result[user_id]
+    old_stake = bet["stake"]
+    bet["stake"] = round(new_stake, 2)
+    bet["manual_stake"] = True
+    sync_last_tracked(user_id)
+
+    await update.message.reply_text(
+        "Stake manually set: EUR" + str(old_stake) + " -> EUR" + str(bet["stake"]) + "\n"
+        + bet["bet"] + " @ " + str(bet["my_odds"]) + " | EV: " + str(round(bet["ev_pct"], 2)) + "%\n\n"
+        + ("Synced to your already-tracked bet." if (user_id in bet_tracker and bet_tracker[user_id] and bet_tracker[user_id][-1].get("stake") == bet["stake"]) else "Tap \"Track this bet\" above (or /track) to log it.")
+    )
+
+
 async def cmd_track(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     if user_id not in last_result:
         await update.message.reply_text("No recent bet to track. Forward an alert first.")
         return
     bet = last_result[user_id]
-    if user_id not in bet_tracker:
-        bet_tracker[user_id] = []
-    bet_tracker[user_id].append(dict(bet))
+    bet_tracker.setdefault(user_id, []).append(dict(bet))
+    persist_tracker()
     count = len(bet_tracker[user_id])
     await update.message.reply_text(
         "Bet #" + str(count) + " tracked!\n\n"
@@ -250,6 +400,100 @@ async def cmd_track(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Stake: EUR" + str(bet["stake"]) + "\n"
         + bet["datetime"]
     )
+
+
+PENDING_PAGE_SIZE = 20
+
+def build_pending_keyboard(user_id):
+    bets = bet_tracker.get(user_id, [])
+    pending = [i for i, b in enumerate(bets) if b.get("result", "Pending") == "Pending"]
+    if not pending:
+        return None, 0
+    shown = pending[-PENDING_PAGE_SIZE:]
+    rows = []
+    for idx in shown:
+        b = bets[idx]
+        label = "#" + str(idx + 1) + " " + b["bet"][:20] + " @ " + str(b["my_odds"])
+        rows.append([InlineKeyboardButton(label, callback_data="selbet_" + str(idx))])
+    return InlineKeyboardMarkup(rows), len(pending)
+
+
+async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    kb, total = build_pending_keyboard(user_id)
+    if kb is None:
+        await update.message.reply_text("No pending bets 🎉")
+        return
+    note = "" if total <= PENDING_PAGE_SIZE else ("\n(showing the " + str(PENDING_PAGE_SIZE) + " most recent of " + str(total) + ")")
+    await update.message.reply_text("Tap a bet to set its result:" + note, reply_markup=kb)
+
+
+async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    idx = int(query.data.split("_")[1])
+    bets = bet_tracker.get(user_id, [])
+    if idx >= len(bets):
+        await query.edit_message_text("Bet not found — it may have been removed.")
+        return
+    b = bets[idx]
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Win", callback_data="res_" + str(idx) + "_W"),
+            InlineKeyboardButton("❌ Loss", callback_data="res_" + str(idx) + "_L"),
+            InlineKeyboardButton("➖ Void", callback_data="res_" + str(idx) + "_V"),
+        ],
+        [InlineKeyboardButton("« Back", callback_data="pending_back")],
+    ])
+    await query.edit_message_text(
+        "#" + str(idx + 1) + " " + b["bet"] + " @ " + str(b["my_odds"]) + "\n"
+        "Stake: EUR" + str(b["stake"]) + " | EV: " + str(round(b.get("ev_pct", 0), 2)) + "%\n\n"
+        "Result?",
+        reply_markup=kb
+    )
+
+
+async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    _, idx_str, code = query.data.split("_")
+    idx = int(idx_str)
+    bets = bet_tracker.get(user_id, [])
+    if idx >= len(bets):
+        await query.edit_message_text("Bet not found — it may have been removed.")
+        return
+
+    result_map = {"W": "Win", "L": "Loss", "V": "Void"}
+    result_label = result_map[code]
+    b = bets[idx]
+    b["result"] = result_label
+    if result_label == "Win":
+        b["pnl"] = round((b["my_odds"] - 1) * b["stake"], 2)
+    elif result_label == "Loss":
+        b["pnl"] = -b["stake"]
+    else:
+        b["pnl"] = 0
+    persist_tracker()
+
+    header = "#" + str(idx + 1) + " marked " + result_label + " | P&L: EUR" + str(b["pnl"]) + "\n\n"
+    kb, total = build_pending_keyboard(user_id)
+    if kb:
+        await query.edit_message_text(header + "Tap the next one:", reply_markup=kb)
+    else:
+        await query.edit_message_text(header + "No more pending bets 🎉")
+
+
+async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    kb, total = build_pending_keyboard(user_id)
+    if kb:
+        await query.edit_message_text("Tap a bet to set its result:", reply_markup=kb)
+    else:
+        await query.edit_message_text("No pending bets 🎉")
 
 
 async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -284,6 +528,8 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
+BETANALYTIX_STATE = {"Win": "Won", "Loss": "Lost", "Void": "Canceled", "Pending": "Pending"}
+
 async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     if user_id not in bet_tracker or not bet_tracker[user_id]:
@@ -292,44 +538,65 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     bets = bet_tracker[user_id]
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = csv.writer(output, delimiter=';', quoting=csv.QUOTE_ALL)
+
+    # Matches Bet-Analytix's own export/import column order exactly, so this
+    # file can be bulk-imported directly with no manual re-entry.
     writer.writerow([
-        "No.", "Date", "Match", "Bet", "Alerted Odds", "My Odds",
-        "Fair Odds", "EV%", "Value%", "Pinnacle Prob%",
-        "Softbook Prob%", "Edge%", "Stake (EUR)", "Result", "P&L (EUR)", "Accumulated P&L (EUR)"
+        "Date", "Type", "Sport", "Label of bet", "Odds", "Stake", "Gain", "Profit",
+        "State", "Bookmaker", "Tipster", "Category", "Competition", "Type of bet",
+        "Closing Odds", "Estimated probability %", "EV", "Commission", "Winning bonus",
+        "Live", "Free bet", "Cashout", "Eachway", "Comment",
     ])
 
-    accumulated = 0
-    for i, b in enumerate(bets, 1):
+    for b in bets:
+        result = b.get("result", "Pending")
+        state = BETANALYTIX_STATE.get(result, "Pending")
+        stake = b.get("stake", 0)
         pnl = b.get("pnl", "")
-        if pnl != "":
-            accumulated += float(pnl)
+        odds = b.get("my_odds", "")
+
+        if state == "Won":
+            gain = round(stake * odds, 2)
+        elif state == "Canceled":
+            gain = stake
+        else:
+            gain = 0 if state == "Lost" else ""
+        profit = pnl if pnl != "" else ""
+
+        try:
+            dt_fmt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M").strftime("%m/%d/%Y %H:%M")
+        except ValueError:
+            dt_fmt = b.get("datetime", "")
+
         writer.writerow([
-            i,
-            b.get("datetime", ""),
-            b.get("match", ""),
+            dt_fmt,
+            "Simple",
+            b.get("sport", "Other"),
             b.get("bet", ""),
-            b.get("alerted_odds", ""),
-            b.get("my_odds", ""),
-            b.get("fair_odds", ""),
-            str(round(b.get("ev_pct", 0), 2)) + "%",
-            str(round(b.get("value_pct", 0), 1)) + "%",
-            str(round(b.get("pinnacle_prob", 0), 1)) + "%",
-            str(round(b.get("soft_prob", 0), 1)) + "%",
-            str(round(b.get("edge", 0), 1)) + "%",
-            b.get("stake", ""),
-            b.get("result", "Pending"),
-            pnl,
-            round(accumulated, 2) if pnl != "" else "",
+            f"{odds:.3f}" if odds != "" else "",
+            f"{stake:.2f}" if stake != "" else "",
+            f"{gain:.2f}" if gain != "" else "",
+            f"{profit:.2f}" if profit != "" else "",
+            state,
+            "",                                    # Bookmaker — not currently captured
+            "OddsNotifier EV+ Scanner",             # Tipster
+            "",                                    # Category
+            b.get("league", ""),                   # Competition
+            "",                                    # Type of bet
+            "",                                    # Closing Odds — not tracked yet
+            round(b.get("pinnacle_prob", 0), 2),    # Estimated probability %
+            round(b.get("ev_pct", 0), 2),           # EV
+            "", "", "No", "No", "No", "No", "",     # Commission..Comment
         ])
 
     output.seek(0)
     csv_bytes = output.getvalue().encode("utf-8")
     csv_file = io.BytesIO(csv_bytes)
-    csv_file.name = "bets_" + datetime.now().strftime("%Y%m%d_%H%M") + ".csv"
+    csv_file.name = "betanalytix_import_" + datetime.now().strftime("%Y%m%d_%H%M") + ".csv"
     await update.message.reply_document(
         document=csv_file,
-        caption=str(len(bets)) + " tracked bets exported"
+        caption=str(len(bets)) + " bets exported — ready for Bet-Analytix CSV import"
     )
 
 
@@ -391,6 +658,7 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
         bet["pnl"] = -bet["stake"]
     else:
         bet["pnl"] = 0
+    persist_tracker()
 
     await update.message.reply_text(
         "Result saved: " + result_label + "\n"
@@ -436,7 +704,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 note = "(odds adjusted: " + str(original_odds) + " to " + str(odds_override) + ")"
                 response = format_response(cached, calc, note)
                 save_result(user_id, cached, calc)
-                await update.message.reply_text(response, parse_mode="Markdown")
+                sync_last_tracked(user_id)
+                await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
                 return
         except ValueError:
             pass
@@ -453,7 +722,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"])
         response = format_response(parsed, calc, note)
         save_result(user_id, parsed, calc)
-        await update.message.reply_text(response, parse_mode="Markdown")
+        await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
         return
 
     # Manual: fair_odds my_odds
@@ -473,7 +742,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 }
                 response = format_response(parsed_manual, calc)
                 save_result(user_id, parsed_manual, calc)
-                await update.message.reply_text(response, parse_mode="Markdown")
+                await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
                 return
         except ValueError:
             pass
@@ -491,6 +760,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def main():
+    load_tracker()
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("settings", cmd_settings))
@@ -499,10 +769,18 @@ def main():
     app.add_handler(CommandHandler("kelly", cmd_kelly))
     app.add_handler(CommandHandler("maxunits", cmd_maxunits))
     app.add_handler(CommandHandler("minev", cmd_minev))
+    app.add_handler(CommandHandler("tier", cmd_tier))
     app.add_handler(CommandHandler("track", cmd_track))
     app.add_handler(CommandHandler("export", cmd_export))
     app.add_handler(CommandHandler("result", cmd_result))
     app.add_handler(CommandHandler("bets", cmd_bets))
+    app.add_handler(CommandHandler("stake", cmd_stake))
+    app.add_handler(CommandHandler("pending", cmd_pending))
+    app.add_handler(CallbackQueryHandler(on_track_button, pattern="^track_last$"))
+    app.add_handler(CallbackQueryHandler(on_noop_button, pattern="^noop$"))
+    app.add_handler(CallbackQueryHandler(on_select_bet, pattern="^selbet_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_set_result_button, pattern="^res_\\d+_[WLV]$"))
+    app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
     app.run_polling()
