@@ -404,6 +404,31 @@ async def cmd_track(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 PENDING_PAGE_SIZE = 20
 
+def bet_label(b, idx=None, max_len=42):
+    """Builds a readable label for a bet. Generic selections like 'Draw',
+    'Over 4.5', or 'ACE' carry no context on their own, so the fixture
+    gets appended whenever we have it — that's the whole fix."""
+    emoji = SPORT_EMOJI_BY_NAME.get(b.get("sport", "Other"), "🎲")
+    prefix = emoji + " "
+    if idx is not None:
+        prefix += "#" + str(idx + 1) + " "
+
+    bet_text = b.get("bet", "")
+    match = b.get("match", "")
+    core = bet_text + " @ " + str(b.get("my_odds", ""))
+
+    if match:
+        full = core + " (" + match + ")"
+        if len(prefix + full) <= max_len:
+            return prefix + full
+        # too long — trim the match first, keep bet name + odds intact
+        room = max_len - len(prefix + core + " ()")
+        if room > 6:
+            return prefix + core + " (" + match[:room] + ")"
+        return prefix + core
+    return prefix + core
+
+
 def build_pending_keyboard(user_id):
     bets = bet_tracker.get(user_id, [])
     pending = [i for i, b in enumerate(bets) if b.get("result", "Pending") == "Pending"]
@@ -412,9 +437,7 @@ def build_pending_keyboard(user_id):
     shown = pending[-PENDING_PAGE_SIZE:]
     rows = []
     for idx in shown:
-        b = bets[idx]
-        emoji = SPORT_EMOJI_BY_NAME.get(b.get("sport", "Other"), "🎲")
-        label = emoji + " #" + str(idx + 1) + " " + b["bet"][:18] + " @ " + str(b["my_odds"])
+        label = bet_label(bets[idx], idx=idx)
         rows.append([InlineKeyboardButton(label, callback_data="selbet_" + str(idx))])
     return InlineKeyboardMarkup(rows), len(pending)
 
@@ -505,7 +528,6 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Bet not found — it may have been removed.")
         return
     b = bets[idx]
-    emoji = SPORT_EMOJI_BY_NAME.get(b.get("sport", "Other"), "🎲")
     kb = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("✅ Win", callback_data="res_" + str(idx) + "_W"),
@@ -516,7 +538,7 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("« Back", callback_data="pending_back")],
     ])
     await query.edit_message_text(
-        emoji + " #" + str(idx + 1) + " " + b["bet"] + " @ " + str(b["my_odds"]) + "\n"
+        bet_label(b, idx=idx, max_len=80) + "\n"
         "Stake: EUR" + str(b["stake"]) + " | EV: " + str(round(b.get("ev_pct", 0), 2)) + "%\n\n"
         "Result?",
         reply_markup=kb
@@ -540,7 +562,7 @@ async def on_delete_ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ],
     ])
     await query.edit_message_text(
-        "Delete #" + str(idx + 1) + " " + b["bet"] + " @ " + str(b["my_odds"]) + "?\n\n"
+        "Delete " + bet_label(b, idx=idx, max_len=80) + "?\n\n"
         "This removes it from /bets and /pending. It won't be exported to Bet-Analytix.",
         reply_markup=kb
     )
@@ -560,7 +582,7 @@ async def on_delete_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE
     b["exported"] = True  # belt-and-suspenders: never pick this up in an export
     persist_tracker()
 
-    header = "🗑️ Deleted #" + str(idx + 1) + " " + b["bet"] + "\n\n"
+    header = "🗑️ Deleted " + bet_label(b, idx=idx, max_len=80) + "\n\n"
     kb, total = build_pending_keyboard(user_id)
     if kb:
         await query.edit_message_text(header + "Tap the next one:", reply_markup=kb)
@@ -634,7 +656,7 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         result = b.get("result", "Pending")
         lines.append(
-            "#" + str(i) + " " + b["bet"] + " @ " + str(b["my_odds"]) +
+            bet_label(b, idx=i - 1, max_len=70) +
             " | EUR" + str(b["stake"]) +
             " | " + result +
             pnl_str
