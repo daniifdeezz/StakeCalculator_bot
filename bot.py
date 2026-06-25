@@ -811,19 +811,22 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-def find_recent_duplicate(user_id, bet_desc, odds, minutes=60):
-    """Looks for an already-tracked bet with the same description and
-    near-identical odds within the last `minutes` — catches OddsNotifier
-    re-sending the same alert twice."""
+def find_recent_duplicate(user_id, bet_desc, odds, match="", minutes=60):
+    """Looks for an already-tracked bet that's almost certainly the same
+    alert sent twice — same fixture + same selection is the real signal;
+    odds are only used as a fallback when we don't have fixture context,
+    since odds can legitimately drift between two sends of the same alert."""
     bets = bet_tracker.get(user_id, [])
     if not bets:
         return None
     now = datetime.now()
+    bet_desc_norm = bet_desc.strip().lower()
+    match_norm = match.strip().lower()
     for i in range(len(bets) - 1, max(-1, len(bets) - 1 - 20), -1):  # check the last 20 only
         b = bets[i]
         if b.get("result") == "Deleted":
             continue
-        if b.get("bet", "").strip().lower() != bet_desc.strip().lower():
+        if b.get("bet", "").strip().lower() != bet_desc_norm:
             continue
         try:
             ts = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
@@ -831,8 +834,17 @@ def find_recent_duplicate(user_id, bet_desc, odds, minutes=60):
             continue
         if (now - ts).total_seconds() > minutes * 60:
             continue
+
+        existing_match = b.get("match", "").strip().lower()
+        if match_norm and existing_match:
+            if existing_match == match_norm:
+                return i, b
+            continue  # same selection text but a different fixture — not a duplicate
+
+        # No fixture context to compare (manual entry, older record) — fall
+        # back to odds closeness as the best available signal.
         existing_odds = b.get("my_odds", 0)
-        if existing_odds and abs(existing_odds - odds) / existing_odds <= 0.05:
+        if existing_odds and abs(existing_odds - odds) / existing_odds <= 0.12:
             return i, b
     return None
 
@@ -903,7 +915,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         response = format_response(parsed, calc, note)
         save_result(user_id, parsed, calc)
 
-        dup = find_recent_duplicate(user_id, parsed["bet"], parsed["my_odds"])
+        dup = find_recent_duplicate(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
         if dup:
             dup_idx, dup_bet = dup
             response += (
