@@ -1027,28 +1027,31 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-def find_recent_duplicate(user_id, bet_desc, odds, match="", minutes=60):
+def find_recent_duplicate(user_id, bet_desc, odds, match=""):
     """Looks for an already-tracked bet that's almost certainly the same
     alert sent twice — same fixture + same selection is the real signal;
     odds are only used as a fallback when we don't have fixture context,
-    since odds can legitimately drift between two sends of the same alert."""
+    since odds can legitimately drift between two sends of the same alert.
+    Checked against still-PENDING bets specifically, with no time limit:
+    if the match hasn't been settled yet, a repeat alert for the same
+    fixture is a duplicate no matter how many hours apart the two sends
+    were — time-boxing this (e.g. only the last 60 minutes) was the bug
+    that let real duplicates slip through when alerts got re-sent later
+    than expected."""
     bets = bet_tracker.get(user_id, [])
     if not bets:
         return None
-    now = datetime.now()
     bet_desc_norm = bet_desc.strip().lower()
     match_norm = match.strip().lower()
-    for i in range(len(bets) - 1, max(-1, len(bets) - 1 - 20), -1):  # check the last 20 only
+    checked = 0
+    for i in range(len(bets) - 1, -1, -1):
         b = bets[i]
-        if b.get("result") == "Deleted":
+        if b.get("result", "Pending") != "Pending":
             continue
+        checked += 1
+        if checked > 30:  # last 30 still-pending bets only, for performance
+            break
         if b.get("bet", "").strip().lower() != bet_desc_norm:
-            continue
-        try:
-            ts = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
-        except ValueError:
-            continue
-        if (now - ts).total_seconds() > minutes * 60:
             continue
 
         existing_match = b.get("match", "").strip().lower()
