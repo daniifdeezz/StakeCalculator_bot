@@ -700,15 +700,13 @@ def build_betanalytix_csv(bets):
         # require an exact match to an entry you've already created in
         # your Bet-Analytix account — confirmed the hard way: league names
         # in Competition caused 8/9 import errors. Left blank to avoid
-        # rejected imports; the selection text goes into Comment instead
-        # so it isn't lost entirely.
+        # rejected imports.
         match = b.get("match", "")
         selection = b.get("bet", "")
-        label = match if match else selection
+        label = (selection + " (" + match + ")") if match else selection
 
         ev_pct = b.get("ev_pct")
-        ev_str = ("EV " + str(round(ev_pct, 1)) + "%") if ev_pct is not None else ""
-        comment = (selection + " — " + ev_str) if (match and ev_str) else (selection if match else ev_str)
+        comment = ("EV " + str(round(ev_pct, 1)) + "%") if ev_pct is not None else ""
 
         writer.writerow([
             dt_fmt,
