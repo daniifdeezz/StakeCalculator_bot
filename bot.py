@@ -671,56 +671,63 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
-BETANALYTIX_STATE = {"Win": "Won", "Loss": "Lost", "Void": "Canceled", "Pending": "Pending"}
+BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "R", "Pending": "P"}
 
 def build_betanalytix_csv(bets):
     output = io.StringIO()
     writer = csv.writer(output, delimiter=';', quoting=csv.QUOTE_ALL)
+    # Matches the official Bet-Analytix import template exactly (column
+    # names, order, and codes) — confirmed against their own
+    # Import-Bet-Analytix-Template.csv / -Exemple.csv files.
     writer.writerow([
-        "Date", "Type", "Sport", "Label of bet", "Odds", "Stake", "Gain", "Profit",
-        "State", "Bookmaker", "Tipster", "Category", "Competition", "Type of bet",
-        "Closing Odds", "Estimated probability %", "EV", "Commission", "Winning bonus",
-        "Live", "Free bet", "Cashout", "Eachway", "Comment",
+        "Date", "Type", "Sport", "Label", "Odds", "Stake", "State",
+        "Bookmaker", "Tipster", "Category", "Competition", "BetType",
+        "Closing", "EstimatedProbability", "Commission", "Live",
+        "Freebet", "Cashout", "EachWay", "Comment",
     ])
     for b in bets:
         result = b.get("result", "Pending")
-        state = BETANALYTIX_STATE.get(result, "Pending")
+        state = BETANALYTIX_STATE.get(result, "P")
         stake = b.get("stake", 0)
-        pnl = b.get("pnl", "")
         odds = b.get("my_odds", "")
 
-        if state == "Won":
-            gain = round(stake * odds, 2)
-        elif state == "Canceled":
-            gain = stake
-        else:
-            gain = 0 if state == "Lost" else ""
-        profit = pnl if pnl != "" else ""
-
         try:
-            dt_fmt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M").strftime("%m/%d/%Y %H:%M")
+            dt_fmt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M").strftime("%d/%m/%Y %H:%M")
         except ValueError:
             dt_fmt = b.get("datetime", "")
+
+        # Per Bet-Analytix's own example: Label is the fixture, BetType is
+        # the actual selection. Falls back to the selection text for Label
+        # if we never captured a fixture name for this bet.
+        match = b.get("match", "")
+        selection = b.get("bet", "")
+        label = match if match else selection
+        bet_type = selection if match else ""
+
+        ev_pct = b.get("ev_pct")
+        comment = ("EV " + str(round(ev_pct, 1)) + "%") if ev_pct is not None else ""
 
         writer.writerow([
             dt_fmt,
             "Simple",
             b.get("sport", "Other"),
-            b.get("bet", ""),
+            label,
             f"{odds:.3f}" if odds != "" else "",
             f"{stake:.2f}" if stake != "" else "",
-            f"{gain:.2f}" if gain != "" else "",
-            f"{profit:.2f}" if profit != "" else "",
             state,
-            "",                                    # Bookmaker — not currently captured
-            "OddsNotifier EV+ Scanner",             # Tipster
-            "",                                    # Category
-            b.get("league", ""),                   # Competition
-            "",                                    # Type of bet
-            "",                                    # Closing Odds — not tracked yet
-            round(b.get("pinnacle_prob", 0), 2),    # Estimated probability %
-            round(b.get("ev_pct", 0), 2),           # EV
-            "", "", "No", "No", "No", "No", "",     # Commission..Comment
+            "",   # Bookmaker — not currently captured
+            "",   # Tipster — must exactly match an entry you've already created in your account; left blank to avoid a rejected import
+            "",   # Category — same as Tipster, needs a pre-existing exact match
+            b.get("league", ""),  # Competition
+            bet_type,
+            "",   # Closing — true closing-line odds not tracked yet
+            round(b.get("pinnacle_prob", 0), 2),
+            "",   # Commission
+            "",   # Live
+            "",   # Freebet
+            "",   # Cashout (this is the buyback price, not a yes/no — not tracked)
+            "",   # EachWay
+            comment,
         ])
     output.seek(0)
     return output.getvalue().encode("utf-8")
