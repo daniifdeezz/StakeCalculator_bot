@@ -6,14 +6,17 @@ import io
 import json
 from datetime import datetime, timedelta
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
-from telegram.ext import Application, MessageHandler, filters, ContextTypes, CommandHandler, CallbackQueryHandler
+from telegram.ext import (
+    Application, MessageHandler, filters, ContextTypes, CommandHandler,
+    CallbackQueryHandler, TypeHandler, ApplicationHandlerStop,
+)
 
 # CONFIG
 # SECURITY: token now loaded from environment, never hardcoded.
 # Set it before running, e.g.:  export BOT_TOKEN="your-token-here"
 TOKEN = os.environ["BOT_TOKEN"]
 
-settings = {
+DEFAULT_SETTINGS = {
     "bank": 1650,
     "unit_size": 25,
     "max_units": 2,
@@ -21,6 +24,14 @@ settings = {
     "min_ev": 0.03,
 }
 
+def get_settings(user_id):
+    """Each user gets their own independent settings — without this,
+    one person's /bank change would silently affect everyone else's
+    stake calculations, since this used to be a single shared dict."""
+    return user_settings.setdefault(user_id, dict(DEFAULT_SETTINGS))
+
+
+user_settings = {}
 last_parsed = {}
 last_result = {}
 bet_tracker = {}
@@ -29,6 +40,13 @@ awaiting_cashout = {}
 DATA_DIR = "/data" if os.path.isdir("/data") else "."
 TRACKER_FILE = os.path.join(DATA_DIR, "bet_tracker.json")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+ALLOWED_FILE = os.path.join(DATA_DIR, "allowed_users.json")
+
+# Set this in your hosting platform's environment variables to your own
+# numeric Telegram user ID. Until it's set, the bot tells whoever messages
+# it what their ID is (including you) — copy yours in as OWNER_TELEGRAM_ID.
+OWNER_ID = int(os.environ.get("OWNER_TELEGRAM_ID", "0"))
+allowed_users = set()
 
 def load_tracker():
     global bet_tracker
@@ -45,27 +63,101 @@ def persist_tracker():
         json.dump(bet_tracker, f)
 
 def load_settings():
-    """Loads persisted settings on top of the code defaults above, so a
-    previous /bank or /unit change survives a restart/redeploy. If no
-    settings.json exists yet (first run, or after the defaults above were
-    changed in code), the in-code defaults are used as-is."""
+    """Loads each user's persisted settings so a previous /bank or /unit
+    change survives a restart/redeploy."""
+    global user_settings
     if os.path.exists(SETTINGS_FILE):
         try:
             with open(SETTINGS_FILE, "r") as f:
-                saved = json.load(f)
-            settings.update(saved)
+                raw = json.load(f)
+            user_settings = {int(k): v for k, v in raw.items()}
         except (json.JSONDecodeError, ValueError):
-            pass
+            user_settings = {}
 
 def persist_settings():
     with open(SETTINGS_FILE, "w") as f:
-        json.dump(settings, f)
+        json.dump(user_settings, f)
+
+def load_allowed():
+    global allowed_users
+    if os.path.exists(ALLOWED_FILE):
+        try:
+            with open(ALLOWED_FILE, "r") as f:
+                allowed_users = set(json.load(f))
+        except (json.JSONDecodeError, ValueError):
+            allowed_users = set()
+
+def persist_allowed():
+    with open(ALLOWED_FILE, "w") as f:
+        json.dump(list(allowed_users), f)
+
+def is_allowed(user_id):
+    return user_id == OWNER_ID or user_id in allowed_users
+
+
+async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Runs before every other handler. Blocks anyone who isn't the owner
+    or on the approved list, and tells them their own ID so they can ask
+    the owner for access."""
+    user_id = None
+    if update.effective_user:
+        user_id = update.effective_user.id
+
+    if user_id is None or is_allowed(user_id):
+        return  # let it through to the normal handlers
+
+    message = (
+        "This bot is private.\n\n"
+        "Ask the owner to run /invite " + str(user_id) + " to grant you access.\n"
+        "Your Telegram ID: " + str(user_id)
+    )
+    if update.callback_query:
+        await update.callback_query.answer()
+        try:
+            await update.callback_query.edit_message_text(message)
+        except Exception:
+            pass
+    elif update.message:
+        await update.message.reply_text(message)
+
+    raise ApplicationHandlerStop
+
+
+async def cmd_invite(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    if user_id != OWNER_ID:
+        await update.message.reply_text("Only the bot owner can invite people.")
+        return
+    try:
+        new_id = int(context.args[0])
+    except (IndexError, ValueError):
+        await update.message.reply_text("Usage: `/invite 123456789`", parse_mode="Markdown")
+        return
+    allowed_users.add(new_id)
+    persist_allowed()
+    await update.message.reply_text("Granted access to " + str(new_id) + ".")
+
+
+async def cmd_revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    if user_id != OWNER_ID:
+        await update.message.reply_text("Only the bot owner can revoke access.")
+        return
+    try:
+        old_id = int(context.args[0])
+    except (IndexError, ValueError):
+        await update.message.reply_text("Usage: `/revoke 123456789`", parse_mode="Markdown")
+        return
+    allowed_users.discard(old_id)
+    persist_allowed()
+    await update.message.reply_text("Revoked access for " + str(old_id) + ".")
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def calculate_ev(fair_odds, my_odds):
+def calculate_ev(fair_odds, my_odds, settings):
     prob = 1 / fair_odds
     ev = (my_odds * prob) - 1
     value_pct = my_odds / fair_odds * 100
@@ -154,7 +246,7 @@ def parse_alert(text):
     }
 
 
-def format_response(parsed, calc, note=""):
+def format_response(parsed, calc, settings, note=""):
     ev_pct = calc["ev"] * 100
     stake = round(calc["stake"])
     units = calc["units"]
@@ -221,7 +313,7 @@ def save_result(user_id, parsed, calc):
     }
 
 
-def settings_text():
+def settings_text(settings):
     return (
         "*Current Settings*\n\n"
         "Bank: EUR" + str(settings["bank"]) + "\n"
@@ -246,6 +338,12 @@ def main_menu_keyboard():
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    settings = get_settings(user_id)
+    owner_note = (
+        "\n/invite [id] to let someone else use this bot, /revoke [id] to remove them\n"
+        if user_id == OWNER_ID else ""
+    )
     await update.message.reply_text(
         "Stake Calculator Bot\n\n"
         "Forward any OddsNotifier alert for instant stake calculation.\n\n"
@@ -255,19 +353,22 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/pending — tap through your open bets to mark Win/Loss/Void\n"
         "/bets to see all tracked bets\n"
         "/result 3 W to mark bet #3 as won (or /pending for the tappable version)\n"
-        "Say 'export' for new settled bets since last time (or /export all to resync everything)\n\n"
+        "Say 'export' for new settled bets since last time (or /export all to resync everything)\n"
+        + owner_note + "\n"
         "The buttons below stay on screen for quick access.\n\n"
-        + settings_text(),
+        + settings_text(settings),
         parse_mode="Markdown",
         reply_markup=main_menu_keyboard()
     )
 
 
 async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(settings_text(), parse_mode="Markdown")
+    settings = get_settings(update.message.from_user.id)
+    await update.message.reply_text(settings_text(settings), parse_mode="Markdown")
 
 
 async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
     try:
         settings["bank"] = float(context.args[0])
         persist_settings()
@@ -277,6 +378,7 @@ async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_unit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
     try:
         settings["unit_size"] = float(context.args[0])
         persist_settings()
@@ -286,6 +388,7 @@ async def cmd_unit(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_kelly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
     try:
         value = float(context.args[0])
         if value not in [25, 50, 75, 100]:
@@ -299,6 +402,7 @@ async def cmd_kelly(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_maxunits(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
     try:
         settings["max_units"] = float(context.args[0])
         persist_settings()
@@ -308,6 +412,7 @@ async def cmd_maxunits(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
     try:
         settings["min_ev"] = float(context.args[0]) / 100
         persist_settings()
@@ -977,6 +1082,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # Single number — odds override for last alert
+    settings = get_settings(user_id)
     parts_check = forwarded_text.strip().split()
     if len(parts_check) == 1:
         try:
@@ -985,9 +1091,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 cached = dict(last_parsed[user_id])
                 original_odds = cached["my_odds"]
                 cached["my_odds"] = odds_override
-                calc = calculate_ev(cached["fair_odds"], cached["my_odds"])
+                calc = calculate_ev(cached["fair_odds"], cached["my_odds"], settings)
                 note = "(odds adjusted: " + str(original_odds) + " to " + str(odds_override) + ")"
-                response = format_response(cached, calc, note)
+                response = format_response(cached, calc, settings, note)
                 save_result(user_id, cached, calc)
                 sync_last_tracked(user_id)
                 await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
@@ -1004,8 +1110,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             original_odds = parsed["my_odds"]
             parsed["my_odds"] = caption_odds
             note = "(odds adjusted: " + str(original_odds) + " to " + str(caption_odds) + ")"
-        calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"])
-        response = format_response(parsed, calc, note)
+        calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"], settings)
+        response = format_response(parsed, calc, settings, note)
         save_result(user_id, parsed, calc)
 
         dup = find_recent_duplicate(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
@@ -1028,7 +1134,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             fair_odds = float(parts[0].replace(",", "."))
             my_odds = float(parts[1].replace(",", "."))
             if fair_odds > 1 and my_odds > 1:
-                calc = calculate_ev(fair_odds, my_odds)
+                calc = calculate_ev(fair_odds, my_odds, settings)
                 parsed_manual = {
                     "bet": "Manual entry",
                     "my_odds": my_odds,
@@ -1036,7 +1142,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "fair_odds": fair_odds,
                     "match": "",
                 }
-                response = format_response(parsed_manual, calc)
+                response = format_response(parsed_manual, calc, settings)
                 save_result(user_id, parsed_manual, calc)
                 await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
                 return
@@ -1061,7 +1167,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     load_tracker()
     load_settings()
+    load_allowed()
     app = Application.builder().token(TOKEN).build()
+    app.add_handler(TypeHandler(Update, access_gate), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("settings", cmd_settings))
     app.add_handler(CommandHandler("bank", cmd_bank))
@@ -1076,6 +1184,8 @@ def main():
     app.add_handler(CommandHandler("stake", cmd_stake))
     app.add_handler(CommandHandler("pending", cmd_pending))
     app.add_handler(CommandHandler("summary", cmd_summary))
+    app.add_handler(CommandHandler("invite", cmd_invite))
+    app.add_handler(CommandHandler("revoke", cmd_revoke))
     app.add_handler(CallbackQueryHandler(on_track_button, pattern="^track_last$"))
     app.add_handler(CallbackQueryHandler(on_noop_button, pattern="^noop$"))
     app.add_handler(CallbackQueryHandler(on_select_bet, pattern="^selbet_\\d+$"))
