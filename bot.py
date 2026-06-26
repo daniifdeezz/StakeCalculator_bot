@@ -672,17 +672,34 @@ def bet_label(b, idx=None, max_len=42):
     return prefix + core
 
 
-def build_pending_keyboard(user_id):
+def build_pending_keyboard(user_id, page=0):
     bets = bet_tracker.get(user_id, [])
     pending = [i for i, b in enumerate(bets) if b.get("result", "Pending") == "Pending"]
     if not pending:
-        return None, 0
-    shown = pending[-PENDING_PAGE_SIZE:]
+        return None, 0, 0, 0
+    pending_recent_first = list(reversed(pending))  # most recently tracked first
+    total = len(pending_recent_first)
+    total_pages = max(1, -(-total // PENDING_PAGE_SIZE))  # ceil division
+    page = max(0, min(page, total_pages - 1))
+
+    start = page * PENDING_PAGE_SIZE
+    shown = pending_recent_first[start:start + PENDING_PAGE_SIZE]
+
     rows = []
     for idx in shown:
         label = bet_label(bets[idx], idx=idx)
-        rows.append([InlineKeyboardButton(label, callback_data="selbet_" + str(idx))])
-    return InlineKeyboardMarkup(rows), len(pending)
+        rows.append([InlineKeyboardButton(label, callback_data="selbet_" + str(idx) + "_" + str(page))])
+
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("« Prev", callback_data="pendpage_" + str(page - 1)))
+        nav.append(InlineKeyboardButton("Page " + str(page + 1) + "/" + str(total_pages), callback_data="noop"))
+        if page < total_pages - 1:
+            nav.append(InlineKeyboardButton("Next »", callback_data="pendpage_" + str(page + 1)))
+        rows.append(nav)
+
+    return InlineKeyboardMarkup(rows), total, page, total_pages
 
 
 def summarize(bets, since=None):
@@ -761,24 +778,36 @@ async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
-    kb, total = build_pending_keyboard(user_id)
+    kb, total, page, total_pages = build_pending_keyboard(user_id, page=0)
     if kb is None:
         await update.message.reply_text("No pending bets 🎉")
         return
     _, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
-    note = "" if total <= PENDING_PAGE_SIZE else ("\n(showing the " + str(PENDING_PAGE_SIZE) + " most recent of " + str(total) + ")")
     await update.message.reply_text(
         "EUR" + str(round(pending_stake, 2)) + " pending across " + str(total) + " bet" + ("s" if total != 1 else "") + "\n"
-        "Tap a bet to set its result:" + note,
+        "Tap a bet to set its result:",
         reply_markup=kb
     )
+
+
+async def on_pending_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    page = int(query.data.split("_")[1])
+    kb, total, page, total_pages = build_pending_keyboard(user_id, page=page)
+    if kb:
+        await query.edit_message_text("Tap a bet to set its result:", reply_markup=kb)
+    else:
+        await query.edit_message_text("No pending bets 🎉")
 
 
 async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
-    idx = int(query.data.split("_")[1])
+    _, idx_str, page_str = query.data.split("_")
+    idx, page = int(idx_str), int(page_str)
     bets = bet_tracker.get(user_id, [])
     if idx >= len(bets):
         await query.edit_message_text("Bet not found — it may have been removed.")
@@ -786,13 +815,13 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
     b = bets[idx]
     kb = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("✅ Win", callback_data="res_" + str(idx) + "_W"),
-            InlineKeyboardButton("❌ Loss", callback_data="res_" + str(idx) + "_L"),
-            InlineKeyboardButton("➖ Void", callback_data="res_" + str(idx) + "_V"),
+            InlineKeyboardButton("✅ Win", callback_data="res_" + str(idx) + "_W_" + str(page)),
+            InlineKeyboardButton("❌ Loss", callback_data="res_" + str(idx) + "_L_" + str(page)),
+            InlineKeyboardButton("➖ Void", callback_data="res_" + str(idx) + "_V_" + str(page)),
         ],
-        [InlineKeyboardButton("💰 Cashout", callback_data="cashask_" + str(idx))],
-        [InlineKeyboardButton("🗑️ Delete (tracked by mistake)", callback_data="delask_" + str(idx))],
-        [InlineKeyboardButton("« Back", callback_data="pending_back")],
+        [InlineKeyboardButton("💰 Cashout", callback_data="cashask_" + str(idx) + "_" + str(page))],
+        [InlineKeyboardButton("🗑️ Delete (tracked by mistake)", callback_data="delask_" + str(idx) + "_" + str(page))],
+        [InlineKeyboardButton("« Back", callback_data="pendpage_" + str(page))],
     ])
     await query.edit_message_text(
         bet_label(b, idx=idx, max_len=80) + "\n"
@@ -806,14 +835,15 @@ async def on_cashout_ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
-    idx = int(query.data.split("_")[1])
+    _, idx_str, page_str = query.data.split("_")
+    idx, page = int(idx_str), int(page_str)
     bets = bet_tracker.get(user_id, [])
     if idx >= len(bets):
         await query.edit_message_text("Bet not found — it may have been removed.")
         return
     b = bets[idx]
     awaiting_cashout[user_id] = idx
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("« Cancel", callback_data="selbet_" + str(idx))]])
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("« Cancel", callback_data="selbet_" + str(idx) + "_" + str(page))]])
     await query.edit_message_text(
         bet_label(b, idx=idx, max_len=80) + "\n"
         "Stake: EUR" + str(b["stake"]) + "\n\n"
@@ -828,7 +858,8 @@ async def on_delete_ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
-    idx = int(query.data.split("_")[1])
+    _, idx_str, page_str = query.data.split("_")
+    idx, page = int(idx_str), int(page_str)
     bets = bet_tracker.get(user_id, [])
     if idx >= len(bets):
         await query.edit_message_text("Bet not found — it may have been removed.")
@@ -836,8 +867,8 @@ async def on_delete_ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
     b = bets[idx]
     kb = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("⚠️ Yes, delete it", callback_data="delyes_" + str(idx)),
-            InlineKeyboardButton("« Cancel", callback_data="selbet_" + str(idx)),
+            InlineKeyboardButton("⚠️ Yes, delete it", callback_data="delyes_" + str(idx) + "_" + str(page)),
+            InlineKeyboardButton("« Cancel", callback_data="selbet_" + str(idx) + "_" + str(page)),
         ],
     ])
     await query.edit_message_text(
@@ -851,7 +882,8 @@ async def on_delete_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
-    idx = int(query.data.split("_")[1])
+    _, idx_str, page_str = query.data.split("_")
+    idx, page = int(idx_str), int(page_str)
     bets = bet_tracker.get(user_id, [])
     if idx >= len(bets):
         await query.edit_message_text("Bet not found — it may have been removed.")
@@ -862,7 +894,7 @@ async def on_delete_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE
     persist_tracker()
 
     header = "🗑️ Deleted " + bet_label(b, idx=idx, max_len=80) + "\n\n"
-    kb, total = build_pending_keyboard(user_id)
+    kb, total, page, total_pages = build_pending_keyboard(user_id, page=page)
     if kb:
         await query.edit_message_text(header + "Tap the next one:", reply_markup=kb)
     else:
@@ -873,8 +905,8 @@ async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYP
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
-    _, idx_str, code = query.data.split("_")
-    idx = int(idx_str)
+    _, idx_str, code, page_str = query.data.split("_")
+    idx, page = int(idx_str), int(page_str)
     bets = bet_tracker.get(user_id, [])
     if idx >= len(bets):
         await query.edit_message_text("Bet not found — it may have been removed.")
@@ -894,7 +926,7 @@ async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYP
     persist_tracker()
 
     header = "#" + str(idx + 1) + " marked " + result_label + " | P&L: EUR" + str(b["pnl"]) + "\n\n"
-    kb, total = build_pending_keyboard(user_id)
+    kb, total, page, total_pages = build_pending_keyboard(user_id, page=page)
     if kb:
         await query.edit_message_text(header + "Tap the next one:", reply_markup=kb)
     else:
@@ -905,7 +937,7 @@ async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
-    kb, total = build_pending_keyboard(user_id)
+    kb, total, page, total_pages = build_pending_keyboard(user_id, page=0)
     if kb:
         await query.edit_message_text("Tap a bet to set its result:", reply_markup=kb)
     else:
@@ -1330,11 +1362,12 @@ def main():
     app.add_handler(CommandHandler("revoke", cmd_revoke))
     app.add_handler(CallbackQueryHandler(on_track_button, pattern="^track_last$"))
     app.add_handler(CallbackQueryHandler(on_noop_button, pattern="^noop$"))
-    app.add_handler(CallbackQueryHandler(on_select_bet, pattern="^selbet_\\d+$"))
-    app.add_handler(CallbackQueryHandler(on_set_result_button, pattern="^res_\\d+_[WLV]$"))
-    app.add_handler(CallbackQueryHandler(on_cashout_ask, pattern="^cashask_\\d+$"))
-    app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+$"))
-    app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_select_bet, pattern="^selbet_\\d+_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_set_result_button, pattern="^res_\\d+_[WLV]_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_cashout_ask, pattern="^cashask_\\d+_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^pendpage_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
