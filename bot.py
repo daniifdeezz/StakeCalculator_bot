@@ -17,8 +17,8 @@ from telegram.ext import (
 TOKEN = os.environ["BOT_TOKEN"]
 
 DEFAULT_SETTINGS = {
-    "bank": 1650,
-    "unit_size": 25,
+    "bank": 0,          # unconfigured — must be set via /bank before calculations run
+    "unit_size": 0,     # unconfigured — must be set via /unit before calculations run
     "max_units": 2,
     "kelly": 0.50,
     "min_ev": 0.03,
@@ -29,6 +29,9 @@ def get_settings(user_id):
     one person's /bank change would silently affect everyone else's
     stake calculations, since this used to be a single shared dict."""
     return user_settings.setdefault(user_id, dict(DEFAULT_SETTINGS))
+
+def is_configured(settings):
+    return settings.get("bank", 0) > 0 and settings.get("unit_size", 0) > 0
 
 
 user_settings = {}
@@ -340,12 +343,6 @@ def main_menu_keyboard():
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     settings = get_settings(user_id)
-    owner_note = (
-        "\n*Administration*\n"
-        "• /invite [id] — grant another user access to this bot\n"
-        "• /revoke [id] — remove a user's access\n"
-        if user_id == OWNER_ID else ""
-    )
     await update.message.reply_text(
         "*Stake Calculator*\n"
         "Automated EV+ stake sizing and bet tracking.\n\n"
@@ -365,8 +362,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /recommend 2000 — get a recommended unit size for your current bankroll\n\n"
         "*Exporting*\n"
         "Say \"export\" to download a Bet-Analytix-ready CSV of your newly settled bets. "
-        "Use /export all to resync your full history.\n"
-        + owner_note + "\n"
+        "Use /export all to resync your full history.\n\n"
         "Quick-access buttons are available below.\n\n"
         + settings_text(settings),
         parse_mode="Markdown",
@@ -545,6 +541,13 @@ async def cmd_blend(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_recommend(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     settings = get_settings(user_id)
+    if not is_configured(settings):
+        await update.message.reply_text(
+            "Set an initial `/bank` and `/unit` first — this command fine-tunes your existing ratio, "
+            "it can't invent one from scratch.",
+            parse_mode="Markdown"
+        )
+        return
     try:
         current_bankroll = float(context.args[0].replace(",", "."))
     except (IndexError, ValueError):
@@ -961,14 +964,18 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             continue
         pnl = b.get("pnl", "")
         pnl_str = ""
-        if pnl != "":
-            total_pnl += float(pnl)
-            pnl_str = " | P&L: EUR" + str(pnl)
+        if pnl not in ("", None):
+            try:
+                total_pnl += float(pnl)
+                pnl_str = " | P&L: EUR" + str(pnl)
+            except (ValueError, TypeError):
+                pass
 
         result = b.get("result", "Pending")
+        stake = b.get("stake", "?")
         lines.append(
             bet_label(b, idx=i - 1, max_len=70) +
-            " | EUR" + str(b["stake"]) +
+            " | EUR" + str(stake) +
             " | " + result +
             pnl_str
         )
@@ -982,7 +989,24 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if deleted_count:
         lines.append("(" + str(deleted_count) + " deleted bet" + ("s" if deleted_count != 1 else "") + " hidden)")
 
-    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+    # Telegram hard-rejects any single message over 4096 characters — a
+    # long bet history will silently fail to send if it's all one message.
+    # Split into safe chunks instead.
+    MAX_CHARS = 3500
+    chunks = []
+    current = ""
+    for line in lines:
+        candidate = (current + "\n" + line) if current else line
+        if len(candidate) > MAX_CHARS:
+            chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+
+    for chunk in chunks:
+        await update.message.reply_text(chunk, parse_mode="Markdown")
 
 
 BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "R", "Pending": "P", "Cashout": "CASH"}
@@ -1255,6 +1279,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Single number — odds override for last alert
     settings = get_settings(user_id)
+
+    if not is_configured(settings):
+        await update.message.reply_text(
+            "Let's set up your bankroll first — two quick commands:\n\n"
+            "`/bank 500` — your total bankroll\n"
+            "`/unit 10` — your flat unit size\n\n"
+            "Once both are set, forward an OddsNotifier alert and I'll calculate your stake automatically.",
+            parse_mode="Markdown"
+        )
+        return
+
     parts_check = forwarded_text.strip().split()
     if len(parts_check) == 1:
         try:
