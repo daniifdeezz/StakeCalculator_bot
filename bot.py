@@ -361,7 +361,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /result 3 W — mark bet #3 as won (W/L/V)\n\n"
         "*Adjustments*\n"
         "• /stake 35 — set the stake independently of odds, e.g. when a bet is split across bookmakers\n"
-        "• /blend 20 2.30 15 2.15 — calculate your effective odds across a split bet\n\n"
+        "• /blend 20 2.30 15 2.15 — calculate your effective odds across a split bet\n"
+        "• /recommend 2000 — get a recommended unit size for your current bankroll\n\n"
         "*Exporting*\n"
         "Say \"export\" to download a Bet-Analytix-ready CSV of your newly settled bets. "
         "Use /export all to resync your full history.\n"
@@ -538,6 +539,91 @@ async def cmd_blend(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "To log this as one combined bet: send `" + str(round(effective_odds, 3)) +
         "` to override the odds on your last calculation, then `/stake " + str(round(total_stake, 2)) + "`."
     )
+    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
+async def cmd_recommend(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    settings = get_settings(user_id)
+    try:
+        current_bankroll = float(context.args[0].replace(",", "."))
+    except (IndexError, ValueError):
+        await update.message.reply_text(
+            "Usage: `/recommend 2000` — your current real bankroll.\n"
+            "Optionally: `/recommend 2000 50` to use a 50-bet trailing window instead of the default 100.",
+            parse_mode="Markdown"
+        )
+        return
+    if current_bankroll <= 0:
+        await update.message.reply_text("Bankroll needs to be a positive number.")
+        return
+
+    trailing_n = 100
+    if len(context.args) > 1:
+        try:
+            trailing_n = max(1, int(context.args[1]))
+        except ValueError:
+            pass
+
+    ratio = (settings["unit_size"] / settings["bank"]) if settings["bank"] else 0
+
+    bets = bet_tracker.get(user_id, [])
+    settled = [b for b in bets if b.get("result") in ("Win", "Loss", "Void", "Cashout")]
+
+    def parse_dt(b):
+        try:
+            return datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            return datetime.min
+
+    settled.sort(key=parse_dt)
+    recent = settled[-trailing_n:]
+    n_used = len(recent)
+    recent_pnl = sum((b.get("pnl", 0) or 0) for b in recent)
+
+    full_unit = round(current_bankroll * ratio, 2)
+    full_cap = round(full_unit * settings["max_units"], 2)
+
+    lines = [
+        "*📐 Unit Size Recommendation*\n",
+        "Current ratio: EUR" + str(settings["unit_size"]) + " unit on EUR" + str(settings["bank"]) + " bank ("
+        + str(round(ratio * 100, 2)) + "%)",
+        "Stated current bankroll: EUR" + str(round(current_bankroll, 2)) + "\n",
+        "*Full scale-up* (uses your whole current bankroll)",
+        "Bank EUR" + str(round(current_bankroll, 2)) + " -> Unit EUR" + str(full_unit) +
+        " | Cap (" + str(settings["max_units"]) + "u): EUR" + str(full_cap),
+    ]
+
+    if n_used >= 20:
+        trailing_bankroll = max(current_bankroll - recent_pnl, current_bankroll * 0.1)
+        cons_unit = round(trailing_bankroll * ratio, 2)
+        cons_cap = round(cons_unit * settings["max_units"], 2)
+        sign = "+" if recent_pnl >= 0 else ""
+        lines += [
+            "",
+            "*Conservative* (backs out your last " + str(n_used) + " settled bets' net P&L first)",
+            "Last " + str(n_used) + " bets: " + sign + "EUR" + str(round(recent_pnl, 2)) + " net",
+            "Estimated bankroll before that run: EUR" + str(round(trailing_bankroll, 2)),
+            "Bank EUR" + str(round(trailing_bankroll, 2)) + " -> Unit EUR" + str(cons_unit) +
+            " | Cap (" + str(settings["max_units"]) + "u): EUR" + str(cons_cap),
+            "",
+            "The conservative figure backs out recent variance before sizing up — if most of your "
+            "recent gain came from a small run of lucky results, scaling off the full bankroll risks "
+            "betting bigger right as that variance reverts. Lean conservative unless you're confident "
+            "the gain reflects a settled, durable edge.",
+            "",
+            "To apply: `/bank " + str(round(trailing_bankroll, 2)) + "` then `/unit " + str(cons_unit) + "`",
+        ]
+    else:
+        lines += [
+            "",
+            "Not enough settled history yet (" + str(n_used) + " bets) for a reliable conservative estimate "
+            "— that needs at least 20. Showing the full scale-up only; treat it as an upper bound, not a "
+            "confirmed safe level.",
+            "",
+            "To apply: `/bank " + str(round(current_bankroll, 2)) + "` then `/unit " + str(full_unit) + "`",
+        ]
+
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
@@ -1237,6 +1323,7 @@ def main():
     app.add_handler(CommandHandler("bets", cmd_bets))
     app.add_handler(CommandHandler("stake", cmd_stake))
     app.add_handler(CommandHandler("blend", cmd_blend))
+    app.add_handler(CommandHandler("recommend", cmd_recommend))
     app.add_handler(CommandHandler("pending", cmd_pending))
     app.add_handler(CommandHandler("summary", cmd_summary))
     app.add_handler(CommandHandler("invite", cmd_invite))
