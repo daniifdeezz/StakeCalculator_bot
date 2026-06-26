@@ -470,6 +470,11 @@ def summarize(bets, since=None):
     return n, staked, profit, roi, winrate
 
 
+def pending_stake_total(bets):
+    pending_bets = [b for b in bets if b.get("result", "Pending") == "Pending"]
+    return len(pending_bets), sum(b.get("stake", 0) for b in pending_bets)
+
+
 async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     bets = bet_tracker.get(user_id, [])
@@ -495,7 +500,7 @@ async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
     today = summarize(bets, since=today_start)
     week = summarize(bets, since=week_start)
     all_time = summarize(bets)
-    pending = sum(1 for b in bets if b.get("result", "Pending") == "Pending")
+    pending_n, pending_stake = pending_stake_total(bets)
 
     lines = [
         "*📊 Summary*\n",
@@ -503,7 +508,8 @@ async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
         fmt("Last 7 days", *week),
         fmt("All-time", *all_time),
         "",
-        "Pending: " + str(pending) + " bet" + ("s" if pending != 1 else ""),
+        "Pending: " + str(pending_n) + " bet" + ("s" if pending_n != 1 else "") +
+        " | EUR" + str(round(pending_stake, 2)) + " at risk",
     ]
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
@@ -514,8 +520,13 @@ async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if kb is None:
         await update.message.reply_text("No pending bets 🎉")
         return
+    _, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
     note = "" if total <= PENDING_PAGE_SIZE else ("\n(showing the " + str(PENDING_PAGE_SIZE) + " most recent of " + str(total) + ")")
-    await update.message.reply_text("Tap a bet to set its result:" + note, reply_markup=kb)
+    await update.message.reply_text(
+        "EUR" + str(round(pending_stake, 2)) + " pending across " + str(total) + " bet" + ("s" if total != 1 else "") + "\n"
+        "Tap a bet to set its result:" + note,
+        reply_markup=kb
+    )
 
 
 async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -664,6 +675,9 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     lines.append("")
     lines.append("Total P&L: EUR" + str(round(total_pnl, 2)))
+    pending_n, pending_stake = pending_stake_total(bets)
+    if pending_n:
+        lines.append("Pending: EUR" + str(round(pending_stake, 2)) + " across " + str(pending_n) + " bet" + ("s" if pending_n != 1 else ""))
     lines.append("Use /result [number] W/L/V to update a bet")
     if deleted_count:
         lines.append("(" + str(deleted_count) + " deleted bet" + ("s" if deleted_count != 1 else "") + " hidden)")
