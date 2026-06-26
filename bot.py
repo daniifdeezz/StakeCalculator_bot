@@ -341,22 +341,32 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     settings = get_settings(user_id)
     owner_note = (
-        "\n/invite [id] to let someone else use this bot, /revoke [id] to remove them\n"
+        "\n*Administration*\n"
+        "• /invite [id] — grant another user access to this bot\n"
+        "• /revoke [id] — remove a user's access\n"
         if user_id == OWNER_ID else ""
     )
     await update.message.reply_text(
-        "Stake Calculator Bot\n\n"
-        "Forward any OddsNotifier alert for instant stake calculation.\n\n"
-        "Send a number after to override odds e.g. 4.20\n"
-        "/stake 35 to override the stake separately (e.g. split across bookmakers)\n"
-        "/blend 20 2.30 15 2.15 to get the effective odds across a split bet\n"
-        "Tap \"✅ Track this bet\" on the response to log it — no typing needed\n"
-        "/pending — tap through your open bets to mark Win/Loss/Void\n"
-        "/bets to see all tracked bets\n"
-        "/result 3 W to mark bet #3 as won (or /pending for the tappable version)\n"
-        "Say 'export' for new settled bets since last time (or /export all to resync everything)\n"
+        "*Stake Calculator*\n"
+        "Automated EV+ stake sizing and bet tracking.\n\n"
+        "*Getting Started*\n"
+        "Forward any OddsNotifier alert to receive an instant stake calculation. "
+        "To use a different price (e.g. from your own bookmaker), simply reply with "
+        "the odds — for example: 4.20\n\n"
+        "*Managing Your Bets*\n"
+        "• Tap \"✅ Track this bet\" on a calculation to log it — no typing required\n"
+        "• /pending — review your open bets and record results with a tap\n"
+        "• /bets — view your full tracked history\n"
+        "• /summary — performance for today, the last 7 days, and all-time\n"
+        "• /result 3 W — mark bet #3 as won (W/L/V)\n\n"
+        "*Adjustments*\n"
+        "• /stake 35 — set the stake independently of odds, e.g. when a bet is split across bookmakers\n"
+        "• /blend 20 2.30 15 2.15 — calculate your effective odds across a split bet\n\n"
+        "*Exporting*\n"
+        "Say \"export\" to download a Bet-Analytix-ready CSV of your newly settled bets. "
+        "Use /export all to resync your full history.\n"
         + owner_note + "\n"
-        "The buttons below stay on screen for quick access.\n\n"
+        "Quick-access buttons are available below.\n\n"
         + settings_text(settings),
         parse_mode="Markdown",
         reply_markup=main_menu_keyboard()
