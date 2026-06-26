@@ -24,6 +24,7 @@ settings = {
 last_parsed = {}
 last_result = {}
 bet_tracker = {}
+awaiting_cashout = {}
 
 DATA_DIR = "/data" if os.path.isdir("/data") else "."
 TRACKER_FILE = os.path.join(DATA_DIR, "bet_tracker.json")
@@ -443,13 +444,15 @@ def build_pending_keyboard(user_id):
 
 
 def summarize(bets, since=None):
-    """Settled-only stats (Win/Loss), matching the convention used
-    throughout this whole analysis: Void bets are excluded from ROI
-    since the stake was returned, not actually at risk."""
+    """Settled-only stats, matching the convention used throughout this
+    whole analysis: Void is excluded entirely since the stake was returned
+    and nothing was actually at risk. Cashout has real money moved (it
+    counts toward stake/profit/ROI) but isn't a clean win or loss, so it's
+    excluded from the win-rate calculation specifically."""
     n = staked = profit = wins = losses = 0
     for b in bets:
         result = b.get("result")
-        if result not in ("Win", "Loss"):
+        if result not in ("Win", "Loss", "Cashout"):
             continue
         if since:
             try:
@@ -463,10 +466,10 @@ def summarize(bets, since=None):
         profit += b.get("pnl", 0) or 0
         if result == "Win":
             wins += 1
-        else:
+        elif result == "Loss":
             losses += 1
     roi = (profit / staked * 100) if staked else 0
-    winrate = (wins / n * 100) if n else 0
+    winrate = (wins / (wins + losses) * 100) if (wins + losses) else 0
     return n, staked, profit, roi, winrate
 
 
@@ -545,6 +548,7 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("❌ Loss", callback_data="res_" + str(idx) + "_L"),
             InlineKeyboardButton("➖ Void", callback_data="res_" + str(idx) + "_V"),
         ],
+        [InlineKeyboardButton("💰 Cashout", callback_data="cashask_" + str(idx))],
         [InlineKeyboardButton("🗑️ Delete (tracked by mistake)", callback_data="delask_" + str(idx))],
         [InlineKeyboardButton("« Back", callback_data="pending_back")],
     ])
@@ -552,6 +556,28 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
         bet_label(b, idx=idx, max_len=80) + "\n"
         "Stake: EUR" + str(b["stake"]) + " | EV: " + str(round(b.get("ev_pct", 0), 2)) + "%\n\n"
         "Result?",
+        reply_markup=kb
+    )
+
+
+async def on_cashout_ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    idx = int(query.data.split("_")[1])
+    bets = bet_tracker.get(user_id, [])
+    if idx >= len(bets):
+        await query.edit_message_text("Bet not found — it may have been removed.")
+        return
+    b = bets[idx]
+    awaiting_cashout[user_id] = idx
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("« Cancel", callback_data="selbet_" + str(idx))]])
+    await query.edit_message_text(
+        bet_label(b, idx=idx, max_len=80) + "\n"
+        "Stake: EUR" + str(b["stake"]) + "\n\n"
+        "Reply with the amount you cashed out for (e.g. 33.50). "
+        "Send the full payout you received, not your profit — €" + str(b["stake"]) +
+        " back means breakeven.",
         reply_markup=kb
     )
 
@@ -685,7 +711,7 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
-BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "R", "Pending": "P"}
+BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "R", "Pending": "P", "Cashout": "CASH"}
 
 def build_betanalytix_csv(bets):
     output = io.StringIO()
@@ -897,6 +923,29 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or update.message.caption or ""
     user_id = update.message.from_user.id
 
+    if user_id in awaiting_cashout:
+        try:
+            amount = float(text.strip().replace(",", "."))
+        except ValueError:
+            await update.message.reply_text("Just send the amount you got back, e.g. 33.50 (or tap Cancel above).")
+            return
+        idx = awaiting_cashout.pop(user_id)
+        bets = bet_tracker.get(user_id, [])
+        if idx >= len(bets):
+            await update.message.reply_text("Bet not found — it may have been removed.")
+            return
+        b = bets[idx]
+        b["result"] = "Cashout"
+        b["pnl"] = round(amount - b["stake"], 2)
+        b["exported"] = False
+        persist_tracker()
+        sign = "+" if b["pnl"] >= 0 else ""
+        await update.message.reply_text(
+            "💰 Cashed out #" + str(idx + 1) + " " + b["bet"] + " for EUR" + str(amount) + "\n"
+            "P&L: " + sign + str(b["pnl"])
+        )
+        return
+
     forwarded_text = ""
     caption_odds = None
 
@@ -1031,6 +1080,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_noop_button, pattern="^noop$"))
     app.add_handler(CallbackQueryHandler(on_select_bet, pattern="^selbet_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_set_result_button, pattern="^res_\\d+_[WLV]$"))
+    app.add_handler(CallbackQueryHandler(on_cashout_ask, pattern="^cashask_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
