@@ -159,6 +159,11 @@ async def cmd_revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# httpx logs the full request URL at INFO level by default — and Telegram's
+# API embeds the bot token directly in the URL itself, so every single API
+# call would otherwise print the live token into the logs continuously.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 
 def calculate_ev(fair_odds, my_odds, settings):
     prob = 1 / fair_odds
