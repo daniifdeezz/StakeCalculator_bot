@@ -349,6 +349,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Forward any OddsNotifier alert for instant stake calculation.\n\n"
         "Send a number after to override odds e.g. 4.20\n"
         "/stake 35 to override the stake separately (e.g. split across bookmakers)\n"
+        "/blend 20 2.30 15 2.15 to get the effective odds across a split bet\n"
         "Tap \"✅ Track this bet\" on the response to log it — no typing needed\n"
         "/pending — tap through your open bets to mark Win/Loss/Void\n"
         "/bets to see all tracked bets\n"
@@ -488,6 +489,46 @@ async def cmd_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
         + bet["bet"] + " @ " + str(bet["my_odds"]) + " | EV: " + str(round(bet["ev_pct"], 2)) + "%\n\n"
         + ("Synced to your already-tracked bet." if (user_id in bet_tracker and bet_tracker[user_id] and bet_tracker[user_id][-1].get("stake") == bet["stake"]) else "Tap \"Track this bet\" above (or /track) to log it.")
     )
+
+
+async def cmd_blend(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args
+    if len(args) < 4 or len(args) % 2 != 0:
+        await update.message.reply_text(
+            "Usage: `/blend stake1 odds1 stake2 odds2 [stake3 odds3 ...]`\n"
+            "Example: `/blend 20 2.30 15 2.15` — €20 on one bookmaker at 2.30, €15 on another at 2.15.",
+            parse_mode="Markdown"
+        )
+        return
+
+    try:
+        nums = [float(a.replace(",", ".")) for a in args]
+    except ValueError:
+        await update.message.reply_text("All values need to be numbers, e.g. `/blend 20 2.30 15 2.15`", parse_mode="Markdown")
+        return
+
+    legs = list(zip(nums[0::2], nums[1::2]))
+    if any(s <= 0 or o <= 1 for s, o in legs):
+        await update.message.reply_text("Stakes must be positive and odds must be greater than 1.")
+        return
+
+    total_stake = sum(s for s, o in legs)
+    total_return = sum(s * o for s, o in legs)
+    effective_odds = total_return / total_stake
+
+    lines = ["*Blended Odds*\n"]
+    for i, (s, o) in enumerate(legs, 1):
+        lines.append("Leg " + str(i) + ": EUR" + str(s) + " @ " + str(o) + " -> EUR" + str(round(s * o, 2)) + " if it wins")
+    lines.append("")
+    lines.append("Total stake: EUR" + str(round(total_stake, 2)))
+    lines.append("Total return if won: EUR" + str(round(total_return, 2)))
+    lines.append("*Effective odds: " + str(round(effective_odds, 3)) + "*")
+    lines.append("")
+    lines.append(
+        "To log this as one combined bet: send `" + str(round(effective_odds, 3)) +
+        "` to override the odds on your last calculation, then `/stake " + str(round(total_stake, 2)) + "`."
+    )
+    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
 async def cmd_track(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1182,6 +1223,7 @@ def main():
     app.add_handler(CommandHandler("result", cmd_result))
     app.add_handler(CommandHandler("bets", cmd_bets))
     app.add_handler(CommandHandler("stake", cmd_stake))
+    app.add_handler(CommandHandler("blend", cmd_blend))
     app.add_handler(CommandHandler("pending", cmd_pending))
     app.add_handler(CommandHandler("summary", cmd_summary))
     app.add_handler(CommandHandler("invite", cmd_invite))
