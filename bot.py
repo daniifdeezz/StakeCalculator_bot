@@ -696,16 +696,19 @@ def build_betanalytix_csv(bets):
         except ValueError:
             dt_fmt = b.get("datetime", "")
 
-        # Per Bet-Analytix's own example: Label is the fixture, BetType is
-        # the actual selection. Falls back to the selection text for Label
-        # if we never captured a fixture name for this bet.
+        # Bookmaker, Tipster, Category, Competition, and BetType all
+        # require an exact match to an entry you've already created in
+        # your Bet-Analytix account — confirmed the hard way: league names
+        # in Competition caused 8/9 import errors. Left blank to avoid
+        # rejected imports; the selection text goes into Comment instead
+        # so it isn't lost entirely.
         match = b.get("match", "")
         selection = b.get("bet", "")
         label = match if match else selection
-        bet_type = selection if match else ""
 
         ev_pct = b.get("ev_pct")
-        comment = ("EV " + str(round(ev_pct, 1)) + "%") if ev_pct is not None else ""
+        ev_str = ("EV " + str(round(ev_pct, 1)) + "%") if ev_pct is not None else ""
+        comment = (selection + " — " + ev_str) if (match and ev_str) else (selection if match else ev_str)
 
         writer.writerow([
             dt_fmt,
@@ -715,11 +718,11 @@ def build_betanalytix_csv(bets):
             f"{odds:.3f}" if odds != "" else "",
             f"{stake:.2f}" if stake != "" else "",
             state,
-            "",   # Bookmaker — not currently captured
-            "",   # Tipster — must exactly match an entry you've already created in your account; left blank to avoid a rejected import
-            "",   # Category — same as Tipster, needs a pre-existing exact match
-            b.get("league", ""),  # Competition
-            bet_type,
+            "",   # Bookmaker — needs a pre-existing exact match, not currently captured
+            "",   # Tipster — same restriction
+            "",   # Category — same restriction
+            "",   # Competition — same restriction (confirmed: this caused the import errors)
+            "",   # BetType — same restriction, likely; selection text moved to Comment instead
             "",   # Closing — true closing-line odds not tracked yet
             round(b.get("pinnacle_prob", 0), 2),
             "",   # Commission
