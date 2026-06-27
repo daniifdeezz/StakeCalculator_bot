@@ -961,12 +961,15 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     bets = bet_tracker[user_id]
     total_pnl = 0
     deleted_count = 0
-    lines = ["*Tracked Bets*\n"]
+    pending_lines = []
+    finalized_lines = []
 
     for i, b in enumerate(bets, 1):
-        if b.get("result") == "Deleted":
+        result = b.get("result", "Pending")
+        if result == "Deleted":
             deleted_count += 1
             continue
+
         pnl = b.get("pnl", "")
         pnl_str = ""
         if pnl not in ("", None):
@@ -976,14 +979,24 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except (ValueError, TypeError):
                 pass
 
-        result = b.get("result", "Pending")
         stake = b.get("stake", "?")
-        lines.append(
+        line = (
             bet_label(b, idx=i - 1, max_len=70) +
             " | EUR" + str(stake) +
             " | " + result +
             pnl_str
         )
+        if result == "Pending":
+            pending_lines.append(line)
+        else:
+            finalized_lines.append(line)
+
+    lines = ["*Tracked Bets*\n"]
+    lines.append("*⏳ Pending (" + str(len(pending_lines)) + ")*")
+    lines += pending_lines if pending_lines else ["(none)"]
+    lines.append("")
+    lines.append("*✅ Finalized — Won / Lost / Void / Cashout (" + str(len(finalized_lines)) + ")*")
+    lines += finalized_lines if finalized_lines else ["(none)"]
 
     lines.append("")
     lines.append("Total P&L: EUR" + str(round(total_pnl, 2)))
