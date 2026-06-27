@@ -655,17 +655,49 @@ async def cmd_track(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 PENDING_PAGE_SIZE = 20
 
-def bet_label(b, idx=None, max_len=42):
+def selection_names_a_team(bet_text, match):
+    """True if the selection text already references one of the two teams
+    in the fixture (e.g. 'LeKi' when the match is 'LeKi vs Honka') — in
+    which case the match adds nothing new. False for generic selections
+    like 'Draw', 'Over 4.5', or 'ACE' that need the fixture for context."""
+    if not match or " vs " not in match.lower():
+        return False
+    parts = re.split(r'\s+vs\s+', match, flags=re.IGNORECASE)
+    if len(parts) != 2:
+        return False
+    bet_norm = bet_text.strip().lower()
+    if not bet_norm:
+        return False
+    bet_tokens = set(bet_norm.split())
+    for team in parts:
+        team_norm = team.strip().lower()
+        if not team_norm:
+            continue
+        if bet_norm in team_norm or team_norm in bet_norm:
+            return True
+        if bet_tokens & set(team_norm.split()):
+            return True
+    return False
+
+
+def bet_label(b, idx=None, max_len=42, show_match=True):
     """Builds a readable label for a bet. Generic selections like 'Draw',
     'Over 4.5', or 'ACE' carry no context on their own, so the fixture
-    gets appended whenever we have it — that's the whole fix."""
+    gets appended whenever we have it. In compact mode (show_match=False,
+    used by /bets), the fixture is only added back in when the selection
+    itself doesn't already name a team — 'LeKi' stays clean, but 'Draw'
+    or 'Over 4.5' still get the fixture since they're meaningless without it."""
     emoji = SPORT_EMOJI_BY_NAME.get(b.get("sport", "Other"), "🎲")
     prefix = emoji + " "
     if idx is not None:
         prefix += "#" + str(idx + 1) + " "
 
     bet_text = b.get("bet", "")
-    match = b.get("match", "")
+    raw_match = b.get("match", "")
+    if show_match:
+        match = raw_match
+    else:
+        match = raw_match if not selection_names_a_team(bet_text, raw_match) else ""
     core = bet_text + " @ " + str(b.get("my_odds", ""))
 
     if match:
@@ -981,7 +1013,7 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         stake = b.get("stake", "?")
         line = (
-            bet_label(b, idx=i - 1, max_len=70) +
+            bet_label(b, idx=i - 1, max_len=70, show_match=False) +
             " | EUR" + str(stake) +
             " | " + result +
             pnl_str
