@@ -655,38 +655,39 @@ async def cmd_track(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 PENDING_PAGE_SIZE = 20
 
-def selection_names_a_team(bet_text, match):
-    """True if the selection text already references one of the two teams
-    in the fixture (e.g. 'LeKi' when the match is 'LeKi vs Honka') — in
-    which case the match adds nothing new. False for generic selections
-    like 'Draw', 'Over 4.5', or 'ACE' that need the fixture for context."""
+def find_opponent(bet_text, match):
+    """If the selection already names one of the two teams in the fixture
+    (e.g. 'LeKi' when the match is 'LeKi vs Honka'), returns the other
+    team so it can be shown as '(vs Honka)' instead of repeating 'LeKi'
+    pointlessly or showing nothing at all. Returns None for generic
+    selections like 'Draw', 'Over 4.5', or 'ACE' that don't name either
+    team — those need the full fixture instead, not just an opponent."""
     if not match or " vs " not in match.lower():
-        return False
+        return None
     parts = re.split(r'\s+vs\s+', match, flags=re.IGNORECASE)
     if len(parts) != 2:
-        return False
+        return None
     bet_norm = bet_text.strip().lower()
     if not bet_norm:
-        return False
+        return None
     bet_tokens = set(bet_norm.split())
-    for team in parts:
+    for i, team in enumerate(parts):
         team_norm = team.strip().lower()
         if not team_norm:
             continue
-        if bet_norm in team_norm or team_norm in bet_norm:
-            return True
-        if bet_tokens & set(team_norm.split()):
-            return True
-    return False
+        if bet_norm in team_norm or team_norm in bet_norm or (bet_tokens & set(team_norm.split())):
+            return parts[1 - i].strip()  # the *other* team, original casing
+    return None
 
 
 def bet_label(b, idx=None, max_len=42, show_match=True):
     """Builds a readable label for a bet. Generic selections like 'Draw',
     'Over 4.5', or 'ACE' carry no context on their own, so the fixture
     gets appended whenever we have it. In compact mode (show_match=False,
-    used by /bets), the fixture is only added back in when the selection
-    itself doesn't already name a team — 'LeKi' stays clean, but 'Draw'
-    or 'Over 4.5' still get the fixture since they're meaningless without it."""
+    used by /bets), a selection that already names a team shows just the
+    opponent — 'LeKi @ 12.0 (vs Honka)' — instead of the full fixture or
+    nothing at all; a generic selection still gets the full fixture
+    since there'd be nothing to show otherwise."""
     emoji = SPORT_EMOJI_BY_NAME.get(b.get("sport", "Other"), "🎲")
     prefix = emoji + " "
     if idx is not None:
@@ -697,7 +698,8 @@ def bet_label(b, idx=None, max_len=42, show_match=True):
     if show_match:
         match = raw_match
     else:
-        match = raw_match if not selection_names_a_team(bet_text, raw_match) else ""
+        opponent = find_opponent(bet_text, raw_match)
+        match = ("vs " + opponent) if opponent else raw_match
     core = bet_text + " @ " + str(b.get("my_odds", ""))
 
     if match:
