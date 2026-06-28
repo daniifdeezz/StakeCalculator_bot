@@ -4,6 +4,8 @@ import re
 import csv
 import io
 import json
+import itertools
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
 from telegram.ext import (
@@ -298,10 +300,23 @@ def format_response(parsed, calc, settings, note=""):
     return "\n".join(lines)
 
 
+calc_cache = {}          # user_id -> OrderedDict[calc_id -> bet dict]
+_calc_id_counter = itertools.count(1)
+CALC_CACHE_MAX_PER_USER = 300
+
+
 def save_result(user_id, parsed, calc):
+    """Stores the calculation both as 'last_result' (used by /stake,
+    /track, sync_last_tracked — things that intentionally mean "the most
+    recent calculation") AND as a uniquely-IDed snapshot in calc_cache.
+    Returns that ID so the Track button on THIS specific message can
+    reference THIS specific bet — without the ID, every button ever sent
+    looked identical and tapping an old one would track whatever the
+    newest calculation happened to be instead of what that message
+    actually showed."""
     fair_prob = 1 / parsed["fair_odds"] * 100
     soft_prob = 1 / parsed["my_odds"] * 100
-    last_result[user_id] = {
+    bet = {
         "datetime": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "match": parsed.get("match", ""),
         "league": parsed.get("league", ""),
@@ -319,6 +334,15 @@ def save_result(user_id, parsed, calc):
         "result": "Pending",
         "pnl": "",
     }
+    last_result[user_id] = bet
+
+    calc_id = next(_calc_id_counter)
+    user_cache = calc_cache.setdefault(user_id, OrderedDict())
+    user_cache[calc_id] = dict(bet)
+    while len(user_cache) > CALC_CACHE_MAX_PER_USER:
+        user_cache.popitem(last=False)  # evict oldest
+
+    return calc_id
 
 
 def settings_text(settings):
@@ -434,8 +458,8 @@ async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Usage: `/minev 3`", parse_mode="Markdown")
 
 
-def track_keyboard():
-    return InlineKeyboardMarkup([[InlineKeyboardButton("✅ Track this bet", callback_data="track_last")]])
+def track_keyboard(calc_id):
+    return InlineKeyboardMarkup([[InlineKeyboardButton("✅ Track this bet", callback_data="track_" + str(calc_id))]])
 
 
 async def on_track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -443,11 +467,27 @@ async def on_track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = query.from_user.id
     await query.answer()
 
-    if user_id not in last_result:
-        await query.edit_message_reply_markup(reply_markup=None)
+    calc_id_str = query.data.split("_", 1)[1]
+    try:
+        calc_id = int(calc_id_str)
+    except ValueError:
+        calc_id = None
+
+    bet = None
+    if calc_id is not None:
+        bet = calc_cache.get(user_id, {}).get(calc_id)
+
+    if bet is None:
+        try:
+            await query.edit_message_reply_markup(
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "⚠️ Expired — recalculate to track", callback_data="noop"
+                )]])
+            )
+        except Exception:
+            pass
         return
 
-    bet = last_result[user_id]
     bet_tracker.setdefault(user_id, []).append(dict(bet))
     persist_tracker()
     count = len(bet_tracker[user_id])
@@ -466,17 +506,36 @@ async def on_noop_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def sync_last_tracked(user_id):
     """If the most recent tracked (and still-pending) bet matches the
-    current last_result, propagate odds/stake/EV edits into it too —
-    so adjusting after tapping Track doesn't leave it stale."""
+    current last_result, propagate odds/stake/EV edits into it too — so
+    adjusting after tapping Track doesn't leave it stale.
+
+    Requires BOTH the selection text AND the fixture to match, not just
+    the selection — a generic selection like 'Draw' or 'Over 2.5' recurs
+    across completely unrelated matches constantly, and matching on text
+    alone meant adjusting odds for a brand-new alert could silently
+    overwrite a different, unrelated pending bet that happened to share
+    the same generic selection and still be the last entry in the list.
+    Also requires it to have been tracked recently, as a second layer of
+    defense against touching something stale."""
     if user_id not in bet_tracker or not bet_tracker[user_id]:
-        return
+        return False
     if user_id not in last_result:
-        return
+        return False
     tracked = bet_tracker[user_id][-1]
     current = last_result[user_id]
-    if tracked.get("bet") == current.get("bet") and tracked.get("result", "Pending") == "Pending":
-        tracked.update(current)
-        persist_tracker()
+    if not (tracked.get("bet") == current.get("bet")
+            and tracked.get("match", "") == current.get("match", "")
+            and tracked.get("result", "Pending") == "Pending"):
+        return False
+    try:
+        ts = datetime.strptime(tracked.get("datetime", ""), "%Y-%m-%d %H:%M")
+        if (datetime.now() - ts).total_seconds() > 1800:  # 30 minutes
+            return False
+    except ValueError:
+        return False
+    tracked.update(current)
+    persist_tracker()
+    return True
 
 
 async def cmd_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -494,12 +553,12 @@ async def cmd_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
     old_stake = bet["stake"]
     bet["stake"] = round(new_stake, 2)
     bet["manual_stake"] = True
-    sync_last_tracked(user_id)
+    synced = sync_last_tracked(user_id)
 
     await update.message.reply_text(
         "Stake manually set: EUR" + str(old_stake) + " -> EUR" + str(bet["stake"]) + "\n"
         + bet["bet"] + " @ " + str(bet["my_odds"]) + " | EV: " + str(round(bet["ev_pct"], 2)) + "%\n\n"
-        + ("Synced to your already-tracked bet." if (user_id in bet_tracker and bet_tracker[user_id] and bet_tracker[user_id][-1].get("stake") == bet["stake"]) else "Tap \"Track this bet\" above (or /track) to log it.")
+        + ("Synced to your already-tracked bet." if synced else "Tap \"Track this bet\" above (or /track) to log it.")
     )
 
 
@@ -1353,9 +1412,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 calc = calculate_ev(cached["fair_odds"], cached["my_odds"], settings)
                 note = "(odds adjusted: " + str(original_odds) + " to " + str(odds_override) + ")"
                 response = format_response(cached, calc, settings, note)
-                save_result(user_id, cached, calc)
+                calc_id = save_result(user_id, cached, calc)
                 sync_last_tracked(user_id)
-                await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
+                await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
                 return
         except ValueError:
             pass
@@ -1371,7 +1430,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             note = "(odds adjusted: " + str(original_odds) + " to " + str(caption_odds) + ")"
         calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"], settings)
         response = format_response(parsed, calc, settings, note)
-        save_result(user_id, parsed, calc)
+        calc_id = save_result(user_id, parsed, calc)
 
         dup = find_recent_duplicate(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
         if dup:
@@ -1383,7 +1442,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "(e.g. a different bookmaker)."
             )
 
-        await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
+        await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
         return
 
     # Manual: fair_odds my_odds
@@ -1402,8 +1461,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "match": "",
                 }
                 response = format_response(parsed_manual, calc, settings)
-                save_result(user_id, parsed_manual, calc)
-                await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard())
+                calc_id = save_result(user_id, parsed_manual, calc)
+                await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
                 return
         except ValueError:
             pass
@@ -1447,7 +1506,7 @@ def main():
     app.add_handler(CommandHandler("summary", cmd_summary))
     app.add_handler(CommandHandler("invite", cmd_invite))
     app.add_handler(CommandHandler("revoke", cmd_revoke))
-    app.add_handler(CallbackQueryHandler(on_track_button, pattern="^track_last$"))
+    app.add_handler(CallbackQueryHandler(on_track_button, pattern="^track_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_noop_button, pattern="^noop$"))
     app.add_handler(CallbackQueryHandler(on_select_bet, pattern="^selbet_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_set_result_button, pattern="^res_\\d+_[WLV]_\\d+$"))
