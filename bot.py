@@ -391,7 +391,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /recommend 2000 — get a recommended unit size for your current bankroll\n\n"
         "*Exporting*\n"
         "Say \"export\" to download a Bet-Analytix-ready CSV of your newly settled bets. "
-        "Use /export all to resync your full history.\n\n"
+        "Use /export all to resync your full history.\n"
+        "/exportraw — full JSON dump of everything tracked, for outside analysis (not for Bet-Analytix import).\n\n"
         "Quick-access buttons are available below.\n\n"
         + settings_text(settings),
         parse_mode="Markdown",
@@ -1152,7 +1153,18 @@ def build_betanalytix_csv(bets):
         # rejected imports.
         match = b.get("match", "")
         selection = b.get("bet", "")
-        label = (selection + " (" + match + ")") if match else selection
+        # If the selection already names a team (e.g. "Cobreloa" in
+        # "Deportes La Serena vs Cobreloa"), the fixture is dropped
+        # entirely for a cleaner export — match lookups can happen in the
+        # bot itself (/bets, /pending) if ever needed. Generic selections
+        # like "Draw" still get the full fixture, since they'd otherwise
+        # be unidentifiable.
+        if match and find_opponent(selection, match):
+            label = selection
+        elif match:
+            label = selection + " (" + match + ")"
+        else:
+            label = selection
 
         ev_pct = b.get("ev_pct")
         comment = ("EV " + str(round(ev_pct, 1)) + "%") if ev_pct is not None else ""
@@ -1220,6 +1232,34 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_document(
         document=csv_file,
         caption=str(len(to_export)) + " bets exported" + caption_suffix
+    )
+
+
+async def cmd_exportraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Full dump of everything in this user's bet_tracker, in the bot's
+    own internal format — every field captured (EV%, fair odds,
+    Pinnacle/softbook probability, edge, sport, fixture, league, result,
+    P&L, etc.), not reduced down to whatever Bet-Analytix's import schema
+    happens to accept. Meant for sending elsewhere for analysis, not for
+    importing anywhere."""
+    user_id = update.message.from_user.id
+    bets = bet_tracker.get(user_id, [])
+    if not bets:
+        await update.message.reply_text("No tracked bets yet.")
+        return
+
+    export_bets = [b for b in bets if b.get("result") != "Deleted"]
+    if not export_bets:
+        await update.message.reply_text("Nothing to export — every tracked bet has been deleted.")
+        return
+
+    json_bytes = json.dumps(export_bets, indent=2, ensure_ascii=False).encode("utf-8")
+    doc = io.BytesIO(json_bytes)
+    doc.name = "bot_bets_raw_" + datetime.now().strftime("%Y%m%d_%H%M") + ".json"
+
+    await update.message.reply_document(
+        document=doc,
+        caption=str(len(export_bets)) + " bets exported (full internal data — for analysis, not for Bet-Analytix import)"
     )
 
 
@@ -1497,6 +1537,7 @@ def main():
     app.add_handler(CommandHandler("minev", cmd_minev))
     app.add_handler(CommandHandler("track", cmd_track))
     app.add_handler(CommandHandler("export", cmd_export))
+    app.add_handler(CommandHandler("exportraw", cmd_exportraw))
     app.add_handler(CommandHandler("result", cmd_result))
     app.add_handler(CommandHandler("bets", cmd_bets))
     app.add_handler(CommandHandler("stake", cmd_stake))
