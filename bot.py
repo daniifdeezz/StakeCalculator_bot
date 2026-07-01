@@ -1074,15 +1074,32 @@ def _bets_data(user_id):
                 pass
 
         stake = b.get("stake", "?")
-        line = (
-            bet_label(b, idx=i - 1, max_len=70, show_match=False) +
-            " | EUR" + str(stake) +
-            " | " + result +
-            pnl_str
-        )
+
         if result == "Pending":
+            line = (
+                bet_label(b, idx=i - 1, max_len=70, show_match=False) +
+                " | EUR" + str(stake)
+            )
             pending.append((b, line))
         else:
+            # Compact finalized format: emoji + bold P&L, no verbose labels
+            _RESULT_EMOJI = {"Win": "✅", "Loss": "❌", "Void": "➖", "Cashout": "💰"}
+            emoji = _RESULT_EMOJI.get(result, "•")
+            if pnl not in ("", None):
+                try:
+                    pnl_val = float(pnl)
+                    sign = "+" if pnl_val >= 0 else ""
+                    pnl_display = f" {emoji} *{sign}{pnl_val}*"
+                except (ValueError, TypeError):
+                    pnl_display = f" {emoji}"
+            else:
+                pnl_display = f" {emoji}"
+
+            line = (
+                bet_label(b, idx=i - 1, max_len=70, show_match=False) +
+                " | EUR" + str(stake) +
+                pnl_display
+            )
             finalized.append((b, line))
 
     return pending, finalized, round(total_pnl, 2), deleted_count
@@ -1122,11 +1139,16 @@ def _bets_menu_keyboard():
 
 def _bets_page_keyboard(section, month_key, page, total_pages, has_months=False):
     nav = []
+    # Only show first/last jumps when there are enough pages to matter
+    if total_pages > 2 and page > 0:
+        nav.append(InlineKeyboardButton("⏮", callback_data=f"bets_sec_{section}_{month_key}_0"))
     if page > 0:
         nav.append(InlineKeyboardButton("◀", callback_data=f"bets_sec_{section}_{month_key}_{page - 1}"))
     nav.append(InlineKeyboardButton(f"{page + 1} / {total_pages}", callback_data="noop"))
     if page < total_pages - 1:
         nav.append(InlineKeyboardButton("▶", callback_data=f"bets_sec_{section}_{month_key}_{page + 1}"))
+    if total_pages > 2 and page < total_pages - 1:
+        nav.append(InlineKeyboardButton("⏭", callback_data=f"bets_sec_{section}_{month_key}_{total_pages - 1}"))
 
     bottom = []
     if has_months and section == "final":
