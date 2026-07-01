@@ -546,37 +546,45 @@ async def on_noop_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def sync_last_tracked(user_id):
-    """If the most recent tracked (and still-pending) bet matches the
-    current last_result, propagate odds/stake/EV edits into it too — so
-    adjusting after tapping Track doesn't leave it stale.
+    """If a recently-tracked pending bet matches the current last_result,
+    propagate odds/stake/EV edits into it — so adjusting after tapping
+    Track doesn't leave the stored bet stale.
 
-    Requires BOTH the selection text AND the fixture to match, not just
-    the selection — a generic selection like 'Draw' or 'Over 2.5' recurs
-    across completely unrelated matches constantly, and matching on text
-    alone meant adjusting odds for a brand-new alert could silently
-    overwrite a different, unrelated pending bet that happened to share
-    the same generic selection and still be the last entry in the list.
-    Also requires it to have been tracked recently, as a second layer of
-    defense against touching something stale."""
+    Searches backward through recent pending bets rather than blindly
+    checking [-1]: if anything was tracked between the original alert and
+    the /stake command, [-1] points to the wrong bet and the sync silently
+    fails. Searching by (bet + match + recency) is robust to that."""
     if user_id not in bet_tracker or not bet_tracker[user_id]:
         return False
     if user_id not in last_result:
         return False
-    tracked = bet_tracker[user_id][-1]
+
     current = last_result[user_id]
-    if not (tracked.get("bet") == current.get("bet")
-            and tracked.get("match", "") == current.get("match", "")
-            and tracked.get("result", "Pending") == "Pending"):
-        return False
-    try:
-        ts = datetime.strptime(tracked.get("datetime", ""), "%Y-%m-%d %H:%M")
-        if (datetime.now() - ts).total_seconds() > 1800:  # 30 minutes
-            return False
-    except ValueError:
-        return False
-    tracked.update(current)
-    persist_tracker()
-    return True
+    bets = bet_tracker[user_id]
+    now = datetime.now()
+    cur_bet   = current.get("bet", "")
+    cur_match = current.get("match", "")
+
+    # Scan the last 30 entries (enough headroom without being expensive)
+    for i in range(len(bets) - 1, max(-1, len(bets) - 31), -1):
+        b = bets[i]
+        if b.get("result", "Pending") != "Pending":
+            continue
+        if b.get("bet", "") != cur_bet:
+            continue
+        if b.get("match", "") != cur_match:
+            continue
+        try:
+            ts = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+            if (now - ts).total_seconds() > 1800:   # 30-minute window
+                continue
+        except ValueError:
+            continue
+        b.update(current)
+        persist_tracker()
+        return True
+
+    return False
 
 
 async def cmd_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
