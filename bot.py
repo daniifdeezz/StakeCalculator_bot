@@ -1046,7 +1046,8 @@ async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("No pending bets 🎉")
 
 
-BETS_PAGE_SIZE = 20
+BETS_PAGE_SIZE_PENDING = 20
+BETS_PAGE_SIZE_FINAL = 10  # two-line cards with blank lines — needs more vertical space
 
 
 def _bets_data(user_id):
@@ -1082,25 +1083,25 @@ def _bets_data(user_id):
             )
             pending.append((b, line))
         else:
-            # Compact finalized format: emoji + bold P&L, no verbose labels
+            # Two-line card format so result/P&L is always at a consistent
+            # position regardless of how long the bet name is.
+            # Line 1: sport emoji + # + selection + odds + fixture context
+            # Line 2: indented  stake  result-emoji  bold-P&L
             _RESULT_EMOJI = {"Win": "✅", "Loss": "❌", "Void": "➖", "Cashout": "💰"}
             emoji = _RESULT_EMOJI.get(result, "•")
             if pnl not in ("", None):
                 try:
                     pnl_val = float(pnl)
                     sign = "+" if pnl_val >= 0 else ""
-                    pnl_display = f" {emoji} *{sign}{pnl_val}*"
+                    pnl_str_fmt = f"*{sign}{pnl_val}*"
                 except (ValueError, TypeError):
-                    pnl_display = f" {emoji}"
+                    pnl_str_fmt = ""
             else:
-                pnl_display = f" {emoji}"
+                pnl_str_fmt = ""
 
-            line = (
-                bet_label(b, idx=i - 1, max_len=70, show_match=False) +
-                " | EUR" + str(stake) +
-                pnl_display
-            )
-            finalized.append((b, line))
+            line1 = bet_label(b, idx=i - 1, max_len=90, show_match=False)
+            line2 = f"   EUR{stake}  {emoji}  {pnl_str_fmt}".rstrip()
+            finalized.append((b, line1 + "\n" + line2))
 
     return pending, finalized, round(total_pnl, 2), deleted_count
 
@@ -1191,11 +1192,16 @@ def _bets_page_text(lines, section, month_key, page, total_pages,
     n = len(lines)
     header = f"*{label} — {n} bet{'s' if n != 1 else ''}*"
 
-    start = page * BETS_PAGE_SIZE
-    shown = lines[start:start + BETS_PAGE_SIZE]
+    page_size = BETS_PAGE_SIZE_PENDING if section == "pending" else BETS_PAGE_SIZE_FINAL
+    start = page * page_size
+    shown = lines[start:start + page_size]
 
-    out = [header, ""]
-    out += shown if shown else ["(none)"]
+    # Finalized bets are two-line cards — join with a blank line between
+    # each so they're visually separated. Pending are single-line.
+    separator = "\n\n" if section == "final" else "\n"
+    body = separator.join(shown) if shown else "(none)"
+
+    out = [header, "", body]
 
     if total_pages > 1:
         out.append("")
@@ -1295,7 +1301,8 @@ async def on_bets_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ), 2)
 
     lines = [line for _, line in entries]
-    total_pages = max(1, -(-len(lines) // BETS_PAGE_SIZE))
+    page_size = BETS_PAGE_SIZE_PENDING if section == "pending" else BETS_PAGE_SIZE_FINAL
+    total_pages = max(1, -(-len(lines) // page_size))
     page = max(0, min(page, total_pages - 1))
 
     text = _bets_page_text(
