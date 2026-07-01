@@ -1732,6 +1732,12 @@ def _position_advisory(existing_bet, new_parsed, new_ev_pct, kind):
     new_sel          = new_parsed.get("bet", "")
     new_mkt_pos      = new_parsed.get("market_position_hint")
 
+    # Bets tracked before market_position was added won't have it stored.
+    # Infer it from fair_parts_at_entry + fair_odds — same logic save_result uses.
+    if mkt_pos is None and entry_parts and original_fair:
+        mkt_pos = min(range(len(entry_parts)),
+                      key=lambda k: abs(entry_parts[k] - original_fair))
+
     if original_odds <= 1:
         return ""
 
