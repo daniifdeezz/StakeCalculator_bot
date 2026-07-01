@@ -383,6 +383,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• Tap \"✅ Track this bet\" on a calculation to log it — no typing required\n"
         "• /pending — review your open bets and record results with a tap\n"
         "• /bets — view your full tracked history\n"
+        "• /search claypole — search bets by name, fixture or result; stays in chat so Telegram search finds it later\n"
         "• /summary — performance for today, the last 7 days, and all-time\n"
         "• /result 3 W — mark bet #3 as won (W/L/V)\n\n"
         "*Adjustments*\n"
@@ -1047,7 +1048,7 @@ async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 BETS_PAGE_SIZE_PENDING = 20
-BETS_PAGE_SIZE_FINAL = 10  # two-line cards with blank lines — needs more vertical space
+BETS_PAGE_SIZE_FINAL = 15  # two-line cards with blank lines
 
 
 def _bets_data(user_id):
@@ -1132,10 +1133,13 @@ def _filter_by_month(entries, year, month):
 
 
 def _bets_menu_keyboard():
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton("⏳  Pending", callback_data="bets_sec_pending_all_0"),
-        InlineKeyboardButton("✅  Finalized", callback_data="bets_sec_final_all_0"),
-    ]])
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("⏳  Pending", callback_data="bets_sec_pending_all_0"),
+            InlineKeyboardButton("✅  Finalized", callback_data="bets_sec_final_all_0"),
+        ],
+        [InlineKeyboardButton("🔍  Search  ( /search )", callback_data="bets_search_hint")],
+    ])
 
 
 def _bets_page_keyboard(section, month_key, page, total_pages, has_months=False):
@@ -1218,6 +1222,95 @@ def _bets_page_text(lines, section, month_key, page, total_pages,
         out.append(f"EUR{round(pending_stake, 2)} at risk across {pending_n} bet{'s' if pending_n != 1 else ''}")
 
     return "\n".join(out)
+
+
+async def cmd_search(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Sends search results as a regular persisted message (not an inline
+    keyboard flow) so they stay in chat history and Telegram's own search
+    can find them later. Searches bet selection, fixture, and result."""
+    user_id = update.message.from_user.id
+    bets = bet_tracker.get(user_id, [])
+
+    if not context.args:
+        await update.message.reply_text(
+            "Usage: `/search claypole` — searches by team name, selection, or result (win/loss).\n"
+            "Results are sent as a regular message so you can find them again with Telegram search.",
+            parse_mode="Markdown"
+        )
+        return
+
+    query = " ".join(context.args).strip().lower()
+    matches = []
+    for i, b in enumerate(bets, 1):
+        if b.get("result") == "Deleted":
+            continue
+        searchable = " ".join([
+            b.get("bet", ""),
+            b.get("match", ""),
+            b.get("result", ""),
+            b.get("sport", ""),
+            b.get("league", ""),
+        ]).lower()
+        if query in searchable:
+            matches.append((i, b))
+
+    if not matches:
+        await update.message.reply_text(f'No bets found for "{query}".')
+        return
+
+    _RESULT_EMOJI = {"Win": "✅", "Loss": "❌", "Void": "➖", "Cashout": "💰", "Pending": "⏳"}
+    cards = []
+    for i, b in matches[:50]:  # cap at 50 to stay under Telegram's limit
+        result = b.get("result", "Pending")
+        emoji = _RESULT_EMOJI.get(result, "•")
+        stake = b.get("stake", "?")
+        pnl = b.get("pnl", "")
+        pnl_str = ""
+        if pnl not in ("", None):
+            try:
+                pnl_val = float(pnl)
+                sign = "+" if pnl_val >= 0 else ""
+                pnl_str = f"  *{sign}{pnl_val}*"
+            except (ValueError, TypeError):
+                pass
+        line1 = bet_label(b, idx=i - 1, max_len=90, show_match=False)
+        line2 = f"   EUR{stake}  {emoji}{pnl_str}".rstrip()
+        cards.append(line1 + "\n" + line2)
+
+    header = f'🔍 *"{query}"* — {len(matches)} bet{"s" if len(matches) != 1 else ""} found'
+    if len(matches) > 50:
+        header += " (showing first 50)"
+
+    # Send as a plain persisted message — this is what makes it searchable
+    # in Telegram later, unlike the /bets inline keyboard flow which edits
+    # one message and leaves no searchable history
+    body = "\n\n".join(cards)
+    full = header + "\n\n" + body
+
+    # Split if the result set is large
+    MAX_CHARS = 3800
+    if len(full) <= MAX_CHARS:
+        await update.message.reply_text(full, parse_mode="Markdown")
+    else:
+        chunks, current = [], header + "\n\n"
+        for card in cards:
+            candidate = current + card + "\n\n"
+            if len(candidate) > MAX_CHARS:
+                await update.message.reply_text(current.rstrip(), parse_mode="Markdown")
+                current = card + "\n\n"
+            else:
+                current = candidate
+        if current.strip():
+            await update.message.reply_text(current.rstrip(), parse_mode="Markdown")
+
+
+async def on_bets_search_hint(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Tapping the Search button shows a hint since you can't type into a button."""
+    query = update.callback_query
+    await query.answer(
+        "Type /search followed by what you're looking for — e.g. /search claypole",
+        show_alert=True
+    )
 
 
 async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1788,6 +1881,8 @@ def main():
     app.add_handler(CommandHandler("exportraw", cmd_exportraw))
     app.add_handler(CommandHandler("result", cmd_result))
     app.add_handler(CommandHandler("bets", cmd_bets))
+    app.add_handler(CommandHandler("search", cmd_search))
+    app.add_handler(CallbackQueryHandler(on_bets_search_hint, pattern="^bets_search_hint$"))
     app.add_handler(CallbackQueryHandler(on_bets_nav, pattern="^bets_(menu|months|sec_(pending|final)_(all|\\d{6})_\\d+)$"))
     app.add_handler(CommandHandler("stake", cmd_stake))
     app.add_handler(CommandHandler("blend", cmd_blend))
