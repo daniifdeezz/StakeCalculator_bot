@@ -198,7 +198,7 @@ SPORT_EMOJI = {
 SPORT_EMOJI_BY_NAME = {name: emoji for emoji, name in SPORT_EMOJI.items()}
 SPORT_EMOJI_BY_NAME["Other"] = "🎲"
 
-def parse_alert(text):
+def parse_alert(text, entities=None):
     value_match = re.search(r'(\d+\.?\d*)%\s+value bet', text)
     header_value = float(value_match.group(1)) if value_match else None
 
@@ -234,8 +234,35 @@ def parse_alert(text):
 
     fair_parts = [float(x.strip()) for x in fair_match.group(1).split('-')]
 
-    best_fair = None
-    if header_value and len(fair_parts) > 1:
+    # ── Bold-entity detection: direct and reliable ────────────────────────────
+    # OddsNotifier bolds the specific fair odds value for the alerted bet in
+    # the "ML (Fair Odds)" line.  Telegram passes this as MessageEntity objects
+    # which tell us exactly which characters are bold — no guessing needed.
+    bold_fair = None
+    bold_position = None
+    if entities:
+        for entity in entities:
+            if getattr(entity, 'type', None) != 'bold':
+                continue
+            try:
+                bold_text = text[entity.offset: entity.offset + entity.length].strip()
+                val = float(bold_text)
+                # Must be a plausible odds value AND present in fair_parts
+                if 1.01 < val < 50:
+                    for i, fp in enumerate(fair_parts):
+                        if abs(fp - val) < 0.001:
+                            bold_fair = val
+                            bold_position = i
+                            break
+                if bold_fair is not None:
+                    break
+            except (ValueError, TypeError):
+                continue
+
+    # ── Fallback heuristic (bold not available) ────────────────────────────────
+    if bold_fair is not None:
+        best_fair = bold_fair
+    elif header_value and len(fair_parts) > 1:
         expected_fair = my_odds / (header_value / 100)
         best_fair = min(fair_parts, key=lambda x: abs(x - expected_fair))
     elif len(fair_parts) == 1:
@@ -243,12 +270,18 @@ def parse_alert(text):
     else:
         best_fair = min(fair_parts, key=lambda x: abs(x - my_odds))
 
+    # Determine position from heuristic if bold didn't give it
+    if bold_position is None and len(fair_parts) > 1:
+        bold_position = fair_parts.index(best_fair)
+
     return {
         "bet": bet_description,
         "my_odds": my_odds,
         "alerted_odds": my_odds,
         "fair_odds": best_fair,
         "fair_parts": fair_parts,
+        "market_position_hint": bold_position,  # direct from bold, or heuristic
+        "bold_detected": bold_fair is not None,  # flag so save_result can trust it fully
         "header_value": header_value,
         "match": match_name,
         "league": league,
@@ -306,16 +339,20 @@ CALC_CACHE_MAX_PER_USER = 300
 
 
 def save_result(user_id, parsed, calc):
-    """Stores the calculation both as 'last_result' (used by /stake,
-    /track, sync_last_tracked — things that intentionally mean "the most
-    recent calculation") AND as a uniquely-IDed snapshot in calc_cache.
-    Returns that ID so the Track button on THIS specific message can
-    reference THIS specific bet — without the ID, every button ever sent
-    looked identical and tapping an old one would track whatever the
-    newest calculation happened to be instead of what that message
-    actually showed."""
     fair_prob = 1 / parsed["fair_odds"] * 100
     soft_prob = 1 / parsed["my_odds"] * 100
+    fair_parts = parsed.get("fair_parts", [])
+
+    # Use the bold-detected position if parse_alert found it; otherwise
+    # fall back to the closest-match heuristic as before.
+    if parsed.get("market_position_hint") is not None:
+        market_position = parsed["market_position_hint"]
+    elif len(fair_parts) > 1:
+        market_position = min(range(len(fair_parts)),
+                              key=lambda k: abs(fair_parts[k] - parsed["fair_odds"]))
+    else:
+        market_position = 0
+
     bet = {
         "datetime": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "match": parsed.get("match", ""),
@@ -325,6 +362,8 @@ def save_result(user_id, parsed, calc):
         "alerted_odds": parsed.get("alerted_odds", parsed["my_odds"]),
         "my_odds": parsed["my_odds"],
         "fair_odds": parsed["fair_odds"],
+        "fair_parts_at_entry": fair_parts,   # full market line at bet time
+        "market_position": market_position,   # this bet's slot in that array
         "ev_pct": calc["ev"] * 100,
         "value_pct": calc["value_pct"],
         "pinnacle_prob": fair_prob,
@@ -1671,44 +1710,204 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-def find_recent_duplicate(user_id, bet_desc, odds, match=""):
-    """Looks for an already-tracked bet that's almost certainly the same
-    alert sent twice — same fixture + same selection is the real signal;
-    odds are only used as a fallback when we don't have fixture context,
-    since odds can legitimately drift between two sends of the same alert.
-    Checked against still-PENDING bets specifically, with no time limit:
-    if the match hasn't been settled yet, a repeat alert for the same
-    fixture is a duplicate no matter how many hours apart the two sends
-    were — time-boxing this (e.g. only the last 60 minutes) was the bug
-    that let real duplicates slip through when alerts got re-sent later
-    than expected."""
+def _position_advisory(existing_bet, new_parsed, new_ev_pct, kind):
+    """Computes what the current fair odds are for the EXISTING pending bet
+    using the new alert's Pinnacle line, then builds an actionable advisory
+    message.  Returns a string (may be empty if not enough data)."""
+
+    original_odds  = existing_bet.get("my_odds", 0)
+    original_ev    = existing_bet.get("ev_pct", 0)
+    original_stake = existing_bet.get("stake", 0)
+    mkt_pos        = existing_bet.get("market_position")
+    new_fair_parts = new_parsed.get("fair_parts", [])
+
+    # ── Resolve current fair odds for the existing bet ────────────────────────
+    current_fair_odds = None
+
+    if kind == "exact":
+        # New alert is the same selection → new fair_odds IS the current fair price
+        current_fair_odds = new_parsed["fair_odds"]
+
+    elif kind == "same_market" and mkt_pos is not None and len(new_fair_parts) > mkt_pos:
+        # New alert is a different outcome on the same market (e.g., Draw vs Claypole).
+        # The new alert's full fair_parts array has the current fair price for every
+        # outcome including our existing bet's slot.
+        current_fair_odds = new_fair_parts[mkt_pos]
+
+    if current_fair_odds is None or original_odds <= 1:
+        return ""   # not enough data to advise
+
+    # ── Recalculate ───────────────────────────────────────────────────────────
+    current_ev = (original_odds / current_fair_odds - 1) * 100
+    ev_change  = current_ev - original_ev
+    ev_arrow   = "▲" if ev_change > 0 else "▼"
+
+    existing_ref = (
+        "#" + str(existing_bet.get("_idx", "?")) + " " +
+        existing_bet.get("bet", "") + " @ " + str(original_odds)
+    )
+
+    lines = [
+        "",
+        "─────────────────",
+        "*📊 Position update on " + existing_ref + "*",
+        "Fair odds: " + str(round(existing_bet.get("fair_odds", 0), 3)) +
+        " → " + str(round(current_fair_odds, 3)) +
+        "   EV: " + ("+" if original_ev >= 0 else "") + str(round(original_ev, 1)) + "%" +
+        " → " + ("+" if current_ev >= 0 else "") + str(round(current_ev, 1)) + "%" +
+        "  " + ev_arrow,
+    ]
+
+    # ── Advisory logic ────────────────────────────────────────────────────────
+    if kind == "exact":
+        if current_ev >= original_ev - 2:
+            # Edge held or improved
+            lines.append("✅ *Edge intact* — position still solid. This alert looks like a duplicate or a minor re-quote. No action needed.")
+        elif current_ev >= 3:
+            # Degraded but still positive
+            lines.append(
+                "⚠️ *Edge degraded but positive* — the market has moved against the position (−" +
+                str(round(-ev_change, 1)) + " pp). Still worth holding, but check if a cashout is available."
+            )
+        elif current_ev >= -3:
+            # Near break-even
+            lines.append(
+                "⚠️ *Edge near zero* — the market has moved significantly against #" +
+                str(existing_bet.get("_idx", "?")) + ". If your bookmaker offers a cashout close to the stake, taking it is defensible."
+            )
+        else:
+            # Edge gone negative
+            lines.append(
+                "🔴 *Edge reversed* — fair odds now price this bet at " +
+                str(round(current_ev, 1)) + "%. The market has moved against you. " +
+                "Check for a cashout; holding is now a -EV position."
+            )
+
+    elif kind == "same_market":
+        # We also have the new alert's EV to compare
+        if current_ev > 3 and new_ev_pct > 3:
+            # Both sides of the market have positive EV — a genuine both-sides opportunity
+            exp_profit = round(
+                original_stake * original_odds * (1 / current_fair_odds) +
+                original_stake * (1 / current_fair_odds - 1), 2
+            )
+            lines.append(
+                "✅ *Both sides still show value* — " + existing_ref +
+                " has current EV +" + str(round(current_ev, 1)) + "%, " +
+                "and the new " + new_parsed["bet"] + " alert has EV +" + str(round(new_ev_pct, 1)) + "%. " +
+                "Covering both is positive-EV regardless of outcome — size the new bet independently per Kelly."
+            )
+        elif current_ev < 0 and new_ev_pct > 3:
+            # Original gone negative, new one positive → rotate
+            lines.append(
+                "🔄 *Consider rotating* — " + existing_ref +
+                " now has EV " + str(round(current_ev, 1)) + "% (edge gone). " +
+                "The new " + new_parsed["bet"] + " alert has EV +" + str(round(new_ev_pct, 1)) + "%. " +
+                "If your bookmaker offers a cashout on the original, consider rotating into " + new_parsed["bet"] + "."
+            )
+        elif current_ev >= 3:
+            lines.append(
+                "⚠️ *Edge degraded but held* — " + existing_ref +
+                " still has EV +" + str(round(current_ev, 1)) + "%. " +
+                "The new " + new_parsed["bet"] + " alert (" + str(round(new_ev_pct, 1)) + "% EV) is also worth taking independently."
+            )
+        else:
+            lines.append(
+                "⚠️ *Edge near break-even* — check for a cashout on " + existing_ref +
+                " (now EV " + str(round(current_ev, 1)) + "%). " +
+                "The new " + new_parsed["bet"] + " alert (" + str(round(new_ev_pct, 1)) + "% EV) may be the better position now."
+            )
+
+    return "\n".join(lines)
+
+
+def _classify_market(bet_text):
+    """Rough market classification from the selection text alone.
+    Good enough to distinguish ML / Goals / Handicap / BTTS without
+    any external data — just what the alert text actually says."""
+    b = bet_text.strip().lower()
+    if re.search(r'\b(over|under)\b', b):
+        return 'goals'
+    if re.search(r'\b(btts|both\s+teams)\b', b):
+        return 'btts'
+    if re.search(r'\b(corner|corners)\b', b):
+        return 'corners'
+    if re.search(r'\b(card|yellow|red)\b', b):
+        return 'cards'
+    if re.search(r'[+-]\d+\.?\d*', b):   # e.g. -0.5, +1.5 handicap lines
+        return 'handicap'
+    return 'ml'                           # team name, Draw, 1/X/2, etc.
+
+
+def find_exposure(user_id, bet_desc, odds, match=""):
+    """Scans still-pending bets for three tiers of overlap and returns
+    the strongest one found:
+
+        ('exact',       idx, bet) — same fixture + same selection
+        ('same_market', idx, bet) — same fixture + same market type, different outcome
+                                     e.g. ML Claypole vs ML Draw (can't win both)
+        ('same_match',  idx, bet) — same fixture, different market
+                                     e.g. ML + Goals on the same game (separate bets,
+                                     but worth knowing total exposure)
+        None                      — no overlap found
+
+    Checked against pending bets only (no time limit): if the match hasn't
+    settled, a repeat alert for the same fixture is relevant regardless of
+    how many hours have passed."""
     bets = bet_tracker.get(user_id, [])
     if not bets:
         return None
+
     bet_desc_norm = bet_desc.strip().lower()
     match_norm = match.strip().lower()
+    new_market = _classify_market(bet_desc)
+
+    exact_result = same_market_result = same_match_result = None
     checked = 0
+
     for i in range(len(bets) - 1, -1, -1):
         b = bets[i]
         if b.get("result", "Pending") != "Pending":
             continue
         checked += 1
-        if checked > 30:  # last 30 still-pending bets only, for performance
+        if checked > 50:
             break
-        if b.get("bet", "").strip().lower() != bet_desc_norm:
+
+        existing_bet_norm = b.get("bet", "").strip().lower()
+        existing_match_norm = b.get("match", "").strip().lower()
+
+        # ── No fixture context: fall back to odds-closeness for exact only ──
+        if not (match_norm and existing_match_norm):
+            if existing_bet_norm == bet_desc_norm:
+                existing_odds = b.get("my_odds", 0)
+                if existing_odds and abs(existing_odds - odds) / existing_odds <= 0.12:
+                    if exact_result is None:
+                        exact_result = (i, b)
             continue
 
-        existing_match = b.get("match", "").strip().lower()
-        if match_norm and existing_match:
-            if existing_match == match_norm:
-                return i, b
-            continue  # same selection text but a different fixture — not a duplicate
+        # ── Different fixture: skip entirely ──
+        if existing_match_norm != match_norm:
+            continue
 
-        # No fixture context to compare (manual entry, older record) — fall
-        # back to odds closeness as the best available signal.
-        existing_odds = b.get("my_odds", 0)
-        if existing_odds and abs(existing_odds - odds) / existing_odds <= 0.12:
-            return i, b
+        # ── Same fixture from here ──
+        existing_market = _classify_market(b.get("bet", ""))
+
+        if existing_bet_norm == bet_desc_norm:
+            exact_result = (i, b)   # strongest — stop scanning
+            break
+        elif existing_market == new_market:
+            if same_market_result is None:
+                same_market_result = (i, b)
+        else:
+            if same_match_result is None:
+                same_match_result = (i, b)
+
+    if exact_result:
+        return ('exact', *exact_result)
+    if same_market_result:
+        return ('same_market', *same_market_result)
+    if same_match_result:
+        return ('same_match', *same_match_result)
     return None
 
 
@@ -1744,12 +1943,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if update.message.reply_to_message:
         forwarded_text = update.message.reply_to_message.text or ""
+        alert_entities = update.message.reply_to_message.entities or []
         try:
             caption_odds = float(text.strip().replace(",", "."))
         except ValueError:
             pass
     else:
         forwarded_text = text
+        alert_entities = update.message.entities or []
 
     # Plain text commands
     text_lower = forwarded_text.strip().lower()
@@ -1801,7 +2002,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
 
     # Try to parse as OddsNotifier alert
-    parsed = parse_alert(forwarded_text)
+    parsed = parse_alert(forwarded_text, entities=alert_entities)
     if parsed:
         last_parsed[user_id] = dict(parsed)
         note = ""
@@ -1813,15 +2014,37 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         response = format_response(parsed, calc, settings, note)
         calc_id = save_result(user_id, parsed, calc)
 
-        dup = find_recent_duplicate(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
+        dup = find_exposure(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
         if dup:
-            dup_idx, dup_bet = dup
-            response += (
-                "\n\n⚠️ *Possible duplicate alert* — looks like #" + str(dup_idx + 1) +
-                " (" + dup_bet.get("bet", "") + " @ " + str(dup_bet.get("my_odds", "")) +
-                "), tracked recently. Track again only if this is genuinely a separate bet "
-                "(e.g. a different bookmaker)."
-            )
+            kind, dup_idx, dup_bet = dup
+            dup_ref = "#" + str(dup_idx + 1) + " " + dup_bet.get("bet", "") + " @ " + str(dup_bet.get("my_odds", ""))
+            if kind == "exact":
+                response += (
+                    "\n\n⚠️ *Possible duplicate* — " + dup_ref + " is already pending. "
+                    "Track again only if this is a separate bet (e.g. different bookmaker)."
+                )
+            elif kind == "same_market":
+                response += (
+                    "\n\n⚠️ *Same market, different outcome* — you already have " + dup_ref + " pending "
+                    "on this match. These can't both win — intentional?"
+                )
+            elif kind == "same_match":
+                market = _classify_market(dup_bet.get("bet", ""))
+                response += (
+                    "\n\nℹ️ *Same match, different market* — already have a " + market + " bet "
+                    "(" + dup_ref + ") pending on this fixture. Check your total exposure."
+                )
+
+            # For exact + same_market: recalculate the existing bet's current EV
+            # using the new alert's Pinnacle line and append an actionable advisory
+            if kind in ("exact", "same_market"):
+                dup_bet_with_idx = dict(dup_bet)
+                dup_bet_with_idx["_idx"] = dup_idx + 1
+                advisory = _position_advisory(
+                    dup_bet_with_idx, parsed, calc["ev"] * 100, kind
+                )
+                if advisory:
+                    response += advisory
 
         await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
         return
