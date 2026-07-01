@@ -1121,7 +1121,7 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(chunk, parse_mode="Markdown")
 
 
-BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "R", "Pending": "P", "Cashout": "CASH"}
+BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "C", "Pending": "P", "Cashout": "CASH"}
 
 def build_betanalytix_csv(bets):
     output = io.StringIO()
@@ -1202,29 +1202,80 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     bets = bet_tracker[user_id]
-    full_mode = bool(context.args) and context.args[0].lower() == "all"
+    arg = context.args[0].lower() if context.args else ""
+    full_mode = arg == "all"
+
+    # Month filter: /export jul  /export july  /export 2026-07  /export 07
+    month_filter = None
+    month_label = ""
+    if arg and not full_mode:
+        # Try YYYY-MM
+        try:
+            dt = datetime.strptime(arg, "%Y-%m")
+            month_filter = (dt.year, dt.month)
+            month_label = dt.strftime("%B %Y")
+        except ValueError:
+            pass
+        # Try month name (full or 3-letter) or bare 2-digit month number
+        if not month_filter:
+            for fmt in ("%B", "%b", "%m"):
+                try:
+                    dt = datetime.strptime(arg, fmt)
+                    month_filter = (datetime.now().year, dt.month)
+                    month_label = dt.strftime("%B") + " " + str(datetime.now().year)
+                    break
+                except ValueError:
+                    continue
+
+    def _bet_month(b):
+        try:
+            return datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            return None
+
+    def _in_month(b):
+        if not month_filter:
+            return True
+        dt = _bet_month(b)
+        return dt and (dt.year, dt.month) == month_filter
 
     if full_mode:
-        to_export = [b for b in bets if b.get("result", "Pending") not in ("Pending", "Deleted")]
-        caption_suffix = " — FULL re-export (use only for a one-off resync, your normal Bet-Analytix import will get duplicates if you already imported these)"
+        to_export = [b for b in bets
+                     if b.get("result", "Pending") not in ("Pending", "Deleted")]
+        caption_suffix = " — FULL re-export (use only for a one-off resync; will create duplicates in Bet-Analytix if already imported)"
+    elif month_filter:
+        # Month-scoped export: all settled bets in that month, regardless of
+        # the exported flag — this is for creating a clean per-month import file
+        to_export = [b for b in bets
+                     if b.get("result", "Pending") not in ("Pending", "Deleted")
+                     and _in_month(b)]
+        caption_suffix = " — " + month_label + " (full month, for Bet-Analytix import)"
     else:
-        to_export = [b for b in bets if b.get("result", "Pending") not in ("Pending", "Deleted") and not b.get("exported", False)]
+        to_export = [b for b in bets
+                     if b.get("result", "Pending") not in ("Pending", "Deleted")
+                     and not b.get("exported", False)]
         caption_suffix = " — new settled bets since your last export"
 
     pending_count = sum(1 for b in bets if b.get("result", "Pending") == "Pending")
 
     if not to_export:
-        msg = "No new settled bets to export."
+        msg = "No bets to export"
+        if month_filter:
+            msg += " for " + month_label + "."
+        else:
+            msg += " — no new settled bets."
         if pending_count:
-            msg += " (" + str(pending_count) + " still pending — they'll show up here once resolved.)"
+            msg += " (" + str(pending_count) + " still pending.)"
         await update.message.reply_text(msg)
         return
 
     csv_bytes = build_betanalytix_csv(to_export)
+    filename_tag = month_label.replace(" ", "_") if month_label else datetime.now().strftime("%Y%m%d_%H%M")
     csv_file = io.BytesIO(csv_bytes)
-    csv_file.name = "betanalytix_import_" + datetime.now().strftime("%Y%m%d_%H%M") + ".csv"
+    csv_file.name = "betanalytix_" + filename_tag + ".csv"
 
-    if not full_mode:
+    # Only mark as exported for the default incremental mode
+    if not full_mode and not month_filter:
         for b in to_export:
             b["exported"] = True
         persist_tracker()
