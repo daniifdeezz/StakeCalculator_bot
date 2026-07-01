@@ -516,7 +516,9 @@ async def on_track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     bet = None
     if calc_id is not None:
-        bet = calc_cache.get(user_id, {}).get(calc_id)
+        cached = calc_cache.get(user_id, {}).get(calc_id)
+        if cached is not None:
+            bet = dict(cached)   # work on a copy so the cache stays clean
 
     if bet is None:
         try:
@@ -528,6 +530,19 @@ async def on_track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             pass
         return
+
+    # /stake and odds overrides update last_result but not calc_cache (they're
+    # separate dicts). If last_result refers to this same bet, merge any changes
+    # the user made after the original calculation — otherwise the button always
+    # tracks the original stake even when /stake was used first.
+    lr = last_result.get(user_id)
+    if (lr and
+        lr.get("bet") == bet.get("bet") and
+        lr.get("match", "") == bet.get("match", "")):
+        for field in ("stake", "my_odds", "alerted_odds", "ev_pct",
+                      "value_pct", "soft_prob", "edge", "manual_stake"):
+            if field in lr:
+                bet[field] = lr[field]
 
     bet_tracker.setdefault(user_id, []).append(dict(bet))
     persist_tracker()
