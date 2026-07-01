@@ -1711,112 +1711,204 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def _position_advisory(existing_bet, new_parsed, new_ev_pct, kind):
-    """Computes what the current fair odds are for the EXISTING pending bet
-    using the new alert's Pinnacle line, then builds an actionable advisory
-    message.  Returns a string (may be empty if not enough data)."""
+    """
+    Full market-movement analysis when a new alert fires on the same match.
 
-    original_odds  = existing_bet.get("my_odds", 0)
-    original_ev    = existing_bet.get("ev_pct", 0)
-    original_stake = existing_bet.get("stake", 0)
-    mkt_pos        = existing_bet.get("market_position")
-    new_fair_parts = new_parsed.get("fair_parts", [])
+    Compares the full Pinnacle line at entry vs now, recalculates the
+    existing position's current EV, computes the fair cashout value, and
+    produces a concrete recommendation — including the specific staggered-
+    correction pattern the user described: bookmaker corrects outcome A
+    (triggering first bet), market moves further, bookmaker then corrects
+    outcome B using the *interim* Pinnacle price, leaving the cashout on
+    the first bet potentially above fair value before the final update lands.
+    """
+    original_odds    = existing_bet.get("my_odds", 0)
+    original_ev      = existing_bet.get("ev_pct", 0)
+    original_stake   = existing_bet.get("stake", 0)
+    original_fair    = existing_bet.get("fair_odds", 0)
+    entry_parts      = existing_bet.get("fair_parts_at_entry", [])
+    mkt_pos          = existing_bet.get("market_position")
+    new_fair_parts   = new_parsed.get("fair_parts", [])
+    new_sel          = new_parsed.get("bet", "")
+    new_mkt_pos      = new_parsed.get("market_position_hint")
 
-    # ── Resolve current fair odds for the existing bet ────────────────────────
-    current_fair_odds = None
+    if original_odds <= 1:
+        return ""
 
+    # ── Resolve current fair odds for the existing bet ───────────────────────
     if kind == "exact":
-        # New alert is the same selection → new fair_odds IS the current fair price
         current_fair_odds = new_parsed["fair_odds"]
-
     elif kind == "same_market" and mkt_pos is not None and len(new_fair_parts) > mkt_pos:
-        # New alert is a different outcome on the same market (e.g., Draw vs Claypole).
-        # The new alert's full fair_parts array has the current fair price for every
-        # outcome including our existing bet's slot.
         current_fair_odds = new_fair_parts[mkt_pos]
+    else:
+        return ""
 
-    if current_fair_odds is None or original_odds <= 1:
-        return ""   # not enough data to advise
-
-    # ── Recalculate ───────────────────────────────────────────────────────────
-    current_ev = (original_odds / current_fair_odds - 1) * 100
-    ev_change  = current_ev - original_ev
-    ev_arrow   = "▲" if ev_change > 0 else "▼"
+    # ── Core calculations ────────────────────────────────────────────────────
+    current_ev   = (original_odds / current_fair_odds - 1) * 100
+    ev_change    = current_ev - original_ev
+    # Fair cashout = what the position is actually worth at current Pinnacle price
+    # i.e. expected payout given today's probability: stake × original_odds × P(win)
+    fair_cashout = round(original_stake * original_odds / current_fair_odds, 2)
 
     existing_ref = (
         "#" + str(existing_bet.get("_idx", "?")) + " " +
         existing_bet.get("bet", "") + " @ " + str(original_odds)
     )
+    move_dir = "▼ moved against" if current_fair_odds > original_fair else "▲ moved in your favour"
 
-    lines = [
-        "",
-        "─────────────────",
-        "*📊 Position update on " + existing_ref + "*",
-        "Fair odds: " + str(round(existing_bet.get("fair_odds", 0), 3)) +
-        " → " + str(round(current_fair_odds, 3)) +
-        "   EV: " + ("+" if original_ev >= 0 else "") + str(round(original_ev, 1)) + "%" +
-        " → " + ("+" if current_ev >= 0 else "") + str(round(current_ev, 1)) + "%" +
-        "  " + ev_arrow,
-    ]
+    lines = ["", "─────────────────"]
 
-    # ── Advisory logic ────────────────────────────────────────────────────────
-    if kind == "exact":
-        if current_ev >= original_ev - 2:
-            # Edge held or improved
-            lines.append("✅ *Edge intact* — position still solid. This alert looks like a duplicate or a minor re-quote. No action needed.")
-        elif current_ev >= 3:
-            # Degraded but still positive
-            lines.append(
-                "⚠️ *Edge degraded but positive* — the market has moved against the position (−" +
-                str(round(-ev_change, 1)) + " pp). Still worth holding, but check if a cashout is available."
-            )
-        elif current_ev >= -3:
-            # Near break-even
-            lines.append(
-                "⚠️ *Edge near zero* — the market has moved significantly against #" +
-                str(existing_bet.get("_idx", "?")) + ". If your bookmaker offers a cashout close to the stake, taking it is defensible."
-            )
-        else:
-            # Edge gone negative
-            lines.append(
-                "🔴 *Edge reversed* — fair odds now price this bet at " +
-                str(round(current_ev, 1)) + "%. The market has moved against you. " +
-                "Check for a cashout; holding is now a -EV position."
-            )
+    # ── Section 1: Market movement ───────────────────────────────────────────
+    lines.append("*📊 Market movement since your entry*")
 
-    elif kind == "same_market":
-        # We also have the new alert's EV to compare
-        if current_ev > 3 and new_ev_pct > 3:
-            # Both sides of the market have positive EV — a genuine both-sides opportunity
-            exp_profit = round(
-                original_stake * original_odds * (1 / current_fair_odds) +
-                original_stake * (1 / current_fair_odds - 1), 2
-            )
+    if len(entry_parts) >= 2 and len(new_fair_parts) >= 2:
+        # Show full line comparison
+        outcome_labels = ["Home", "Draw", "Away"]
+        for i, (old_f, new_f) in enumerate(zip(entry_parts, new_fair_parts)):
+            drift = new_f - old_f
+            arrow = "▲" if drift > 0 else "▼"
+            is_yours  = (i == mkt_pos)
+            is_new    = (i == new_mkt_pos)
+            label = outcome_labels[i] if i < len(outcome_labels) else str(i)
+            tag = " ← *your bet*" if is_yours else (" ← *new alert*" if is_new else "")
             lines.append(
-                "✅ *Both sides still show value* — " + existing_ref +
-                " has current EV +" + str(round(current_ev, 1)) + "%, " +
-                "and the new " + new_parsed["bet"] + " alert has EV +" + str(round(new_ev_pct, 1)) + "%. " +
-                "Covering both is positive-EV regardless of outcome — size the new bet independently per Kelly."
+                "  " + label + ": " + str(round(old_f, 3)) + " → " + str(round(new_f, 3)) +
+                "  " + arrow + " " + ("+{:.1f}".format(abs(drift)) if drift > 0 else "-{:.1f}".format(abs(drift))) +
+                tag
             )
+    else:
+        # Fallback single-line if we don't have the full entry array
+        lines.append(
+            "  " + existing_bet.get("bet", "") + " fair: " +
+            str(round(original_fair, 3)) + " → " + str(round(current_fair_odds, 3)) +
+            "  (" + move_dir + ")"
+        )
+
+    # ── Section 2: Your position now ────────────────────────────────────────
+    lines.append("")
+    lines.append("*📌 Position: " + existing_ref + "*")
+    lines.append(
+        "  EV at entry: " + ("+" if original_ev >= 0 else "") + str(round(original_ev, 1)) + "%" +
+        "  →  now: " + ("+" if current_ev >= 0 else "") + str(round(current_ev, 1)) + "%"
+    )
+    lines.append(
+        "  Fair cashout value: *EUR" + str(fair_cashout) + "*" +
+        ("  (" + ("below" if fair_cashout < original_stake else "above") + " your EUR" + str(original_stake) + " stake)" )
+    )
+
+    # ── Section 3: New alert ─────────────────────────────────────────────────
+    lines.append("")
+    lines.append(
+        "*🎯 New alert: " + new_sel + " @ " + str(new_parsed.get("my_odds", "?")) + "*" +
+        "  EV: +" + str(round(new_ev_pct, 1)) + "%"
+        "  (fair: " + str(round(new_parsed.get("fair_odds", 0), 3)) + ")"
+    )
+
+    # ── Section 4: Recommendation ────────────────────────────────────────────
+    lines.append("")
+    lines.append("*🧭 Recommendation*")
+
+    if kind == "same_market":
+        # The pattern the user described: bookmaker corrected outcome A first (your bet),
+        # market moved further, then bookmaker corrected outcome B using an INTERIM price.
+        # The cashout on your original bet may therefore be priced at the INTERMEDIATE
+        # Pinnacle line, not the fully updated one — potentially above fair value right now.
+        staggered_note = (
+            "⏱️ Bookmaker still on old line — cashout on " +
+            existing_bet.get("bet", "") + " is likely above fair value right now. Check before they update."
+        )
+
+        if current_ev < -5 and new_ev_pct > 5:
+            # Classic rotate: original deeply negative, new one strongly positive
+            lines += [
+                "🔄 *Strong case for rotating*",
+                "",
+                "Your " + existing_bet.get("bet", "") + " position has reversed to " +
+                str(round(current_ev, 1)) + "% EV — the market moved significantly against it.",
+                "",
+                staggered_note,
+                "",
+                "If a cashout is offered above EUR" + str(fair_cashout) + " (fair value), *take it*.",
+                "Above EUR" + str(original_stake) + " = you've also locked in a guaranteed profit.",
+                "Then enter " + new_sel + " at " + str(new_parsed.get("my_odds", "?")) +
+                " — it stands alone as +" + str(round(new_ev_pct, 1)) + "% EV.",
+            ]
         elif current_ev < 0 and new_ev_pct > 3:
-            # Original gone negative, new one positive → rotate
+            # Edge gone, rotation sensible
+            lines += [
+                "🔄 *Consider rotating*",
+                "",
+                "Your " + existing_bet.get("bet", "") + " position is now " +
+                str(round(current_ev, 1)) + "% EV. " + new_sel + " is +" +
+                str(round(new_ev_pct, 1)) + "% EV.",
+                "",
+                staggered_note,
+                "",
+                "Fair cashout on " + existing_bet.get("bet", "") + ": EUR" + str(fair_cashout) +
+                ". If offered more, that's extra value — take it and enter " + new_sel + ".",
+            ]
+        elif current_ev > 3 and new_ev_pct > 3:
+            # Both sides genuinely positive — rare but real
+            lines += [
+                "✅ *Both sides still show value*",
+                "",
+                "Your " + existing_bet.get("bet", "") + " position is still +" +
+                str(round(current_ev, 1)) + "% EV despite the line move. " + new_sel +
+                " is independently +" + str(round(new_ev_pct, 1)) + "% EV.",
+                "",
+                "You can enter " + new_sel + " at full Kelly alongside the existing position.",
+                "If the market keeps moving against " + existing_bet.get("bet", "") +
+                ", reassess — but right now both sides clear the threshold.",
+                "",
+                staggered_note,
+            ]
+        elif current_ev >= 0:
+            # Degraded but still positive — hold, take new if it clears threshold
+            lines += [
+                "⚠️ *Edge degraded on existing position*",
+                "",
+                "Your " + existing_bet.get("bet", "") + " is still +" + str(round(current_ev, 1)) +
+                "% EV but has weakened. " + new_sel + " is +" + str(round(new_ev_pct, 1)) + "% EV.",
+                "",
+                staggered_note,
+                "",
+                "No cashout needed yet unless offered well above EUR" + str(fair_cashout) +
+                ". " + new_sel + " is worth entering independently on its own EV.",
+            ]
+        else:
+            lines += [
+                "⚠️ *Edge near zero — monitor*",
+                "",
+                staggered_note,
+                "",
+                "Fair cashout: EUR" + str(fair_cashout) + ". Check what's offered.",
+            ]
+
+    elif kind == "exact":
+        # Same selection re-alerted — pure duplicate or minor re-quote
+        if current_ev >= original_ev - 2:
             lines.append(
-                "🔄 *Consider rotating* — " + existing_ref +
-                " now has EV " + str(round(current_ev, 1)) + "% (edge gone). " +
-                "The new " + new_parsed["bet"] + " alert has EV +" + str(round(new_ev_pct, 1)) + "%. " +
-                "If your bookmaker offers a cashout on the original, consider rotating into " + new_parsed["bet"] + "."
+                "✅ *Edge intact* — minor re-quote or duplicate alert. " +
+                "No action needed; position unchanged."
             )
         elif current_ev >= 3:
-            lines.append(
-                "⚠️ *Edge degraded but held* — " + existing_ref +
-                " still has EV +" + str(round(current_ev, 1)) + "%. " +
-                "The new " + new_parsed["bet"] + " alert (" + str(round(new_ev_pct, 1)) + "% EV) is also worth taking independently."
-            )
+            lines += [
+                "⚠️ *Edge degraded but positive* (−" + str(round(-ev_change, 1)) + " pp).",
+                "Worth holding. Check if a cashout above EUR" + str(fair_cashout) + " is available.",
+            ]
+        elif current_ev >= -3:
+            lines += [
+                "⚠️ *Edge near zero.* Fair cashout value is EUR" + str(fair_cashout) + ".",
+                "If offered at or above stake (EUR" + str(original_stake) +
+                "), consider taking it — the edge is essentially gone.",
+            ]
         else:
-            lines.append(
-                "⚠️ *Edge near break-even* — check for a cashout on " + existing_ref +
-                " (now EV " + str(round(current_ev, 1)) + "%). " +
-                "The new " + new_parsed["bet"] + " alert (" + str(round(new_ev_pct, 1)) + "% EV) may be the better position now."
-            )
+            lines += [
+                "🔴 *Edge reversed* — now " + str(round(current_ev, 1)) + "% EV.",
+                "Fair cashout: EUR" + str(fair_cashout) + ". " +
+                "The position is -EV to hold. Take any cashout offered above EUR" +
+                str(fair_cashout) + ".",
+            ]
 
     return "\n".join(lines)
 
