@@ -1046,17 +1046,17 @@ async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("No pending bets 🎉")
 
 
-async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.message.from_user.id
-    if user_id not in bet_tracker or not bet_tracker[user_id]:
-        await update.message.reply_text("No tracked bets yet.")
-        return
+BETS_PAGE_SIZE = 10
 
-    bets = bet_tracker[user_id]
+
+def _bets_data(user_id):
+    """Returns (pending_entries, finalized_entries, total_pnl, deleted_count).
+    Each entry is a tuple of (original_index, formatted_line)."""
+    bets = bet_tracker.get(user_id, [])
+    pending = []
+    finalized = []
     total_pnl = 0
     deleted_count = 0
-    pending_lines = []
-    finalized_lines = []
 
     for i, b in enumerate(bets, 1):
         result = b.get("result", "Pending")
@@ -1081,44 +1081,124 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pnl_str
         )
         if result == "Pending":
-            pending_lines.append(line)
+            pending.append(line)
         else:
-            finalized_lines.append(line)
+            finalized.append(line)
 
-    lines = ["*Tracked Bets*\n"]
-    lines.append("*⏳ Pending (" + str(len(pending_lines)) + ")*")
-    lines += pending_lines if pending_lines else ["(none)"]
-    lines.append("")
-    lines.append("*✅ Finalized — Won / Lost / Void / Cashout (" + str(len(finalized_lines)) + ")*")
-    lines += finalized_lines if finalized_lines else ["(none)"]
+    return pending, finalized, round(total_pnl, 2), deleted_count
 
-    lines.append("")
-    lines.append("Total P&L: EUR" + str(round(total_pnl, 2)))
-    pending_n, pending_stake = pending_stake_total(bets)
-    if pending_n:
-        lines.append("Pending: EUR" + str(round(pending_stake, 2)) + " across " + str(pending_n) + " bet" + ("s" if pending_n != 1 else ""))
-    lines.append("Use /result [number] W/L/V to update a bet")
-    if deleted_count:
-        lines.append("(" + str(deleted_count) + " deleted bet" + ("s" if deleted_count != 1 else "") + " hidden)")
 
-    # Telegram hard-rejects any single message over 4096 characters — a
-    # long bet history will silently fail to send if it's all one message.
-    # Split into safe chunks instead.
-    MAX_CHARS = 3500
-    chunks = []
-    current = ""
-    for line in lines:
-        candidate = (current + "\n" + line) if current else line
-        if len(candidate) > MAX_CHARS:
-            chunks.append(current)
-            current = line
-        else:
-            current = candidate
-    if current:
-        chunks.append(current)
+def _bets_menu_keyboard():
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("⏳  Pending", callback_data="bets_sec_pending_0"),
+        InlineKeyboardButton("✅  Finalized", callback_data="bets_sec_final_0"),
+    ]])
 
-    for chunk in chunks:
-        await update.message.reply_text(chunk, parse_mode="Markdown")
+
+def _bets_page_keyboard(section, page, total_pages):
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("◀", callback_data=f"bets_sec_{section}_{page - 1}"))
+    nav.append(InlineKeyboardButton(f"{page + 1} / {total_pages}", callback_data="noop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton("▶", callback_data=f"bets_sec_{section}_{page + 1}"))
+    return InlineKeyboardMarkup([
+        nav,
+        [InlineKeyboardButton("↩  Back", callback_data="bets_menu")],
+    ])
+
+
+def _bets_page_text(entries, section, page, total_pages, total_pnl=None, deleted_count=0, pending_n=0, pending_stake=0):
+    label = "⏳ Pending" if section == "pending" else "✅ Finalized"
+    n = len(entries)
+    header = f"*{label} — {n} bet{'s' if n != 1 else ''}*"
+
+    start = page * BETS_PAGE_SIZE
+    shown = entries[start:start + BETS_PAGE_SIZE]
+
+    lines = [header, ""]
+    lines += shown if shown else ["(none)"]
+
+    if total_pages > 1:
+        lines.append("")
+        lines.append(f"Page {page + 1} of {total_pages}")
+
+    if section == "final" and total_pnl is not None:
+        lines.append("")
+        lines.append(f"Total P&L: EUR{total_pnl}")
+        if deleted_count:
+            lines.append(f"({deleted_count} deleted bet{'s' if deleted_count != 1 else ''} hidden)")
+
+    if section == "pending" and pending_n:
+        lines.append("")
+        lines.append(f"EUR{round(pending_stake, 2)} at risk across {pending_n} bet{'s' if pending_n != 1 else ''}")
+
+    return "\n".join(lines)
+
+
+async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    if user_id not in bet_tracker or not bet_tracker[user_id]:
+        await update.message.reply_text("No tracked bets yet.")
+        return
+
+    pending, finalized, total_pnl, deleted_count = _bets_data(user_id)
+    pending_n, pending_stake = pending_stake_total(bet_tracker[user_id])
+
+    summary = (
+        f"*📋 My Bets*\n\n"
+        f"⏳ Pending: *{len(pending)}* bet{'s' if len(pending) != 1 else ''}"
+        + (f" — EUR{round(pending_stake, 2)} at risk" if pending_n else "") + "\n"
+        f"✅ Finalized: *{len(finalized)}* bet{'s' if len(finalized) != 1 else ''}"
+        + (f" — EUR{total_pnl} net P&L" if finalized else "")
+    )
+    await update.message.reply_text(
+        summary,
+        parse_mode="Markdown",
+        reply_markup=_bets_menu_keyboard()
+    )
+
+
+async def on_bets_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handles all /bets interactive navigation: menu, section, and page changes."""
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    data = query.data
+
+    if data == "bets_menu":
+        pending, finalized, total_pnl, deleted_count = _bets_data(user_id)
+        pending_n, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
+        summary = (
+            f"*📋 My Bets*\n\n"
+            f"⏳ Pending: *{len(pending)}* bet{'s' if len(pending) != 1 else ''}"
+            + (f" — EUR{round(pending_stake, 2)} at risk" if pending_n else "") + "\n"
+            f"✅ Finalized: *{len(finalized)}* bet{'s' if len(finalized) != 1 else ''}"
+            + (f" — EUR{total_pnl} net P&L" if finalized else "")
+        )
+        await query.edit_message_text(
+            summary, parse_mode="Markdown", reply_markup=_bets_menu_keyboard()
+        )
+        return
+
+    # bets_sec_pending_0  or  bets_sec_final_2
+    _, _, section, page_str = data.split("_")
+    page = int(page_str)
+
+    pending, finalized, total_pnl, deleted_count = _bets_data(user_id)
+    pending_n, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
+    entries = pending if section == "pending" else finalized
+    total_pages = max(1, -(-len(entries) // BETS_PAGE_SIZE))
+    page = max(0, min(page, total_pages - 1))
+
+    text = _bets_page_text(
+        entries, section, page, total_pages,
+        total_pnl=total_pnl, deleted_count=deleted_count,
+        pending_n=pending_n, pending_stake=pending_stake,
+    )
+    kb = _bets_page_keyboard(section, page, total_pages)
+    await query.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
+
 
 
 BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "C", "Pending": "P", "Cashout": "CASH"}
@@ -1591,6 +1671,7 @@ def main():
     app.add_handler(CommandHandler("exportraw", cmd_exportraw))
     app.add_handler(CommandHandler("result", cmd_result))
     app.add_handler(CommandHandler("bets", cmd_bets))
+    app.add_handler(CallbackQueryHandler(on_bets_nav, pattern="^bets_(menu|sec_(pending|final)_\\d+)$"))
     app.add_handler(CommandHandler("stake", cmd_stake))
     app.add_handler(CommandHandler("blend", cmd_blend))
     app.add_handler(CommandHandler("recommend", cmd_recommend))
