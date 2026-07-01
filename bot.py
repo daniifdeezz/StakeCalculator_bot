@@ -1046,12 +1046,12 @@ async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("No pending bets 🎉")
 
 
-BETS_PAGE_SIZE = 10
+BETS_PAGE_SIZE = 20
 
 
 def _bets_data(user_id):
     """Returns (pending_entries, finalized_entries, total_pnl, deleted_count).
-    Each entry is a tuple of (original_index, formatted_line)."""
+    Each entry is a formatted line string; indices match the original bet numbering."""
     bets = bet_tracker.get(user_id, [])
     pending = []
     finalized = []
@@ -1081,59 +1081,115 @@ def _bets_data(user_id):
             pnl_str
         )
         if result == "Pending":
-            pending.append(line)
+            pending.append((b, line))
         else:
-            finalized.append(line)
+            finalized.append((b, line))
 
     return pending, finalized, round(total_pnl, 2), deleted_count
 
 
+def _available_months(entries):
+    """Returns list of (year, month) tuples from a list of (bet, line) tuples,
+    sorted newest first."""
+    seen = set()
+    for b, _ in entries:
+        try:
+            dt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+            seen.add((dt.year, dt.month))
+        except ValueError:
+            pass
+    return sorted(seen, reverse=True)
+
+
+def _filter_by_month(entries, year, month):
+    out = []
+    for b, line in entries:
+        try:
+            dt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+            if dt.year == year and dt.month == month:
+                out.append((b, line))
+        except ValueError:
+            pass
+    return out
+
+
 def _bets_menu_keyboard():
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("⏳  Pending", callback_data="bets_sec_pending_0"),
-        InlineKeyboardButton("✅  Finalized", callback_data="bets_sec_final_0"),
+        InlineKeyboardButton("⏳  Pending", callback_data="bets_sec_pending_all_0"),
+        InlineKeyboardButton("✅  Finalized", callback_data="bets_sec_final_all_0"),
     ]])
 
 
-def _bets_page_keyboard(section, page, total_pages):
+def _bets_page_keyboard(section, month_key, page, total_pages, has_months=False):
     nav = []
     if page > 0:
-        nav.append(InlineKeyboardButton("◀", callback_data=f"bets_sec_{section}_{page - 1}"))
+        nav.append(InlineKeyboardButton("◀", callback_data=f"bets_sec_{section}_{month_key}_{page - 1}"))
     nav.append(InlineKeyboardButton(f"{page + 1} / {total_pages}", callback_data="noop"))
     if page < total_pages - 1:
-        nav.append(InlineKeyboardButton("▶", callback_data=f"bets_sec_{section}_{page + 1}"))
-    return InlineKeyboardMarkup([
-        nav,
-        [InlineKeyboardButton("↩  Back", callback_data="bets_menu")],
-    ])
+        nav.append(InlineKeyboardButton("▶", callback_data=f"bets_sec_{section}_{month_key}_{page + 1}"))
+
+    bottom = []
+    if has_months and section == "final":
+        bottom.append(InlineKeyboardButton("📅  Filter by month", callback_data=f"bets_months"))
+    bottom.append(InlineKeyboardButton("↩  Back", callback_data="bets_menu"))
+
+    rows = [row for row in [nav, bottom] if row]
+    return InlineKeyboardMarkup(rows)
 
 
-def _bets_page_text(entries, section, page, total_pages, total_pnl=None, deleted_count=0, pending_n=0, pending_stake=0):
-    label = "⏳ Pending" if section == "pending" else "✅ Finalized"
-    n = len(entries)
+def _month_picker_keyboard(entries):
+    months = _available_months(entries)
+    rows = []
+    row = []
+    for year, month in months:
+        dt = datetime(year, month, 1)
+        label = dt.strftime("%b %Y")
+        key = f"{year}{month:02d}"
+        row.append(InlineKeyboardButton(label, callback_data=f"bets_sec_final_{key}_0"))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton("✅  All finalized", callback_data="bets_sec_final_all_0")])
+    rows.append([InlineKeyboardButton("↩  Back", callback_data="bets_menu")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _bets_page_text(lines, section, month_key, page, total_pages,
+                    total_pnl=None, deleted_count=0, pending_n=0, pending_stake=0,
+                    month_label=""):
+    if section == "pending":
+        label = "⏳ Pending"
+    elif month_label:
+        label = f"✅ Finalized — {month_label}"
+    else:
+        label = "✅ Finalized"
+
+    n = len(lines)
     header = f"*{label} — {n} bet{'s' if n != 1 else ''}*"
 
     start = page * BETS_PAGE_SIZE
-    shown = entries[start:start + BETS_PAGE_SIZE]
+    shown = lines[start:start + BETS_PAGE_SIZE]
 
-    lines = [header, ""]
-    lines += shown if shown else ["(none)"]
+    out = [header, ""]
+    out += shown if shown else ["(none)"]
 
     if total_pages > 1:
-        lines.append("")
-        lines.append(f"Page {page + 1} of {total_pages}")
+        out.append("")
+        out.append(f"Page {page + 1} of {total_pages}")
 
     if section == "final" and total_pnl is not None:
-        lines.append("")
-        lines.append(f"Total P&L: EUR{total_pnl}")
-        if deleted_count:
-            lines.append(f"({deleted_count} deleted bet{'s' if deleted_count != 1 else ''} hidden)")
+        out.append("")
+        out.append(f"Total P&L: EUR{total_pnl}")
+        if deleted_count and not month_label:
+            out.append(f"({deleted_count} deleted bet{'s' if deleted_count != 1 else ''} hidden)")
 
     if section == "pending" and pending_n:
-        lines.append("")
-        lines.append(f"EUR{round(pending_stake, 2)} at risk across {pending_n} bet{'s' if pending_n != 1 else ''}")
+        out.append("")
+        out.append(f"EUR{round(pending_stake, 2)} at risk across {pending_n} bet{'s' if pending_n != 1 else ''}")
 
-    return "\n".join(lines)
+    return "\n".join(out)
 
 
 async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1160,15 +1216,17 @@ async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_bets_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handles all /bets interactive navigation: menu, section, and page changes."""
+    """Handles all /bets interactive navigation: menu, month picker, section + page."""
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
     data = query.data
 
+    pending, finalized, total_pnl, deleted_count = _bets_data(user_id)
+    pending_n, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
+
+    # ── Main menu ──────────────────────────────────────────────────────────────
     if data == "bets_menu":
-        pending, finalized, total_pnl, deleted_count = _bets_data(user_id)
-        pending_n, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
         summary = (
             f"*📋 My Bets*\n\n"
             f"⏳ Pending: *{len(pending)}* bet{'s' if len(pending) != 1 else ''}"
@@ -1181,24 +1239,54 @@ async def on_bets_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # bets_sec_pending_0  or  bets_sec_final_2
-    _, _, section, page_str = data.split("_")
-    page = int(page_str)
+    # ── Month picker ───────────────────────────────────────────────────────────
+    if data == "bets_months":
+        await query.edit_message_text(
+            "*📅 Filter finalized bets by month*\n\nTap a month to view its bets:",
+            parse_mode="Markdown",
+            reply_markup=_month_picker_keyboard(finalized)
+        )
+        return
 
-    pending, finalized, total_pnl, deleted_count = _bets_data(user_id)
-    pending_n, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
-    entries = pending if section == "pending" else finalized
-    total_pages = max(1, -(-len(entries) // BETS_PAGE_SIZE))
+    # ── Section / page  →  bets_sec_{pending|final}_{all|YYYYMM}_{page} ──────
+    parts = data.split("_")          # ['bets', 'sec', section, month_key, page]
+    section = parts[2]
+    month_key = parts[3]
+    page = int(parts[4])
+
+    if section == "pending":
+        entries = pending
+        month_label = ""
+        month_pnl = None
+    else:
+        if month_key == "all":
+            entries = finalized
+            month_label = ""
+            month_pnl = total_pnl
+        else:
+            year = int(month_key[:4])
+            month = int(month_key[4:])
+            entries = _filter_by_month(finalized, year, month)
+            month_label = datetime(year, month, 1).strftime("%B %Y")
+            month_pnl = round(sum(
+                float(b.get("pnl", 0) or 0) for b, _ in entries
+            ), 2)
+
+    lines = [line for _, line in entries]
+    total_pages = max(1, -(-len(lines) // BETS_PAGE_SIZE))
     page = max(0, min(page, total_pages - 1))
 
     text = _bets_page_text(
-        entries, section, page, total_pages,
-        total_pnl=total_pnl, deleted_count=deleted_count,
+        lines, section, month_key, page, total_pages,
+        total_pnl=month_pnl, deleted_count=deleted_count,
         pending_n=pending_n, pending_stake=pending_stake,
+        month_label=month_label,
     )
-    kb = _bets_page_keyboard(section, page, total_pages)
+    kb = _bets_page_keyboard(
+        section, month_key, page, total_pages,
+        has_months=len(_available_months(finalized)) > 1
+    )
     await query.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
-
 
 
 BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "C", "Pending": "P", "Cashout": "CASH"}
@@ -1671,7 +1759,7 @@ def main():
     app.add_handler(CommandHandler("exportraw", cmd_exportraw))
     app.add_handler(CommandHandler("result", cmd_result))
     app.add_handler(CommandHandler("bets", cmd_bets))
-    app.add_handler(CallbackQueryHandler(on_bets_nav, pattern="^bets_(menu|sec_(pending|final)_\\d+)$"))
+    app.add_handler(CallbackQueryHandler(on_bets_nav, pattern="^bets_(menu|months|sec_(pending|final)_(all|\\d{6})_\\d+)$"))
     app.add_handler(CommandHandler("stake", cmd_stake))
     app.add_handler(CommandHandler("blend", cmd_blend))
     app.add_handler(CommandHandler("recommend", cmd_recommend))
