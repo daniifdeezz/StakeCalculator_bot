@@ -289,6 +289,123 @@ def parse_alert(text, entities=None):
     }
 
 
+def execution_guidance(current_odds, alerted_odds):
+    """Data-driven execution advice, based on the analysis of 192 settled
+    bets (July 2026): bets placed above the alerted odds ran +14% ROI,
+    at exactly alerted odds -3%, and below alerted odds -19%. The damage
+    concentrated in the 3.0-5.0 bracket, where even matching the alerted
+    price ran -19% ROI (Pinnacle had already moved by execution time).
+    Slow markets (<2.0) were fine at the alerted price in every category."""
+    drift = current_odds - alerted_odds
+
+    if drift < -0.01:
+        return (
+            "\n\n🔴 *Odds below alert* — bets like this ran *-19% ROI* in your own data. "
+            "The market has moved against this price. Strongly consider skipping."
+        )
+    if 3.0 <= current_odds < 5.0 and abs(drift) <= 0.01:
+        return (
+            "\n\n⚠️ *3-5 odds at alerted price* — this bracket at the alerted price ran "
+            "*-19% ROI* in your data (Pinnacle usually moved first). "
+            "Only bet if you can beat this price at another bookmaker."
+        )
+    if current_odds >= 10.0:
+        return (
+            "\n\n⚠️ *10+ odds* — 0 wins across this bracket in your tracked sample. "
+            "Skip unless you can significantly beat the alerted price."
+        )
+    if drift > 0.01:
+        return (
+            "\n\n✅ *Shopped above alert* (+" + str(round(drift, 2)) + ") — "
+            "shopped-up bets ran *+14% ROI* in your data. This is the good pattern."
+        )
+    return ""
+
+
+def bank_drift(user_id):
+    """Settled P&L since /bank was last set. Returns
+    (settled_pnl, live_bank_estimate, drift_fraction) or None if untrackable."""
+    settings = get_settings(user_id)
+    baseline = settings.get("bank", 0)
+    since_raw = settings.get("bank_set_date")
+    if not baseline or not since_raw:
+        return None
+    try:
+        since = datetime.strptime(since_raw, "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+    pnl = 0.0
+    for b in bet_tracker.get(user_id, []):
+        if b.get("result") in ("Pending", "Deleted", None):
+            continue
+        try:
+            dt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        if dt < since:
+            continue
+        p = b.get("pnl")
+        if p in ("", None):
+            continue
+        try:
+            pnl += float(p)
+        except (TypeError, ValueError):
+            pass
+    live = baseline + pnl
+    return pnl, live, (pnl / baseline if baseline else 0.0)
+
+
+def bank_drift_note(user_id):
+    """Warning line for calculations when the real bank has drifted >10%
+    from the configured one. Fires in BOTH directions — after losses the
+    configured bank oversizes every stake (the dangerous case), and after
+    wins it undersizes (the money-left-on-table case). This is what makes
+    the sizing actual dynamic Kelly instead of fixed-bank pseudo-Kelly."""
+    d = bank_drift(user_id)
+    if not d:
+        return ""
+    pnl, live, frac = d
+    if abs(frac) < 0.10:
+        return ""
+    sign = "+" if pnl >= 0 else ""
+    suggested_unit = max(1, round(live / 100))
+    direction = "oversized" if pnl < 0 else "undersized"
+    return (
+        "\n\n💼 *Bank drift: " + sign + str(round(pnl, 2)) + " since /bank was set* — "
+        "every stake is now " + direction + ". Update with `/bank " + str(round(live)) +
+        "` (suggested `/unit " + str(suggested_unit) + "`)."
+    )
+
+
+def alert_age_minutes(message):
+    """Age of a forwarded alert, from Telegram's forward metadata.
+    Supports both the modern forward_origin API and the legacy
+    forward_date attribute. Returns None when not a forward."""
+    fwd_date = None
+    fo = getattr(message, "forward_origin", None)
+    if fo is not None:
+        fwd_date = getattr(fo, "date", None)
+    if fwd_date is None:
+        fwd_date = getattr(message, "forward_date", None)
+    if fwd_date is None:
+        return None
+    try:
+        now = datetime.now(fwd_date.tzinfo) if getattr(fwd_date, "tzinfo", None) else datetime.now()
+        return (now - fwd_date).total_seconds() / 60
+    except Exception:
+        return None
+
+
+def alert_age_note(message):
+    age = alert_age_minutes(message)
+    if age is None or age <= 10:
+        return ""
+    return (
+        "\n\n⏱️ *Alert is " + str(int(age)) + " min old* — the odds in it are historical. "
+        "Your own rule: skip alerts older than 10 minutes unless you verify the live price first."
+    )
+
+
 def format_response(parsed, calc, settings, note=""):
     ev_pct = calc["ev"] * 100
     stake = round(calc["stake"])
@@ -413,30 +530,58 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     settings = get_settings(user_id)
     await update.message.reply_text(
         "*Stake Calculator*\n"
-        "Automated EV+ stake sizing and bet tracking.\n\n"
-        "*Getting Started*\n"
-        "Forward any OddsNotifier alert to receive an instant stake calculation. "
-        "To use a different price (e.g. from your own bookmaker), simply reply with "
-        "the odds — for example: 4.20\n\n"
-        "*Managing Your Bets*\n"
-        "• Tap \"✅ Track this bet\" on a calculation to log it — no typing required\n"
-        "• /pending — review your open bets and record results with a tap\n"
-        "• /bets — view your full tracked history\n"
-        "• /search claypole — search bets by name, fixture or result; stays in chat so Telegram search finds it later\n"
-        "• /summary — performance for today, the last 7 days, and all-time\n"
-        "• /result 3 W — mark bet #3 as won (W/L/V)\n\n"
-        "*Adjustments*\n"
-        "• /stake 35 — set the stake independently of odds, e.g. when a bet is split across bookmakers\n"
-        "• /blend 20 2.30 15 2.15 — calculate your effective odds across a split bet\n"
-        "• /recommend 2000 — get a recommended unit size for your current bankroll\n\n"
-        "*Exporting*\n"
-        "Say \"export\" to download a Bet-Analytix-ready CSV of your newly settled bets. "
-        "Use /export all to resync your full history.\n"
-        "/exportraw — full JSON dump of everything tracked, for outside analysis (not for Bet-Analytix import).\n\n"
-        "Quick-access buttons are available below.\n\n"
+        "Forward any OddsNotifier alert → instant Kelly stake.\n\n"
+        "*Daily workflow*\n"
+        "• Forward alert → tap *✅ Track this bet*\n"
+        "• Reply with new odds to override (e.g. `4.20`)\n"
+        "• /pending — settle open bets with one tap\n"
+        "• /bets — full history (Pending / Finalized)\n"
+        "• /summary — today / 7-day / all-time stats\n"
+        "• /search [name] — find a specific bet\n\n"
+        "Type /more for the full command reference.\n\n"
         + settings_text(settings),
         parse_mode="Markdown",
         reply_markup=main_menu_keyboard()
+    )
+
+
+async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    is_owner = user_id == OWNER_ID
+    await update.message.reply_text(
+        "*Full Command Reference*\n\n"
+
+        "📊 *Tracking*\n"
+        "• /pending — open bets; tap to mark Win / Loss / Void / Cashout\n"
+        "• /bets — paginated history split by Pending and Finalized\n"
+        "• /search [query] — search by team, market or result\n"
+        "• /summary — P&L and ROI for today, 7 days, all-time\n"
+        "• /result [N] W/L/V — set result by bet number\n"
+        "• /reopen [N] — revert a finalised bet back to pending\n\n"
+
+        "📐 *Calculations*\n"
+        "• /stake [amount] — override the stake on the last alert\n"
+        "• /blend [s1] [o1] [s2] [o2] — effective odds for a split bet\n"
+        "• /recommend [bankroll] — suggested unit size for current bank\n\n"
+
+        "⚙️ *Settings*\n"
+        "• /bank [amount] — set your total bankroll\n"
+        "• /unit [amount] — set your flat unit size\n"
+        "• /settings — view current configuration\n"
+        "• /kelly [0.0–1.0] — Kelly fraction (default 0.5)\n"
+        "• /maxunits [N] — max units per bet (default 2)\n"
+        "• /minev [%] — minimum EV threshold (default 3)\n\n"
+
+        "📁 *Export*\n"
+        "• /export — new settled bets since last export (Bet-Analytix CSV)\n"
+        "• /export [month] — e.g. `/export jul` or `/export 2026-07`\n"
+        "• /export all — full history re-export\n"
+        "• /exportraw — complete JSON dump for external analysis\n\n"
+        + ("👤 *Admin*\n"
+           "• /invite [id] — grant a user access\n"
+           "• /revoke [id] — remove a user's access\n\n"
+           if is_owner else ""),
+        parse_mode="Markdown"
     )
 
 
@@ -449,8 +594,17 @@ async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
     settings = get_settings(update.message.from_user.id)
     try:
         settings["bank"] = float(context.args[0])
+        # Baseline timestamp: settled P&L after this moment counts as "drift"
+        # from the configured bank, so the bot can warn when Kelly sizing has
+        # gone stale — the exact failure mode of July (fixed bank, shrinking
+        # real balance, effectively 3x over-Kelly).
+        settings["bank_set_date"] = datetime.now().strftime("%Y-%m-%d %H:%M")
         persist_settings()
-        await update.message.reply_text("Bank updated to EUR" + str(settings["bank"]))
+        _, pending_stake = pending_stake_total(bet_tracker.get(update.message.from_user.id, []))
+        msg = "Bank updated to EUR" + str(settings["bank"])
+        if pending_stake:
+            msg += "\n(EUR" + str(round(pending_stake, 2)) + " currently pending is not part of this number — set your liquid balance only)"
+        await update.message.reply_text(msg)
     except (IndexError, ValueError):
         await update.message.reply_text("Usage: `/bank 500`", parse_mode="Markdown")
 
@@ -1733,6 +1887,56 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def cmd_reopen(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Revert a finalized or deleted bet back to Pending — for when the wrong
+    result was tapped by mistake."""
+    user_id = update.message.from_user.id
+
+    if not context.args:
+        await update.message.reply_text(
+            "Usage: `/reopen 146` — reverts a finalized bet back to pending.\n"
+            "Use `/bets` → Finalized to find the bet number.",
+            parse_mode="Markdown"
+        )
+        return
+
+    try:
+        bet_num = int(context.args[0])
+    except ValueError:
+        await update.message.reply_text("Usage: `/reopen 146`", parse_mode="Markdown")
+        return
+
+    bets = bet_tracker.get(user_id, [])
+    if bet_num < 1 or bet_num > len(bets):
+        await update.message.reply_text("Bet #" + str(bet_num) + " not found.")
+        return
+
+    b = bets[bet_num - 1]
+    old_result = b.get("result", "Pending")
+
+    if old_result == "Pending":
+        await update.message.reply_text("Bet #" + str(bet_num) + " is already pending — nothing to revert.")
+        return
+
+    b["result"] = "Pending"
+    b["pnl"] = ""
+    b["exported"] = False   # allow re-export with the corrected result
+    persist_tracker()
+
+    msg = (
+        "↩️ *Bet #" + str(bet_num) + " reverted to pending*\n"
+        + bet_label(b, idx=bet_num - 1) + "\n\n"
+        + "Was: *" + old_result + "*\n"
+        "Use /pending to set the correct result."
+    )
+    if old_result not in ("Deleted",):
+        msg += (
+            "\n\n_If you already exported this to Bet\\-Analytix, "
+            "delete it there and re\\-export once you've set the correct result\\._"
+        )
+    await update.message.reply_text(msg, parse_mode="MarkdownV2")
+
+
 def _position_advisory(existing_bet, new_parsed, new_ev_pct, kind):
     """
     Full market-movement analysis when a new alert fires on the same match.
@@ -1791,18 +1995,32 @@ def _position_advisory(existing_bet, new_parsed, new_ev_pct, kind):
     lines.append("*📊 Market movement since your entry*")
 
     if len(entry_parts) >= 2 and len(new_fair_parts) >= 2:
-        # Show full line comparison
-        outcome_labels = ["Home", "Draw", "Away"]
+        # Build labels from what we actually know: the two alerted selections.
+        # Only fall back to positional names for any remaining unknown slot.
+        n = max(len(entry_parts), len(new_fair_parts))
+        labels = {}
+        if mkt_pos is not None:
+            labels[mkt_pos] = existing_bet.get("bet", "Your bet")
+        if new_mkt_pos is not None and new_mkt_pos != mkt_pos:
+            labels[new_mkt_pos] = new_sel
+        # Fill any unknown slot — "Draw" for the middle of a 3-way ML, generic otherwise
+        for i in range(n):
+            if i not in labels:
+                if n == 3 and _classify_market(existing_bet.get("bet", "")) == "ml":
+                    labels[i] = ["Home", "Draw", "Away"][i]
+                else:
+                    labels[i] = "Pos " + str(i)
+
         for i, (old_f, new_f) in enumerate(zip(entry_parts, new_fair_parts)):
             drift = new_f - old_f
             arrow = "▲" if drift > 0 else "▼"
-            is_yours  = (i == mkt_pos)
-            is_new    = (i == new_mkt_pos)
-            label = outcome_labels[i] if i < len(outcome_labels) else str(i)
+            is_yours = (i == mkt_pos)
+            is_new   = (i == new_mkt_pos)
+            label    = labels.get(i, str(i))
             tag = " ← *your bet*" if is_yours else (" ← *new alert*" if is_new else "")
             lines.append(
                 "  " + label + ": " + str(round(old_f, 3)) + " → " + str(round(new_f, 3)) +
-                "  " + arrow + " " + ("+{:.1f}".format(abs(drift)) if drift > 0 else "-{:.1f}".format(abs(drift))) +
+                "  " + arrow + " " + ("+{:.2f}".format(abs(drift)) if drift > 0 else "-{:.2f}".format(abs(drift))) +
                 tag
             )
     else:
@@ -2115,6 +2333,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 calc = calculate_ev(cached["fair_odds"], cached["my_odds"], settings)
                 note = "(odds adjusted: " + str(original_odds) + " to " + str(odds_override) + ")"
                 response = format_response(cached, calc, settings, note)
+                response += execution_guidance(cached["my_odds"], cached.get("alerted_odds", original_odds))
+                response += bank_drift_note(user_id)
                 calc_id = save_result(user_id, cached, calc)
                 sync_last_tracked(user_id)
                 await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
@@ -2133,6 +2353,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             note = "(odds adjusted: " + str(original_odds) + " to " + str(caption_odds) + ")"
         calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"], settings)
         response = format_response(parsed, calc, settings, note)
+        response += execution_guidance(parsed["my_odds"], parsed.get("alerted_odds", parsed["my_odds"]))
+        response += alert_age_note(update.message)
+        response += bank_drift_note(user_id)
         calc_id = save_result(user_id, parsed, calc)
 
         dup = find_exposure(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
@@ -2214,6 +2437,7 @@ def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(TypeHandler(Update, access_gate), group=-1)
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("more", cmd_more))
     app.add_handler(CommandHandler("settings", cmd_settings))
     app.add_handler(CommandHandler("bank", cmd_bank))
     app.add_handler(CommandHandler("unit", cmd_unit))
@@ -2224,6 +2448,7 @@ def main():
     app.add_handler(CommandHandler("export", cmd_export))
     app.add_handler(CommandHandler("exportraw", cmd_exportraw))
     app.add_handler(CommandHandler("result", cmd_result))
+    app.add_handler(CommandHandler("reopen", cmd_reopen))
     app.add_handler(CommandHandler("bets", cmd_bets))
     app.add_handler(CommandHandler("search", cmd_search))
     app.add_handler(CallbackQueryHandler(on_bets_search_hint, pattern="^bets_search_hint$"))
