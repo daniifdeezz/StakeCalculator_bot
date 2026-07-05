@@ -24,6 +24,7 @@ DEFAULT_SETTINGS = {
     "max_units": 2,
     "kelly": 0.50,
     "min_ev": 0.03,
+    "min_ev_low": 0.05,   # separate threshold for slow sub-2.0 markets
 }
 
 def get_settings(user_id):
@@ -274,6 +275,13 @@ def parse_alert(text, entities=None):
     if bold_position is None and len(fair_parts) > 1:
         bold_position = fair_parts.index(best_fair)
 
+    # Kickoff datetime — alerts carry it as "01.07.2026 12:30" under the
+    # fixture line. Needed to test the time-to-kickoff hypothesis: alerts
+    # near kickoff are priced against a near-closing (stable) Pinnacle line,
+    # while early alerts have hours of potential drift ahead of them.
+    ko_match = re.search(r'(\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2})', text)
+    kickoff = ko_match.group(1) if ko_match else ""
+
     return {
         "bet": bet_description,
         "my_odds": my_odds,
@@ -286,6 +294,7 @@ def parse_alert(text, entities=None):
         "match": match_name,
         "league": league,
         "sport": sport,
+        "kickoff": kickoff,
     }
 
 
@@ -320,6 +329,37 @@ def execution_guidance(current_odds, alerted_odds):
             "shopped-up bets ran *+14% ROI* in your data. This is the good pattern."
         )
     return ""
+
+
+def _mins_to_kickoff(ko_raw):
+    """Minutes until the listed kickoff, or None. Approximate — the alert's
+    timezone and the server clock may differ by a constant offset, but a
+    constant offset preserves relative comparisons across bets, which is
+    what the time-to-kickoff analysis needs."""
+    if not ko_raw:
+        return None
+    try:
+        ko = datetime.strptime(ko_raw, "%d.%m.%Y %H:%M")
+    except ValueError:
+        return None
+    return round((ko - datetime.now()).total_seconds() / 60)
+
+
+def kickoff_note(parsed):
+    mins = _mins_to_kickoff(parsed.get("kickoff", ""))
+    if mins is None or mins < -120:
+        return ""
+    if mins <= 15:
+        return (
+            "\n\n⏰ *Kickoff imminent* (listed " + parsed.get("kickoff", "") + ") — "
+            "little time left for the line to move after this alert."
+        )
+    hours, rem = divmod(mins, 60)
+    t = (str(hours) + "h " + str(rem) + "m") if hours else (str(rem) + "m")
+    note = "\n\n⏰ Kickoff in ~" + t + " (approx)."
+    if mins > 180:
+        note += " Plenty of time for lines to move before KO — stale-EV risk is higher on early alerts."
+    return note
 
 
 def bank_drift(user_id):
@@ -416,15 +456,24 @@ def format_response(parsed, calc, settings, note=""):
     edge = fair_prob - soft_prob
     capped_note = " (capped at max)" if calc["capped"] else ""
 
-    # Minimum odds to still have MIN_EV edge
-    min_odds = parsed["fair_odds"] * (1 + settings["min_ev"])
+    # Bracket-aware threshold: the min_ev buffer exists to absorb execution
+    # slippage, but the data showed slippage concentrates in fast 3-5 markets.
+    # Sub-2.0 markets are slow (bookmaker corrects lazily) and were fine even
+    # at below-alert execution — a full 8% buffer there just skips good bets.
+    effective_min_ev = min(settings["min_ev"], settings.get("min_ev_low", 0.05)) \
+        if parsed["my_odds"] < 2.0 else settings["min_ev"]
+
+    # Minimum odds to still have the required edge
+    min_odds = parsed["fair_odds"] * (1 + effective_min_ev)
 
     if calc["ev"] < 0:
         verdict = "\u274c SKIP - Negative EV"
-    elif calc["ev"] < settings["min_ev"]:
+    elif calc["ev"] < effective_min_ev:
         verdict = "\u274c SKIP - Below threshold"
     else:
         verdict = "\u2705 BET"
+        if parsed["my_odds"] < 2.0 and calc["ev"] < settings["min_ev"]:
+            verdict += "  (sub-2.0 threshold)"
 
     lines = [
         verdict,
@@ -480,6 +529,8 @@ def save_result(user_id, parsed, calc):
         "my_odds": parsed["my_odds"],
         "fair_odds": parsed["fair_odds"],
         "fair_parts_at_entry": fair_parts,   # full market line at bet time
+        "kickoff": parsed.get("kickoff", ""),
+        "mins_to_ko": _mins_to_kickoff(parsed.get("kickoff", "")),  # at calc time; approx (tz)
         "market_position": market_position,   # this bet's slot in that array
         "ev_pct": calc["ev"] * 100,
         "value_pct": calc["value_pct"],
@@ -570,7 +621,7 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /settings — view current configuration\n"
         "• /kelly [0.0–1.0] — Kelly fraction (default 0.5)\n"
         "• /maxunits [N] — max units per bet (default 2)\n"
-        "• /minev [%] — minimum EV threshold (default 3)\n\n"
+        "• /minev [%] — minimum EV threshold; `/minev 8 5` sets a lower one for sub-2.0 odds\n\n"
 
         "📁 *Export*\n"
         "• /export — new settled bets since last export (Bet-Analytix CSV)\n"
@@ -647,10 +698,21 @@ async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
     settings = get_settings(update.message.from_user.id)
     try:
         settings["min_ev"] = float(context.args[0]) / 100
+        if len(context.args) > 1:
+            settings["min_ev_low"] = float(context.args[1]) / 100
         persist_settings()
-        await update.message.reply_text("Min EV updated to " + str(context.args[0]) + "%")
+        low = settings.get("min_ev_low", 0.05)
+        await update.message.reply_text(
+            "Min EV updated: " + str(context.args[0]) + "% (odds 2.0+), " +
+            str(round(min(settings['min_ev'], low) * 100, 1)) + "% (odds under 2.0)\n"
+            "Set both with e.g. `/minev 8 5`",
+            parse_mode="Markdown"
+        )
     except (IndexError, ValueError):
-        await update.message.reply_text("Usage: `/minev 3`", parse_mode="Markdown")
+        await update.message.reply_text(
+            "Usage: `/minev 8` or `/minev 8 5` (second number = sub-2.0 odds threshold)",
+            parse_mode="Markdown"
+        )
 
 
 def track_keyboard(calc_id):
@@ -2334,6 +2396,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 note = "(odds adjusted: " + str(original_odds) + " to " + str(odds_override) + ")"
                 response = format_response(cached, calc, settings, note)
                 response += execution_guidance(cached["my_odds"], cached.get("alerted_odds", original_odds))
+                response += kickoff_note(cached)
                 response += bank_drift_note(user_id)
                 calc_id = save_result(user_id, cached, calc)
                 sync_last_tracked(user_id)
@@ -2354,6 +2417,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"], settings)
         response = format_response(parsed, calc, settings, note)
         response += execution_guidance(parsed["my_odds"], parsed.get("alerted_odds", parsed["my_odds"]))
+        response += kickoff_note(parsed)
         response += alert_age_note(update.message)
         response += bank_drift_note(user_id)
         calc_id = save_result(user_id, parsed, calc)
