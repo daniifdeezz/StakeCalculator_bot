@@ -23,8 +23,38 @@ DEFAULT_SETTINGS = {
     "unit_size": 0,     # unconfigured — must be set via /unit before calculations run
     "max_units": 2,
     "kelly": 0.50,
-    "min_ev": 0.03,
-    "min_ev_low": 0.05,   # separate threshold for slow sub-2.0 markets
+    # Raised from 3% -> 6% for 2.0+ odds. Measured execution slippage in the
+    # tracked sample: bets taken at exactly the alerted price ran -17.9% ROI,
+    # below it -16.5%. A 3% paper edge does not survive that; 6% leaves a
+    # buffer. Sub-2.0 markets showed no calibration error (implied 68.1% vs
+    # actual 68.4% win rate) and move slowly, so they keep a lower bar.
+    "min_ev": 0.06,
+    "min_ev_low": 0.03,   # separate threshold for slow sub-2.0 markets
+    # Hard odds ceiling. In the tracked sample odds 5.0+ ran -49.6% ROI and
+    # the scanner's fair probabilities were off by more than 2x there
+    # (implied 17.5% win rate, actual 7.5%). Odds 3-5 also underperformed
+    # (-13.8%). Everything above 3.5 is skipped by default; /maxodds to change.
+    "max_odds": 3.5,
+    # EV sanity ceiling. Claimed EV above this is almost never real edge —
+    # it's a stale line, a palp, or a scanner mis-read. The 20%+ EV bucket
+    # ran -20.3% ROI in the tracked sample (-17.0% in the full Bet-Analytix
+    # history). Alerts above it get a VERIFY verdict, not a stake.
+    "max_ev": 0.20,
+    # Edge shrink applied ONLY to the Kelly stake calculation (not to the
+    # bet/skip verdict). Calibration on 218 settled bets: 68 wins vs 83.2
+    # expected even at Pinnacle-fair probabilities (z = -2.26), i.e. the
+    # claimed edge is systematically overstated. Staking on half the claimed
+    # edge x 50% Kelly ~= quarter-Kelly on claimed numbers, which matches the
+    # standard recommendation for edges you can't fully trust.
+    "edge_shrink": 0.50,
+    # Use the live bank estimate (configured bank + settled P&L since /bank
+    # was set) for stake sizing when it has DROPPED below the configured
+    # bank. Prevents the July failure mode: bank falls 25%, every Kelly
+    # stake stays sized off the old number and digs the hole faster.
+    # Upsizing after wins still requires an explicit /bank update.
+    "auto_bank": True,
+    # Warn when total pending stake exceeds this fraction of bank.
+    "max_exposure": 0.20,
 }
 
 def get_settings(user_id):
@@ -168,12 +198,78 @@ logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def calculate_ev(fair_odds, my_odds, settings):
+def power_devig(odds_list):
+    """Power-method devig of a raw odds line: find k such that
+    sum((1/o)^k) = 1, return the devigged probabilities.
+
+    The scanner's own fair odds use the multiplicative method, which spreads
+    the vig proportionally and is known to overstate longshot probability
+    (favourite-longshot bias). The measured effect in the tracked sample was
+    large: at odds 5+ the scanner implied a 17.5% win rate, actual was 7.5%;
+    at odds <1.7 it was perfectly calibrated (68.1% vs 68.4%). Power devig
+    shifts probability from longshots to favourites, which corrects exactly
+    that pattern. Solved by bisection — sum((1/o)^k) is monotone in k.
+    """
+    if not odds_list or any(o <= 1.0 for o in odds_list):
+        return None
+    probs = [1.0 / o for o in odds_list]
+    total = sum(probs)
+    if total <= 1.0:      # no vig / bad data — nothing to remove
+        return probs
+    lo, hi = 1.0, 10.0
+    for _ in range(80):
+        k = (lo + hi) / 2
+        s = sum(p ** k for p in probs)
+        if s > 1.0:
+            lo = k
+        else:
+            hi = k
+    k = (lo + hi) / 2
+    return [p ** k for p in probs]
+
+
+def effective_bank(user_id, settings):
+    """Bank figure used for Kelly sizing. With auto_bank on, the live
+    estimate (configured bank + settled P&L since /bank was set) is used
+    whenever it is LOWER than the configured bank — stakes shrink with the
+    drawdown automatically. It never grows the bank on its own: scaling up
+    after a winning run stays a deliberate /bank decision."""
+    configured = settings.get("bank", 0)
+    if not settings.get("auto_bank", True):
+        return configured
+    d = bank_drift(user_id)
+    if not d:
+        return configured
+    _, live, _ = d
+    return min(configured, max(live, 0))
+
+
+def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None):
+    """EV + Kelly stake.
+
+    fair_odds          — the scanner's (multiplicative) fair odds; used for
+                         the displayed EV and the bet/skip verdict.
+    conservative_fair  — power-devig fair odds for the same selection, when
+                         the raw Pinnacle line could be parsed. The STAKE is
+                         always sized off the more pessimistic of the two,
+                         then shrunk by edge_shrink. Verdict stays on the
+                         scanner's number so alerts remain comparable with
+                         the scanner's own display.
+    """
     prob = 1 / fair_odds
     ev = (my_odds * prob) - 1
     value_pct = my_odds / fair_odds * 100
-    if ev > 0:
-        raw_stake = (ev / (my_odds - 1)) * settings["kelly"] * settings["bank"]
+
+    # sizing EV: worst case of scanner fair vs power fair, then shrunk
+    sizing_fair = max(fair_odds, conservative_fair or 0)
+    sizing_ev = (my_odds / sizing_fair) - 1
+    shrunk_ev = sizing_ev * settings.get("edge_shrink", 0.50)
+
+    if bank is None:
+        bank = settings["bank"]
+
+    if shrunk_ev > 0:
+        raw_stake = (shrunk_ev / (my_odds - 1)) * settings["kelly"] * bank
     else:
         raw_stake = 0
 
@@ -183,11 +279,15 @@ def calculate_ev(fair_odds, my_odds, settings):
     return {
         "prob": prob,
         "ev": ev,
+        "sizing_ev": sizing_ev,
+        "shrunk_ev": shrunk_ev,
+        "conservative_fair": conservative_fair,
         "value_pct": value_pct,
         "raw_stake": raw_stake,
         "stake": capped_stake,
         "units": units,
         "capped": raw_stake > max_stake,
+        "bank_used": bank,
     }
 
 
@@ -226,6 +326,20 @@ def parse_alert(text, entities=None):
         if emoji in text:
             sport = name
             break
+
+    # Raw Pinnacle line (pre-devig) — e.g. "ML (Pinnacle Odds) (EUR 50)\nPayout: 92.7%\n1.662 - 2.120".
+    # Needed to run our own power devig alongside the scanner's multiplicative
+    # fair odds. Payout % and stake limit are noise between the header and the
+    # odds, so allow up to two intervening lines.
+    pinn_match = re.search(
+        r'Pinnacle Odds\)[^\n]*\n(?:[^\n]*\n){0,2}?\s*([\d.]+ - [\d.]+(?:\s*-\s*[\d.]+)?)\s*\n',
+        text)
+    pinnacle_parts = []
+    if pinn_match:
+        try:
+            pinnacle_parts = [float(x.strip()) for x in pinn_match.group(1).split('-')]
+        except ValueError:
+            pinnacle_parts = []
 
     fair_match = re.search(r'Fair Odds\)\s*\n([\d.]+ - [\d.]+(?:\s*-\s*[\d.]+)?)', text)
     if not fair_match:
@@ -282,12 +396,27 @@ def parse_alert(text, entities=None):
     ko_match = re.search(r'(\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2})', text)
     kickoff = ko_match.group(1) if ko_match else ""
 
+    # ── Power-devig fair odds for this selection ──────────────────────────────
+    # Runs when the raw Pinnacle line was parsed, has the same shape as the
+    # fair line, and we know which slot in it is ours (bold entity or the
+    # closest-match heuristic above). Multiplicative devig (the scanner's
+    # method) overstated longshot win probability by 2x+ in the tracked data;
+    # the power method removes proportionally more vig from longshots.
+    conservative_fair = None
+    if (pinnacle_parts and len(pinnacle_parts) == len(fair_parts)
+            and bold_position is not None and bold_position < len(pinnacle_parts)):
+        devigged = power_devig(pinnacle_parts)
+        if devigged and devigged[bold_position] > 0:
+            conservative_fair = round(1.0 / devigged[bold_position], 3)
+
     return {
         "bet": bet_description,
         "my_odds": my_odds,
         "alerted_odds": my_odds,
         "fair_odds": best_fair,
         "fair_parts": fair_parts,
+        "pinnacle_parts": pinnacle_parts,        # raw pre-devig Pinnacle line
+        "conservative_fair": conservative_fair,  # power-devig fair for this pick
         "market_position_hint": bold_position,  # direct from bold, or heuristic
         "bold_detected": bold_fair is not None,  # flag so save_result can trust it fully
         "header_value": header_value,
@@ -417,6 +546,54 @@ def bank_drift_note(user_id):
     )
 
 
+def risk_notes(user_id, settings):
+    """Two circuit-breaker advisories, appended to every calculation:
+
+    1. Exposure — total pending stake vs bank. Kelly assumes bets settle
+       one at a time; at the observed pace of ~18 alerts/day the pending
+       pile can quietly become a third of the bank, and simultaneous losses
+       hit far harder than the per-bet Kelly math accounts for.
+    2. Daily stop — realized P&L today. A tilt-brake, not math: after a
+       -10%-of-bank day, the best EV decision has repeatedly been to stop
+       reading alerts until tomorrow.
+    """
+    notes = ""
+    bank = effective_bank(user_id, settings) or settings.get("bank", 0)
+    if not bank:
+        return notes
+    bets = bet_tracker.get(user_id, [])
+
+    n_pending, pending_stake = pending_stake_total(bets)
+    cap = settings.get("max_exposure", 0.20)
+    if pending_stake > bank * cap:
+        notes += (
+            "\n\n\U0001f6d1 *Exposure: EUR" + str(round(pending_stake, 2)) + " pending across "
+            + str(n_pending) + " bets — " + str(round(pending_stake / bank * 100)) + "% of bank* "
+            "(your cap: " + str(int(cap * 100)) + "%). Kelly sizing assumes sequential bets; "
+            "consider letting some settle before adding more."
+        )
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    day_pnl = 0.0
+    for b in bets:
+        if b.get("result") in ("Pending", "Deleted", None):
+            continue
+        if not str(b.get("datetime", "")).startswith(today):
+            continue
+        try:
+            day_pnl += float(b.get("pnl") or 0)
+        except (TypeError, ValueError):
+            pass
+    if day_pnl <= -0.10 * bank:
+        notes += (
+            "\n\n\U0001f6d1 *Daily stop: " + str(round(day_pnl, 2)) + " today ("
+            + str(round(day_pnl / bank * 100)) + "% of bank).* Variance this size is normal "
+            "for this strategy — chasing it back today is not. Strongly consider stopping "
+            "until tomorrow."
+        )
+    return notes
+
+
 def alert_age_minutes(message):
     """Age of a forwarded alert, from Telegram's forward metadata.
     Supports both the modern forward_origin API and the legacy
@@ -466,31 +643,80 @@ def format_response(parsed, calc, settings, note=""):
     # Minimum odds to still have the required edge
     min_odds = parsed["fair_odds"] * (1 + effective_min_ev)
 
+    max_odds = settings.get("max_odds", 3.5)
+    max_ev = settings.get("max_ev", 0.20)
+    price_drift = parsed["my_odds"] - parsed.get("alerted_odds", parsed["my_odds"])
+
     if calc["ev"] < 0:
         verdict = "\u274c SKIP - Negative EV"
     elif calc["ev"] < effective_min_ev:
         verdict = "\u274c SKIP - Below threshold"
+    elif parsed["my_odds"] > max_odds:
+        # Odds above the cap: -49.6% ROI at 5.0+ and fair probs off by 2x+
+        # in the tracked data. The variance alone at these odds swamps any
+        # realistic edge even when the number is right.
+        verdict = ("\u274c SKIP - Odds above " + str(max_odds) + " cap "
+                   "(longshots ran -50% ROI in your data; /maxodds to change)")
+    elif calc["ev"] > max_ev:
+        # Too good to be true. Real soft-book mistakes this size get pulled
+        # in seconds; what's left is stale lines and scanner mis-reads.
+        verdict = ("\u26a0\ufe0f VERIFY - EV above " + str(int(max_ev * 100)) + "% sanity cap. "
+                   "Check the live Pinnacle line yourself before betting — "
+                   "20%+ EV alerts ran -20% ROI in your data. Not staked.")
+    elif price_drift < -0.01:
+        # Execution rule, now enforced: taking a worse price than alerted
+        # ran -16.5% ROI. If the price is gone, the edge is gone.
+        verdict = "\u274c SKIP - Odds below alerted price (ran -16.5% ROI in your data)"
     else:
         verdict = "\u2705 BET"
         if parsed["my_odds"] < 2.0 and calc["ev"] < settings["min_ev"]:
             verdict += "  (sub-2.0 threshold)"
 
+    blocked = verdict.startswith("\u274c") or verdict.startswith("\u26a0")
+    # save_result runs after format_response in every flow — flag the calc so
+    # a skipped bet that gets tracked anyway starts at stake 0 (use /stake to
+    # set what you actually bet if you override the verdict).
+    calc["blocked"] = blocked
+
+    fair_line = "Fair odds: " + str(parsed["fair_odds"]) + " (scanner)"
+    cons = calc.get("conservative_fair") or parsed.get("conservative_fair")
+    if cons:
+        fair_line += " | " + str(cons) + " (power devig)"
+
     lines = [
         verdict,
         "",
         "*" + parsed["bet"] + " @ " + str(parsed["my_odds"]) + "*",
-        "Fair odds: " + str(parsed["fair_odds"]),
+        fair_line,
         "Min odds to bet: " + str(round(min_odds, 3)),
         "",
         "Value: " + str(round(value, 1)) + "%",
-        "EV: " + str(round(ev_pct, 2)) + "%",
+        "EV: " + str(round(ev_pct, 2)) + "% (scanner)",
+    ]
+    if cons:
+        cons_ev = (parsed["my_odds"] / cons - 1) * 100
+        lines.append("EV: " + str(round(cons_ev, 2)) + "% (power devig — stake is sized off the worse of the two)")
+    lines += [
         "",
         "Pinnacle prob: " + str(round(fair_prob, 1)) + "%",
         "Softbook prob: " + str(round(soft_prob, 1)) + "%",
         "Edge: +" + str(round(edge, 1)) + "%",
         "",
-        "Stake: EUR" + str(stake) + " (" + str(round(units, 2)) + "u)" + capped_note,
     ]
+    if blocked:
+        lines.append("Stake: EUR0 — skipped bets get no stake. (Would have been EUR"
+                     + str(stake) + " / " + str(round(units, 2)) + "u.)")
+    else:
+        lines.append("Stake: EUR" + str(stake) + " (" + str(round(units, 2)) + "u)" + capped_note)
+        if calc.get("bank_used") is not None and calc["bank_used"] < settings.get("bank", 0):
+            lines.append("_(sized off live bank EUR" + str(round(calc["bank_used"]))
+                         + " — configured EUR" + str(settings["bank"])
+                         + " minus your drawdown since it was set)_")
+        if calc.get("shrunk_ev") is not None and calc.get("sizing_ev", 0) > 0:
+            lines.append("_(Kelly input: " + str(round(calc["shrunk_ev"] * 100, 1))
+                         + "% = " + str(round(calc["sizing_ev"] * 100, 1))
+                         + "% edge x " + str(int(settings.get("edge_shrink", 0.5) * 100))
+                         + "% trust — your tracked results run well below claimed EV)_")
 
     if note:
         lines.append("")
@@ -537,7 +763,9 @@ def save_result(user_id, parsed, calc):
         "pinnacle_prob": fair_prob,
         "soft_prob": soft_prob,
         "edge": fair_prob - soft_prob,
-        "stake": round(calc["stake"]),
+        "conservative_fair": parsed.get("conservative_fair"),
+        "stake": 0 if calc.get("blocked") else round(calc["stake"]),
+        "skipped_by_filter": bool(calc.get("blocked")),
         "result": "Pending",
         "pnl": "",
     }
@@ -559,13 +787,23 @@ def settings_text(settings):
         "Unit size: EUR" + str(settings["unit_size"]) + "\n"
         "Kelly: " + str(int(settings["kelly"] * 100)) + "%\n"
         "Max units: " + str(settings["max_units"]) + "\n"
-        "Min EV: " + str(int(settings["min_ev"] * 100)) + "%\n\n"
+        "Min EV: " + str(round(settings["min_ev"] * 100, 1)) + "% (2.0+ odds) / "
+        + str(round(min(settings["min_ev"], settings.get("min_ev_low", 0.03)) * 100, 1)) + "% (sub-2.0)\n"
+        "Max odds: " + str(settings.get("max_odds", 3.5)) + "\n"
+        "EV sanity cap: " + str(int(settings.get("max_ev", 0.20) * 100)) + "%\n"
+        "Edge trust (staking): " + str(int(settings.get("edge_shrink", 0.5) * 100)) + "%\n"
+        "Auto-bank on drawdown: " + ("ON" if settings.get("auto_bank", True) else "OFF") + "\n"
+        "Exposure warning: " + str(int(settings.get("max_exposure", 0.20) * 100)) + "% of bank\n\n"
         "*Commands to update:*\n"
         "`/bank 500` - set bank\n"
         "`/unit 10` - set unit size\n"
         "`/kelly 50` - set kelly % (25/50/75/100)\n"
         "`/maxunits 2` - set max units\n"
-        "`/minev 3` - set min EV %"
+        "`/minev 6 3` - min EV % (2.0+ / sub-2.0)\n"
+        "`/maxodds 3.5` - odds ceiling (auto-SKIP above)\n"
+        "`/maxev 20` - EV sanity cap (VERIFY above)\n"
+        "`/shrink 50` - % of claimed edge used for staking\n"
+        "`/autobank on` - size stakes off live bank in drawdowns"
     )
 
 
@@ -620,6 +858,10 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /unit [amount] — set your flat unit size\n"
         "• /settings — view current configuration\n"
         "• /kelly [0.0–1.0] — Kelly fraction (default 0.5)\n"
+        "• /maxodds [3.5] — hard odds ceiling, auto-SKIP above\n"
+        "• /maxev [20] — EV%% sanity cap, VERIFY verdict above\n"
+        "• /shrink [50] — %% of claimed edge used when sizing stakes\n"
+        "• /autobank on|off — size stakes off live bank during drawdowns\n"
         "• /maxunits [N] — max units per bet (default 2)\n"
         "• /minev [%] — minimum EV threshold; `/minev 8 5` sets a lower one for sub-2.0 odds\n\n"
 
@@ -713,6 +955,76 @@ async def cmd_minev(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Usage: `/minev 8` or `/minev 8 5` (second number = sub-2.0 odds threshold)",
             parse_mode="Markdown"
         )
+
+
+async def cmd_maxodds(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
+    try:
+        value = float(context.args[0].replace(",", "."))
+        if value <= 1:
+            raise ValueError
+        settings["max_odds"] = value
+        persist_settings()
+        await update.message.reply_text(
+            "Max odds cap set to " + str(value) + ". Alerts above it get an automatic SKIP.\n"
+            "Context from your own data: odds 5.0+ ran -49.6% ROI (7.5% actual win rate vs "
+            "17.5% implied), odds 3.0-5.0 ran -13.8%. Raising this cap re-opens that bucket."
+        )
+    except (IndexError, ValueError):
+        await update.message.reply_text("Usage: `/maxodds 3.5`", parse_mode="Markdown")
+
+
+async def cmd_maxev(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
+    try:
+        value = float(context.args[0].replace(",", "."))
+        if value <= 0:
+            raise ValueError
+        settings["max_ev"] = value / 100
+        persist_settings()
+        await update.message.reply_text(
+            "EV sanity cap set to " + str(value) + "%. Alerts claiming more get a VERIFY "
+            "verdict (no stake) — in your data 20%+ EV alerts ran -20% ROI because that much "
+            "claimed edge is usually a stale line, not a soft-book mistake."
+        )
+    except (IndexError, ValueError):
+        await update.message.reply_text("Usage: `/maxev 20`", parse_mode="Markdown")
+
+
+async def cmd_shrink(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
+    try:
+        value = float(context.args[0].replace(",", "."))
+        if not 0 < value <= 100:
+            raise ValueError
+        settings["edge_shrink"] = value / 100
+        persist_settings()
+        await update.message.reply_text(
+            "Edge trust set to " + str(value) + "% — stakes are sized on that fraction of the "
+            "claimed edge (verdicts unchanged).\n"
+            "Why it exists: across 218 settled bets you won 68 vs 83 expected even at "
+            "Pinnacle-fair probabilities, so the claimed EV overstates the real one. "
+            "100% = trust alerts fully (old behaviour)."
+        )
+    except (IndexError, ValueError):
+        await update.message.reply_text("Usage: `/shrink 50` (percent of claimed edge used for staking)", parse_mode="Markdown")
+
+
+async def cmd_autobank(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    settings = get_settings(update.message.from_user.id)
+    arg = (context.args[0].lower() if context.args else "")
+    if arg in ("on", "off"):
+        settings["auto_bank"] = (arg == "on")
+        persist_settings()
+    state = "ON" if settings.get("auto_bank", True) else "OFF"
+    await update.message.reply_text(
+        "Auto-bank is " + state + ". (`/autobank on|off`)\n\n"
+        "When ON, stakes size off your live bank (configured bank + settled P&L since /bank "
+        "was set) whenever it's LOWER than the configured bank — so a drawdown shrinks every "
+        "stake automatically instead of Kelly digging the hole faster. It never sizes UP on "
+        "its own; scaling up stays a deliberate /bank decision.",
+        parse_mode="Markdown"
+    )
 
 
 def track_keyboard(calc_id):
@@ -2392,12 +2704,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 cached = dict(last_parsed[user_id])
                 original_odds = cached["my_odds"]
                 cached["my_odds"] = odds_override
-                calc = calculate_ev(cached["fair_odds"], cached["my_odds"], settings)
+                calc = calculate_ev(cached["fair_odds"], cached["my_odds"], settings,
+                                    conservative_fair=cached.get("conservative_fair"),
+                                    bank=effective_bank(user_id, settings))
                 note = "(odds adjusted: " + str(original_odds) + " to " + str(odds_override) + ")"
                 response = format_response(cached, calc, settings, note)
                 response += execution_guidance(cached["my_odds"], cached.get("alerted_odds", original_odds))
                 response += kickoff_note(cached)
                 response += bank_drift_note(user_id)
+                response += risk_notes(user_id, settings)
                 calc_id = save_result(user_id, cached, calc)
                 sync_last_tracked(user_id)
                 await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
@@ -2414,12 +2729,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             original_odds = parsed["my_odds"]
             parsed["my_odds"] = caption_odds
             note = "(odds adjusted: " + str(original_odds) + " to " + str(caption_odds) + ")"
-        calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"], settings)
+        calc = calculate_ev(parsed["fair_odds"], parsed["my_odds"], settings,
+                            conservative_fair=parsed.get("conservative_fair"),
+                            bank=effective_bank(user_id, settings))
         response = format_response(parsed, calc, settings, note)
         response += execution_guidance(parsed["my_odds"], parsed.get("alerted_odds", parsed["my_odds"]))
         response += kickoff_note(parsed)
         response += alert_age_note(update.message)
         response += bank_drift_note(user_id)
+        response += risk_notes(user_id, settings)
         calc_id = save_result(user_id, parsed, calc)
 
         dup = find_exposure(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
@@ -2464,7 +2782,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             fair_odds = float(parts[0].replace(",", "."))
             my_odds = float(parts[1].replace(",", "."))
             if fair_odds > 1 and my_odds > 1:
-                calc = calculate_ev(fair_odds, my_odds, settings)
+                calc = calculate_ev(fair_odds, my_odds, settings,
+                                    bank=effective_bank(user_id, settings))
                 parsed_manual = {
                     "bet": "Manual entry",
                     "my_odds": my_odds,
@@ -2508,6 +2827,10 @@ def main():
     app.add_handler(CommandHandler("kelly", cmd_kelly))
     app.add_handler(CommandHandler("maxunits", cmd_maxunits))
     app.add_handler(CommandHandler("minev", cmd_minev))
+    app.add_handler(CommandHandler("maxodds", cmd_maxodds))
+    app.add_handler(CommandHandler("maxev", cmd_maxev))
+    app.add_handler(CommandHandler("shrink", cmd_shrink))
+    app.add_handler(CommandHandler("autobank", cmd_autobank))
     app.add_handler(CommandHandler("track", cmd_track))
     app.add_handler(CommandHandler("export", cmd_export))
     app.add_handler(CommandHandler("exportraw", cmd_exportraw))
