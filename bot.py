@@ -681,7 +681,11 @@ def analyze_movements(user_id, mv):
         tail = series[-3:] if len(series) >= 3 else series
         recent = (tail[-1] - tail[0]) / tail[0]
 
-        # estimated live EV: scale the alert's fair odds by the line move
+        # ── Updated Pinnacle / fair / EV / stake from the LATEST snapshot ──
+        # Preferred path: the movement row has the same shape as the alert's
+        # market -> run a full power devig on the fresh row (proper fair
+        # odds). Fallback (column counts differ, e.g. 2-col view of a 3-way
+        # market): scale the alert's fair odds by the ratio of the line move.
         fair_entry = ctx.get("fair_odds")
         pinn_entry = None
         pos = ctx.get("market_position_hint")
@@ -689,14 +693,32 @@ def analyze_movements(user_id, mv):
         if pos is not None and pos < len(pinn):
             pinn_entry = pinn[pos]
         if fair_entry and pinn_entry and ctx.get("my_odds"):
-            fair_now = fair_entry * last / pinn_entry
+            last_row = snaps[-1]["odds"][:n_cols]
+            fair_now = None
+            if len(last_row) == len(pinn) and col is not None:
+                devigged = power_devig(last_row)
+                if devigged and devigged[col] > 0:
+                    fair_now = 1.0 / devigged[col]
+                    method = "power devig of latest line"
+            if fair_now is None:
+                fair_now = fair_entry * last / pinn_entry
+                method = "scaled from entry devig"
             ev_now = (ctx["my_odds"] / fair_now - 1) * 100
             ev_alert = (ctx["my_odds"] / fair_entry - 1) * 100
-            lines += ["", "Your odds " + str(ctx["my_odds"]) + " | est. fair now ~"
-                      + str(round(fair_now, 3)) + " → *est. EV now "
-                      + ("+" if ev_now >= 0 else "") + str(round(ev_now, 1))
-                      + "%* (was " + ("+" if ev_alert >= 0 else "") + str(round(ev_alert, 1))
-                      + "% at alert)"]
+            lines += ["",
+                      "Updated Pinnacle: " + str(last) + " (was " + str(pinn_entry) + ")",
+                      "Updated fair: " + str(round(fair_now, 3)) + " (was " + str(fair_entry)
+                      + ", " + method + ")",
+                      "*Updated EV @ " + str(ctx["my_odds"]) + ": "
+                      + ("+" if ev_now >= 0 else "") + str(round(ev_now, 2))
+                      + "%* (was " + ("+" if ev_alert >= 0 else "") + str(round(ev_alert, 2)) + "%)"]
+            # updated stake at the fresh numbers, same pipeline as an alert
+            settings = get_settings(user_id)
+            if is_configured(settings) and ev_now > 0:
+                fresh = calculate_ev(round(fair_now, 3), ctx["my_odds"], settings,
+                                     bank=effective_bank(user_id, settings))
+                lines.append("Updated stake: EUR" + str(round(fresh["stake"]))
+                             + " (" + str(round(fresh["units"], 2)) + "u)")
             if ev_now < 0:
                 verdicts.append("🔴 The move has already eaten the edge — est. EV is negative. Skip.")
             elif ev_now < ev_alert - 2:
@@ -765,6 +787,12 @@ def alert_age_note(message):
 
 
 def format_response(parsed, calc, settings, note=""):
+    """Screenshot-style layout (the original). Verdict, selection, fair/min
+    odds, value/EV, probabilities, stake. The power-devig line only appears
+    when it is MORE conservative than the scanner's own number (lower EV) —
+    when they agree there is nothing to add. All situational notes (bank
+    drift, kickoff, limits...) are sent as a separate message by the caller
+    so this card stays clean."""
     ev_pct = calc["ev"] * 100
     stake = round(calc["stake"])
     units = calc["units"]
@@ -772,127 +800,114 @@ def format_response(parsed, calc, settings, note=""):
     soft_prob = 1 / parsed["my_odds"] * 100
     edge = fair_prob - soft_prob
 
-    # Bracket-aware threshold: the min_ev buffer exists to absorb execution
-    # slippage, but the data showed slippage concentrates in fast 3-5 markets.
-    # Sub-2.0 markets are slow (bookmaker corrects lazily) and were fine even
-    # at below-alert execution — a full buffer there just skips good bets.
+    # Bracket-aware threshold: min_ev absorbs execution slippage, which the
+    # data showed concentrates in fast 2.0+ markets; slow sub-2.0 markets
+    # keep a lower bar (they were perfectly calibrated).
     effective_min_ev = min(settings["min_ev"], settings.get("min_ev_low", 0.05)) \
         if parsed["my_odds"] < 2.0 else settings["min_ev"]
-
-    # Minimum odds to still have the required edge
     min_odds = parsed["fair_odds"] * (1 + effective_min_ev)
 
     max_odds = settings.get("max_odds", 3.5)
     max_ev = settings.get("max_ev", 0.20)
     price_drift = parsed["my_odds"] - parsed.get("alerted_odds", parsed["my_odds"])
 
-    # Verdict + a short reason. The full data justification for each rule
-    # lives in /why; the alert reply stays scannable.
     if calc["ev"] < 0:
-        verdict, reason = "\u274c SKIP", "negative EV"
+        verdict = "\u274c SKIP - Negative EV"
     elif calc["ev"] < effective_min_ev:
-        verdict, reason = "\u274c SKIP", ("EV " + str(round(ev_pct, 1)) + "% < "
-                                          + str(round(effective_min_ev * 100, 1)) + "% min")
+        verdict = "\u274c SKIP - Below threshold"
     elif parsed["my_odds"] > max_odds:
-        # -49.6% ROI at 5.0+ in the tracked data; fair probs off by 2x+.
-        verdict, reason = "\u274c SKIP", "odds > " + str(max_odds) + " cap"
+        verdict = "\u274c SKIP - Odds above " + str(max_odds) + " cap"
     elif calc["ev"] > max_ev:
-        # Too good to be true — stale line / mis-read until proven otherwise.
-        verdict, reason = "\u26a0\ufe0f VERIFY", ("EV " + str(round(ev_pct, 0)).rstrip("0").rstrip(".")
-                                                 + "% > " + str(int(max_ev * 100))
-                                                 + "% cap — check live line, not staked")
+        verdict = "\u26a0\ufe0f VERIFY - EV above " + str(int(max_ev * 100)) + "% cap, check live line"
     elif price_drift < -0.01:
-        # Enforced execution rule: worse price than alerted ran -16.5% ROI.
-        verdict, reason = "\u274c SKIP", "price below alert"
+        verdict = "\u274c SKIP - Odds below alerted price"
     else:
-        verdict, reason = "\u2705 BET", ""
-        if parsed["my_odds"] < 2.0 and calc["ev"] < settings["min_ev"]:
-            reason = "sub-2.0 rule"
+        verdict = "\u2705 BET"
 
     blocked = verdict.startswith("\u274c") or verdict.startswith("\u26a0")
     # save_result runs after format_response in every flow — flag the calc so
-    # a skipped bet that gets tracked anyway starts at stake 0 (use /stake to
-    # set what you actually bet if you override the verdict).
+    # a skipped bet that gets tracked anyway starts at stake 0.
     calc["blocked"] = blocked
 
-    verbose = settings.get("verbose", False)
-    cons = calc.get("conservative_fair") or parsed.get("conservative_fair")
-
-    # ── Compact layout (default): 3-4 lines ─────────────────────────────────
-    if not verbose:
-        if blocked:
-            head = verdict + " — " + reason
-        else:
-            head = (verdict + " *EUR" + str(stake) + "* (" + str(round(units, 2)) + "u)"
-                    + (" — capped" if calc["capped"] else "")
-                    + ((" — " + reason) if reason else ""))
-        lines = [
-            head,
-            parsed["bet"] + " @ " + str(parsed["my_odds"])
-            + " | fair " + str(parsed["fair_odds"])
-            + " | EV " + ("+" if ev_pct >= 0 else "") + str(round(ev_pct, 1)) + "%",
-            "Min odds " + str(round(min_odds, 2)),
-        ]
-        if not blocked and calc.get("bank_used") is not None \
-                and calc["bank_used"] < settings.get("bank", 0):
-            lines.append("💼 sized off live bank EUR" + str(round(calc["bank_used"])))
-        quality = market_quality_note(parsed)
-        if quality:
-            lines.append(quality)
-        if note:
-            lines.append(note)
-        return "\n".join(lines)
-
-    # ── Verbose layout (/verbose on) ─────────────────────────────────────────
-    fair_line = "Fair odds: " + str(parsed["fair_odds"]) + " (scanner)"
-    if cons:
-        fair_line += " | " + str(cons) + " (power devig)"
-
     lines = [
-        verdict + ((" — " + reason) if reason else ""),
+        verdict,
         "",
         "*" + parsed["bet"] + " @ " + str(parsed["my_odds"]) + "*",
-        fair_line,
+        "Fair odds: " + str(parsed["fair_odds"]),
         "Min odds to bet: " + str(round(min_odds, 3)),
         "",
         "Value: " + str(round(calc["value_pct"], 1)) + "%",
-        "EV: " + str(round(ev_pct, 2)) + "% (scanner)",
+        "EV: " + str(round(ev_pct, 2)) + "%",
     ]
-    if cons:
+
+    # Power devig shown only when it disagrees downward with the scanner
+    # (cons fair > scanner fair => lower EV). Stakes are already sized off
+    # the worse of the two either way.
+    cons = calc.get("conservative_fair") or parsed.get("conservative_fair")
+    if cons and cons > parsed["fair_odds"] + 0.001:
         cons_ev = (parsed["my_odds"] / cons - 1) * 100
-        lines.append("EV: " + str(round(cons_ev, 2)) + "% (power devig — stake sized off the worse of the two)")
+        lines.append("EV (power devig): " + str(round(cons_ev, 2))
+                     + "% — stake sized off this")
+
     lines += [
         "",
         "Pinnacle prob: " + str(round(fair_prob, 1)) + "%",
         "Softbook prob: " + str(round(soft_prob, 1)) + "%",
-        "Edge: +" + str(round(edge, 1)) + "%",
+        "Edge: " + ("+" if edge >= 0 else "") + str(round(edge, 1)) + "%",
         "",
     ]
     if blocked:
-        lines.append("Stake: EUR0 — skipped bets get no stake. (Would have been EUR"
-                     + str(stake) + " / " + str(round(units, 2)) + "u.)")
+        lines.append("Stake: EUR0 (skipped — would have been EUR" + str(stake) + ")")
     else:
         lines.append("Stake: EUR" + str(stake) + " (" + str(round(units, 2)) + "u)"
                      + (" (capped at max)" if calc["capped"] else ""))
-        if calc.get("bank_used") is not None and calc["bank_used"] < settings.get("bank", 0):
-            lines.append("_(sized off live bank EUR" + str(round(calc["bank_used"]))
-                         + " — configured EUR" + str(settings["bank"])
-                         + " minus your drawdown since it was set)_")
-        if calc.get("shrunk_ev") is not None and calc.get("sizing_ev", 0) > 0:
-            lines.append("_(Kelly input: " + str(round(calc["shrunk_ev"] * 100, 1))
-                         + "% = " + str(round(calc["sizing_ev"] * 100, 1))
-                         + "% edge x " + str(int(settings.get("edge_shrink", 0.5) * 100))
-                         + "% trust)_")
-
-    quality = market_quality_note(parsed, verbose=True)
-    if quality:
-        lines.append(quality)
 
     if note:
         lines.append("")
         lines.append(note)
 
     return "\n".join(lines)
+
+
+def build_notes(user_id, settings, parsed, calc, message=None, extra=""):
+    """Everything situational, gathered into ONE separate message so the
+    calculation card stays clean: market quality (limits/vig), execution
+    read, kickoff timing, alert age, bank drift, exposure and daily-stop
+    circuit breakers. Returns '' when nothing fires."""
+    parts = []
+    q = market_quality_note(parsed)
+    if q:
+        parts.append(q)
+    if parsed.get("alerted_odds") is not None and parsed.get("my_odds"):
+        g = execution_guidance(parsed["my_odds"], parsed["alerted_odds"])
+        if g:
+            parts.append(g.strip())
+    k = kickoff_note(parsed)
+    if k:
+        parts.append(k.strip())
+    if message is not None:
+        a = alert_age_note(message)
+        if a:
+            parts.append(a.strip())
+    b = bank_drift_note(user_id)
+    if b:
+        parts.append(b.strip())
+    r = risk_notes(user_id, settings)
+    if r:
+        parts.append(r.strip())
+    if not blocked_sizing_matches(calc, settings):
+        parts.append("\U0001f4bc sized off live bank EUR" + str(round(calc["bank_used"])))
+    if extra:
+        parts.append(extra.strip())
+    if not parts:
+        return ""
+    return "\u2139\ufe0f " + "\n".join(parts)
+
+
+def blocked_sizing_matches(calc, settings):
+    return not (calc.get("bank_used") is not None
+                and not calc.get("blocked")
+                and calc["bank_used"] < settings.get("bank", 0))
 
 
 def market_quality_note(parsed, verbose=False):
@@ -1018,8 +1033,7 @@ def settings_text(settings):
         "`/maxodds 3.5` - odds ceiling (auto-SKIP above)\n"
         "`/maxev 20` - EV sanity cap (VERIFY above)\n"
         "`/shrink 50` - % of claimed edge used for staking\n"
-        "`/autobank on` - size stakes off live bank in drawdowns\n"
-        "`/verbose on` - full alert breakdowns (short by default)"
+        "`/autobank on` - size stakes off live bank in drawdowns"
     )
 
 
@@ -1056,6 +1070,14 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "*Full Command Reference*\n\n"
 
+        "📨 *Just send me things* (no command needed)\n"
+        "• Forward an OddsNotifier *alert* → verdict card + stake, Track button. "
+        "Situational warnings arrive as a second message.\n"
+        "• Send a bare number (e.g. `2.35`) right after an alert → recalculated at your real odds\n"
+        "• Forward a *Movements* message → line-history read: trend, reversals, limits, "
+        "updated Pinnacle/fair/EV/stake from the latest snapshot\n"
+        "• Send `fair_odds my_odds` (e.g. `1.85 1.95`) → manual calculation\n\n"
+
         "📊 *Tracking*\n"
         "• /pending — open bets; tap to mark Win / Loss / Void / Cashout\n"
         "• /bets — paginated history split by Pending and Finalized\n"
@@ -1078,18 +1100,16 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /maxev [20] — EV%% sanity cap, VERIFY verdict above\n"
         "• /shrink [50] — %% of claimed edge used when sizing stakes\n"
         "• /autobank on|off — size stakes off live bank during drawdowns\n"
-        "• /close [bet#] 2.10 — log closing Pinnacle price, computes CLV\n"
-        "• /clv — CLV scoreboard + random bet to sample next\n"
-        "• /verbose on|off — full breakdown vs short replies\n"
-        "• /why — the data behind every rule\n"
         "• /maxunits [N] — max units per bet (default 2)\n"
-        "• /minev [%] — minimum EV threshold; `/minev 8 5` sets a lower one for sub-2.0 odds\n\n"
+        "• /minev [%] — minimum EV threshold; `/minev 6 3` sets a lower one for sub-2.0 odds\n"
+        "• /why — the data behind every rule\n\n"
 
         "📁 *Export*\n"
-        "• /export — new settled bets since last export (Bet-Analytix CSV)\n"
+        "• /export — new settled bets since last export (Bet-Analytix CSV; "
+        "comment holds EV + full match name)\n"
         "• /export [month] — e.g. `/export jul` or `/export 2026-07`\n"
         "• /export all — full history re-export\n"
-        "• /exportraw — complete JSON dump for external analysis\n\n"
+        "• /exportraw — complete JSON dump incl. `match_datetime` for CLV matching\n\n"
         + ("👤 *Admin*\n"
            "• /invite [id] — grant a user access\n"
            "• /revoke [id] — remove a user's access\n\n"
@@ -1706,13 +1726,7 @@ async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Pending: " + str(pending_n) + " bet" + ("s" if pending_n != 1 else "") +
         " | EUR" + str(round(pending_stake, 2)) + " at risk",
     ]
-    clv_n, clv_avg, clv_beat = _clv_stats(bets)
-    if clv_n:
-        lines.append(
-            "CLV: avg " + ("+" if clv_avg >= 0 else "") + str(round(clv_avg, 2)) + "% over "
-            + str(clv_n) + " sampled | beat close " + str(clv_beat) + "/" + str(clv_n)
-            + "  (/clv for details)"
-        )
+
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
@@ -2295,6 +2309,10 @@ def build_betanalytix_csv(bets):
 
         ev_pct = b.get("ev_pct")
         comment = ("EV " + str(round(ev_pct, 1)) + "%") if ev_pct is not None else ""
+        # Full fixture name in the comment so bets are searchable by match
+        # inside Bet-Analytix (kickoff datetime stays in /exportraw only).
+        if b.get("match"):
+            comment = (comment + " | " if comment else "") + str(b["match"])
 
         writer.writerow([
             dt_fmt,
@@ -2309,7 +2327,7 @@ def build_betanalytix_csv(bets):
             "",   # Category — same restriction
             "",   # Competition — same restriction (confirmed: this caused the import errors)
             "",   # BetType — same restriction, likely; selection text moved to Comment instead
-            (f"{b['closing_fair']:.3f}" if b.get("closing_fair") else ""),  # Closing — devigged close from /close
+            "",   # Closing — CLV handled by external tool
             round(b.get("pinnacle_prob", 0), 2),
             "",   # Commission
             "",   # Live
@@ -2320,36 +2338,6 @@ def build_betanalytix_csv(bets):
         ])
     output.seek(0)
     return output.getvalue().encode("utf-8")
-
-
-def _clv_stats(bets):
-    """(n, avg_clv_pct, beat_count) across bets that have a stored clv_pct."""
-    vals = []
-    for b in bets:
-        v = b.get("clv_pct")
-        if v in ("", None):
-            continue
-        try:
-            vals.append(float(v))
-        except (TypeError, ValueError):
-            pass
-    if not vals:
-        return 0, 0.0, 0
-    return len(vals), sum(vals) / len(vals), sum(1 for v in vals if v > 0)
-
-
-async def cmd_verbose(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    settings = get_settings(update.message.from_user.id)
-    arg = (context.args[0].lower() if context.args else "")
-    if arg in ("on", "off"):
-        settings["verbose"] = (arg == "on")
-        persist_settings()
-    state = "ON" if settings.get("verbose") else "OFF"
-    await update.message.reply_text(
-        "Verbose alerts: " + state + " (`/verbose on|off`)\n"
-        "OFF = 3-4 line replies. ON = full breakdown (probs, power devig, Kelly math).",
-        parse_mode="Markdown"
-    )
 
 
 async def cmd_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2371,133 +2359,6 @@ async def cmd_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "market; heavy vig means the devig is guessing.",
         parse_mode="Markdown"
     )
-
-
-async def cmd_close(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Log the closing Pinnacle price for a bet and compute its CLV.
-
-    `/close 2.10`      -> most recent settled bet still missing a close
-    `/close 146 2.10`  -> bet #146
-
-    The devigged closing price is estimated with the entry devig factor
-    (fair_at_entry / pinnacle_at_entry for this selection) — vig structure
-    on a market barely changes between alert time and kickoff. When the
-    entry Pinnacle price wasn't captured, the raw close is used instead;
-    that's the stricter test (raw close includes vig), so a positive CLV
-    is still trustworthy.
-    """
-    user_id = update.message.from_user.id
-    bets = bet_tracker.get(user_id, [])
-    args = context.args or []
-
-    try:
-        if len(args) >= 2:
-            idx = int(args[0]) - 1
-            close = float(args[1].replace(",", "."))
-        elif len(args) == 1:
-            close = float(args[0].replace(",", "."))
-            idx = None
-        else:
-            raise ValueError
-        if close <= 1.0:
-            raise ValueError
-    except ValueError:
-        await update.message.reply_text(
-            "Usage: `/close 2.10` (last settled bet without a close) or `/close 146 2.10`.\n"
-            "Send the *raw Pinnacle price at kickoff* for your selection — "
-            "OddsNotifier's Movements/Graph button shows it. I devig it myself.",
-            parse_mode="Markdown"
-        )
-        return
-
-    if idx is None:
-        # newest settled bet that doesn't have a closing price yet
-        idx = next((i for i in range(len(bets) - 1, -1, -1)
-                    if bets[i].get("result") not in ("Pending", "Deleted", None)
-                    and bets[i].get("clv_pct") in ("", None)), None)
-        if idx is None:
-            await update.message.reply_text(
-                "Every settled bet already has a closing price. "
-                "Use `/close 146 2.10` to overwrite a specific one.", parse_mode="Markdown")
-            return
-    if idx < 0 or idx >= len(bets):
-        await update.message.reply_text("Bet #" + str(idx + 1) + " not found.")
-        return
-
-    b = bets[idx]
-    my_odds = b.get("my_odds") or 0
-    if my_odds <= 1:
-        await update.message.reply_text("Bet #" + str(idx + 1) + " has no usable odds.")
-        return
-
-    fair_entry = b.get("fair_odds") or 0
-    pinn_entry = b.get("pinnacle_at_entry") or 0
-    if pinn_entry > 1 and fair_entry > pinn_entry:
-        factor = fair_entry / pinn_entry
-        factor_note = "devig factor " + str(round(factor, 3)) + " from entry line"
-    else:
-        factor = 1.0
-        factor_note = "no entry Pinnacle price stored — using raw close (strict)"
-
-    closing_fair = round(close * factor, 3)
-    clv = (my_odds / closing_fair - 1) * 100
-
-    b["closing_odds"] = close
-    b["closing_fair"] = closing_fair
-    b["clv_pct"] = round(clv, 2)
-    persist_tracker()
-
-    n, avg, beat = _clv_stats(bets)
-    sign = "+" if clv >= 0 else ""
-    verdict = "✅ beat the close" if clv > 0 else ("➖ matched it" if abs(clv) < 0.5 else "❌ lost to the close")
-    await update.message.reply_text(
-        "📉 *CLV logged — #" + str(idx + 1) + " " + b.get("bet", "") + " @ " + str(my_odds) + "*\n"
-        "Close: " + str(close) + " → fair " + str(closing_fair) + " (" + factor_note + ")\n"
-        "CLV: *" + sign + str(round(clv, 2)) + "%* " + verdict + "\n\n"
-        "Sample so far: " + str(n) + " bets | avg CLV " + ("+" if avg >= 0 else "") + str(round(avg, 2)) +
-        "% | beat close on " + str(beat) + "/" + str(n) + "\n"
-        "_Positive avg CLV over ~100 sampled bets = real edge. Negative = the alerts are stale steam,_ "
-        "_no matter what P&L says short-term._",
-        parse_mode="Markdown"
-    )
-
-
-async def cmd_clv(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """CLV scoreboard + a randomly picked settled bet to sample next.
-    Random selection matters: hand-picking bets to check biases the
-    sample toward ones that felt good."""
-    import random
-    user_id = update.message.from_user.id
-    bets = bet_tracker.get(user_id, [])
-    n, avg, beat = _clv_stats(bets)
-
-    lines = ["*📉 Closing Line Value*", ""]
-    if n:
-        lines.append(str(n) + " bets sampled | avg CLV " + ("+" if avg >= 0 else "")
-                     + str(round(avg, 2)) + "% | beat the close on " + str(beat) + "/" + str(n))
-        if n < 30:
-            lines.append("_Too few for a verdict yet — aim for 30+, ideally ~100._")
-        elif avg > 1:
-            lines.append("_Consistently beating the close — the filtered strategy has real edge._")
-        elif avg < -1:
-            lines.append("_Losing to the close — you're betting steam, not mistakes. Tighten filters or stop._")
-        else:
-            lines.append("_Hovering around the close — roughly breakeven expectation before limits/gubbing._")
-    else:
-        lines.append("No closes logged yet. After a bet settles, open the alert's "
-                     "*Movements/Graph*, read the Pinnacle price at kickoff, and send `/close <price>`.")
-
-    candidates = [i for i, b in enumerate(bets)
-                  if b.get("result") not in ("Pending", "Deleted", None)
-                  and b.get("clv_pct") in ("", None)]
-    if candidates:
-        i = random.choice(candidates)
-        b = bets[i]
-        lines += ["", "🎲 *Next random sample:* #" + str(i + 1) + " " + b.get("bet", "")
-                  + " @ " + str(b.get("my_odds", "?"))
-                  + ((" (" + b.get("match", "") + ")") if b.get("match") else ""),
-                  "Check its closing Pinnacle price, then `/close " + str(i + 1) + " <price>`"]
-    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
 async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2609,7 +2470,19 @@ async def cmd_exportraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Nothing to export — every tracked bet has been deleted.")
         return
 
-    json_bytes = json.dumps(export_bets, indent=2, ensure_ascii=False).encode("utf-8")
+    # Enrich each record with a normalized, searchable match datetime
+    # (from the alert's kickoff "dd.mm.yyyy HH:MM") so external CLV tools
+    # can match bets to fixtures by date/time directly.
+    enriched = []
+    for b in export_bets:
+        e = dict(b)
+        ko = e.get("kickoff", "")
+        try:
+            e["match_datetime"] = datetime.strptime(ko, "%d.%m.%Y %H:%M").strftime("%Y-%m-%d %H:%M")
+        except (ValueError, TypeError):
+            e["match_datetime"] = ""
+        enriched.append(e)
+    json_bytes = json.dumps(enriched, indent=2, ensure_ascii=False).encode("utf-8")
     doc = io.BytesIO(json_bytes)
     doc.name = "bot_bets_raw_" + datetime.now().strftime("%Y%m%d_%H%M") + ".json"
 
@@ -3134,18 +3007,20 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                     bank=effective_bank(user_id, settings))
                 note = "(odds adjusted: " + str(original_odds) + " to " + str(odds_override) + ")"
                 response = format_response(cached, calc, settings, note)
-                response += execution_guidance(cached["my_odds"], cached.get("alerted_odds", original_odds))
-                response += kickoff_note(cached)
-                response += bank_drift_note(user_id)
-                response += risk_notes(user_id, settings)
+                notes_msg = build_notes(user_id, settings, cached, calc)
                 calc_id = save_result(user_id, cached, calc)
                 sync_last_tracked(user_id)
                 await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
+                if notes_msg.strip():
+                    await update.message.reply_text(notes_msg, parse_mode="Markdown")
                 return
         except ValueError:
             pass
 
-    # OddsNotifier "Movements" message — line-history analysis for the last alert
+    # OddsNotifier "Movements" message. Two modes, auto-detected:
+    #  - kickoff already passed for a matching TRACKED bet -> the line is
+    #    closed; the last snapshot IS the closing price -> auto-log CLV.
+    #  - otherwise -> pre-bet analysis with fresh fair odds / EV / stake.
     if re.search(r'movements\s+for', forwarded_text, re.IGNORECASE) or \
             len(MOVE_SNAPSHOT_RE.findall(forwarded_text)) >= 2:
         mv = parse_movements(forwarded_text)
@@ -3167,11 +3042,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             conservative_fair=parsed.get("conservative_fair"),
                             bank=effective_bank(user_id, settings))
         response = format_response(parsed, calc, settings, note)
-        response += execution_guidance(parsed["my_odds"], parsed.get("alerted_odds", parsed["my_odds"]))
-        response += kickoff_note(parsed)
-        response += alert_age_note(update.message)
-        response += bank_drift_note(user_id)
-        response += risk_notes(user_id, settings)
+        notes_msg = build_notes(user_id, settings, parsed, calc, message=update.message)
         calc_id = save_result(user_id, parsed, calc)
 
         dup = find_exposure(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
@@ -3179,18 +3050,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             kind, dup_idx, dup_bet = dup
             dup_ref = "#" + str(dup_idx + 1) + " " + dup_bet.get("bet", "") + " @ " + str(dup_bet.get("my_odds", ""))
             if kind == "exact":
-                response += (
+                notes_msg += (
                     "\n\n⚠️ *Possible duplicate* — " + dup_ref + " is already pending. "
                     "Track again only if this is a separate bet (e.g. different bookmaker)."
                 )
             elif kind == "same_market":
-                response += (
+                notes_msg += (
                     "\n\n⚠️ *Same market, different outcome* — you already have " + dup_ref + " pending "
                     "on this match. These can't both win — intentional?"
                 )
             elif kind == "same_match":
                 market = _classify_market(dup_bet.get("bet", ""))
-                response += (
+                notes_msg += (
                     "\n\nℹ️ *Same match, different market* — already have a " + market + " bet "
                     "(" + dup_ref + ") pending on this fixture. Check your total exposure."
                 )
@@ -3204,9 +3075,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     dup_bet_with_idx, parsed, calc["ev"] * 100, kind
                 )
                 if advisory:
-                    response += advisory
+                    notes_msg += advisory
 
         await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
+        if notes_msg.strip():
+            await update.message.reply_text(notes_msg, parse_mode="Markdown")
         return
 
     # Manual: fair_odds my_odds
@@ -3265,9 +3138,6 @@ def main():
     app.add_handler(CommandHandler("maxev", cmd_maxev))
     app.add_handler(CommandHandler("shrink", cmd_shrink))
     app.add_handler(CommandHandler("autobank", cmd_autobank))
-    app.add_handler(CommandHandler("close", cmd_close))
-    app.add_handler(CommandHandler("clv", cmd_clv))
-    app.add_handler(CommandHandler("verbose", cmd_verbose))
     app.add_handler(CommandHandler("why", cmd_why))
     app.add_handler(CommandHandler("track", cmd_track))
     app.add_handler(CommandHandler("export", cmd_export))
