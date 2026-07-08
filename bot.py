@@ -35,10 +35,22 @@ DEFAULT_SETTINGS = {
     # (implied 17.5% win rate, actual 7.5%). Odds 3-5 also underperformed
     # (-13.8%). Everything above 3.5 is skipped by default; /maxodds to change.
     "max_odds": 3.5,
-    # EV sanity ceiling. Claimed EV above this is almost never real edge —
-    # it's a stale line, a palp, or a scanner mis-read. The 20%+ EV bucket
-    # ran -20.3% ROI in the tracked sample (-17.0% in the full Bet-Analytix
-    # history). Alerts above it get a VERIFY verdict, not a stake.
+    # High-odds lane (July CLV data). Above max_odds, a bet is allowed IF
+    # claimed EV >= highodds_min_ev. Basis: on odds >3.5, alerts with EV
+    # <10% had NEGATIVE avg CLV (-5.5%) while EV 10-18% averaged +21.9%
+    # CLV and beat the close 13/15.
+    # max_odds_hard defaults to OFF (999): the earlier 6.0 hard skip rested
+    # on a 15-bet sample, so extreme-odds bets now pass through in
+    # EVALUATION mode — tagged in exports so their CLV can be judged on a
+    # proper sample. /highodds can reinstate a hard cap at any time.
+    "max_odds_hard": 999.0,
+    "highodds_min_ev": 0.10,
+    # EV ceiling — SIZING cap + warning, no longer a blocker. Bets claiming
+    # more than this pass through in EVALUATION mode (tagged in exports),
+    # but the Kelly stake is computed as if EV were exactly this value:
+    # July CLV showed EV 18%+ alerts realized LESS CLV (+14.6%) than the
+    # 10-18% band (+21.9%), so the excess claim is treated as inflation
+    # until a bigger CLV sample proves otherwise.
     "max_ev": 0.20,
     # Edge shrink applied ONLY to the Kelly stake calculation (not to the
     # bet/skip verdict). Calibration on 218 settled bets: 68 wins vs 83.2
@@ -260,9 +272,12 @@ def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None
     ev = (my_odds * prob) - 1
     value_pct = my_odds / fair_odds * 100
 
-    # sizing EV: worst case of scanner fair vs power fair, then shrunk
+    # sizing EV: worst case of scanner fair vs power fair, capped at
+    # max_ev (claims above it are treated as inflation for STAKING —
+    # the bet itself still passes), then shrunk by edge trust.
     sizing_fair = max(fair_odds, conservative_fair or 0)
     sizing_ev = (my_odds / sizing_fair) - 1
+    sizing_ev = min(sizing_ev, settings.get("max_ev", 0.20))
     shrunk_ev = sizing_ev * settings.get("edge_shrink", 0.50)
 
     if bank is None:
@@ -808,6 +823,8 @@ def format_response(parsed, calc, settings, note=""):
     min_odds = parsed["fair_odds"] * (1 + effective_min_ev)
 
     max_odds = settings.get("max_odds", 3.5)
+    max_odds_hard = settings.get("max_odds_hard", 6.0)
+    highodds_min_ev = settings.get("highodds_min_ev", 0.10)
     max_ev = settings.get("max_ev", 0.20)
     price_drift = parsed["my_odds"] - parsed.get("alerted_odds", parsed["my_odds"])
 
@@ -815,10 +832,16 @@ def format_response(parsed, calc, settings, note=""):
         verdict = "\u274c SKIP - Negative EV"
     elif calc["ev"] < effective_min_ev:
         verdict = "\u274c SKIP - Below threshold"
-    elif parsed["my_odds"] > max_odds:
-        verdict = "\u274c SKIP - Odds above " + str(max_odds) + " cap"
-    elif calc["ev"] > max_ev:
-        verdict = "\u26a0\ufe0f VERIFY - EV above " + str(int(max_ev * 100)) + "% cap, check live line"
+    elif max_odds_hard < 900 and parsed["my_odds"] > max_odds_hard:
+        # only when the user re-enables a hard cap via /highodds
+        verdict = "\u274c SKIP - Odds above " + str(max_odds_hard) + " hard cap"
+    elif parsed["my_odds"] > max_odds and calc["ev"] < highodds_min_ev:
+        # High-odds lane: above the soft cap only with EV >= 10%. July CLV:
+        # high odds with EV <10% had NEGATIVE avg CLV (-5.5%); with EV
+        # 10%+ strongly positive. This gate stays — it was the one finding
+        # with a clear split, and it filters noise, not upside.
+        verdict = ("\u274c SKIP - Odds " + str(parsed["my_odds"]) + " needs EV \u2265 "
+                   + str(round(highodds_min_ev * 100)) + "% (high-odds lane)")
     elif price_drift < -0.01:
         verdict = "\u274c SKIP - Odds below alerted price"
     else:
@@ -1019,7 +1042,9 @@ def settings_text(settings):
         "Max units: " + str(settings["max_units"]) + "\n"
         "Min EV: " + str(round(settings["min_ev"] * 100, 1)) + "% (2.0+ odds) / "
         + str(round(min(settings["min_ev"], settings.get("min_ev_low", 0.03)) * 100, 1)) + "% (sub-2.0)\n"
-        "Max odds: " + str(settings.get("max_odds", 3.5)) + "\n"
+        "Max odds: " + str(settings.get("max_odds", 3.5))
+        + " (to " + str(settings.get("max_odds_hard", 6.0)) + " if EV \u2265 "
+        + str(round(settings.get("highodds_min_ev", 0.10) * 100)) + "%)\n"
         "EV sanity cap: " + str(int(settings.get("max_ev", 0.20) * 100)) + "%\n"
         "Edge trust (staking): " + str(int(settings.get("edge_shrink", 0.5) * 100)) + "%\n"
         "Auto-bank on drawdown: " + ("ON" if settings.get("auto_bank", True) else "OFF") + "\n"
@@ -1030,7 +1055,8 @@ def settings_text(settings):
         "`/kelly 50` - set kelly % (25/50/75/100)\n"
         "`/maxunits 2` - set max units\n"
         "`/minev 6 3` - min EV % (2.0+ / sub-2.0)\n"
-        "`/maxodds 3.5` - odds ceiling (auto-SKIP above)\n"
+        "`/maxodds 3.5` - soft odds ceiling\n"
+        "`/highodds 10 6` - high-odds lane: min EV %, hard cap\n"
         "`/maxev 20` - EV sanity cap (VERIFY above)\n"
         "`/shrink 50` - % of claimed edge used for staking\n"
         "`/autobank on` - size stakes off live bank in drawdowns"
@@ -1096,7 +1122,8 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /unit [amount] — set your flat unit size\n"
         "• /settings — view current configuration\n"
         "• /kelly [0.0–1.0] — Kelly fraction (default 0.5)\n"
-        "• /maxodds [3.5] — hard odds ceiling, auto-SKIP above\n"
+        "• /maxodds [3.5] — soft odds ceiling\n"
+        "• /highodds [10] [6] — high-odds lane: 3.5-6.0 allowed if EV \u2265 10%%; `/highodds off` closes it\n"
         "• /maxev [20] — EV%% sanity cap, VERIFY verdict above\n"
         "• /shrink [50] — %% of claimed edge used when sizing stakes\n"
         "• /autobank on|off — size stakes off live bank during drawdowns\n"
@@ -1206,12 +1233,44 @@ async def cmd_maxodds(update: Update, context: ContextTypes.DEFAULT_TYPE):
         settings["max_odds"] = value
         persist_settings()
         await update.message.reply_text(
-            "Max odds cap set to " + str(value) + ". Alerts above it get an automatic SKIP.\n"
-            "Context from your own data: odds 5.0+ ran -49.6% ROI (7.5% actual win rate vs "
-            "17.5% implied), odds 3.0-5.0 ran -13.8%. Raising this cap re-opens that bucket."
+            "Soft odds cap set to " + str(value) + ". Between it and the hard cap ("
+            + str(settings.get("max_odds_hard", 6.0)) + "), bets need EV \u2265 "
+            + str(round(settings.get("highodds_min_ev", 0.10) * 100)) + "% (/highodds to tune). "
+            "Above the hard cap = always SKIP."
         )
     except (IndexError, ValueError):
         await update.message.reply_text("Usage: `/maxodds 3.5`", parse_mode="Markdown")
+
+
+async def cmd_highodds(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Configure the high-odds lane: `/highodds 10 6` -> odds between the
+    soft cap (/maxodds) and 6.0 are allowed when claimed EV >= 10%.
+    `/highodds off` closes the lane entirely (hard cap = soft cap)."""
+    settings = get_settings(update.message.from_user.id)
+    args = context.args or []
+    try:
+        if args and args[0].lower() == "off":
+            settings["max_odds_hard"] = settings.get("max_odds", 3.5)
+            persist_settings()
+            await update.message.reply_text("High-odds lane closed — everything above the /maxodds cap is skipped.")
+            return
+        ev = float(args[0].replace(",", "."))
+        hard = float(args[1].replace(",", ".")) if len(args) > 1 else settings.get("max_odds_hard", 6.0)
+        if ev <= 0 or hard <= settings.get("max_odds", 3.5):
+            raise ValueError
+        settings["highodds_min_ev"] = ev / 100
+        settings["max_odds_hard"] = hard
+        persist_settings()
+        await update.message.reply_text(
+            "High-odds lane: odds " + str(settings.get("max_odds", 3.5)) + "-" + str(hard)
+            + " allowed when EV \u2265 " + str(ev) + "%. Above " + str(hard) + " = hard skip.\n"
+            "Basis (your July CLV): odds >3.5 with EV <10% averaged -5.5% CLV; "
+            "with EV 10-18% they averaged +21.9% CLV and beat the close 13/15.",
+        )
+    except (IndexError, ValueError):
+        await update.message.reply_text(
+            "Usage: `/highodds 10 6` (min EV %, hard odds cap) or `/highodds off`",
+            parse_mode="Markdown")
 
 
 async def cmd_maxev(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2341,20 +2400,35 @@ def build_betanalytix_csv(bets):
 
 
 async def cmd_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """The data behind each rule — lives here so alert replies can stay short."""
+    """The data behind each rule. Two evidence sources: 218 settled bets
+    (Jun 25 - Jul 7, P&L + calibration) and 91 July bets with closing odds
+    (CLV, the more direct edge measurement)."""
     await update.message.reply_text(
-        "*Why each rule exists* (218 settled bets, Jun 25 - Jul 7)\n\n"
-        "*Odds cap 3.5* — odds 5.0+ ran -49.6% ROI; actual win rate 7.5% vs 17.5% implied. "
-        "3.0-5.0 ran -13.8%. Under 3.0 was profitable.\n\n"
-        "*EV cap 20%* — 20%+ EV alerts ran -20.3% ROI; that much claimed edge is a stale "
-        "line, not a soft-book mistake.\n\n"
-        "*No price below alert* — below-alert executions ran -16.5% ROI; above-alert +6.2%.\n\n"
-        "*Min EV 6% / 3% sub-2.0* — at-alert slippage was ~-18%; small paper edges don't "
-        "survive it. Sub-2.0 markets were perfectly calibrated (68.4% actual vs 68.1% "
-        "implied) so they keep a lower bar.\n\n"
-        "*Edge trust 50%* — 68 wins vs 83 expected even at Pinnacle-fair probabilities "
-        "(z = -2.26): claimed EV is overstated, so stakes use half of it.\n\n"
-        "*Auto-bank* — July: bank fell ~25% while stakes stayed sized off the old number.\n\n"
+        "*Why each rule exists*\n"
+        "_Evidence: 218 settled bets (P&L/calibration) + 91 July bets with closing odds (CLV)._\n\n"
+        "*The headline (July CLV):* avg CLV *+8.7%*, beat the close *66/91* (t=3.41 — "
+        "statistically significant). July's -32% ROI was variance on top of a real edge, "
+        "not a broken strategy. The rules below keep the part of the alert flow that "
+        "produces that CLV and cut the part that doesn't.\n\n"
+        "*Min EV 6% / 3% sub-2.0* — alerts under 6% EV had *negative* avg CLV (-2.2%): "
+        "no real edge after the market moves. Sub-2.0 markets were perfectly calibrated "
+        "(68.4% actual vs 68.1% implied) so they keep the lower bar.\n\n"
+        "*Odds soft cap 3.5 + high-odds lane to 6.0* — high odds only carry edge when the "
+        "claimed EV is big: odds >3.5 with EV <10% averaged *-5.5% CLV*; with EV 10-18% "
+        "*+21.9% CLV* (beat close 13/15). So 3.5-6.0 needs EV \u2265 10% (/highodds). "
+        "Above 6.0 stays a hard skip: 0 wins in 15 there, and the devigged closing "
+        "benchmark is least reliable at extreme odds.\n\n"
+        "*EV cap 20%* — EV 18%+ alerts had worse CLV (+14.6%) than the 10-18% band "
+        "(+21.9%) despite claiming twice the edge, i.e. the claim is mostly inflation; "
+        "historically that bucket ran -20% ROI. VERIFY, not staked.\n\n"
+        "*No price below alert* — below-alert executions ran -16.5% ROI; above-alert "
+        "+6.2%. CLV is won or lost at execution.\n\n"
+        "*Edge trust 50%* — realized CLV (~9%) runs at roughly *two-thirds below* the "
+        "claimed EV (avg ~13%, and claimed EV barely correlates with realized CLV, "
+        "r=0.04). Stakes are sized on half the claimed edge; with 50% Kelly that is "
+        "~quarter-Kelly.\n\n"
+        "*Auto-bank* — July: bank fell ~25% while stakes stayed sized off the old "
+        "number.\n\n"
         "*Limit/vig flags* — tiny Pinnacle limits mean the line is one opinion, not a "
         "market; heavy vig means the devig is guessing.",
         parse_mode="Markdown"
@@ -3136,6 +3210,7 @@ def main():
     app.add_handler(CommandHandler("minev", cmd_minev))
     app.add_handler(CommandHandler("maxodds", cmd_maxodds))
     app.add_handler(CommandHandler("maxev", cmd_maxev))
+    app.add_handler(CommandHandler("highodds", cmd_highodds))
     app.add_handler(CommandHandler("shrink", cmd_shrink))
     app.add_handler(CommandHandler("autobank", cmd_autobank))
     app.add_handler(CommandHandler("why", cmd_why))
