@@ -489,15 +489,17 @@ def _mins_to_kickoff(ko_raw):
 
 
 def kickoff_note(parsed):
+    """Just the time to kickoff — no advice attached."""
     mins = _mins_to_kickoff(parsed.get("kickoff", ""))
     if mins is None or mins < -120:
         return ""
-    if mins <= 15:
-        return "\n\u23f0 KO imminent — line has no time left to move"
-    if mins > 180:
-        hours = mins // 60
-        return "\n\u23f0 KO in ~" + str(hours) + "h — early alert, stale-EV risk"
-    return ""
+    if mins < 0:
+        return "\n\u23f0 kicked off " + str(abs(mins)) + " min ago"
+    if mins < 90:
+        return "\n\u23f0 KO in " + str(mins) + " min"
+    hours = mins // 60
+    rem = mins % 60
+    return "\n\u23f0 KO in " + str(hours) + "h" + (str(rem).zfill(2) if rem else "")
 
 
 def bank_drift(user_id):
@@ -562,8 +564,8 @@ def risk_notes(user_id, settings):
     n_pending, pending_stake = pending_stake_total(bets)
     cap = settings.get("max_exposure", 0.20)
     if pending_stake > bank * cap:
-        notes += ("\n\U0001f6d1 EUR" + str(round(pending_stake)) + " pending ("
-                  + str(round(pending_stake / bank * 100)) + "% of bank) — let bets settle")
+        notes += ("\n\U0001f4b0 EUR" + str(round(pending_stake)) + " pending ("
+                  + str(round(pending_stake / bank * 100)) + "% of bank)")
 
     today = datetime.now().strftime("%Y-%m-%d")
     day_pnl = 0.0
@@ -577,8 +579,8 @@ def risk_notes(user_id, settings):
         except (TypeError, ValueError):
             pass
     if day_pnl <= -0.10 * bank:
-        notes += ("\n\U0001f6d1 " + str(round(day_pnl)) + " today ("
-                  + str(round(day_pnl / bank * 100)) + "% of bank) — stop for today")
+        notes += ("\n\U0001f4c9 " + str(round(day_pnl)) + " today ("
+                  + str(round(day_pnl / bank * 100)) + "% of bank)")
     return notes
 
 
@@ -926,9 +928,9 @@ def build_notes(user_id, settings, parsed, calc, message=None, extra=""):
                      + str(int(max_ev * 100)) + "+]")
 
     if parsed.get("alerted_odds") is not None and parsed.get("my_odds"):
-        g = execution_guidance(parsed["my_odds"], parsed["alerted_odds"])
-        if g:
-            parts.append(g.strip())
+        # execution warning removed: a bet passing the EV gate is fine even if
+        # the price slipped below the alert — EV already accounts for it.
+        pass
     k = kickoff_note(parsed)
     if k:
         parts.append(k.strip())
@@ -1015,6 +1017,102 @@ def _eval_tags(parsed, calc, settings):
     if lim is not None and lim < 200:
         tags.append("LOWLIM")
     return tags
+
+
+FAIR_LINE_RE = re.compile(
+    r'^\s*(ML|Spread\s*\([^)]*\))\s*\([^)]*\)\s*\n\s*'
+    r'([\d.]+(?:\s*-\s*[\d.]+)+)\s*$',
+    re.MULTILINE)
+
+
+def parse_fair_odds_message(text):
+    """Parse a 'Showing Fair Odds' message into markets. Returns
+    {'fixture': str, 'ml': [floats]|None, 'markets': {label: [floats]}}.
+    Verifies each market's implied probabilities sum to ~1.0 (these are
+    already devigged); markets that don't are ignored as malformed."""
+    fixture = ""
+    fm = re.search(r"([A-Za-z0-9.\-' ]+ vs [A-Za-z0-9.\-' ]+)", text)
+    if fm:
+        fixture = fm.group(1).strip()
+    ml = None
+    markets = {}
+    for m in FAIR_LINE_RE.finditer(text):
+        label = re.sub(r'\s+', ' ', m.group(1)).strip()
+        try:
+            odds = [float(x.strip()) for x in m.group(2).split('-')]
+        except ValueError:
+            continue
+        if any(o <= 1.0 for o in odds):
+            continue
+        s = sum(1.0 / o for o in odds)
+        if abs(s - 1.0) > 0.02:          # not devigged -> skip
+            continue
+        if label == "ML":
+            ml = odds
+        else:
+            markets[label] = odds
+    if ml is None and not markets:
+        return None
+    return {"fixture": fixture, "ml": ml, "markets": markets}
+
+
+def apply_fair_odds(user_id, settings, fo):
+    """Update the last alert's fair odds from a Fair-Odds message and
+    recalculate. Returns (reply_text, calc_id|None). Matches the alerted
+    selection to the ML fair line by closest price when the market is ML."""
+    ctx = last_parsed.get(user_id)
+    if not ctx or not ctx.get("my_odds"):
+        return ("Forward the alert first, then this Fair Odds message — I attach "
+                "these odds to your last alert.", None)
+    if not is_configured(settings):
+        return ("Set /bank and /unit first.", None)
+
+    ml = fo.get("ml")
+    if not ml:
+        # Only spread lines present; without knowing the alert's handicap we
+        # can't pick one automatically.
+        lines = ["*\U0001f4d0 Fair odds (spreads) — " + (fo["fixture"] or "last alert") + "*", ""]
+        for label, odds in fo["markets"].items():
+            lines.append(label + ": " + " / ".join(str(o) for o in odds))
+        lines += ["", "No ML line in this message, so I can't auto-match your selection. "
+                  "Send the exact fair price for your pick with `/pinn <fair_odds>` "
+                  "(already devigged — it'll be used as-is)."]
+        return ("\n".join(lines), None)
+
+    # match the alerted selection to an ML column
+    pos = ctx.get("market_position_hint")
+    pinn = ctx.get("pinnacle_parts") or []
+    if pos is not None and len(ml) == len(pinn) and pos < len(ml):
+        col = pos
+        how = "matched by market position"
+    else:
+        target = ctx.get("fair_odds") or ctx["my_odds"]
+        col = min(range(len(ml)), key=lambda i: abs(ml[i] - target))
+        how = "matched to closest ML column"
+
+    fair_now = ml[col]
+    updated = dict(ctx)
+    updated["fair_odds"] = fair_now
+    updated["fair_parts"] = ml
+    updated["pinnacle_parts"] = ml          # already fair; power devig would be a no-op
+    updated["conservative_fair"] = None
+    last_parsed[user_id] = updated
+
+    calc = calculate_ev(fair_now, updated["my_odds"], settings,
+                        bank=effective_bank(user_id, settings))
+    ev_now = (updated["my_odds"] / fair_now - 1) * 100
+    ev_was = (ctx["my_odds"] / ctx["fair_odds"] - 1) * 100 if ctx.get("fair_odds") else None
+
+    reply = format_response(updated, calc, settings,
+                            note="\U0001f4d0 Fair odds from Fair-Odds message: " + str(fair_now)
+                                 + " (" + how + ", already devigged)"
+                                 + ("  ·  EV was " + ("+" if ev_was >= 0 else "")
+                                    + str(round(ev_was, 2)) + "%" if ev_was is not None else ""))
+    if fo["markets"]:
+        reply += "\n\n_Spread lines also in this message: " \
+                 + ", ".join(fo["markets"].keys()) + " (use /pinn to switch)._"
+    calc_id = save_result(user_id, updated, calc)
+    return (reply, calc_id)
 
 
 def save_result(user_id, parsed, calc):
@@ -1121,14 +1219,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "*Stake Calculator*\n"
         "Forward any OddsNotifier alert → instant Kelly stake.\n\n"
-        "*Daily workflow*\n"
-        "• Forward alert → tap *✅ Track this bet*\n"
-        "• Reply with new odds to override (e.g. `4.20`)\n"
-        "• /pending — settle open bets with one tap\n"
-        "• /bets — full history (Pending / Finalized)\n"
-        "• /summary — today / 7-day / all-time stats\n"
-        "• /search [name] — find a specific bet\n\n"
-        "Type /more for the full command reference.\n\n"
+        "*Daily flow*\n"
+        "• Forward alert → tap *✅ Track*\n"
+        "• Wrong price? Just send the new odds (e.g. `4.20`)\n"
+        "• Line moved? Tap *📌 Update Pinnacle* / send `/pinn 5.2`\n"
+        "• Settle open bets anytime from *📊 Pending*\n\n"
+        "Bottom bar: 📊 Pending · 📋 My Bets · 📁 Export · ⚙️ Settings.\n"
+        "/summary for stats, /more for everything.\n\n"
         + settings_text(settings),
         parse_mode="Markdown",
         reply_markup=main_menu_keyboard()
@@ -1150,13 +1247,16 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "market, otherwise it asks for /pinn\n"
         "• /pinn 5.2 (or full line `/pinn 1.33 5.28 5.12`) → plug the latest Pinnacle odds "
         "into the last alert: fresh fair/EV/stake + Track button\n"
+        "• Forward a *Fair Odds* message (Showing Fair Odds for…) → uses those already-devigged "
+        "odds directly as the fair line for your last alert (best source)\n"
         "• Send `fair_odds my_odds` (e.g. `1.85 1.95`) → manual calculation\n\n"
 
         "📊 *Tracking*\n"
         "• /pending — open bets; tap to mark Win / Loss / Void / Cashout\n"
         "• /bets — paginated history split by Pending and Finalized\n"
         "• /search [query] — search by team, market or result\n"
-        "• /summary — P&L and ROI for today, 7 days, all-time\n"
+        "• /summary — P&L and ROI for today, 7 days, all-time (with 📈 graphs)\n"
+        "• /graph — cumulative P&L, monthly ROI and P&L by odds range\n"
         "• /result [N] W/L/V — set result by bet number\n"
         "• /reopen [N] — revert a finalised bet back to pending\n\n"
 
@@ -1460,7 +1560,12 @@ async def cmd_autobank(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def track_keyboard(calc_id):
-    return InlineKeyboardMarkup([[InlineKeyboardButton("✅ Track this bet", callback_data="track_" + str(calc_id))]])
+    # Track (primary) + a Pinnacle-update shortcut. Editing odds needs no
+    # button — sending a bare number already recalculates.
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Track this bet", callback_data="track_" + str(calc_id))],
+        [InlineKeyboardButton("📌 Update Pinnacle", callback_data="hint_pinn")],
+    ])
 
 
 async def on_track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1528,16 +1633,25 @@ async def on_track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     bet_tracker[user_id].append(dict(bet))
     persist_tracker()
 
+    # Swap in a simple confirmation. Settling happens later via 📊 Pending,
+    # so no settle buttons are forced here.
     try:
-        await query.edit_message_reply_markup(
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Tracked (#" + str(count) + ")", callback_data="noop")]])
-        )
+        await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ Tracked (#" + str(count) + ")", callback_data="noop")]]))
     except Exception:
         pass
 
 
 async def on_noop_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.callback_query.answer()
+
+
+async def on_hint_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """The Pinnacle shortcut can't prefill Telegram's input box, so it
+    answers with a toast telling the user what to type."""
+    await update.callback_query.answer(
+        "Send /pinn then the raw Pinnacle price, e.g. /pinn 5.2 "
+        "(or the full line /pinn 1.33 5.28 5.12)", show_alert=True)
 
 
 def sync_last_tracked(user_id):
@@ -1919,7 +2033,121 @@ async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
         " | EUR" + str(round(pending_stake, 2)) + " at risk",
     ]
 
-    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+    await update.message.reply_text(
+        "\n".join(lines), parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("📈 Show graphs", callback_data="graph_all")]]))
+
+
+async def on_graph_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer("Building charts…")
+    await _send_graphs(query.from_user.id, query.message.chat_id, context)
+
+
+async def cmd_graph(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _send_graphs(update.message.from_user.id, update.message.chat_id, context)
+
+
+async def _send_graphs(user_id, chat_id, context):
+    bets = bet_tracker.get(user_id, [])
+    settled = [b for b in bets if b.get("result") in ("Win", "Loss", "Cashout")]
+    if len(settled) < 2:
+        await context.bot.send_message(chat_id, "Not enough settled bets to graph yet.")
+        return
+    buf = build_summary_graphs(settled)
+    if buf is None:
+        await context.bot.send_message(chat_id, "Couldn't build the charts.")
+        return
+    await context.bot.send_photo(chat_id, photo=buf,
+                                 caption="Cumulative P&L, monthly ROI and P&L by odds range.")
+
+
+def build_summary_graphs(settled):
+    """Render three panels to a PNG in memory: cumulative P&L over time,
+    ROI by month, and P&L by odds bucket. Returns a BytesIO or None."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from matplotlib.ticker import FuncFormatter
+        import io
+    except ImportError:
+        return None
+
+    def ts(b):
+        try:
+            return datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            return None
+
+    dated = sorted([b for b in settled if ts(b)], key=ts)
+    if len(dated) < 2:
+        return None
+
+    NAVY = "#17212B"; BLUE = "#2B9FD8"; GREEN = "#27AE60"; RED = "#E74C3C"; GREY = "#8A99A8"
+    plt.rcParams.update({"font.size": 10, "axes.edgecolor": GREY, "axes.grid": True,
+                         "grid.color": "#E4EBF1", "grid.linewidth": 0.6})
+    fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(8, 11))
+
+    # 1) cumulative P&L
+    cum = []
+    running = 0.0
+    xs = []
+    for b in dated:
+        running += float(b.get("pnl") or 0)
+        cum.append(running)
+        xs.append(ts(b))
+    ax1.plot(xs, cum, color=BLUE, linewidth=2)
+    ax1.axhline(0, color=GREY, linewidth=0.8, linestyle="--")
+    ax1.fill_between(xs, cum, 0, where=[c >= 0 for c in cum], color=GREEN, alpha=0.12)
+    ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
+    ax1.set_title("Cumulative P&L  (" + str(len(dated)) + " settled bets)", color=NAVY, fontweight="bold")
+    ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "€%.0f" % v))
+    fig.autofmt_xdate()
+
+    # 2) ROI by month
+    from collections import OrderedDict
+    months = OrderedDict()
+    for b in dated:
+        key = ts(b).strftime("%Y-%m")
+        months.setdefault(key, [0.0, 0.0])
+        months[key][0] += b.get("stake", 0)
+        months[key][1] += float(b.get("pnl") or 0)
+    mlabels = list(months.keys())
+    rois = [(v[1] / v[0] * 100) if v[0] else 0 for v in months.values()]
+    colors = [GREEN if r >= 0 else RED for r in rois]
+    ax2.bar(mlabels, rois, color=colors, alpha=0.85)
+    ax2.axhline(0, color=GREY, linewidth=0.8)
+    ax2.set_title("ROI by month", color=NAVY, fontweight="bold")
+    ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
+    for i, r in enumerate(rois):
+        ax2.text(i, r + (1 if r >= 0 else -1), ("%+.0f%%" % r),
+                 ha="center", va="bottom" if r >= 0 else "top", fontsize=8)
+
+    # 3) P&L by odds bucket
+    buckets = OrderedDict([("<2.0", [0, 0]), ("2-3", [0, 0]), ("3-3.5", [0, 0]),
+                           ("3.5-6", [0, 0]), ("6+", [0, 0])])
+    for b in dated:
+        o = b.get("my_odds") or 0
+        k = ("<2.0" if o < 2 else "2-3" if o < 3 else "3-3.5" if o < 3.5
+             else "3.5-6" if o < 6 else "6+")
+        buckets[k][0] += float(b.get("pnl") or 0)
+        buckets[k][1] += 1
+    blabels = [k + "\n(n=" + str(v[1]) + ")" for k, v in buckets.items()]
+    bpnl = [v[0] for v in buckets.values()]
+    ax3.bar(blabels, bpnl, color=[GREEN if p >= 0 else RED for p in bpnl], alpha=0.85)
+    ax3.axhline(0, color=GREY, linewidth=0.8)
+    ax3.set_title("P&L by odds range", color=NAVY, fontweight="bold")
+    ax3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "€%.0f" % v))
+
+    fig.tight_layout(pad=1.5)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
+    plt.close(fig)
+    buf.seek(0)
+    buf.name = "summary.png"
+    return buf
 
 
 async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2088,183 +2316,6 @@ async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Tap a bet to set its result:", reply_markup=kb)
     else:
         await query.edit_message_text("No pending bets 🎉")
-
-
-BETS_PAGE_SIZE_PENDING = 20
-BETS_PAGE_SIZE_FINAL = 15  # two-line cards with blank lines
-
-
-def _bets_data(user_id):
-    """Returns (pending_entries, finalized_entries, total_pnl, deleted_count).
-    Each entry is a formatted line string; indices match the original bet numbering."""
-    bets = bet_tracker.get(user_id, [])
-    pending = []
-    finalized = []
-    total_pnl = 0
-    deleted_count = 0
-
-    for i, b in enumerate(bets, 1):
-        result = b.get("result", "Pending")
-        if result == "Deleted":
-            deleted_count += 1
-            continue
-
-        pnl = b.get("pnl", "")
-        pnl_str = ""
-        if pnl not in ("", None):
-            try:
-                total_pnl += float(pnl)
-                pnl_str = " | P&L: EUR" + str(pnl)
-            except (ValueError, TypeError):
-                pass
-
-        stake = b.get("stake", "?")
-
-        if result == "Pending":
-            line = (
-                bet_label(b, idx=i - 1, max_len=70, show_match=False) +
-                " | EUR" + str(stake)
-            )
-            pending.append((b, line))
-        else:
-            # Two-line card format so result/P&L is always at a consistent
-            # position regardless of how long the bet name is.
-            # Line 1: sport emoji + # + selection + odds + fixture context
-            # Line 2: indented  stake  result-emoji  bold-P&L
-            _RESULT_EMOJI = {"Win": "✅", "Loss": "❌", "Void": "➖", "Cashout": "💰"}
-            emoji = _RESULT_EMOJI.get(result, "•")
-            if pnl not in ("", None):
-                try:
-                    pnl_val = float(pnl)
-                    sign = "+" if pnl_val >= 0 else ""
-                    pnl_str_fmt = f"*{sign}{pnl_val}*"
-                except (ValueError, TypeError):
-                    pnl_str_fmt = ""
-            else:
-                pnl_str_fmt = ""
-
-            line1 = bet_label(b, idx=i - 1, max_len=90, show_match=False)
-            line2 = f"   EUR{stake}  {emoji}  {pnl_str_fmt}".rstrip()
-            finalized.append((b, line1 + "\n" + line2))
-
-    return pending, finalized, round(total_pnl, 2), deleted_count
-
-
-def _available_months(entries):
-    """Returns list of (year, month) tuples from a list of (bet, line) tuples,
-    sorted newest first."""
-    seen = set()
-    for b, _ in entries:
-        try:
-            dt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
-            seen.add((dt.year, dt.month))
-        except ValueError:
-            pass
-    return sorted(seen, reverse=True)
-
-
-def _filter_by_month(entries, year, month):
-    out = []
-    for b, line in entries:
-        try:
-            dt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
-            if dt.year == year and dt.month == month:
-                out.append((b, line))
-        except ValueError:
-            pass
-    return out
-
-
-def _bets_menu_keyboard():
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("⏳  Pending", callback_data="bets_sec_pending_all_0"),
-            InlineKeyboardButton("✅  Finalized", callback_data="bets_sec_final_all_0"),
-        ],
-        [InlineKeyboardButton("🔍  Search  ( /search )", callback_data="bets_search_hint")],
-    ])
-
-
-def _bets_page_keyboard(section, month_key, page, total_pages, has_months=False):
-    nav = []
-    # Only show first/last jumps when there are enough pages to matter
-    if total_pages > 2 and page > 0:
-        nav.append(InlineKeyboardButton("⏮", callback_data=f"bets_sec_{section}_{month_key}_0"))
-    if page > 0:
-        nav.append(InlineKeyboardButton("◀", callback_data=f"bets_sec_{section}_{month_key}_{page - 1}"))
-    nav.append(InlineKeyboardButton(f"{page + 1} / {total_pages}", callback_data="noop"))
-    if page < total_pages - 1:
-        nav.append(InlineKeyboardButton("▶", callback_data=f"bets_sec_{section}_{month_key}_{page + 1}"))
-    if total_pages > 2 and page < total_pages - 1:
-        nav.append(InlineKeyboardButton("⏭", callback_data=f"bets_sec_{section}_{month_key}_{total_pages - 1}"))
-
-    bottom = []
-    if has_months and section == "final":
-        bottom.append(InlineKeyboardButton("📅  Filter by month", callback_data=f"bets_months"))
-    bottom.append(InlineKeyboardButton("↩  Back", callback_data="bets_menu"))
-
-    rows = [row for row in [nav, bottom] if row]
-    return InlineKeyboardMarkup(rows)
-
-
-def _month_picker_keyboard(entries):
-    months = _available_months(entries)
-    rows = []
-    row = []
-    for year, month in months:
-        dt = datetime(year, month, 1)
-        label = dt.strftime("%b %Y")
-        key = f"{year}{month:02d}"
-        row.append(InlineKeyboardButton(label, callback_data=f"bets_sec_final_{key}_0"))
-        if len(row) == 3:
-            rows.append(row)
-            row = []
-    if row:
-        rows.append(row)
-    rows.append([InlineKeyboardButton("✅  All finalized", callback_data="bets_sec_final_all_0")])
-    rows.append([InlineKeyboardButton("↩  Back", callback_data="bets_menu")])
-    return InlineKeyboardMarkup(rows)
-
-
-def _bets_page_text(lines, section, month_key, page, total_pages,
-                    total_pnl=None, deleted_count=0, pending_n=0, pending_stake=0,
-                    month_label=""):
-    if section == "pending":
-        label = "⏳ Pending"
-    elif month_label:
-        label = f"✅ Finalized — {month_label}"
-    else:
-        label = "✅ Finalized"
-
-    n = len(lines)
-    header = f"*{label} — {n} bet{'s' if n != 1 else ''}*"
-
-    page_size = BETS_PAGE_SIZE_PENDING if section == "pending" else BETS_PAGE_SIZE_FINAL
-    start = page * page_size
-    shown = lines[start:start + page_size]
-
-    # Finalized bets are two-line cards — join with a blank line between
-    # each so they're visually separated. Pending are single-line.
-    separator = "\n\n" if section == "final" else "\n"
-    body = separator.join(shown) if shown else "(none)"
-
-    out = [header, "", body]
-
-    if total_pages > 1:
-        out.append("")
-        out.append(f"Page {page + 1} of {total_pages}")
-
-    if section == "final" and total_pnl is not None:
-        out.append("")
-        out.append(f"Total P&L: EUR{total_pnl}")
-        if deleted_count and not month_label:
-            out.append(f"({deleted_count} deleted bet{'s' if deleted_count != 1 else ''} hidden)")
-
-    if section == "pending" and pending_n:
-        out.append("")
-        out.append(f"EUR{round(pending_stake, 2)} at risk across {pending_n} bet{'s' if pending_n != 1 else ''}")
-
-    return "\n".join(out)
 
 
 async def cmd_search(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3221,6 +3272,24 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except ValueError:
             pass
 
+    # OddsNotifier "Fair Odds" message (Showing Fair Odds for Spread / ML).
+    # These are ALREADY devigged (implied probabilities sum to 1.000), so they
+    # are the single best source — used directly, no power devig. Applied to
+    # the last alert's selection by matching the ML fair line.
+    if re.search(r'Fair Odds for', forwarded_text, re.IGNORECASE):
+        fo = parse_fair_odds_message(forwarded_text)
+        if fo:
+            reply, calc_id = apply_fair_odds(user_id, settings, fo)
+            await update.message.reply_text(
+                reply, parse_mode="Markdown",
+                reply_markup=track_keyboard(calc_id) if calc_id is not None else None)
+            if calc_id is not None:
+                nmsg = build_notes(user_id, settings, last_parsed[user_id],
+                                   calc_cache[user_id][calc_id])
+                if nmsg.strip():
+                    await update.message.reply_text(nmsg, parse_mode="Markdown")
+            return
+
     # OddsNotifier "Movements" message. Two modes, auto-detected:
     #  - kickoff already passed for a matching TRACKED bet -> the line is
     #    closed; the last snapshot IS the closing price -> auto-log CLV.
@@ -3361,6 +3430,7 @@ def main():
     app.add_handler(CommandHandler("recommend", cmd_recommend))
     app.add_handler(CommandHandler("pending", cmd_pending))
     app.add_handler(CommandHandler("summary", cmd_summary))
+    app.add_handler(CommandHandler("graph", cmd_graph))
     app.add_handler(CommandHandler("invite", cmd_invite))
     app.add_handler(CommandHandler("revoke", cmd_revoke))
     app.add_handler(CallbackQueryHandler(on_track_button, pattern="^track_\\d+$"))
@@ -3372,6 +3442,8 @@ def main():
     app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^pendpage_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
+    app.add_handler(CallbackQueryHandler(on_hint_button, pattern="^hint_pinn$"))
+    app.add_handler(CallbackQueryHandler(on_graph_button, pattern="^graph_all$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
     app.run_polling()
