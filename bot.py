@@ -1020,7 +1020,12 @@ def _eval_tags(parsed, calc, settings):
 
 
 FAIR_LINE_RE = re.compile(
-    r'^\s*(ML|Spread\s*\([^)]*\))\s*\([^)]*\)\s*\n\s*'
+    # market label = any words, optionally with a (handicap/line) parameter,
+    # e.g. "ML", "Spread (1.5)", "Totals (4.25)", "Corners (9.5)",
+    # "Both Teams To Score". Followed by the "(€ 125)" stake block, then the
+    # odds line. Any market type works; only devigged lines are kept below.
+    r'^\s*([A-Za-z][A-Za-z .]*?(?:\s*\([\d.]+\))?)\s*'
+    r'\([€EUR$][^)]*\)\s*\n\s*'
     r'([\d.]+(?:\s*-\s*[\d.]+)+)\s*$',
     re.MULTILINE)
 
@@ -1056,10 +1061,24 @@ def parse_fair_odds_message(text):
     return {"fixture": fixture, "ml": ml, "markets": markets}
 
 
+def _extract_line_number(text):
+    """Pull a handicap/total line like 4.25, 3.5, -0.75 from text. Returns
+    float or None."""
+    m = re.search(r'([+-]?\d+(?:\.\d+)?)', text or "")
+    return float(m.group(1)) if m else None
+
+
 def apply_fair_odds(user_id, settings, fo):
     """Update the last alert's fair odds from a Fair-Odds message and
-    recalculate. Returns (reply_text, calc_id|None). Matches the alerted
-    selection to the ML fair line by closest price when the market is ML."""
+    recalculate. Handles every market the message can contain:
+
+      - ML  -> match the alerted selection to the ML column (Home/Draw/Away)
+               by market position or closest price.
+      - Totals / Spread / Corners / any Over-Under market -> find the line
+        matching the alert's handicap (e.g. Totals (4.25)) and pick the
+        Over (col 0) or Under (col 1) side from the selection text.
+
+    Returns (reply_text, calc_id|None)."""
     ctx = last_parsed.get(user_id)
     if not ctx or not ctx.get("my_odds"):
         return ("Forward the alert first, then this Fair Odds message — I attach "
@@ -1067,50 +1086,84 @@ def apply_fair_odds(user_id, settings, fo):
     if not is_configured(settings):
         return ("Set /bank and /unit first.", None)
 
-    ml = fo.get("ml")
-    if not ml:
-        # Only spread lines present; without knowing the alert's handicap we
-        # can't pick one automatically.
-        lines = ["*\U0001f4d0 Fair odds (spreads) — " + (fo["fixture"] or "last alert") + "*", ""]
+    bet_text = (ctx.get("bet") or "")
+    market = _classify_market(bet_text)
+    fair_now = None
+    how = ""
+
+    if market in ("goals", "corners", "cards", "handicap"):
+        # Over/Under-style: find the market line matching the alert's handicap.
+        want_line = _extract_line_number(bet_text)
+        is_under = bool(re.search(r'\bunder\b', bet_text, re.IGNORECASE))
+        # side: Over is the first column, Under the second, in these messages.
+        side = 1 if is_under else 0
+        best_label = None
         for label, odds in fo["markets"].items():
-            lines.append(label + ": " + " / ".join(str(o) for o in odds))
-        lines += ["", "No ML line in this message, so I can't auto-match your selection. "
-                  "Send the exact fair price for your pick with `/pinn <fair_odds>` "
-                  "(already devigged — it'll be used as-is)."]
-        return ("\n".join(lines), None)
-
-    # match the alerted selection to an ML column
-    pos = ctx.get("market_position_hint")
-    pinn = ctx.get("pinnacle_parts") or []
-    if pos is not None and len(ml) == len(pinn) and pos < len(ml):
-        col = pos
-        how = "matched by market position"
+            lnum = _extract_line_number(label)
+            if lnum is not None and want_line is not None and abs(lnum - want_line) < 0.001 \
+                    and len(odds) == 2:
+                fair_now = odds[side]
+                best_label = label
+                how = ("matched " + label + " " + ("Under" if is_under else "Over")
+                       + " (already devigged)")
+                break
+        if fair_now is None:
+            avail = ", ".join(fo["markets"].keys()) or "none"
+            return ("This Fair-Odds message has: " + avail + ".\n"
+                    "I couldn't find the exact line for *" + bet_text + "*. "
+                    "Send its fair price directly with `/pinn <fair_odds>` "
+                    "(already devigged, used as-is).", None)
     else:
-        target = ctx.get("fair_odds") or ctx["my_odds"]
-        col = min(range(len(ml)), key=lambda i: abs(ml[i] - target))
-        how = "matched to closest ML column"
+        # ML (or generic) -> use the ML line.
+        ml = fo.get("ml")
+        if not ml:
+            lines = ["*\U0001f4d0 Fair odds — " + (fo["fixture"] or "last alert") + "*", ""]
+            for label, odds in fo["markets"].items():
+                lines.append(label + ": " + " / ".join(str(o) for o in odds))
+            lines += ["", "No ML line here to match your selection. Send the fair price "
+                      "for your pick with `/pinn <fair_odds>` (already devigged)."]
+            return ("\n".join(lines), None)
+        pos = ctx.get("market_position_hint")
+        pinn = ctx.get("pinnacle_parts") or []
+        if pos is not None and len(ml) == len(pinn) and pos < len(ml):
+            col = pos
+            how = "matched by market position (already devigged)"
+        else:
+            target = ctx.get("fair_odds") or ctx["my_odds"]
+            col = min(range(len(ml)), key=lambda i: abs(ml[i] - target))
+            how = "matched to closest ML column (already devigged)"
+        fair_now = ml[col]
+        fo_ml = ml
 
-    fair_now = ml[col]
     updated = dict(ctx)
     updated["fair_odds"] = fair_now
-    updated["fair_parts"] = ml
-    updated["pinnacle_parts"] = ml          # already fair; power devig would be a no-op
     updated["conservative_fair"] = None
+    if market not in ("goals", "corners", "cards", "handicap"):
+        updated["fair_parts"] = fo.get("ml")
+        updated["pinnacle_parts"] = fo.get("ml")   # already fair
+    else:
+        # 2-way market: store the pair so a later /pinn or movements read is consistent
+        for label, odds in fo["markets"].items():
+            if _extract_line_number(label) == _extract_line_number(bet_text):
+                updated["fair_parts"] = odds
+                updated["pinnacle_parts"] = odds
+                updated["market_position_hint"] = 1 if re.search(r'\bunder\b', bet_text, re.I) else 0
+                break
     last_parsed[user_id] = updated
 
     calc = calculate_ev(fair_now, updated["my_odds"], settings,
                         bank=effective_bank(user_id, settings))
-    ev_now = (updated["my_odds"] / fair_now - 1) * 100
     ev_was = (ctx["my_odds"] / ctx["fair_odds"] - 1) * 100 if ctx.get("fair_odds") else None
 
     reply = format_response(updated, calc, settings,
                             note="\U0001f4d0 Fair odds from Fair-Odds message: " + str(fair_now)
-                                 + " (" + how + ", already devigged)"
+                                 + " (" + how + ")"
                                  + ("  ·  EV was " + ("+" if ev_was >= 0 else "")
                                     + str(round(ev_was, 2)) + "%" if ev_was is not None else ""))
-    if fo["markets"]:
-        reply += "\n\n_Spread lines also in this message: " \
-                 + ", ".join(fo["markets"].keys()) + " (use /pinn to switch)._"
+    others = [l for l in fo["markets"].keys()]
+    if others:
+        reply += "\n\n_Other lines in this message: " + ", ".join(others) \
+                 + " (use /pinn to switch)._"
     calc_id = save_result(user_id, updated, calc)
     return (reply, calc_id)
 
@@ -2055,9 +2108,18 @@ async def _send_graphs(user_id, chat_id, context):
     if len(settled) < 2:
         await context.bot.send_message(chat_id, "Not enough settled bets to graph yet.")
         return
-    buf = build_summary_graphs(settled)
+    buf, err = build_summary_graphs(settled)
     if buf is None:
-        await context.bot.send_message(chat_id, "Couldn't build the charts.")
+        msg = "Couldn't build the charts."
+        if err == "no_matplotlib":
+            msg = ("Charts need the matplotlib library, which isn't installed on the "
+                   "server. Install it with:\n`pip install matplotlib`\nthen restart the bot.")
+        elif err == "no_dates":
+            msg = ("Your settled bets don't have usable timestamps yet, so I can't plot "
+                   "them over time.")
+        elif err:
+            msg = "Couldn't build the charts: " + err
+        await context.bot.send_message(chat_id, msg, parse_mode="Markdown")
         return
     await context.bot.send_photo(chat_id, photo=buf,
                                  caption="Cumulative P&L, monthly ROI and P&L by odds range.")
@@ -2065,89 +2127,94 @@ async def _send_graphs(user_id, chat_id, context):
 
 def build_summary_graphs(settled):
     """Render three panels to a PNG in memory: cumulative P&L over time,
-    ROI by month, and P&L by odds bucket. Returns a BytesIO or None."""
+    ROI by month, and P&L by odds bucket. Returns (BytesIO, None) on success
+    or (None, reason) on failure so the caller can explain what went wrong."""
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         from matplotlib.ticker import FuncFormatter
         import io
-    except ImportError:
-        return None
+    except Exception as e:            # not just ImportError — backend/env issues too
+        logger.warning("matplotlib unavailable for /graph: %s", e)
+        return None, "no_matplotlib"
 
-    def ts(b):
-        try:
-            return datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
-        except ValueError:
-            return None
+    try:
+        def ts(b):
+            try:
+                return datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+            except ValueError:
+                return None
 
-    dated = sorted([b for b in settled if ts(b)], key=ts)
-    if len(dated) < 2:
-        return None
+        dated = sorted([b for b in settled if ts(b)], key=ts)
+        if len(dated) < 2:
+            return None, "no_dates"
 
-    NAVY = "#17212B"; BLUE = "#2B9FD8"; GREEN = "#27AE60"; RED = "#E74C3C"; GREY = "#8A99A8"
-    plt.rcParams.update({"font.size": 10, "axes.edgecolor": GREY, "axes.grid": True,
-                         "grid.color": "#E4EBF1", "grid.linewidth": 0.6})
-    fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(8, 11))
+        NAVY = "#17212B"; BLUE = "#2B9FD8"; GREEN = "#27AE60"; RED = "#E74C3C"; GREY = "#8A99A8"
+        plt.rcParams.update({"font.size": 10, "axes.edgecolor": GREY, "axes.grid": True,
+                             "grid.color": "#E4EBF1", "grid.linewidth": 0.6})
+        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(8, 11))
 
-    # 1) cumulative P&L
-    cum = []
-    running = 0.0
-    xs = []
-    for b in dated:
-        running += float(b.get("pnl") or 0)
-        cum.append(running)
-        xs.append(ts(b))
-    ax1.plot(xs, cum, color=BLUE, linewidth=2)
-    ax1.axhline(0, color=GREY, linewidth=0.8, linestyle="--")
-    ax1.fill_between(xs, cum, 0, where=[c >= 0 for c in cum], color=GREEN, alpha=0.12)
-    ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
-    ax1.set_title("Cumulative P&L  (" + str(len(dated)) + " settled bets)", color=NAVY, fontweight="bold")
-    ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "€%.0f" % v))
-    fig.autofmt_xdate()
+        # 1) cumulative P&L
+        cum = []
+        running = 0.0
+        xs = []
+        for b in dated:
+            running += float(b.get("pnl") or 0)
+            cum.append(running)
+            xs.append(ts(b))
+        ax1.plot(xs, cum, color=BLUE, linewidth=2)
+        ax1.axhline(0, color=GREY, linewidth=0.8, linestyle="--")
+        ax1.fill_between(xs, cum, 0, where=[c >= 0 for c in cum], color=GREEN, alpha=0.12)
+        ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
+        ax1.set_title("Cumulative P&L  (" + str(len(dated)) + " settled bets)", color=NAVY, fontweight="bold")
+        ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+        fig.autofmt_xdate()
 
-    # 2) ROI by month
-    from collections import OrderedDict
-    months = OrderedDict()
-    for b in dated:
-        key = ts(b).strftime("%Y-%m")
-        months.setdefault(key, [0.0, 0.0])
-        months[key][0] += b.get("stake", 0)
-        months[key][1] += float(b.get("pnl") or 0)
-    mlabels = list(months.keys())
-    rois = [(v[1] / v[0] * 100) if v[0] else 0 for v in months.values()]
-    colors = [GREEN if r >= 0 else RED for r in rois]
-    ax2.bar(mlabels, rois, color=colors, alpha=0.85)
-    ax2.axhline(0, color=GREY, linewidth=0.8)
-    ax2.set_title("ROI by month", color=NAVY, fontweight="bold")
-    ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
-    for i, r in enumerate(rois):
-        ax2.text(i, r + (1 if r >= 0 else -1), ("%+.0f%%" % r),
-                 ha="center", va="bottom" if r >= 0 else "top", fontsize=8)
+        # 2) ROI by month
+        from collections import OrderedDict
+        months = OrderedDict()
+        for b in dated:
+            key = ts(b).strftime("%Y-%m")
+            months.setdefault(key, [0.0, 0.0])
+            months[key][0] += b.get("stake", 0)
+            months[key][1] += float(b.get("pnl") or 0)
+        mlabels = list(months.keys())
+        rois = [(v[1] / v[0] * 100) if v[0] else 0 for v in months.values()]
+        ax2.bar(mlabels, rois, color=[GREEN if r >= 0 else RED for r in rois], alpha=0.85)
+        ax2.axhline(0, color=GREY, linewidth=0.8)
+        ax2.set_title("ROI by month", color=NAVY, fontweight="bold")
+        ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
+        for i, r in enumerate(rois):
+            ax2.text(i, r + (1 if r >= 0 else -1), ("%+.0f%%" % r),
+                     ha="center", va="bottom" if r >= 0 else "top", fontsize=8)
 
-    # 3) P&L by odds bucket
-    buckets = OrderedDict([("<2.0", [0, 0]), ("2-3", [0, 0]), ("3-3.5", [0, 0]),
-                           ("3.5-6", [0, 0]), ("6+", [0, 0])])
-    for b in dated:
-        o = b.get("my_odds") or 0
-        k = ("<2.0" if o < 2 else "2-3" if o < 3 else "3-3.5" if o < 3.5
-             else "3.5-6" if o < 6 else "6+")
-        buckets[k][0] += float(b.get("pnl") or 0)
-        buckets[k][1] += 1
-    blabels = [k + "\n(n=" + str(v[1]) + ")" for k, v in buckets.items()]
-    bpnl = [v[0] for v in buckets.values()]
-    ax3.bar(blabels, bpnl, color=[GREEN if p >= 0 else RED for p in bpnl], alpha=0.85)
-    ax3.axhline(0, color=GREY, linewidth=0.8)
-    ax3.set_title("P&L by odds range", color=NAVY, fontweight="bold")
-    ax3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "€%.0f" % v))
+        # 3) P&L by odds bucket
+        buckets = OrderedDict([("<2.0", [0, 0]), ("2-3", [0, 0]), ("3-3.5", [0, 0]),
+                               ("3.5-6", [0, 0]), ("6+", [0, 0])])
+        for b in dated:
+            o = b.get("my_odds") or 0
+            k = ("<2.0" if o < 2 else "2-3" if o < 3 else "3-3.5" if o < 3.5
+                 else "3.5-6" if o < 6 else "6+")
+            buckets[k][0] += float(b.get("pnl") or 0)
+            buckets[k][1] += 1
+        blabels = [k + "\n(n=" + str(v[1]) + ")" for k, v in buckets.items()]
+        bpnl = [v[0] for v in buckets.values()]
+        ax3.bar(blabels, bpnl, color=[GREEN if p >= 0 else RED for p in bpnl], alpha=0.85)
+        ax3.axhline(0, color=GREY, linewidth=0.8)
+        ax3.set_title("P&L by odds range", color=NAVY, fontweight="bold")
+        ax3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
 
-    fig.tight_layout(pad=1.5)
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
-    plt.close(fig)
-    buf.seek(0)
-    buf.name = "summary.png"
-    return buf
+        fig.tight_layout(pad=1.5)
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
+        plt.close(fig)
+        buf.seek(0)
+        buf.name = "summary.png"
+        return buf, None
+    except Exception as e:
+        logger.exception("Failed to render /graph")
+        return None, str(e)[:150]
 
 
 async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
