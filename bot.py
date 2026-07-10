@@ -310,9 +310,113 @@ SPORT_EMOJI = {
     '⚽': 'Football', '🎾': 'Tennis', '🏀': 'Basketball', '🏒': 'Ice hockey',
     '⚾': 'Baseball', '🏈': 'American football', '🏐': 'Volleyball',
     '🏉': 'Rugby', '🏓': 'Table tennis', '🤾': 'Handball', '🏏': 'Cricket',
+    '🥅': 'Ice hockey', '🥊': 'Boxing', '🥋': 'MMA', '🎱': 'Snooker',
+    '🏸': 'Badminton', '🏊': 'Water polo', '🤽': 'Water polo', '⛳': 'Golf',
+    '🏊‍♂️': 'Water polo', '🎯': 'Darts', '🥏': 'Floorball', '🏇': 'Horse racing',
+    '🏁': 'Motorsport', '🚗': 'Motorsport', '🎿': 'Winter sports', '🛷': 'Winter sports',
+    '⛷️': 'Winter sports', '🤺': 'Fencing', '🚴': 'Cycling', '🏑': 'Field hockey',
+    '🤼': 'Wrestling', '🏋️': 'Weightlifting', '🎮': 'Esports', '🕹️': 'Esports',
 }
-SPORT_EMOJI_BY_NAME = {name: emoji for emoji, name in SPORT_EMOJI.items()}
+SPORT_EMOJI_BY_NAME = {}
+for _emoji, _name in SPORT_EMOJI.items():
+    SPORT_EMOJI_BY_NAME.setdefault(_name, _emoji)
 SPORT_EMOJI_BY_NAME["Other"] = "🎲"
+
+# Keyword fallback when no sport emoji is present. Matched against the whole
+# alert text (usually the league line names the sport, e.g. "Basketball -
+# Spain - ACB"). Order matters: check more specific terms before generic ones.
+SPORT_KEYWORDS = [
+    ("American football", ["american football", "nfl", "ncaaf"]),
+    ("Table tennis", ["table tennis", "tt cup", "setka cup"]),
+    ("Ice hockey", ["ice hockey", "icehockey", "nhl", "khl", "shl"]),
+    ("Field hockey", ["field hockey"]),
+    ("Football", ["football", "soccer", "liga", "league", "cup", "serie", "bundesliga",
+                  "eredivisie", "ligue", "premier", "efl", "uefa", "fifa", "deild",
+                  "ykkonen", "kolmonen", "veikkaus", "allsvenskan"]),
+    ("Basketball", ["basketball", "nba", "euroleague", "acb", "wnba"]),
+    ("Tennis", ["tennis", "atp", "wta", "itf", "challenger", "wimbledon", "roland garros"]),
+    ("Baseball", ["baseball", "mlb", "npb", "kbo"]),
+    ("Volleyball", ["volleyball"]),
+    ("Handball", ["handball"]),
+    ("Rugby", ["rugby", "nrl", "super rugby"]),
+    ("Cricket", ["cricket", "ipl", "t20", "odi", "test match"]),
+    ("MMA", ["mma", "ufc", "bellator"]),
+    ("Boxing", ["boxing"]),
+    ("Snooker", ["snooker"]),
+    ("Darts", ["darts", "pdc"]),
+    ("Badminton", ["badminton"]),
+    ("Futsal", ["futsal"]),
+    ("Water polo", ["water polo", "waterpolo"]),
+    ("Golf", ["golf", "pga", "lpga"]),
+    ("Esports", ["esports", "counter-strike", "cs2", "csgo", "dota", "league of legends",
+                 "valorant", "call of duty", "starcraft", "rocket league"]),
+    ("Motorsport", ["formula 1", "formula1", "motogp", "nascar", "motorsport"]),
+    ("Cycling", ["cycling", "tour de france", "giro", "vuelta"]),
+    ("Snooker", ["snooker"]),
+    ("Aussie rules", ["afl", "aussie rules"]),
+]
+
+
+def detect_sport(text):
+    """Return the sport name, or 'Other' if genuinely unrecognizable.
+    Emoji first (unambiguous), then keyword scan of the alert text."""
+    for emoji, name in SPORT_EMOJI.items():
+        if emoji in text:
+            return name
+    low = text.lower()
+    for name, kws in SPORT_KEYWORDS:
+        if any(k in low for k in kws):
+            return name
+    return "Other"
+
+
+# Exact sport strings Bet-Analytix accepts on import. Anything the bot detects
+# is translated to one of these before export; unmapped -> "" (blank imports
+# cleanly, "Other" does not). Keys are the bot's internal names.
+BET_ANALYTIX_SPORTS = {
+    "Football": "Football",
+    "Tennis": "Tennis",
+    "Basketball": "Basketball",
+    "Rugby": "Rugby",
+    "Handball": "Handball",
+    "Volleyball": "Volleyball",
+    "Ice hockey": "Ice hockey",
+    "American football": "US Football",
+    "Canadian football": "Canadian Football",
+    "Aussie rules": "Australian Football",
+    "Baseball": "Baseball",
+    "Boxing": "Boxe",
+    "Badminton": "Badminton",
+    "Golf": "Golf",
+    "Darts": "Dart",
+    "Snooker": "Snooker",
+    "Cycling": "Cycling",
+    "Table tennis": "Table tennis",
+    "Horse racing": "Horse racing",
+    "Esports": "eSport",
+    "Cricket": "Cricket",
+    "MMA": "MMA",
+    "Futsal": "Futsal",
+    "Water polo": "Water Polo",
+    "Floorball": "Floorball",
+    "Motorsport": "Car-Motorbike",   # closest Bet-Analytix category
+    "Winter sports": "Alpine Skiing",
+    # Detected but not in Bet-Analytix's list -> blank (import-safe):
+    "Field hockey": "",
+    "Wrestling": "",
+    "Weightlifting": "",
+    "Fencing": "",
+    "Other": "",
+}
+
+
+def to_betanalytix_sport(sport):
+    """Map an internal sport name to the exact Bet-Analytix string, or '' if
+    there's no safe match. Blank imports cleanly; a wrong/unknown value errors."""
+    if not sport:
+        return ""
+    return BET_ANALYTIX_SPORTS.get(sport, "")
+
 
 def parse_alert(text, entities=None):
     value_match = re.search(r'(\d+\.?\d*)%\s+value bet', text)
@@ -336,11 +440,7 @@ def parse_alert(text, entities=None):
     if league_match:
         league = league_match.group(1).strip()
 
-    sport = "Other"
-    for emoji, name in SPORT_EMOJI.items():
-        if emoji in text:
-            sport = name
-            break
+    sport = detect_sport(text)
 
     # Pinnacle stake limit and payout — both are market-quality signals.
     # A EUR125 limit means Pinnacle itself doesn't trust this line with real
@@ -2620,16 +2720,30 @@ def build_betanalytix_csv(bets):
         ev_pct = b.get("ev_pct")
         comment = ("EV " + str(round(ev_pct, 1)) + "%") if ev_pct is not None else ""
         # Full fixture name in the comment so bets are searchable by match
-        # inside Bet-Analytix (kickoff datetime stays in /exportraw only).
+        # inside Bet-Analytix.
         if b.get("match"):
             comment = (comment + " | " if comment else "") + str(b["match"])
+        # Match kickoff time in the comment too, so a bet can be located in the
+        # closing-lines tool by fixture + time when logging CLV afterwards.
+        ko = b.get("kickoff", "")
+        ko_fmt = ""
+        try:
+            ko_fmt = datetime.strptime(ko, "%d.%m.%Y %H:%M").strftime("%Y-%m-%d %H:%M")
+        except (ValueError, TypeError):
+            ko_fmt = str(ko).strip()
+        if ko_fmt:
+            comment = (comment + " | " if comment else "") + "KO " + ko_fmt
         if b.get("tags"):
             comment += " [" + "][".join(b["tags"]) + "]"
+
+        # Translate to the exact Bet-Analytix sport string; unmapped -> blank
+        # (blank imports cleanly, "Other" and non-matching names cause errors).
+        sport_val = to_betanalytix_sport(b.get("sport", ""))
 
         writer.writerow([
             dt_fmt,
             "Simple",
-            b.get("sport", "Other"),
+            sport_val,
             label,
             f"{odds:.3f}" if odds != "" else "",
             f"{stake:.2f}" if stake != "" else "",
