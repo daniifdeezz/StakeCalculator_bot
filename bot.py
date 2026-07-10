@@ -552,21 +552,24 @@ def parse_alert(text, entities=None):
 
     # Women's-game detection. OddsNotifier flags women's competitions in the
     # league/header text ("Women", "Ladies", women-specific leagues like WTA /
-    # WNBA, or a standalone "W" tag such as "... - W"). When detected, prefix
-    # the match and bet with "(W)" so it's obvious and searchable. Kept
-    # conservative to avoid tagging men's games: a lone "W" only counts when it
-    # sits as its own token next to a separator (e.g. "Country W -" or "(W)").
+    # WNBA, or a standalone "W" tag). When detected, tag EACH TEAM in the match
+    # name as "Team (W)" so the fixture reads "Team1 (W) vs Team2 (W)". The
+    # selection/bet text is left untouched — only the match carries the tag.
     is_women = bool(re.search(
         r'\b(women|womens|woman|ladies|feminine|femenin[ao]?|f[ée]minin[es]?|'
         r'damen|dames|frauen|kvinner|kobiet|wta|wnba|nwsl|frauen[- ]?bundesliga)\b',
         text, re.IGNORECASE)) or bool(re.search(
         r'(\(w\)|\bw\b\s*[-–—]|\s[-–—]\s*w\b|\bU\d+\s*W\b|\bwomen\b)',
         text, re.IGNORECASE))
-    if is_women:
-        if match_name and "(W)" not in match_name:
-            match_name = "(W) " + match_name
-        if bet_description and "(W)" not in bet_description:
-            bet_description = "(W) " + bet_description
+    if is_women and match_name and "(W)" not in match_name and " vs " in match_name:
+        left, right = match_name.split(" vs ", 1)
+        left, right = left.strip(), right.strip()
+        # avoid doubling if a team already ends in W/(W)
+        if not left.endswith("(W)"):
+            left = re.sub(r'\s+W$', '', left).strip() + " (W)"
+        if not right.endswith("(W)"):
+            right = re.sub(r'\s+W$', '', right).strip() + " (W)"
+        match_name = left + " vs " + right
 
     sport = detect_sport(text)
 
