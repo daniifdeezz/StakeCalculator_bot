@@ -2222,13 +2222,14 @@ async def _send_graphs(user_id, chat_id, context):
         await context.bot.send_message(chat_id, msg, parse_mode="Markdown")
         return
     await context.bot.send_photo(chat_id, photo=buf,
-                                 caption="Cumulative P&L, monthly ROI and P&L by odds range.")
+                                 caption="Cumulative P&L, monthly ROI, P&L by odds range, "
+                                         "and profit by EV bucket (with ROI + win rate).")
 
 
 def build_summary_graphs(settled):
-    """Render three panels to a PNG in memory: cumulative P&L over time,
-    ROI by month, and P&L by odds bucket. Returns (BytesIO, None) on success
-    or (None, reason) on failure so the caller can explain what went wrong."""
+    """Render four panels to a PNG in memory: cumulative P&L over time,
+    ROI by month, P&L by odds bucket, and profit by EV bucket (with ROI and
+    win-rate labels). Returns (BytesIO, None) on success or (None, reason)."""
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -2253,7 +2254,7 @@ def build_summary_graphs(settled):
         NAVY = "#17212B"; BLUE = "#2B9FD8"; GREEN = "#27AE60"; RED = "#E74C3C"; GREY = "#8A99A8"
         plt.rcParams.update({"font.size": 10, "axes.edgecolor": GREY, "axes.grid": True,
                              "grid.color": "#E4EBF1", "grid.linewidth": 0.6})
-        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(8, 11))
+        fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(13, 10))
 
         # 1) cumulative P&L
         cum = []
@@ -2269,7 +2270,6 @@ def build_summary_graphs(settled):
         ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
         ax1.set_title("Cumulative P&L  (" + str(len(dated)) + " settled bets)", color=NAVY, fontweight="bold")
         ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
-        fig.autofmt_xdate()
 
         # 2) ROI by month
         from collections import OrderedDict
@@ -2290,22 +2290,68 @@ def build_summary_graphs(settled):
                      ha="center", va="bottom" if r >= 0 else "top", fontsize=8)
 
         # 3) P&L by odds bucket
-        buckets = OrderedDict([("<2.0", [0, 0]), ("2-3", [0, 0]), ("3-3.5", [0, 0]),
-                               ("3.5-6", [0, 0]), ("6+", [0, 0])])
+        obuckets = OrderedDict([("<2.0", [0, 0]), ("2-3", [0, 0]), ("3-3.5", [0, 0]),
+                                ("3.5-6", [0, 0]), ("6+", [0, 0])])
         for b in dated:
             o = b.get("my_odds") or 0
             k = ("<2.0" if o < 2 else "2-3" if o < 3 else "3-3.5" if o < 3.5
                  else "3.5-6" if o < 6 else "6+")
-            buckets[k][0] += float(b.get("pnl") or 0)
-            buckets[k][1] += 1
-        blabels = [k + "\n(n=" + str(v[1]) + ")" for k, v in buckets.items()]
-        bpnl = [v[0] for v in buckets.values()]
+            obuckets[k][0] += float(b.get("pnl") or 0)
+            obuckets[k][1] += 1
+        blabels = [k + "\n(n=" + str(v[1]) + ")" for k, v in obuckets.items()]
+        bpnl = [v[0] for v in obuckets.values()]
         ax3.bar(blabels, bpnl, color=[GREEN if p >= 0 else RED for p in bpnl], alpha=0.85)
         ax3.axhline(0, color=GREY, linewidth=0.8)
         ax3.set_title("P&L by odds range", color=NAVY, fontweight="bold")
         ax3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
 
-        fig.tight_layout(pad=1.5)
+        # 4) profit by EV bucket, annotated with ROI and win rate
+        ev_defs = [("<3%", 0, 3), ("3-6%", 3, 6), ("6-10%", 6, 10),
+                   ("10-15%", 10, 15), ("15-20%", 15, 20), ("20%+", 20, 1e9)]
+        evb = OrderedDict((lbl, {"pnl": 0.0, "stake": 0.0, "n": 0, "wins": 0})
+                          for lbl, _, _ in ev_defs)
+        for b in dated:
+            ev = b.get("ev_pct")
+            if ev is None:
+                continue
+            for lbl, lo, hi in ev_defs:
+                if lo <= ev < hi:
+                    d = evb[lbl]
+                    d["pnl"] += float(b.get("pnl") or 0)
+                    d["stake"] += b.get("stake", 0)
+                    d["n"] += 1
+                    if b.get("result") in ("Win", "Cashout") and float(b.get("pnl") or 0) > 0:
+                        d["wins"] += 1
+                    break
+        # keep only buckets that actually have bets
+        used = [(lbl, d) for lbl, d in evb.items() if d["n"] > 0]
+        if used:
+            labels = [lbl for lbl, _ in used]
+            pnls = [d["pnl"] for _, d in used]
+            bars = ax4.bar(range(len(used)), pnls,
+                           color=[GREEN if p >= 0 else RED for p in pnls], alpha=0.85)
+            ax4.axhline(0, color=GREY, linewidth=0.8)
+            ax4.set_xticks(range(len(used)))
+            ax4.set_xticklabels(labels)
+            ax4.set_title("Profit by EV bucket  (ROI · win% · n)", color=NAVY, fontweight="bold")
+            ax4.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+            span = (max(pnls) - min(pnls)) or 1
+            for i, (_, d) in enumerate(used):
+                roi = (d["pnl"] / d["stake"] * 100) if d["stake"] else 0
+                wr = (d["wins"] / d["n"] * 100) if d["n"] else 0
+                txt = ("%+.0f%%\n%.0f%% win\nn=%d" % (roi, wr, d["n"]))
+                p = pnls[i]
+                ax4.text(i, p + (span * 0.03 if p >= 0 else -span * 0.03), txt,
+                         ha="center", va="bottom" if p >= 0 else "top", fontsize=7.5,
+                         color=NAVY)
+            ax4.margins(y=0.22)
+        else:
+            ax4.text(0.5, 0.5, "No EV data on settled bets yet",
+                     ha="center", va="center", transform=ax4.transAxes, color=GREY)
+            ax4.set_title("Profit by EV bucket", color=NAVY, fontweight="bold")
+
+        fig.autofmt_xdate()
+        fig.tight_layout(pad=2.0)
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
         plt.close(fig)
