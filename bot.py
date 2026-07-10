@@ -63,8 +63,24 @@ DEFAULT_SETTINGS = {
     # was set) for stake sizing when it has DROPPED below the configured
     # bank. Prevents the July failure mode: bank falls 25%, every Kelly
     # stake stays sized off the old number and digs the hole faster.
-    # Upsizing after wins still requires an explicit /bank update.
     "auto_bank": True,
+    # ── Safe upward scaling (high-water ratchet) ─────────────────────────
+    # Scaling UP is the dangerous direction — a lucky variance spike can
+    # inflate the bank and make every future stake too big. So growth is
+    # gated three ways: it only triggers on REALIZED profit crossing a
+    # threshold above the current base, only HALF the gain is converted,
+    # and the gain must hold for a sustained number of settled bets first.
+    # Downward moves stay instant and full (capital protection). A manual
+    # /bank always overrides and resets the high-water mark.
+    "auto_scale_up": True,
+    "ratchet_step": 0.09,        # profit must reach +9% of base to step up
+    "ratchet_convert": 0.50,     # only 50% of the realized gain becomes bank
+    "ratchet_sustain": 25,       # gain must hold this many settled bets first
+    # Fraction of pending-bet stakes subtracted from the sizing bank. Not 0
+    # (pending money isn't free) and not 1 (pending bets aren't lost) — half
+    # is the middle ground: open exposure throttles new stakes without being
+    # treated as a guaranteed loss.
+    "pending_haircut": 0.50,
     # Warn when total pending stake exceeds this fraction of bank.
     "max_exposure": 0.20,
 }
@@ -240,20 +256,108 @@ def power_devig(odds_list):
     return [p ** k for p in probs]
 
 
+def _settled_in_window(user_id):
+    """Settled (non-void) bets since /bank was set, oldest first, each with its
+    running P&L. Used by the ratchet's 'sustained' check."""
+    settings = get_settings(user_id)
+    since_raw = settings.get("bank_set_date")
+    since = None
+    if since_raw:
+        try:
+            since = datetime.strptime(since_raw, "%Y-%m-%d %H:%M")
+        except ValueError:
+            since = None
+    rows = []
+    for b in bet_tracker.get(user_id, []):
+        if b.get("result") in ("Pending", "Deleted", "Void", None):
+            continue
+        try:
+            dt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        if since and dt < since:
+            continue
+        p = b.get("pnl")
+        if p in ("", None):
+            continue
+        try:
+            rows.append((dt, float(p)))
+        except (TypeError, ValueError):
+            pass
+    rows.sort(key=lambda r: r[0])
+    return rows
+
+
+def ratchet_bank(user_id, settings):
+    """High-water-mark upward step. Returns the ratcheted base bank (>= the
+    configured bank) when a realized, sustained, threshold-crossing gain
+    justifies it — otherwise the configured bank unchanged.
+
+    Three gates, all must pass:
+      1. Threshold: realized profit >= ratchet_step of the base.
+      2. Sustained: the running P&L has stayed at/above the step level for at
+         least ratchet_sustain settled bets (so a single spike can't trigger).
+      3. Convert: only ratchet_convert (half) of the gain is added to the base.
+    """
+    base = settings.get("bank", 0)
+    if not base or not settings.get("auto_scale_up", True):
+        return base
+    step = settings.get("ratchet_step", 0.09)
+    sustain = int(settings.get("ratchet_sustain", 25))
+    convert = settings.get("ratchet_convert", 0.50)
+
+    rows = _settled_in_window(user_id)
+    if len(rows) < sustain:
+        return base
+    total_pnl = sum(p for _, p in rows)
+    step_amount = base * step
+    if total_pnl < step_amount:
+        return base
+    # Sustained: find the first point where cumulative P&L crossed the step
+    # threshold and never fell back below it through to now. The gain must
+    # have held for at least `sustain` settled bets since that crossing.
+    running = 0.0
+    crossed_at = None
+    for i, (_, p) in enumerate(rows):
+        running += p
+        if running >= step_amount:
+            if crossed_at is None:
+                crossed_at = i
+        else:
+            crossed_at = None          # fell back below -> reset the clock
+    if crossed_at is None:
+        return base
+    bets_held = len(rows) - crossed_at
+    if bets_held < sustain:
+        return base
+    return base + total_pnl * convert
+
+
 def effective_bank(user_id, settings):
-    """Bank figure used for Kelly sizing. With auto_bank on, the live
-    estimate (configured bank + settled P&L since /bank was set) is used
-    whenever it is LOWER than the configured bank — stakes shrink with the
-    drawdown automatically. It never grows the bank on its own: scaling up
-    after a winning run stays a deliberate /bank decision."""
+    """Bank figure used for Kelly sizing.
+
+    Down: immediate and full — if realized P&L has dropped the live bank below
+      the configured base, stakes shrink right away (capital protection).
+    Up:   slow — only the ratchet (realized + sustained + half-converted) can
+      raise the base above the configured bank.
+    Then subtract a haircut of current pending exposure so open bets throttle
+      new stakes without being treated as lost.
+    """
     configured = settings.get("bank", 0)
     if not settings.get("auto_bank", True):
         return configured
     d = bank_drift(user_id)
-    if not d:
-        return configured
-    _, live, _ = d
-    return min(configured, max(live, 0))
+    live = d[1] if d else configured
+    ratcheted = ratchet_bank(user_id, settings)
+    if live < configured:
+        base = live                      # drawdown: full immediate shrink
+    else:
+        base = min(ratcheted, live)      # up: ratcheted, but never above reality
+    # pending haircut — open exposure throttles new stakes (half-counted)
+    _, pending = pending_stake_total(bet_tracker.get(user_id, []))
+    haircut = settings.get("pending_haircut", 0.50)
+    sizing = base - pending * haircut
+    return max(sizing, 0)
 
 
 def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None):
@@ -312,7 +416,7 @@ SPORT_EMOJI = {
     '🏉': 'Rugby', '🏓': 'Table tennis', '🤾': 'Handball', '🏏': 'Cricket',
     '🥅': 'Ice hockey', '🥊': 'Boxing', '🥋': 'MMA', '🎱': 'Snooker',
     '🏸': 'Badminton', '🏊': 'Water polo', '🤽': 'Water polo', '⛳': 'Golf',
-    '🏊‍♂️': 'Water polo', '🎯': 'Darts', '🥏': 'Floorball', '🏇': 'Horse racing',
+    '🏊‍♂️': 'Water polo', '🥏': 'Floorball', '🏇': 'Horse racing',
     '🏁': 'Motorsport', '🚗': 'Motorsport', '🎿': 'Winter sports', '🛷': 'Winter sports',
     '⛷️': 'Winter sports', '🤺': 'Fencing', '🚴': 'Cycling', '🏑': 'Field hockey',
     '🤼': 'Wrestling', '🏋️': 'Weightlifting', '🎮': 'Esports', '🕹️': 'Esports',
@@ -326,20 +430,20 @@ SPORT_EMOJI_BY_NAME["Other"] = "🎲"
 # alert text (usually the league line names the sport, e.g. "Basketball -
 # Spain - ACB"). Order matters: check more specific terms before generic ones.
 SPORT_KEYWORDS = [
+    # Explicit sport names first — these are unambiguous and must win over the
+    # generic football league-words (cup/league/liga) which appear in many
+    # other sports' competition names (e.g. "Cricket ... World Cup").
     ("American football", ["american football", "nfl", "ncaaf"]),
     ("Table tennis", ["table tennis", "tt cup", "setka cup"]),
     ("Ice hockey", ["ice hockey", "icehockey", "nhl", "khl", "shl"]),
     ("Field hockey", ["field hockey"]),
-    ("Football", ["football", "soccer", "liga", "league", "cup", "serie", "bundesliga",
-                  "eredivisie", "ligue", "premier", "efl", "uefa", "fifa", "deild",
-                  "ykkonen", "kolmonen", "veikkaus", "allsvenskan"]),
+    ("Cricket", ["cricket", "twenty20", "t20", "odi", "test match", "ipl", "bbl"]),
     ("Basketball", ["basketball", "nba", "euroleague", "acb", "wnba"]),
     ("Tennis", ["tennis", "atp", "wta", "itf", "challenger", "wimbledon", "roland garros"]),
     ("Baseball", ["baseball", "mlb", "npb", "kbo"]),
     ("Volleyball", ["volleyball"]),
     ("Handball", ["handball"]),
     ("Rugby", ["rugby", "nrl", "super rugby"]),
-    ("Cricket", ["cricket", "ipl", "t20", "odi", "test match"]),
     ("MMA", ["mma", "ufc", "bellator"]),
     ("Boxing", ["boxing"]),
     ("Snooker", ["snooker"]),
@@ -352,8 +456,13 @@ SPORT_KEYWORDS = [
                  "valorant", "call of duty", "starcraft", "rocket league"]),
     ("Motorsport", ["formula 1", "formula1", "motogp", "nascar", "motorsport"]),
     ("Cycling", ["cycling", "tour de france", "giro", "vuelta"]),
-    ("Snooker", ["snooker"]),
     ("Aussie rules", ["afl", "aussie rules"]),
+    # Football: explicit names first, then the ambiguous generic league-words
+    # LAST so they only match when no more specific sport did.
+    ("Football", ["football", "soccer", "bundesliga", "eredivisie", "ligue",
+                  "premier league", "efl", "uefa", "fifa", "deild", "ykkonen",
+                  "kolmonen", "veikkaus", "allsvenskan", "la liga", "serie a",
+                  "cup", "league", "liga", "serie"]),
 ]
 
 
@@ -411,11 +520,12 @@ BET_ANALYTIX_SPORTS = {
 
 
 def to_betanalytix_sport(sport):
-    """Map an internal sport name to the exact Bet-Analytix string, or '' if
-    there's no safe match. Blank imports cleanly; a wrong/unknown value errors."""
+    """Map an internal sport name to the exact Bet-Analytix string. Unknown or
+    undetected sports fall back to 'Football' (the safe default the user
+    prefers) rather than blank, so the CSV always has a valid, useful value."""
     if not sport:
-        return ""
-    return BET_ANALYTIX_SPORTS.get(sport, "")
+        return "Football"
+    return BET_ANALYTIX_SPORTS.get(sport) or "Football"
 
 
 def parse_alert(text, entities=None):
@@ -439,6 +549,24 @@ def parse_alert(text, entities=None):
     league_match = re.search(r'\n[^\w\n]*([A-Za-z][\w .\-]+ - [\w0-9 .\-]+)\n', text)
     if league_match:
         league = league_match.group(1).strip()
+
+    # Women's-game detection. OddsNotifier flags women's competitions in the
+    # league/header text ("Women", "Ladies", women-specific leagues like WTA /
+    # WNBA, or a standalone "W" tag such as "... - W"). When detected, prefix
+    # the match and bet with "(W)" so it's obvious and searchable. Kept
+    # conservative to avoid tagging men's games: a lone "W" only counts when it
+    # sits as its own token next to a separator (e.g. "Country W -" or "(W)").
+    is_women = bool(re.search(
+        r'\b(women|womens|woman|ladies|feminine|femenin[ao]?|f[ée]minin[es]?|'
+        r'damen|dames|frauen|kvinner|kobiet|wta|wnba|nwsl|frauen[- ]?bundesliga)\b',
+        text, re.IGNORECASE)) or bool(re.search(
+        r'(\(w\)|\bw\b\s*[-–—]|\s[-–—]\s*w\b|\bU\d+\s*W\b|\bwomen\b)',
+        text, re.IGNORECASE))
+    if is_women:
+        if match_name and "(W)" not in match_name:
+            match_name = "(W) " + match_name
+        if bet_description and "(W)" not in bet_description:
+            bet_description = "(W) " + bet_description
 
     sport = detect_sport(text)
 
@@ -636,18 +764,39 @@ def bank_drift(user_id):
 
 
 def bank_drift_note(user_id):
-    """Fires both ways: after losses the configured bank oversizes every
-    stake; after wins it undersizes. One line — auto_bank already handles
-    the dangerous (downward) case inside the stake itself."""
+    """Transparency line for the sizing bank: tells the user WHEN and WHY the
+    bot is sizing off something other than the configured bank — drawdown
+    shrink, ratchet step-up, or pending-exposure throttle. Silent when the
+    sizing bank equals the configured bank (nothing to report)."""
+    settings = get_settings(user_id)
+    configured = settings.get("bank", 0)
+    if not configured or not settings.get("auto_bank", True):
+        return ""
+    sizing = effective_bank(user_id, settings)
+    if abs(sizing - configured) < max(1, configured * 0.01):
+        return ""
+
     d = bank_drift(user_id)
-    if not d:
+    live = d[1] if d else configured
+    _, pending = pending_stake_total(bet_tracker.get(user_id, []))
+    haircut = settings.get("pending_haircut", 0.50)
+    parts = []
+
+    if live < configured:
+        parts.append("📉 drawdown: sizing off live bank EUR" + str(round(live))
+                     + " (was EUR" + str(configured) + ")")
+    else:
+        ratcheted = ratchet_bank(user_id, settings)
+        if ratcheted > configured + 1:
+            parts.append("📈 bank ratcheted up to EUR" + str(round(ratcheted))
+                         + " (half of a sustained +" + str(round((live - configured)))
+                         + " gain; /bank to set manually)")
+    if pending > 0 and haircut > 0:
+        parts.append("🔒 EUR" + str(round(pending * haircut)) + " reserved for "
+                     + str(round(pending)) + " pending")
+    if not parts:
         return ""
-    pnl, live, frac = d
-    if abs(frac) < 0.10:
-        return ""
-    sign = "+" if pnl >= 0 else ""
-    return ("\n\U0001f4bc bank " + sign + str(round(pnl)) + " since set — `/bank "
-            + str(round(live)) + "` `/unit " + str(max(1, round(live / 100))) + "`")
+    return "\n💼 sizing bank EUR" + str(round(sizing)) + " — " + "; ".join(parts)
 
 
 def risk_notes(user_id, settings):
@@ -1044,8 +1193,6 @@ def build_notes(user_id, settings, parsed, calc, message=None, extra=""):
     r = risk_notes(user_id, settings)
     if r:
         parts.append(r.strip())
-    if not blocked_sizing_matches(calc, settings):
-        parts.append("\U0001f4bc sized off live bank EUR" + str(round(calc["bank_used"])))
     if extra:
         parts.append(extra.strip())
     if not parts:
@@ -1343,6 +1490,11 @@ def settings_text(settings):
         "EV sanity cap: " + str(int(settings.get("max_ev", 0.20) * 100)) + "%\n"
         "Edge trust (staking): " + str(int(settings.get("edge_shrink", 0.5) * 100)) + "%\n"
         "Auto-bank on drawdown: " + ("ON" if settings.get("auto_bank", True) else "OFF") + "\n"
+        "Auto scale-up (ratchet): " + ("ON" if settings.get("auto_scale_up", True) else "OFF")
+        + " (+" + str(round(settings.get("ratchet_step", 0.09) * 100)) + "% step, "
+        + str(round(settings.get("ratchet_convert", 0.50) * 100)) + "% of gain, "
+        + str(int(settings.get("ratchet_sustain", 25))) + "-bet hold)\n"
+        "Pending haircut: " + str(round(settings.get("pending_haircut", 0.50) * 100)) + "%\n"
         "Exposure warning: " + str(int(settings.get("max_exposure", 0.20) * 100)) + "% of bank\n\n"
         "*Commands to update:*\n"
         "`/bank 500` - set bank\n"
@@ -1355,7 +1507,8 @@ def settings_text(settings):
         "`/pinn 5.2` - plug latest Pinnacle odds into last alert\n"
         "`/maxev 20` - EV sanity cap (VERIFY above)\n"
         "`/shrink 50` - % of claimed edge used for staking\n"
-        "`/autobank on` - size stakes off live bank in drawdowns"
+        "`/autobank on` - size stakes off live bank in drawdowns\n"
+        "`/scaleup on` - safe auto bank growth after sustained wins"
     )
 
 
@@ -1428,6 +1581,7 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• /maxev [20] — EV%% sizing cap; bets above pass ([EV20+] tag) but stakes size at the cap\n"
         "• /shrink [50] — %% of claimed edge used when sizing stakes\n"
         "• /autobank on|off — size stakes off live bank during drawdowns\n"
+        "• /scaleup on|off — safe automatic bank growth after sustained wins\n"
         "• /maxunits [N] — max units per bet (default 2)\n"
         "• /minev [%] — minimum EV threshold; `/minev 6 3` sets a lower one for sub-2.0 odds\n"
         "• /why — the data behind every rule\n\n"
@@ -1704,10 +1858,47 @@ async def cmd_autobank(update: Update, context: ContextTypes.DEFAULT_TYPE):
     state = "ON" if settings.get("auto_bank", True) else "OFF"
     await update.message.reply_text(
         "Auto-bank is " + state + ". (`/autobank on|off`)\n\n"
-        "When ON, stakes size off your live bank (configured bank + settled P&L since /bank "
-        "was set) whenever it's LOWER than the configured bank — so a drawdown shrinks every "
-        "stake automatically instead of Kelly digging the hole faster. It never sizes UP on "
-        "its own; scaling up stays a deliberate /bank decision.",
+        "When ON, stakes size off your live bank whenever it's LOWER than the configured "
+        "bank — a drawdown shrinks every stake automatically instead of Kelly digging the "
+        "hole faster. Upward growth is handled separately and safely by /scaleup.",
+        parse_mode="Markdown"
+    )
+
+
+async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Toggle/tune the safe upward bank ratchet.
+    /scaleup on|off  · /scaleup 9 25 50  (step% , sustain bets , convert%)"""
+    settings = get_settings(update.message.from_user.id)
+    args = context.args or []
+    if args and args[0].lower() in ("on", "off"):
+        settings["auto_scale_up"] = (args[0].lower() == "on")
+        persist_settings()
+    elif len(args) >= 1:
+        try:
+            settings["ratchet_step"] = float(args[0].replace(",", ".")) / 100
+            if len(args) >= 2:
+                settings["ratchet_sustain"] = max(1, int(args[1]))
+            if len(args) >= 3:
+                settings["ratchet_convert"] = float(args[2].replace(",", ".")) / 100
+            settings["auto_scale_up"] = True
+            persist_settings()
+        except (ValueError, IndexError):
+            await update.message.reply_text(
+                "Usage: `/scaleup on|off` or `/scaleup 9 25 50` "
+                "(step %, sustain bets, convert %)", parse_mode="Markdown")
+            return
+    state = "ON" if settings.get("auto_scale_up", True) else "OFF"
+    await update.message.reply_text(
+        "Safe auto scale-up is " + state + ".\n\n"
+        "When ON, your bank grows on its own only when a winning run is *real, not variance*:\n"
+        "• profit must reach +" + str(round(settings.get("ratchet_step", 0.09) * 100))
+        + "% of your bank, and\n"
+        "• hold above it for " + str(int(settings.get("ratchet_sustain", 25)))
+        + " settled bets, and then\n"
+        "• only " + str(round(settings.get("ratchet_convert", 0.50) * 100))
+        + "% of the gain is added to the bank.\n\n"
+        "Drawdowns still shrink the bank instantly and fully. A manual `/bank` always "
+        "overrides. Tune with `/scaleup 9 25 50` (step %, sustain bets, convert %).",
         parse_mode="Markdown"
     )
 
@@ -2208,8 +2399,8 @@ async def _send_graphs(user_id, chat_id, context):
     if len(settled) < 2:
         await context.bot.send_message(chat_id, "Not enough settled bets to graph yet.")
         return
-    buf, err = build_summary_graphs(settled)
-    if buf is None:
+    bufs, err = build_summary_graphs(settled)
+    if not bufs:
         msg = "Couldn't build the charts."
         if err == "no_matplotlib":
             msg = ("Charts need the matplotlib library, which isn't installed on the "
@@ -2221,15 +2412,19 @@ async def _send_graphs(user_id, chat_id, context):
             msg = "Couldn't build the charts: " + err
         await context.bot.send_message(chat_id, msg, parse_mode="Markdown")
         return
-    await context.bot.send_photo(chat_id, photo=buf,
-                                 caption="Cumulative P&L, monthly ROI, P&L by odds range, "
-                                         "and profit by EV bucket (with ROI + win rate).")
+    overview, breakdown = bufs
+    await context.bot.send_photo(chat_id, photo=overview,
+                                 caption="1/2 · Cumulative P&L and monthly ROI.")
+    await context.bot.send_photo(chat_id, photo=breakdown,
+                                 caption="2/2 · P&L by odds range, and profit by EV bucket "
+                                         "(with ROI + win rate).")
 
 
 def build_summary_graphs(settled):
-    """Render four panels to a PNG in memory: cumulative P&L over time,
-    ROI by month, P&L by odds bucket, and profit by EV bucket (with ROI and
-    win-rate labels). Returns (BytesIO, None) on success or (None, reason)."""
+    """Render two PNGs in memory:
+      overview  = cumulative P&L + ROI by month
+      breakdown = P&L by odds range + profit by EV bucket (ROI/win%/n)
+    Returns ([overview_buf, breakdown_buf], None) on success, or (None, reason)."""
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -2251,15 +2446,23 @@ def build_summary_graphs(settled):
         if len(dated) < 2:
             return None, "no_dates"
 
+        from collections import OrderedDict
         NAVY = "#17212B"; BLUE = "#2B9FD8"; GREEN = "#27AE60"; RED = "#E74C3C"; GREY = "#8A99A8"
         plt.rcParams.update({"font.size": 10, "axes.edgecolor": GREY, "axes.grid": True,
                              "grid.color": "#E4EBF1", "grid.linewidth": 0.6})
-        fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(13, 10))
 
-        # 1) cumulative P&L
-        cum = []
-        running = 0.0
-        xs = []
+        def save(fig):
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
+            plt.close(fig)
+            buf.seek(0)
+            return buf
+
+        # ── FIGURE 1: overview ────────────────────────────────────────────
+        fig1, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
+
+        # cumulative P&L
+        cum, running, xs = [], 0.0, []
         for b in dated:
             running += float(b.get("pnl") or 0)
             cum.append(running)
@@ -2270,9 +2473,11 @@ def build_summary_graphs(settled):
         ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
         ax1.set_title("Cumulative P&L  (" + str(len(dated)) + " settled bets)", color=NAVY, fontweight="bold")
         ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+        for lbl in ax1.get_xticklabels():
+            lbl.set_rotation(30)
+            lbl.set_ha("right")
 
-        # 2) ROI by month
-        from collections import OrderedDict
+        # ROI by month
         months = OrderedDict()
         for b in dated:
             key = ts(b).strftime("%Y-%m")
@@ -2281,15 +2486,23 @@ def build_summary_graphs(settled):
             months[key][1] += float(b.get("pnl") or 0)
         mlabels = list(months.keys())
         rois = [(v[1] / v[0] * 100) if v[0] else 0 for v in months.values()]
-        ax2.bar(mlabels, rois, color=[GREEN if r >= 0 else RED for r in rois], alpha=0.85)
+        ax2.bar(range(len(mlabels)), rois, color=[GREEN if r >= 0 else RED for r in rois], alpha=0.85)
         ax2.axhline(0, color=GREY, linewidth=0.8)
+        ax2.set_xticks(range(len(mlabels)))
+        ax2.set_xticklabels(mlabels)
         ax2.set_title("ROI by month", color=NAVY, fontweight="bold")
         ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
+        ax2.margins(y=0.15)
         for i, r in enumerate(rois):
-            ax2.text(i, r + (1 if r >= 0 else -1), ("%+.0f%%" % r),
-                     ha="center", va="bottom" if r >= 0 else "top", fontsize=8)
+            ax2.text(i, r, ("%+.0f%%" % r), ha="center",
+                     va="bottom" if r >= 0 else "top", fontsize=9)
+        fig1.tight_layout(pad=2.0)
+        overview = save(fig1)
 
-        # 3) P&L by odds bucket
+        # ── FIGURE 2: breakdown ───────────────────────────────────────────
+        fig2, (ax3, ax4) = plt.subplots(1, 2, figsize=(13, 5))
+
+        # P&L by odds bucket
         obuckets = OrderedDict([("<2.0", [0, 0]), ("2-3", [0, 0]), ("3-3.5", [0, 0]),
                                 ("3.5-6", [0, 0]), ("6+", [0, 0])])
         for b in dated:
@@ -2300,12 +2513,15 @@ def build_summary_graphs(settled):
             obuckets[k][1] += 1
         blabels = [k + "\n(n=" + str(v[1]) + ")" for k, v in obuckets.items()]
         bpnl = [v[0] for v in obuckets.values()]
-        ax3.bar(blabels, bpnl, color=[GREEN if p >= 0 else RED for p in bpnl], alpha=0.85)
+        ax3.bar(range(len(blabels)), bpnl,
+                color=[GREEN if p >= 0 else RED for p in bpnl], alpha=0.85)
         ax3.axhline(0, color=GREY, linewidth=0.8)
+        ax3.set_xticks(range(len(blabels)))
+        ax3.set_xticklabels(blabels)
         ax3.set_title("P&L by odds range", color=NAVY, fontweight="bold")
         ax3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
 
-        # 4) profit by EV bucket, annotated with ROI and win rate
+        # profit by EV bucket with ROI + win rate
         ev_defs = [("<3%", 0, 3), ("3-6%", 3, 6), ("6-10%", 6, 10),
                    ("10-15%", 10, 15), ("15-20%", 15, 20), ("20%+", 20, 1e9)]
         evb = OrderedDict((lbl, {"pnl": 0.0, "stake": 0.0, "n": 0, "wins": 0})
@@ -2323,13 +2539,12 @@ def build_summary_graphs(settled):
                     if b.get("result") in ("Win", "Cashout") and float(b.get("pnl") or 0) > 0:
                         d["wins"] += 1
                     break
-        # keep only buckets that actually have bets
         used = [(lbl, d) for lbl, d in evb.items() if d["n"] > 0]
         if used:
             labels = [lbl for lbl, _ in used]
             pnls = [d["pnl"] for _, d in used]
-            bars = ax4.bar(range(len(used)), pnls,
-                           color=[GREEN if p >= 0 else RED for p in pnls], alpha=0.85)
+            ax4.bar(range(len(used)), pnls,
+                    color=[GREEN if p >= 0 else RED for p in pnls], alpha=0.85)
             ax4.axhline(0, color=GREY, linewidth=0.8)
             ax4.set_xticks(range(len(used)))
             ax4.set_xticklabels(labels)
@@ -2342,22 +2557,18 @@ def build_summary_graphs(settled):
                 txt = ("%+.0f%%\n%.0f%% win\nn=%d" % (roi, wr, d["n"]))
                 p = pnls[i]
                 ax4.text(i, p + (span * 0.03 if p >= 0 else -span * 0.03), txt,
-                         ha="center", va="bottom" if p >= 0 else "top", fontsize=7.5,
-                         color=NAVY)
+                         ha="center", va="bottom" if p >= 0 else "top", fontsize=8, color=NAVY)
             ax4.margins(y=0.22)
         else:
             ax4.text(0.5, 0.5, "No EV data on settled bets yet",
                      ha="center", va="center", transform=ax4.transAxes, color=GREY)
             ax4.set_title("Profit by EV bucket", color=NAVY, fontweight="bold")
+        fig2.tight_layout(pad=2.0)
+        breakdown = save(fig2)
 
-        fig.autofmt_xdate()
-        fig.tight_layout(pad=2.0)
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
-        plt.close(fig)
-        buf.seek(0)
-        buf.name = "summary.png"
-        return buf, None
+        overview.name = "overview.png"
+        breakdown.name = "breakdown.png"
+        return [overview, breakdown], None
     except Exception as e:
         logger.exception("Failed to render /graph")
         return None, str(e)[:150]
@@ -3642,6 +3853,7 @@ def main():
     app.add_handler(CommandHandler("pinn", cmd_pinn))
     app.add_handler(CommandHandler("shrink", cmd_shrink))
     app.add_handler(CommandHandler("autobank", cmd_autobank))
+    app.add_handler(CommandHandler("scaleup", cmd_scaleup))
     app.add_handler(CommandHandler("why", cmd_why))
     app.add_handler(CommandHandler("track", cmd_track))
     app.add_handler(CommandHandler("export", cmd_export))
