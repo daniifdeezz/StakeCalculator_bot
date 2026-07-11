@@ -1148,17 +1148,21 @@ def format_response(parsed, calc, settings, note=""):
     return "\n".join(lines)
 
 
-def build_notes(user_id, settings, parsed, calc, message=None, extra=""):
-    """Everything situational, gathered into ONE separate message so the
-    calculation card stays clean: market quality (limits/vig), execution
-    read, kickoff timing, alert age, bank drift, exposure and daily-stop
-    circuit breakers. Returns '' when nothing fires."""
-    parts = []
+def collect_notes(user_id, settings, parsed, calc, message=None, extra=""):
+    """Situational notes, split by importance:
+      critical — money/safety warnings that must always be shown
+                 (exposure breach, daily-stop; duplicate warnings are
+                 appended by the alert flow).
+      info     — context worth having but not worth interrupting for
+                 (limits/vig, profile tags, kickoff, alert age, sizing-bank
+                 transparency). Shown on demand via the \u2139\ufe0f button.
+    Returns (critical_text, info_text); either can be ''."""
+    info = []
     q = market_quality_note(parsed)
     if q:
-        parts.append(q)
+        info.append(q)
 
-    # ── Profile warnings (were hard skips; now pass-through + tagged) ──
+    # Profile warnings (pass-through + tagged)
     my_odds = parsed.get("my_odds") or 0
     ev = calc.get("ev", 0)
     max_odds = settings.get("max_odds", 3.5)
@@ -1166,42 +1170,47 @@ def build_notes(user_id, settings, parsed, calc, message=None, extra=""):
     highodds_min_ev = settings.get("highodds_min_ev", 0.10)
     max_ev = settings.get("max_ev", 0.20)
     if my_odds > max_odds and ev < highodds_min_ev:
-        parts.append("\u26a0\ufe0f high odds + EV < " + str(round(highodds_min_ev * 100))
-                     + "%: this profile averaged -5.5% CLV in July — tagged [HO] for evaluation")
+        info.append("\u26a0\ufe0f high odds + EV < " + str(round(highodds_min_ev * 100))
+                    + "%: this profile averaged -5.5% CLV in July — tagged [HO] for evaluation")
     elif my_odds > max_odds:
-        parts.append("\U0001f9ea odds > " + str(max_odds) + " — evaluation lane, tagged [HO]")
+        info.append("\U0001f9ea odds > " + str(max_odds) + " — evaluation lane, tagged [HO]")
     if max_odds_hard < 900 and my_odds > max_odds_hard:
-        parts.append("\u26a0\ufe0f above your /highodds hard cap " + str(max_odds_hard)
-                     + " (0 wins in 15 in July at extreme odds)")
+        info.append("\u26a0\ufe0f above your /highodds hard cap " + str(max_odds_hard)
+                    + " (0 wins in 15 in July at extreme odds)")
     if ev > max_ev:
-        parts.append("\U0001f9ea EV " + str(round(ev * 100, 1)) + "% > " + str(int(max_ev * 100))
-                     + "% — stake sized as if EV were " + str(int(max_ev * 100))
-                     + "% (claims above it realized less CLV, not more); tagged [EV"
-                     + str(int(max_ev * 100)) + "+]")
+        info.append("\U0001f9ea EV " + str(round(ev * 100, 1)) + "% > " + str(int(max_ev * 100))
+                    + "% — stake sized as if EV were " + str(int(max_ev * 100))
+                    + "% (claims above it realized less CLV, not more); tagged [EV"
+                    + str(int(max_ev * 100)) + "+]")
 
-    if parsed.get("alerted_odds") is not None and parsed.get("my_odds"):
-        # execution warning removed: a bet passing the EV gate is fine even if
-        # the price slipped below the alert — EV already accounts for it.
-        pass
     k = kickoff_note(parsed)
     if k:
-        parts.append(k.strip())
+        info.append(k.strip())
     if message is not None:
         a = alert_age_note(message)
         if a:
-            parts.append(a.strip())
+            info.append(a.strip())
     b = bank_drift_note(user_id)
     if b:
-        parts.append(b.strip())
+        info.append(b.strip())
+    if extra:
+        info.append(extra.strip())
+
+    critical = []
     r = risk_notes(user_id, settings)
     if r:
-        parts.append(r.strip())
-    if extra:
-        parts.append(extra.strip())
-    if not parts:
-        return ""
-    return "\u2139\ufe0f " + "\n".join(parts)
+        critical.append(r.strip())
 
+    crit_text = ("\u26a0\ufe0f " + "\n".join(critical)) if critical else ""
+    info_text = ("\u2139\ufe0f " + "\n".join(info)) if info else ""
+    return crit_text, info_text
+
+
+def build_notes(user_id, settings, parsed, calc, message=None, extra=""):
+    """Full notes in one string (critical + info) for the flows that show
+    everything at once (/pinn, fair-odds, movements)."""
+    crit, inf = collect_notes(user_id, settings, parsed, calc, message, extra)
+    return (crit + "\n\n" + inf).strip() if (crit and inf) else (crit or inf)
 
 def blocked_sizing_matches(calc, settings):
     return not (calc.get("bank_used") is not None
@@ -1906,13 +1915,32 @@ async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-def track_keyboard(calc_id):
-    # Track (primary) + a Pinnacle-update shortcut. Editing odds needs no
-    # button — sending a bare number already recalculates.
+info_notes_cache = {}     # user_id -> {calc_id: info_text}
+
+
+def track_keyboard(calc_id, has_info=False):
+    # Track (primary) + Pinnacle shortcut + optional Details button that
+    # reveals the situational info notes (kept out of the chat by default).
+    row2 = [InlineKeyboardButton("📌 Update Pinnacle", callback_data="hint_pinn")]
+    if has_info:
+        row2.append(InlineKeyboardButton("ℹ️ Details", callback_data="info_" + str(calc_id)))
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("✅ Track this bet", callback_data="track_" + str(calc_id))],
-        [InlineKeyboardButton("📌 Update Pinnacle", callback_data="hint_pinn")],
+        row2,
     ])
+
+
+async def on_info_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Reveal the hidden situational notes for this alert."""
+    query = update.callback_query
+    user_id = query.from_user.id
+    calc_id = query.data.split("_")[1]
+    text = info_notes_cache.get(user_id, {}).get(calc_id, "")
+    if not text:
+        await query.answer("No extra details for this bet.")
+        return
+    await query.answer()
+    await query.message.reply_text(text, parse_mode="Markdown")
 
 
 async def on_track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2415,26 +2443,28 @@ async def _send_graphs(user_id, chat_id, context):
             msg = "Couldn't build the charts: " + err
         await context.bot.send_message(chat_id, msg, parse_mode="Markdown")
         return
-    overview, breakdown = bufs
+    overview, breakdown, trends = bufs
     await context.bot.send_photo(chat_id, photo=overview,
-                                 caption="1/2 · Cumulative P&L and monthly ROI.")
+                                 caption="1/3 · Cumulative P&L and monthly ROI.")
     await context.bot.send_photo(chat_id, photo=breakdown,
-                                 caption="2/2 · P&L by odds range, and profit by EV bucket "
+                                 caption="2/3 · P&L by odds range, and profit by EV bucket "
                                          "(with ROI + win rate).")
+    await context.bot.send_photo(chat_id, photo=trends,
+                                 caption="3/3 · Trends: rolling 20-bet ROI and weekly P&L.")
 
 
-def build_summary_graphs(settled):
-    """Render two PNGs in memory:
-      overview  = cumulative P&L + ROI by month
-      breakdown = P&L by odds range + profit by EV bucket (ROI/win%/n)
-    Returns ([overview_buf, breakdown_buf], None) on success, or (None, reason)."""
+def build_summary_graphs(settled, which="all"):
+    """Render the requested chart images in memory.
+    which: "overview" (cumulative P&L + monthly ROI), "breakdown" (P&L by
+    odds + profit by EV bucket), "trends" (rolling ROI + weekly P&L), or
+    "all". Returns (list_of_BytesIO, None) or (None, reason)."""
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         from matplotlib.ticker import FuncFormatter
         import io
-    except Exception as e:            # not just ImportError — backend/env issues too
+    except Exception as e:
         logger.warning("matplotlib unavailable for /graph: %s", e)
         return None, "no_matplotlib"
 
@@ -2454,128 +2484,164 @@ def build_summary_graphs(settled):
         plt.rcParams.update({"font.size": 10, "axes.edgecolor": GREY, "axes.grid": True,
                              "grid.color": "#E4EBF1", "grid.linewidth": 0.6})
 
-        def save(fig):
+        def save(fig, name):
             buf = io.BytesIO()
             fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
             plt.close(fig)
             buf.seek(0)
+            buf.name = name
             return buf
 
-        # ── FIGURE 1: overview ────────────────────────────────────────────
-        fig1, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
+        out = []
 
-        # cumulative P&L
-        cum, running, xs = [], 0.0, []
-        for b in dated:
-            running += float(b.get("pnl") or 0)
-            cum.append(running)
-            xs.append(ts(b))
-        ax1.plot(xs, cum, color=BLUE, linewidth=2)
-        ax1.axhline(0, color=GREY, linewidth=0.8, linestyle="--")
-        ax1.fill_between(xs, cum, 0, where=[c >= 0 for c in cum], color=GREEN, alpha=0.12)
-        ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
-        ax1.set_title("Cumulative P&L  (" + str(len(dated)) + " settled bets)", color=NAVY, fontweight="bold")
-        ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
-        for lbl in ax1.get_xticklabels():
-            lbl.set_rotation(30)
-            lbl.set_ha("right")
+        if which in ("all", "overview"):
+            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
+            cum, running, xs = [], 0.0, []
+            for b in dated:
+                running += float(b.get("pnl") or 0)
+                cum.append(running)
+                xs.append(ts(b))
+            ax1.plot(xs, cum, color=BLUE, linewidth=2)
+            ax1.axhline(0, color=GREY, linewidth=0.8, linestyle="--")
+            ax1.fill_between(xs, cum, 0, where=[c >= 0 for c in cum], color=GREEN, alpha=0.12)
+            ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
+            ax1.set_title("Cumulative P&L  (" + str(len(dated)) + " settled bets)",
+                          color=NAVY, fontweight="bold")
+            ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+            for lbl in ax1.get_xticklabels():
+                lbl.set_rotation(30)
+                lbl.set_ha("right")
 
-        # ROI by month
-        months = OrderedDict()
-        for b in dated:
-            key = ts(b).strftime("%Y-%m")
-            months.setdefault(key, [0.0, 0.0])
-            months[key][0] += b.get("stake", 0)
-            months[key][1] += float(b.get("pnl") or 0)
-        mlabels = list(months.keys())
-        rois = [(v[1] / v[0] * 100) if v[0] else 0 for v in months.values()]
-        ax2.bar(range(len(mlabels)), rois, color=[GREEN if r >= 0 else RED for r in rois], alpha=0.85)
-        ax2.axhline(0, color=GREY, linewidth=0.8)
-        ax2.set_xticks(range(len(mlabels)))
-        ax2.set_xticklabels(mlabels)
-        ax2.set_title("ROI by month", color=NAVY, fontweight="bold")
-        ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
-        ax2.margins(y=0.15)
-        for i, r in enumerate(rois):
-            ax2.text(i, r, ("%+.0f%%" % r), ha="center",
-                     va="bottom" if r >= 0 else "top", fontsize=9)
-        fig1.tight_layout(pad=2.0)
-        overview = save(fig1)
+            months = OrderedDict()
+            for b in dated:
+                key = ts(b).strftime("%Y-%m")
+                months.setdefault(key, [0.0, 0.0])
+                months[key][0] += b.get("stake", 0)
+                months[key][1] += float(b.get("pnl") or 0)
+            mlabels = list(months.keys())
+            rois = [(v[1] / v[0] * 100) if v[0] else 0 for v in months.values()]
+            ax2.bar(range(len(mlabels)), rois,
+                    color=[GREEN if r >= 0 else RED for r in rois], alpha=0.85)
+            ax2.axhline(0, color=GREY, linewidth=0.8)
+            ax2.set_xticks(range(len(mlabels)))
+            ax2.set_xticklabels(mlabels)
+            ax2.set_title("ROI by month", color=NAVY, fontweight="bold")
+            ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
+            ax2.margins(y=0.15)
+            for i2, r in enumerate(rois):
+                ax2.text(i2, r, ("%+.0f%%" % r), ha="center",
+                         va="bottom" if r >= 0 else "top", fontsize=9)
+            fig.tight_layout(pad=2.0)
+            out.append(save(fig, "overview.png"))
 
-        # ── FIGURE 2: breakdown ───────────────────────────────────────────
-        fig2, (ax3, ax4) = plt.subplots(1, 2, figsize=(13, 5))
+        if which in ("all", "breakdown"):
+            fig, (ax3, ax4) = plt.subplots(1, 2, figsize=(13, 5))
+            obuckets = OrderedDict([("<2.0", [0, 0]), ("2-3", [0, 0]), ("3-3.5", [0, 0]),
+                                    ("3.5-6", [0, 0]), ("6+", [0, 0])])
+            for b in dated:
+                o = b.get("my_odds") or 0
+                k = ("<2.0" if o < 2 else "2-3" if o < 3 else "3-3.5" if o < 3.5
+                     else "3.5-6" if o < 6 else "6+")
+                obuckets[k][0] += float(b.get("pnl") or 0)
+                obuckets[k][1] += 1
+            blabels = [k + "\n(n=" + str(v[1]) + ")" for k, v in obuckets.items()]
+            bpnl = [v[0] for v in obuckets.values()]
+            ax3.bar(range(len(blabels)), bpnl,
+                    color=[GREEN if p >= 0 else RED for p in bpnl], alpha=0.85)
+            ax3.axhline(0, color=GREY, linewidth=0.8)
+            ax3.set_xticks(range(len(blabels)))
+            ax3.set_xticklabels(blabels)
+            ax3.set_title("P&L by odds range", color=NAVY, fontweight="bold")
+            ax3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
 
-        # P&L by odds bucket
-        obuckets = OrderedDict([("<2.0", [0, 0]), ("2-3", [0, 0]), ("3-3.5", [0, 0]),
-                                ("3.5-6", [0, 0]), ("6+", [0, 0])])
-        for b in dated:
-            o = b.get("my_odds") or 0
-            k = ("<2.0" if o < 2 else "2-3" if o < 3 else "3-3.5" if o < 3.5
-                 else "3.5-6" if o < 6 else "6+")
-            obuckets[k][0] += float(b.get("pnl") or 0)
-            obuckets[k][1] += 1
-        blabels = [k + "\n(n=" + str(v[1]) + ")" for k, v in obuckets.items()]
-        bpnl = [v[0] for v in obuckets.values()]
-        ax3.bar(range(len(blabels)), bpnl,
-                color=[GREEN if p >= 0 else RED for p in bpnl], alpha=0.85)
-        ax3.axhline(0, color=GREY, linewidth=0.8)
-        ax3.set_xticks(range(len(blabels)))
-        ax3.set_xticklabels(blabels)
-        ax3.set_title("P&L by odds range", color=NAVY, fontweight="bold")
-        ax3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+            ev_defs = [("<3%", 0, 3), ("3-6%", 3, 6), ("6-10%", 6, 10),
+                       ("10-15%", 10, 15), ("15-20%", 15, 20), ("20%+", 20, 1e9)]
+            evb = OrderedDict((lbl, {"pnl": 0.0, "stake": 0.0, "n": 0, "wins": 0})
+                              for lbl, _, _ in ev_defs)
+            for b in dated:
+                ev = b.get("ev_pct")
+                if ev is None:
+                    continue
+                for lbl, lo, hi in ev_defs:
+                    if lo <= ev < hi:
+                        d = evb[lbl]
+                        d["pnl"] += float(b.get("pnl") or 0)
+                        d["stake"] += b.get("stake", 0)
+                        d["n"] += 1
+                        if b.get("result") in ("Win", "Cashout") and float(b.get("pnl") or 0) > 0:
+                            d["wins"] += 1
+                        break
+            used = [(lbl, d) for lbl, d in evb.items() if d["n"] > 0]
+            if used:
+                labels = [lbl for lbl, _ in used]
+                pnls = [d["pnl"] for _, d in used]
+                ax4.bar(range(len(used)), pnls,
+                        color=[GREEN if p >= 0 else RED for p in pnls], alpha=0.85)
+                ax4.axhline(0, color=GREY, linewidth=0.8)
+                ax4.set_xticks(range(len(used)))
+                ax4.set_xticklabels(labels)
+                ax4.set_title("Profit by EV bucket  (ROI · win% · n)", color=NAVY, fontweight="bold")
+                ax4.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+                span = (max(pnls) - min(pnls)) or 1
+                for i2, (_, d) in enumerate(used):
+                    roi = (d["pnl"] / d["stake"] * 100) if d["stake"] else 0
+                    wr = (d["wins"] / d["n"] * 100) if d["n"] else 0
+                    txt = ("%+.0f%%\n%.0f%% win\nn=%d" % (roi, wr, d["n"]))
+                    p = pnls[i2]
+                    ax4.text(i2, p + (span * 0.03 if p >= 0 else -span * 0.03), txt,
+                             ha="center", va="bottom" if p >= 0 else "top",
+                             fontsize=8, color=NAVY)
+                ax4.margins(y=0.22)
+            else:
+                ax4.text(0.5, 0.5, "No EV data on settled bets yet",
+                         ha="center", va="center", transform=ax4.transAxes, color=GREY)
+                ax4.set_title("Profit by EV bucket", color=NAVY, fontweight="bold")
+            fig.tight_layout(pad=2.0)
+            out.append(save(fig, "breakdown.png"))
 
-        # profit by EV bucket with ROI + win rate
-        ev_defs = [("<3%", 0, 3), ("3-6%", 3, 6), ("6-10%", 6, 10),
-                   ("10-15%", 10, 15), ("15-20%", 15, 20), ("20%+", 20, 1e9)]
-        evb = OrderedDict((lbl, {"pnl": 0.0, "stake": 0.0, "n": 0, "wins": 0})
-                          for lbl, _, _ in ev_defs)
-        for b in dated:
-            ev = b.get("ev_pct")
-            if ev is None:
-                continue
-            for lbl, lo, hi in ev_defs:
-                if lo <= ev < hi:
-                    d = evb[lbl]
-                    d["pnl"] += float(b.get("pnl") or 0)
-                    d["stake"] += b.get("stake", 0)
-                    d["n"] += 1
-                    if b.get("result") in ("Win", "Cashout") and float(b.get("pnl") or 0) > 0:
-                        d["wins"] += 1
-                    break
-        used = [(lbl, d) for lbl, d in evb.items() if d["n"] > 0]
-        if used:
-            labels = [lbl for lbl, _ in used]
-            pnls = [d["pnl"] for _, d in used]
-            ax4.bar(range(len(used)), pnls,
-                    color=[GREEN if p >= 0 else RED for p in pnls], alpha=0.85)
-            ax4.axhline(0, color=GREY, linewidth=0.8)
-            ax4.set_xticks(range(len(used)))
-            ax4.set_xticklabels(labels)
-            ax4.set_title("Profit by EV bucket  (ROI · win% · n)", color=NAVY, fontweight="bold")
-            ax4.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
-            span = (max(pnls) - min(pnls)) or 1
-            for i, (_, d) in enumerate(used):
-                roi = (d["pnl"] / d["stake"] * 100) if d["stake"] else 0
-                wr = (d["wins"] / d["n"] * 100) if d["n"] else 0
-                txt = ("%+.0f%%\n%.0f%% win\nn=%d" % (roi, wr, d["n"]))
-                p = pnls[i]
-                ax4.text(i, p + (span * 0.03 if p >= 0 else -span * 0.03), txt,
-                         ha="center", va="bottom" if p >= 0 else "top", fontsize=8, color=NAVY)
-            ax4.margins(y=0.22)
-        else:
-            ax4.text(0.5, 0.5, "No EV data on settled bets yet",
-                     ha="center", va="center", transform=ax4.transAxes, color=GREY)
-            ax4.set_title("Profit by EV bucket", color=NAVY, fontweight="bold")
-        fig2.tight_layout(pad=2.0)
-        breakdown = save(fig2)
+        if which in ("all", "trends"):
+            fig, (ax5, ax6) = plt.subplots(1, 2, figsize=(13, 5))
+            W = 20
+            if len(dated) >= W:
+                r_x, r_y = [], []
+                for i2 in range(W, len(dated) + 1):
+                    win = dated[i2 - W:i2]
+                    st = sum(b.get("stake", 0) for b in win)
+                    pn = sum(float(b.get("pnl") or 0) for b in win)
+                    r_x.append(i2)
+                    r_y.append(pn / st * 100 if st else 0)
+                ax5.plot(r_x, r_y, color=BLUE, linewidth=2)
+                ax5.axhline(0, color=GREY, linewidth=0.8, linestyle="--")
+                ax5.fill_between(r_x, r_y, 0, where=[v >= 0 for v in r_y], color=GREEN, alpha=0.12)
+                ax5.fill_between(r_x, r_y, 0, where=[v < 0 for v in r_y], color=RED, alpha=0.12)
+                ax5.set_xlabel("bet #")
+            else:
+                ax5.text(0.5, 0.5, "Need " + str(W) + "+ settled bets", ha="center",
+                         va="center", transform=ax5.transAxes, color=GREY)
+            ax5.set_title("Rolling ROI (last " + str(W) + " bets)", color=NAVY, fontweight="bold")
+            ax5.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
 
-        overview.name = "overview.png"
-        breakdown.name = "breakdown.png"
-        return [overview, breakdown], None
+            weeks = OrderedDict()
+            for b in dated:
+                iso = ts(b).isocalendar()
+                key = "%dW%02d" % (iso[0] % 100, iso[1])
+                weeks.setdefault(key, 0.0)
+                weeks[key] += float(b.get("pnl") or 0)
+            wl = list(weeks.keys())
+            wp = [weeks[k] for k in wl]
+            ax6.bar(range(len(wl)), wp, color=[GREEN if p >= 0 else RED for p in wp], alpha=0.85)
+            ax6.axhline(0, color=GREY, linewidth=0.8)
+            ax6.set_xticks(range(len(wl)))
+            ax6.set_xticklabels(wl, rotation=30, ha="right")
+            ax6.set_title("P&L by week", color=NAVY, fontweight="bold")
+            ax6.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+            fig.tight_layout(pad=2.0)
+            out.append(save(fig, "trends.png"))
+
+        return out, None
     except Exception as e:
         logger.exception("Failed to render /graph")
         return None, str(e)[:150]
-
 
 async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
@@ -2834,6 +2900,159 @@ async def on_bets_search_hint(update: Update, context: ContextTypes.DEFAULT_TYPE
     )
 
 
+BETS_PAGE_SIZE_PENDING = 12
+BETS_PAGE_SIZE_FINAL = 15
+TELEGRAM_TEXT_LIMIT = 3900        # hard safety below Telegram's 4096
+
+
+def _bets_line(idx, b):
+    """One compact display line per bet."""
+    emoji = SPORT_EMOJI_BY_NAME.get(b.get("sport", "Other"), "🎲")
+    res = b.get("result", "Pending")
+    icon = {"Win": "✅", "Loss": "❌", "Void": "➖", "Cashout": "💰", "Pending": "⏳"}.get(res, "⏳")
+    sel = str(b.get("bet", ""))[:28]
+    odds = b.get("my_odds", "")
+    stake = b.get("stake", 0)
+    pnl = b.get("pnl", "")
+    tail = ""
+    if res not in ("Pending", None) and pnl not in ("", None):
+        try:
+            p = float(pnl)
+            tail = "  " + ("+" if p > 0 else "") + str(round(p, 2))
+        except (TypeError, ValueError):
+            pass
+    match = str(b.get("match", ""))[:34]
+    line = ("#" + str(idx) + " " + icon + emoji + " " + sel + " @" + str(odds)
+            + " · " + str(round(stake)) + tail)
+    if match:
+        line += "\n     " + match
+    return line
+
+
+def _bets_data(user_id):
+    """(pending, finalized, total_pnl, deleted_count) where pending/finalized
+    are lists of (bet, display_line) in original numbering order."""
+    pending, finalized = [], []
+    total_pnl = 0.0
+    deleted = 0
+    for i, b in enumerate(bet_tracker.get(user_id, []), 1):
+        res = b.get("result", "Pending")
+        if res == "Deleted":
+            deleted += 1
+            continue
+        line = _bets_line(i, b)
+        if res in ("Pending", None):
+            pending.append((b, line))
+        else:
+            finalized.append((b, line))
+            try:
+                total_pnl += float(b.get("pnl") or 0)
+            except (TypeError, ValueError):
+                pass
+    return pending, finalized, round(total_pnl, 2), deleted
+
+
+def _available_months(finalized):
+    months = set()
+    for b, _ in finalized:
+        try:
+            dt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+            months.add((dt.year, dt.month))
+        except ValueError:
+            pass
+    return sorted(months)
+
+
+def _filter_by_month(finalized, year, month):
+    out = []
+    for b, line in finalized:
+        try:
+            dt = datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        if dt.year == year and dt.month == month:
+            out.append((b, line))
+    return out
+
+
+def _bets_menu_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⏳ Pending", callback_data="bets_sec_pending_all_0"),
+         InlineKeyboardButton("✅ Finalized", callback_data="bets_sec_final_all_0")],
+        [InlineKeyboardButton("📅 By month", callback_data="bets_months")],
+    ])
+
+
+def _month_picker_keyboard(finalized):
+    rows, row = [], []
+    for (y, m) in reversed(_available_months(finalized)):
+        label = datetime(y, m, 1).strftime("%b %Y")
+        row.append(InlineKeyboardButton(label, callback_data="bets_sec_final_%04d%02d_0" % (y, m)))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton("« Back", callback_data="bets_menu")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _bets_page_keyboard(section, month_key, page, total_pages, has_months=False):
+    nav = []
+    base = "bets_sec_" + section + "_" + month_key + "_"
+    if page > 0:
+        nav.append(InlineKeyboardButton("‹ Prev", callback_data=base + str(page - 1)))
+    if total_pages > 1:
+        nav.append(InlineKeyboardButton(str(page + 1) + "/" + str(total_pages), callback_data="bets_menu"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton("Next ›", callback_data=base + str(page + 1)))
+    rows = [nav] if nav else []
+    bottom = [InlineKeyboardButton("« Menu", callback_data="bets_menu")]
+    if section == "final" and has_months:
+        bottom.append(InlineKeyboardButton("📅 Months", callback_data="bets_months"))
+    rows.append(bottom)
+    return InlineKeyboardMarkup(rows)
+
+
+def _bets_page_text(lines, section, month_key, page, total_pages, total_pnl=None,
+                    deleted_count=0, pending_n=0, pending_stake=0.0, month_label=""):
+    """Page body, hard-capped under Telegram's message limit."""
+    if section == "pending":
+        header = "*⏳ Pending bets*"
+        if pending_n:
+            header += "  — EUR" + str(round(pending_stake, 2)) + " at risk"
+    else:
+        header = "*✅ Finalized bets*" + ((" — " + month_label) if month_label else "")
+        if total_pnl is not None:
+            header += "  · net " + ("+" if total_pnl > 0 else "") + "EUR" + str(total_pnl)
+    if total_pages > 1:
+        header += "  (page " + str(page + 1) + "/" + str(total_pages) + ")"
+
+    page_size = BETS_PAGE_SIZE_PENDING if section == "pending" else BETS_PAGE_SIZE_FINAL
+    chunk = lines[page * page_size:(page + 1) * page_size]
+    if not chunk:
+        chunk = ["_nothing here_"]
+    body = "\n\n".join(chunk)
+    text = header + "\n\n" + body
+    # never exceed Telegram's limit even with long team names
+    if len(text) > TELEGRAM_TEXT_LIMIT:
+        text = text[:TELEGRAM_TEXT_LIMIT - 20] + "\n…(truncated)"
+    return text
+
+
+async def _safe_edit(query, text, reply_markup=None):
+    """edit_message_text that survives Markdown-breaking characters in team
+    names (underscores etc.): falls back to plain text instead of dying."""
+    try:
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=reply_markup)
+    except Exception:
+        try:
+            await query.edit_message_text(text.replace("*", "").replace("_", " "),
+                                          reply_markup=reply_markup)
+        except Exception:
+            pass
+
+
 async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     if user_id not in bet_tracker or not bet_tracker[user_id]:
@@ -2876,18 +3095,13 @@ async def on_bets_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"✅ Finalized: *{len(finalized)}* bet{'s' if len(finalized) != 1 else ''}"
             + (f" — EUR{total_pnl} net P&L" if finalized else "")
         )
-        await query.edit_message_text(
-            summary, parse_mode="Markdown", reply_markup=_bets_menu_keyboard()
-        )
+        await _safe_edit(query, summary, reply_markup=_bets_menu_keyboard())
         return
 
     # ── Month picker ───────────────────────────────────────────────────────────
     if data == "bets_months":
-        await query.edit_message_text(
-            "*📅 Filter finalized bets by month*\n\nTap a month to view its bets:",
-            parse_mode="Markdown",
-            reply_markup=_month_picker_keyboard(finalized)
-        )
+        await _safe_edit(query, "*📅 Filter finalized bets by month*\n\nTap a month to view its bets:",
+                         reply_markup=_month_picker_keyboard(finalized))
         return
 
     # ── Section / page  →  bets_sec_{pending|final}_{all|YYYYMM}_{page} ──────
@@ -2929,7 +3143,7 @@ async def on_bets_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
         section, month_key, page, total_pages,
         has_months=len(_available_months(finalized)) > 1
     )
-    await query.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
+    await _safe_edit(query, text, reply_markup=kb)
 
 
 BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "C", "Pending": "P", "Cashout": "CASH"}
@@ -3758,26 +3972,32 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             conservative_fair=parsed.get("conservative_fair"),
                             bank=effective_bank(user_id, settings))
         response = format_response(parsed, calc, settings, note)
-        notes_msg = build_notes(user_id, settings, parsed, calc, message=update.message)
+        crit_msg, info_msg = collect_notes(user_id, settings, parsed, calc, message=update.message)
         calc_id = save_result(user_id, parsed, calc)
+        # info notes hidden behind the \u2139\ufe0f Details button
+        if info_msg:
+            info_notes_cache.setdefault(user_id, {})[str(calc_id)] = info_msg
+            if len(info_notes_cache[user_id]) > 50:
+                oldest = next(iter(info_notes_cache[user_id]))
+                info_notes_cache[user_id].pop(oldest, None)
 
         dup = find_exposure(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
         if dup:
             kind, dup_idx, dup_bet = dup
             dup_ref = "#" + str(dup_idx + 1) + " " + dup_bet.get("bet", "") + " @ " + str(dup_bet.get("my_odds", ""))
             if kind == "exact":
-                notes_msg += (
+                crit_msg += (
                     "\n\n⚠️ *Possible duplicate* — " + dup_ref + " is already pending. "
                     "Track again only if this is a separate bet (e.g. different bookmaker)."
                 )
             elif kind == "same_market":
-                notes_msg += (
+                crit_msg += (
                     "\n\n⚠️ *Same market, different outcome* — you already have " + dup_ref + " pending "
                     "on this match. These can't both win — intentional?"
                 )
             elif kind == "same_match":
                 market = _classify_market(dup_bet.get("bet", ""))
-                notes_msg += (
+                crit_msg += (
                     "\n\nℹ️ *Same match, different market* — already have a " + market + " bet "
                     "(" + dup_ref + ") pending on this fixture. Check your total exposure."
                 )
@@ -3791,11 +4011,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     dup_bet_with_idx, parsed, calc["ev"] * 100, kind
                 )
                 if advisory:
-                    notes_msg += advisory
+                    crit_msg += advisory
 
-        await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
-        if notes_msg.strip():
-            await update.message.reply_text(notes_msg, parse_mode="Markdown")
+        await update.message.reply_text(response, parse_mode="Markdown",
+                                        reply_markup=track_keyboard(calc_id, has_info=bool(info_msg)))
+        if crit_msg.strip():
+            await update.message.reply_text(crit_msg.strip(), parse_mode="Markdown")
         return
 
     # Manual: fair_odds my_odds
@@ -3885,6 +4106,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^pendpage_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
     app.add_handler(CallbackQueryHandler(on_hint_button, pattern="^hint_pinn$"))
+    app.add_handler(CallbackQueryHandler(on_info_button, pattern="^info_"))
     app.add_handler(CallbackQueryHandler(on_graph_button, pattern="^graph_all$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
