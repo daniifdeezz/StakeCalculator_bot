@@ -2415,22 +2415,59 @@ async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_graph_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Summary's 📈 button — opens the graph menu."""
     query = update.callback_query
-    await query.answer("Building charts…")
-    await _send_graphs(query.from_user.id, query.message.chat_id, context)
+    await query.answer()
+    await query.message.reply_text("*📈 Which graphs?*", parse_mode="Markdown",
+                                   reply_markup=graph_menu_keyboard())
+
+
+async def on_graph_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    which = query.data.split("_", 1)[1]
+    await query.answer("Building…")
+    await _send_graphs(query.from_user.id, query.message.chat_id, context, which=which)
 
 
 async def cmd_graph(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await _send_graphs(update.message.from_user.id, update.message.chat_id, context)
+    """/graph — show the menu. `/graph all` (or overview/breakdown/trends)
+    skips the menu for power users."""
+    arg = (context.args[0].lower() if context.args else "")
+    if arg in ("all", "overview", "breakdown", "trends", "quality", "profiles"):
+        await _send_graphs(update.message.from_user.id, update.message.chat_id,
+                           context, which=arg)
+        return
+    await update.message.reply_text("*📈 Which graphs?*", parse_mode="Markdown",
+                                    reply_markup=graph_menu_keyboard())
 
 
-async def _send_graphs(user_id, chat_id, context):
+GRAPH_CAPTIONS = {
+    "overview": "Cumulative P&L and monthly ROI.",
+    "breakdown": "P&L by odds range, and profit by EV bucket (ROI + win rate + n).",
+    "trends": "Rolling 20-bet ROI and weekly P&L.",
+    "quality": "Calibration (implied vs actual win rate) and expected-vs-actual P&L.",
+    "profiles": "P&L by evaluation tag and by sport (ROI + n).",
+}
+
+
+def graph_menu_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📈 Overview — P&L + monthly ROI", callback_data="g_overview")],
+        [InlineKeyboardButton("🧮 Breakdown — odds & EV buckets", callback_data="g_breakdown")],
+        [InlineKeyboardButton("📉 Trends — rolling ROI + weekly", callback_data="g_trends")],
+        [InlineKeyboardButton("🎯 Quality — calibration & EV reality", callback_data="g_quality")],
+        [InlineKeyboardButton("🏷 Profiles — tags & sports", callback_data="g_profiles")],
+        [InlineKeyboardButton("🗂 All five", callback_data="g_all")],
+    ])
+
+
+async def _send_graphs(user_id, chat_id, context, which="all"):
     bets = bet_tracker.get(user_id, [])
     settled = [b for b in bets if b.get("result") in ("Win", "Loss", "Cashout")]
     if len(settled) < 2:
         await context.bot.send_message(chat_id, "Not enough settled bets to graph yet.")
         return
-    bufs, err = build_summary_graphs(settled)
+    bufs, err = build_summary_graphs(settled, which=which)
     if not bufs:
         msg = "Couldn't build the charts."
         if err == "no_matplotlib":
@@ -2443,14 +2480,15 @@ async def _send_graphs(user_id, chat_id, context):
             msg = "Couldn't build the charts: " + err
         await context.bot.send_message(chat_id, msg, parse_mode="Markdown")
         return
-    overview, breakdown, trends = bufs
-    await context.bot.send_photo(chat_id, photo=overview,
-                                 caption="1/3 · Cumulative P&L and monthly ROI.")
-    await context.bot.send_photo(chat_id, photo=breakdown,
-                                 caption="2/3 · P&L by odds range, and profit by EV bucket "
-                                         "(with ROI + win rate).")
-    await context.bot.send_photo(chat_id, photo=trends,
-                                 caption="3/3 · Trends: rolling 20-bet ROI and weekly P&L.")
+    if which == "all":
+        names = ["overview", "breakdown", "trends", "quality", "profiles"]
+        for i, buf in enumerate(bufs):
+            await context.bot.send_photo(
+                chat_id, photo=buf,
+                caption=str(i + 1) + "/" + str(len(bufs)) + " · " + GRAPH_CAPTIONS[names[i]])
+    else:
+        await context.bot.send_photo(chat_id, photo=bufs[0],
+                                     caption=GRAPH_CAPTIONS.get(which, ""))
 
 
 def build_summary_graphs(settled, which="all"):
@@ -2637,6 +2675,142 @@ def build_summary_graphs(settled, which="all"):
             ax6.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
             fig.tight_layout(pad=2.0)
             out.append(save(fig, "trends.png"))
+
+        if which in ("all", "quality"):
+            fig, (ax7, ax8) = plt.subplots(1, 2, figsize=(13, 5))
+
+            # calibration: actual win% vs implied prob (1/fair_odds), bucketed
+            cal_defs = [("<20%", 0, 20), ("20-35%", 20, 35), ("35-50%", 35, 50),
+                        ("50-65%", 50, 65), ("65%+", 65, 101)]
+            cal = OrderedDict((lbl, {"n": 0, "wins": 0, "impsum": 0.0}) for lbl, _, _ in cal_defs)
+            for b in dated:
+                fo = b.get("fair_odds")
+                if not fo or b.get("result") == "Cashout":
+                    continue
+                imp = 100.0 / fo
+                for lbl, lo, hi in cal_defs:
+                    if lo <= imp < hi:
+                        c = cal[lbl]
+                        c["n"] += 1
+                        c["impsum"] += imp
+                        if b.get("result") == "Win":
+                            c["wins"] += 1
+                        break
+            usedc = [(lbl, c) for lbl, c in cal.items() if c["n"] > 0]
+            if usedc:
+                xs2 = range(len(usedc))
+                exp = [c["impsum"] / c["n"] for _, c in usedc]
+                act = [c["wins"] / c["n"] * 100 for _, c in usedc]
+                w = 0.38
+                ax7.bar([x - w / 2 for x in xs2], exp, width=w, color=GREY, alpha=0.7,
+                        label="implied (fair odds)")
+                ax7.bar([x + w / 2 for x in xs2], act, width=w,
+                        color=[GREEN if a >= e else RED for a, e in zip(act, exp)],
+                        alpha=0.9, label="actual win%")
+                ax7.set_xticks(list(xs2))
+                ax7.set_xticklabels([lbl + "\n(n=" + str(c["n"]) + ")" for lbl, c in usedc])
+                for x, (a, e) in enumerate(zip(act, exp)):
+                    ax7.text(x + w / 2, a + 1, "%.0f%%" % a, ha="center", fontsize=8)
+                ax7.legend(fontsize=8)
+            else:
+                ax7.text(0.5, 0.5, "No fair-odds data yet", ha="center", va="center",
+                         transform=ax7.transAxes, color=GREY)
+            ax7.set_title("Calibration — implied vs actual win rate", color=NAVY, fontweight="bold")
+            ax7.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
+
+            # expected (claimed EV) vs actual cumulative P&L
+            exp_cum, act_cum, xs3 = [], [], []
+            e_r = a_r = 0.0
+            for i2, b in enumerate(dated, 1):
+                ev = b.get("ev_pct")
+                e_r += (b.get("stake", 0) * ev / 100.0) if ev is not None else 0.0
+                a_r += float(b.get("pnl") or 0)
+                exp_cum.append(e_r)
+                act_cum.append(a_r)
+                xs3.append(i2)
+            ax8.plot(xs3, exp_cum, color=GREY, linewidth=2, linestyle="--",
+                     label="expected (claimed EV)")
+            ax8.plot(xs3, act_cum, color=BLUE, linewidth=2, label="actual")
+            ax8.fill_between(xs3, act_cum, exp_cum,
+                             where=[a < e for a, e in zip(act_cum, exp_cum)],
+                             color=RED, alpha=0.10)
+            ax8.fill_between(xs3, act_cum, exp_cum,
+                             where=[a >= e for a, e in zip(act_cum, exp_cum)],
+                             color=GREEN, alpha=0.10)
+            ax8.axhline(0, color=GREY, linewidth=0.8)
+            ax8.set_xlabel("bet #")
+            ax8.legend(fontsize=8)
+            ax8.set_title("Expected vs actual P&L — the claim-inflation gap",
+                          color=NAVY, fontweight="bold")
+            ax8.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+            fig.tight_layout(pad=2.0)
+            out.append(save(fig, "quality.png"))
+
+        if which in ("all", "profiles"):
+            fig, (ax9, ax10) = plt.subplots(1, 2, figsize=(13, 5))
+
+            def _bar_groups(ax, groups, title):
+                """groups: OrderedDict label -> {'pnl','stake','n'} — draws P&L bars
+                annotated with ROI and n."""
+                usedg = [(lbl, g) for lbl, g in groups.items() if g["n"] > 0]
+                if not usedg:
+                    ax.text(0.5, 0.5, "No data yet", ha="center", va="center",
+                            transform=ax.transAxes, color=GREY)
+                    ax.set_title(title, color=NAVY, fontweight="bold")
+                    return
+                pnls = [g["pnl"] for _, g in usedg]
+                ax.bar(range(len(usedg)), pnls,
+                       color=[GREEN if p >= 0 else RED for p in pnls], alpha=0.85)
+                ax.axhline(0, color=GREY, linewidth=0.8)
+                ax.set_xticks(range(len(usedg)))
+                ax.set_xticklabels([lbl for lbl, _ in usedg])
+                span = (max(pnls) - min(pnls)) or 1
+                for i3, (_, g) in enumerate(usedg):
+                    roi = g["pnl"] / g["stake"] * 100 if g["stake"] else 0
+                    ax.text(i3, pnls[i3] + (span * 0.03 if pnls[i3] >= 0 else -span * 0.03),
+                            "%+.0f%%\nn=%d" % (roi, g["n"]),
+                            ha="center", va="bottom" if pnls[i3] >= 0 else "top",
+                            fontsize=8, color=NAVY)
+                ax.margins(y=0.22)
+                ax.set_title(title, color=NAVY, fontweight="bold")
+                ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+
+            # P&L by evaluation tag (a bet counts in every tag it carries)
+            tag_groups = OrderedDict((t, {"pnl": 0.0, "stake": 0.0, "n": 0})
+                                     for t in ["Core", "HO", "EV20+", "BELOW", "LOWLIM"])
+            for b in dated:
+                tags = b.get("tags") or []
+                pnl = float(b.get("pnl") or 0)
+                st = b.get("stake", 0)
+                keys = tags if tags else ["Core"]
+                for t in keys:
+                    if t in tag_groups:
+                        tag_groups[t]["pnl"] += pnl
+                        tag_groups[t]["stake"] += st
+                        tag_groups[t]["n"] += 1
+            _bar_groups(ax9, tag_groups, "P&L by evaluation tag  (ROI · n)")
+
+            # P&L by sport (top sports by volume; rest grouped)
+            by_sport = {}
+            for b in dated:
+                sp = b.get("sport") or "Other"
+                g = by_sport.setdefault(sp, {"pnl": 0.0, "stake": 0.0, "n": 0})
+                g["pnl"] += float(b.get("pnl") or 0)
+                g["stake"] += b.get("stake", 0)
+                g["n"] += 1
+            top = sorted(by_sport.items(), key=lambda kv: -kv[1]["n"])
+            sport_groups = OrderedDict()
+            rest = {"pnl": 0.0, "stake": 0.0, "n": 0}
+            for i3, (sp, g) in enumerate(top):
+                if i3 < 6:
+                    sport_groups[sp[:10]] = g
+                else:
+                    rest["pnl"] += g["pnl"]; rest["stake"] += g["stake"]; rest["n"] += g["n"]
+            if rest["n"]:
+                sport_groups["rest"] = rest
+            _bar_groups(ax10, sport_groups, "P&L by sport  (ROI · n)")
+            fig.tight_layout(pad=2.0)
+            out.append(save(fig, "profiles.png"))
 
         return out, None
     except Exception as e:
@@ -4108,6 +4282,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_hint_button, pattern="^hint_pinn$"))
     app.add_handler(CallbackQueryHandler(on_info_button, pattern="^info_"))
     app.add_handler(CallbackQueryHandler(on_graph_button, pattern="^graph_all$"))
+    app.add_handler(CallbackQueryHandler(on_graph_choice, pattern="^g_(overview|breakdown|trends|quality|profiles|all)$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
     app.run_polling()
