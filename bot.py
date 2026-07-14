@@ -45,6 +45,11 @@ DEFAULT_SETTINGS = {
     # proper sample. /highodds can reinstate a hard cap at any time.
     "max_odds_hard": 999.0,
     "highodds_min_ev": 0.10,
+    # Extreme-odds + low-EV skip. Twice-confirmed negative CLV: odds >3.5
+    # with EV <10% averaged -5.5% CLV in July (n=15) and the 6+ subset
+    # -15.5% in the Jul 1-12 window (n=7). At/above this odds level, a bet
+    # below highodds_min_ev is SKIPPED, not just warned. Set 999 to disable.
+    "highodds_skip_at": 6.0,
     # EV ceiling — SIZING cap + warning, no longer a blocker. Bets claiming
     # more than this pass through in EVALUATION mode (tagged in exports),
     # but the Kelly stake is computed as if EV were exactly this value:
@@ -813,6 +818,12 @@ def risk_notes(user_id, settings):
         return notes
     bets = bet_tracker.get(user_id, [])
 
+    od = [b for b in bets if is_overdue(b)]
+    if len(od) >= 3:
+        od_stake = sum(b.get("stake", 0) for b in od)
+        notes += ("\n\u23f0 " + str(len(od)) + " bets should already be settled (EUR"
+                  + str(round(od_stake)) + ") — /pending overdue")
+
     n_pending, pending_stake = pending_stake_total(bets)
     cap = settings.get("max_exposure", 0.20)
     if pending_stake > bank * cap:
@@ -1090,16 +1101,21 @@ def format_response(parsed, calc, settings, note=""):
     max_odds = settings.get("max_odds", 3.5)
     price_drift = parsed["my_odds"] - parsed.get("alerted_odds", parsed["my_odds"])
 
-    # ── Verdict: ONLY the EV threshold skips a bet. ──
-    # All other signals (odds profile, EV inflation, price below alert,
-    # limits, vig) are WARNINGS in the notes message — the bet passes and
-    # is tagged in exports, so each profile can be judged on its own CLV
-    # sample instead of on 15-bet buckets. Stake-side protections (edge
-    # shrink, sizing-EV cap, Kelly, max units) still apply.
+    # ── Verdict: the EV threshold skips a bet, plus ONE data-earned
+    # exception — extreme odds (>= highodds_skip_at, default 6.0) with EV
+    # under the high-odds floor. That profile showed negative CLV in two
+    # independent windows (Jul: -5.5% n=15; Jul 1-12 6+ subset: -15.5%).
+    # Everything else passes with warnings + export tags. Stake-side
+    # protections (edge shrink, sizing-EV cap, Kelly, max units) still apply.
+    skip_at = settings.get("highodds_skip_at", 6.0)
+    highodds_min_ev = settings.get("highodds_min_ev", 0.10)
     if calc["ev"] < 0:
         verdict = "\u274c SKIP - Negative EV"
     elif calc["ev"] < effective_min_ev:
         verdict = "\u274c SKIP - Below threshold"
+    elif parsed["my_odds"] >= skip_at and calc["ev"] < highodds_min_ev:
+        verdict = ("\u274c SKIP - Odds " + str(parsed["my_odds"]) + " with EV under "
+                   + str(round(highodds_min_ev * 100)) + "% (negative-CLV profile)")
     else:
         verdict = "\u2705 BET"
 
@@ -1498,7 +1514,8 @@ def settings_text(settings):
         + str(round(min(settings["min_ev"], settings.get("min_ev_low", 0.03)) * 100, 1)) + "% (sub-2.0)\n"
         "Odds warning threshold: " + str(settings.get("max_odds", 3.5))
         + " (EV<" + str(round(settings.get("highodds_min_ev", 0.10) * 100))
-        + "% above it = flagged, never skipped)\n"
+        + "% above it = flagged; at " + str(settings.get("highodds_skip_at", 6.0))
+        + "+ odds = skipped)\n"
         "EV sanity cap: " + str(int(settings.get("max_ev", 0.20) * 100)) + "%\n"
         "Edge trust (staking): " + str(int(settings.get("edge_shrink", 0.5) * 100)) + "%\n"
         "Auto-bank on drawdown: " + ("ON" if settings.get("auto_bank", True) else "OFF") + "\n"
@@ -1709,36 +1726,40 @@ async def cmd_maxodds(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_highodds(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """`/highodds 10` -> warning threshold: above /maxodds with EV under 10%
-    gets the negative-CLV-profile warning. `/highodds 10 6` additionally
-    reinstates a HARD warning above odds 6. Nothing here skips a bet —
-    only the EV threshold does."""
+    """`/highodds 10` -> EV floor: above /maxodds with EV under it = warning
+    + [HO] tag; at/above the skip level (default 6.0) it becomes a SKIP.
+    `/highodds 10 6` also sets that skip level. `/highodds off` disables the
+    extreme-odds skip (everything passes again)."""
     settings = get_settings(update.message.from_user.id)
     args = context.args or []
     try:
         if args and args[0].lower() == "off":
-            settings["max_odds_hard"] = 999.0
+            settings["highodds_skip_at"] = 999.0
             persist_settings()
-            await update.message.reply_text("High-odds hard-cap warning disabled.")
+            await update.message.reply_text(
+                "Extreme-odds skip disabled — high odds with low EV pass with a warning only.")
             return
         ev = float(args[0].replace(",", "."))
         if ev <= 0:
             raise ValueError
         settings["highodds_min_ev"] = ev / 100
         if len(args) > 1:
-            settings["max_odds_hard"] = float(args[1].replace(",", "."))
+            settings["highodds_skip_at"] = float(args[1].replace(",", "."))
         persist_settings()
-        hard = settings.get("max_odds_hard", 999.0)
+        skip_at = settings.get("highodds_skip_at", 6.0)
         await update.message.reply_text(
-            "High-odds profile warning: odds above " + str(settings.get("max_odds", 3.5))
-            + " with EV under " + str(ev) + "% get flagged (July: that profile averaged "
-            "-5.5% CLV; with EV 10%+ it averaged +21.9%)."
-            + ((" Extra warning above odds " + str(hard) + ".") if hard < 900 else "")
-            + " No bet is skipped — everything is tagged for CLV evaluation."
-        )
+            "High-odds EV floor: " + str(ev) + "%.\n"
+            "\u2022 Odds " + str(settings.get("max_odds", 3.5)) + "-" + str(skip_at)
+            + " under it: pass with warning + [HO] tag.\n"
+            "\u2022 Odds " + str(skip_at) + "+ under it: *SKIP* — this profile had "
+            "negative CLV in two independent samples (-5.5% and -15.5%).\n"
+            "High odds WITH EV \u2265 " + str(ev) + "% always pass (best CLV bucket: "
+            "+23.9%, beat close 12/15).",
+            parse_mode="Markdown")
     except (IndexError, ValueError):
         await update.message.reply_text(
-            "Usage: `/highodds 10` or `/highodds 10 6` or `/highodds off`", parse_mode="Markdown")
+            "Usage: `/highodds 10` or `/highodds 10 6` (EV floor %, skip-at odds) or `/highodds off`",
+            parse_mode="Markdown")
 
 
 async def cmd_pinn(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2306,12 +2327,71 @@ def bet_label(b, idx=None, max_len=42, show_match=True):
     return prefix + core
 
 
-def build_pending_keyboard(user_id, page=0):
+OVERDUE_AFTER_MIN = 120      # a match is assumed finished this long after kickoff
+
+
+def mins_since_kickoff(b):
+    """Minutes elapsed since the bet's listed kickoff. None when the bet has
+    no usable kickoff. Accepts both the alert format (DD.MM.YYYY HH:MM) and
+    the normalized one (YYYY-MM-DD HH:MM)."""
+    ko = b.get("kickoff") or ""
+    dt = None
+    for fmt in ("%d.%m.%Y %H:%M", "%Y-%m-%d %H:%M"):
+        try:
+            dt = datetime.strptime(ko, fmt)
+            break
+        except ValueError:
+            continue
+    if dt is None:
+        return None
+    return round((datetime.now() - dt).total_seconds() / 60)
+
+
+def is_overdue(b, after_min=None):
+    """A pending bet whose match should already have finished."""
+    if b.get("result", "Pending") != "Pending":
+        return False
+    m = mins_since_kickoff(b)
+    if m is None:
+        return False
+    return m >= (after_min if after_min is not None else OVERDUE_AFTER_MIN)
+
+
+def overdue_pending(user_id, after_min=None):
+    """[(idx, bet, mins_since_ko)] for pending bets past their expected end,
+    oldest kickoff first — the ones most likely forgotten come first."""
+    out = []
+    for i, b in enumerate(bet_tracker.get(user_id, [])):
+        if is_overdue(b, after_min):
+            out.append((i, b, mins_since_kickoff(b)))
+    out.sort(key=lambda r: -(r[2] or 0))
+    return out
+
+
+def _ago(mins):
+    if mins is None:
+        return ""
+    if mins < 90:
+        return str(int(mins)) + "m ago"
+    if mins < 60 * 36:
+        return str(round(mins / 60)) + "h ago"
+    return str(round(mins / 1440)) + "d ago"
+
+
+def build_pending_keyboard(user_id, page=0, only_overdue=False):
     bets = bet_tracker.get(user_id, [])
     pending = [i for i, b in enumerate(bets) if b.get("result", "Pending") == "Pending"]
-    if not pending:
-        return None, 0, 0, 0
-    pending_recent_first = list(reversed(pending))  # most recently tracked first
+    n_overdue = sum(1 for i in pending if is_overdue(bets[i]))
+    if only_overdue:
+        # oldest kickoff first: the most-likely-forgotten bets at the top
+        pending = [i for i, _, _ in overdue_pending(user_id)]
+        if not pending:
+            return None, 0, 0, 0, n_overdue
+        pending_recent_first = pending
+    else:
+        if not pending:
+            return None, 0, 0, 0, 0
+        pending_recent_first = list(reversed(pending))  # most recently tracked first
     total = len(pending_recent_first)
     total_pages = max(1, -(-total // PENDING_PAGE_SIZE))  # ceil division
     page = max(0, min(page, total_pages - 1))
@@ -2322,18 +2402,29 @@ def build_pending_keyboard(user_id, page=0):
     rows = []
     for idx in shown:
         label = bet_label(bets[idx], idx=idx)
+        m = mins_since_kickoff(bets[idx])
+        if is_overdue(bets[idx]):
+            label = "\u23f0 " + label + "  · KO " + _ago(m)
         rows.append([InlineKeyboardButton(label, callback_data="selbet_" + str(idx) + "_" + str(page))])
 
+    prefix = "overpage_" if only_overdue else "pendpage_"
     if total_pages > 1:
         nav = []
         if page > 0:
-            nav.append(InlineKeyboardButton("« Prev", callback_data="pendpage_" + str(page - 1)))
+            nav.append(InlineKeyboardButton("« Prev", callback_data=prefix + str(page - 1)))
         nav.append(InlineKeyboardButton("Page " + str(page + 1) + "/" + str(total_pages), callback_data="noop"))
         if page < total_pages - 1:
-            nav.append(InlineKeyboardButton("Next »", callback_data="pendpage_" + str(page + 1)))
+            nav.append(InlineKeyboardButton("Next »", callback_data=prefix + str(page + 1)))
         rows.append(nav)
 
-    return InlineKeyboardMarkup(rows), total, page, total_pages
+    # toggle between all pending and the overdue subset
+    if only_overdue:
+        rows.append([InlineKeyboardButton("\u21a9\ufe0f All pending", callback_data="pendpage_0")])
+    elif n_overdue:
+        rows.append([InlineKeyboardButton("\u23f0 Overdue (" + str(n_overdue) + ") — should be settled",
+                                          callback_data="overpage_0")])
+
+    return InlineKeyboardMarkup(rows), total, page, total_pages, n_overdue
 
 
 def summarize(bets, since=None):
@@ -2818,29 +2909,59 @@ def build_summary_graphs(settled, which="all"):
         return None, str(e)[:150]
 
 async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/pending — open bets. `/pending overdue` (or `/pending old`) jumps
+    straight to the ones whose match should already have finished."""
     user_id = update.message.from_user.id
-    kb, total, page, total_pages = build_pending_keyboard(user_id, page=0)
+    arg = (context.args[0].lower() if context.args else "")
+    only = arg in ("overdue", "old", "stale")
+    kb, total, page, total_pages, n_overdue = build_pending_keyboard(
+        user_id, page=0, only_overdue=only)
     if kb is None:
-        await update.message.reply_text("No pending bets 🎉")
+        await update.message.reply_text(
+            "No overdue bets — everything pending is still in play. 🎉" if only
+            else "No pending bets 🎉")
         return
-    _, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
-    await update.message.reply_text(
-        "EUR" + str(round(pending_stake, 2)) + " pending across " + str(total) + " bet" + ("s" if total != 1 else "") + "\n"
-        "Tap a bet to set its result:",
-        reply_markup=kb
-    )
+    if only:
+        stake = sum(b.get("stake", 0) for _, b, _ in overdue_pending(user_id))
+        header = ("\u23f0 *" + str(total) + " overdue bet" + ("s" if total != 1 else "")
+                  + "* — kicked off over " + str(OVERDUE_AFTER_MIN // 60)
+                  + "h ago, EUR" + str(round(stake, 2)) + " still unsettled.\n"
+                  "Oldest first. Tap to set a result:")
+    else:
+        _, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
+        header = ("EUR" + str(round(pending_stake, 2)) + " pending across " + str(total)
+                  + " bet" + ("s" if total != 1 else ""))
+        if n_overdue:
+            header += "  ·  \u23f0 " + str(n_overdue) + " overdue"
+        header += "\nTap a bet to set its result:"
+    await update.message.reply_text(header, parse_mode="Markdown", reply_markup=kb)
 
 
 async def on_pending_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handles both pendpage_N (all pending) and overpage_N (overdue only)."""
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
+    only = query.data.startswith("overpage_")
     page = int(query.data.split("_")[1])
-    kb, total, page, total_pages = build_pending_keyboard(user_id, page=page)
-    if kb:
-        await query.edit_message_text("Tap a bet to set its result:", reply_markup=kb)
+    kb, total, page, total_pages, n_overdue = build_pending_keyboard(
+        user_id, page=page, only_overdue=only)
+    if not kb:
+        await query.edit_message_text(
+            "No overdue bets — everything pending is still in play. 🎉" if only
+            else "No pending bets 🎉")
+        return
+    if only:
+        stake = sum(b.get("stake", 0) for _, b, _ in overdue_pending(user_id))
+        text = ("⏰ " + str(total) + " overdue bet" + ("s" if total != 1 else "")
+                + " — kicked off over " + str(OVERDUE_AFTER_MIN // 60) + "h ago, EUR"
+                + str(round(stake, 2)) + " unsettled.\nOldest first. Tap to set a result:")
     else:
-        await query.edit_message_text("No pending bets 🎉")
+        text = "Tap a bet to set its result:"
+        if n_overdue:
+            text = ("⏰ " + str(n_overdue) + " of these should already be settled.\n"
+                    + text)
+    await query.edit_message_text(text, reply_markup=kb)
 
 
 async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2935,7 +3056,7 @@ async def on_delete_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE
     persist_tracker()
 
     header = "🗑️ Deleted " + bet_label(b, idx=idx, max_len=80) + "\n\n"
-    kb, total, page, total_pages = build_pending_keyboard(user_id, page=page)
+    kb, total, page, total_pages, _ = build_pending_keyboard(user_id, page=page)
     if kb:
         await query.edit_message_text(header + "Tap the next one:", reply_markup=kb)
     else:
@@ -2967,7 +3088,7 @@ async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYP
     persist_tracker()
 
     header = "#" + str(idx + 1) + " marked " + result_label + " | P&L: EUR" + str(b["pnl"]) + "\n\n"
-    kb, total, page, total_pages = build_pending_keyboard(user_id, page=page)
+    kb, total, page, total_pages, _ = build_pending_keyboard(user_id, page=page)
     if kb:
         await query.edit_message_text(header + "Tap the next one:", reply_markup=kb)
     else:
@@ -2978,7 +3099,7 @@ async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
-    kb, total, page, total_pages = build_pending_keyboard(user_id, page=0)
+    kb, total, page, total_pages, _ = build_pending_keyboard(user_id, page=0)
     if kb:
         await query.edit_message_text("Tap a bet to set its result:", reply_markup=kb)
     else:
@@ -3001,6 +3122,23 @@ async def cmd_search(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     query = " ".join(context.args).strip().lower()
+
+    # `/search overdue` — pending bets whose match should have finished
+    if query in ("overdue", "old", "stale"):
+        od = overdue_pending(user_id)
+        if not od:
+            await update.message.reply_text("No overdue bets — everything pending is still in play. 🎉")
+            return
+        lines = ["*⏰ " + str(len(od)) + " overdue bet" + ("s" if len(od) != 1 else "") + "*",
+                 "_Kicked off over " + str(OVERDUE_AFTER_MIN // 60) + "h ago and still unsettled._", ""]
+        for i, b, mins in od:
+            lines.append("#" + str(i + 1) + " " + str(b.get("bet", "")) + " @ "
+                         + str(b.get("my_odds", "")) + " · EUR" + str(round(b.get("stake", 0)))
+                         + "\n     " + str(b.get("match", "")) + " — KO " + _ago(mins))
+        lines.append("\nSettle them from 📊 Pending → ⏰ Overdue.")
+        await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+        return
+
     matches = []
     for i, b in enumerate(bets, 1):
         if b.get("result") == "Deleted":
@@ -3423,9 +3561,12 @@ async def cmd_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "_Evidence: 218 settled bets (P&L/calibration) + 91 July bets with closing "
         "odds (CLV). July: avg CLV *+8.7%*, beat the close *66/91* (t=3.41) — a real "
         "edge under heavy variance._\n\n"
-        "*The only skip: EV below /minev (6% / 3% sub-2.0).* Alerts under 6% EV had "
-        "*negative* avg CLV (-2.2%) — no edge survives the market move. Sub-2.0 markets "
-        "were perfectly calibrated (68.4% vs 68.1%) so they keep the lower bar.\n\n"
+        "*Skip 1: EV below /minev (6% / 3% sub-2.0).* Alerts under 6% EV had "
+        "*negative* avg CLV in three independent samples — no edge survives the market "
+        "move. Sub-2.0 markets were perfectly calibrated so they keep the lower bar.\n\n"
+        "*Skip 2: odds 6.0+ with EV under 10%.* Twice-confirmed negative CLV "
+        "(-5.5% then -15.5%). Extreme odds WITH EV \u2265 10% still pass — that's the "
+        "best CLV bucket of all (+23.9%, beat close 12/15). /highodds tunes both numbers.\n\n"
         "*Everything else passes with a warning + export tag*, so each profile can be "
         "judged on a proper CLV sample:\n"
         "\u2022 *[HO]* odds above /maxodds (3.5). With EV <10% this profile averaged "
@@ -4277,7 +4418,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_cashout_ask, pattern="^cashask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+_\\d+$"))
-    app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^pendpage_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^(pendpage|overpage)_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
     app.add_handler(CallbackQueryHandler(on_hint_button, pattern="^hint_pinn$"))
     app.add_handler(CallbackQueryHandler(on_info_button, pattern="^info_"))
