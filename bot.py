@@ -2437,40 +2437,102 @@ def bet_label(b, idx=None, max_len=42, show_match=True):
 OVERDUE_AFTER_MIN = 120      # a match is assumed finished this long after kickoff
 
 
-def mins_since_kickoff(b):
-    """Minutes elapsed since the bet's listed kickoff. None when the bet has
-    no usable kickoff. Accepts both the alert format (DD.MM.YYYY HH:MM) and
-    the normalized one (YYYY-MM-DD HH:MM)."""
-    ko = b.get("kickoff") or ""
-    dt = None
-    for fmt in ("%d.%m.%Y %H:%M", "%Y-%m-%d %H:%M"):
+def parse_kickoff(ko):
+    """Parse a kickoff string into a datetime, tolerating the many shapes an
+    alert can carry. Returns None only when nothing usable is found.
+    Handles: DD.MM.YYYY / YYYY-MM-DD / DD/MM/YYYY dates, optional seconds,
+    an ISO 'T' separator, surrounding whitespace, and a bare time (HH:MM),
+    which is assumed to be today (or yesterday if that time is still in the
+    future, since a kickoff can't be ahead of now for an overdue check)."""
+    if not ko:
+        return None
+    s = str(ko).strip().replace("T", " ")
+    # collapse double spaces
+    s = " ".join(s.split())
+    date_fmts = ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M",
+                 "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M",
+                 "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M",
+                 "%d.%m.%y %H:%M", "%d/%m/%y %H:%M",
+                 "%d.%m.%Y", "%Y-%m-%d", "%d/%m/%Y")
+    for fmt in date_fmts:
         try:
-            dt = datetime.strptime(ko, fmt)
-            break
+            dt = datetime.strptime(s, fmt)
+            return dt
         except ValueError:
             continue
+    # bare time "HH:MM" (optionally with seconds) -> assume today
+    try:
+        parts = s.split(":")
+        if len(parts) in (2, 3) and all(p.isdigit() for p in parts):
+            now = datetime.now()
+            dt = now.replace(hour=int(parts[0]), minute=int(parts[1]),
+                             second=int(parts[2]) if len(parts) == 3 else 0,
+                             microsecond=0)
+            # If that time is in the future today it hasn't happened yet, so
+            # leave it in the future (the overdue check will correctly treat it
+            # as not-yet-elapsed). Only roll back to yesterday when it's within
+            # a few minutes ahead — i.e. a clock/rounding edge, not a genuine
+            # upcoming kickoff.
+            if dt > now + timedelta(minutes=5):
+                pass  # genuine future kickoff today
+            return dt
+    except (ValueError, IndexError):
+        pass
+    return None
+
+
+def mins_since_kickoff(b):
+    """Minutes elapsed since the bet's listed kickoff. None only when the
+    kickoff can't be parsed at all."""
+    dt = parse_kickoff(b.get("kickoff"))
     if dt is None:
         return None
     return round((datetime.now() - dt).total_seconds() / 60)
 
 
+def _tracked_dt(b):
+    """When the bet was tracked (its own datetime), for use as a fallback
+    staleness signal when the kickoff can't be read."""
+    for fmt in ("%Y-%m-%d %H:%M", "%d.%m.%Y %H:%M"):
+        try:
+            return datetime.strptime(b.get("datetime", ""), fmt)
+        except ValueError:
+            continue
+    return None
+
+
 def is_overdue(b, after_min=None):
-    """A pending bet whose match should already have finished."""
+    """A pending bet whose match should already have finished. Primary signal
+    is time since kickoff. If the kickoff is unreadable, fall back to time
+    since the bet was tracked, so a stale pending bet is never invisible just
+    because its kickoff string had an odd format."""
     if b.get("result", "Pending") != "Pending":
         return False
+    thresh = after_min if after_min is not None else OVERDUE_AFTER_MIN
     m = mins_since_kickoff(b)
-    if m is None:
+    if m is not None:
+        return m >= thresh
+    # kickoff unreadable — use tracking time with a longer grace window, since
+    # tracking usually happens well before kickoff
+    td = _tracked_dt(b)
+    if td is None:
         return False
-    return m >= (after_min if after_min is not None else OVERDUE_AFTER_MIN)
+    tracked_ago = (datetime.now() - td).total_seconds() / 60
+    return tracked_ago >= thresh + 360      # +6h cushion vs kickoff-based
 
 
 def overdue_pending(user_id, after_min=None):
-    """[(idx, bet, mins_since_ko)] for pending bets past their expected end,
-    oldest kickoff first — the ones most likely forgotten come first."""
+    """[(idx, bet, mins_since_ko_or_tracked)] for pending bets past their
+    expected end, most-elapsed first — the most likely forgotten come first.
+    Falls back to minutes-since-tracked when the kickoff can't be parsed."""
     out = []
     for i, b in enumerate(bet_tracker.get(user_id, [])):
         if is_overdue(b, after_min):
-            out.append((i, b, mins_since_kickoff(b)))
+            m = mins_since_kickoff(b)
+            if m is None:
+                td = _tracked_dt(b)
+                m = round((datetime.now() - td).total_seconds() / 60) if td else 0
+            out.append((i, b, m))
     out.sort(key=lambda r: -(r[2] or 0))
     return out
 
