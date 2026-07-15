@@ -1549,16 +1549,19 @@ def save_result(user_id, parsed, calc):
     return calc_id
 
 
-def settings_text(settings):
+def settings_text(settings, user_id=None):
+    if user_id is not None and settings.get("unit_autoscale", True) and settings.get("unit_size", 0):
+        eu = effective_unit(user_id, settings)
+        unit_line = ("Unit size: EUR" + str(settings["unit_size"])
+                     + " (auto-scales with bank; now ~EUR" + str(round(eu, 1)) + ")\n")
+    else:
+        unit_line = ("Unit size: EUR" + str(settings["unit_size"])
+                     + ("" if settings.get("unit_autoscale", True) else " (fixed)") + "\n")
     return (
         "*Current Settings*\n\n"
         "Bank: EUR" + str(settings["bank"]) + "\n"
-        "Unit size: EUR" + str(settings["unit_size"])
-        + (" (auto-scales with bank; now ~EUR"
-           + str(round(effective_unit(update.message.from_user.id, settings), 1)) + ")"
-           if settings.get("unit_autoscale", True) and settings.get("unit_size", 0)
-           else " (fixed)") + "\n"
-        "Kelly: " + str(int(settings["kelly"] * 100)) + "%\n"
+        + unit_line
+        + "Kelly: " + str(int(settings["kelly"] * 100)) + "%\n"
         "Max units: " + str(settings["max_units"]) + "\n"
         "Min EV: " + str(round(settings["min_ev"] * 100, 1)) + "% (2.0+ odds) / "
         + str(round(min(settings["min_ev"], settings.get("min_ev_low", 0.03)) * 100, 1)) + "% (sub-2.0)\n"
@@ -1611,7 +1614,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• Settle open bets anytime from *📊 Pending*\n\n"
         "Bottom bar: 📊 Pending · 📋 My Bets · 📁 Export · ⚙️ Settings.\n"
         "/summary for stats, /more for everything.\n\n"
-        + settings_text(settings),
+        + settings_text(settings, user_id),
         parse_mode="Markdown",
         reply_markup=main_menu_keyboard()
     )
@@ -1681,7 +1684,7 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE):
     settings = get_settings(update.message.from_user.id)
-    await update.message.reply_text(settings_text(settings), parse_mode="Markdown")
+    await update.message.reply_text(settings_text(settings, update.message.from_user.id), parse_mode="Markdown")
 
 
 async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1735,16 +1738,29 @@ async def cmd_unit(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # now and again whenever /bank changes. `/unit 10` sets a fixed euro
         # amount and unpins.
         if arg0.strip().endswith("%"):
-            pct = float(arg0.strip().rstrip("%").replace(",", "."))
+            raw = arg0.strip().rstrip("%").replace(",", ".")
+            pct = float(raw)
             if pct <= 0:
                 raise ValueError
+            base = settings.get("bank", 0)
             settings["unit_pct_of_bank"] = pct
-            settings["unit_size"] = round(settings.get("bank", 0) * pct / 100, 2)
+            settings["unit_size"] = round(base * pct / 100, 2)
             persist_settings()
+            live = effective_bank(update.message.from_user.id, settings)
+            extra = ""
+            if abs(live - base) > max(1, base * 0.02):
+                extra = ("\n\nNote: this is " + str(pct) + "% of your *configured* bank "
+                         "(EUR" + str(round(base)) + "), not your live/ratcheted bank "
+                         "(EUR" + str(round(live)) + ") — deliberate, so a hot streak "
+                         "doesn't inflate your permanent unit. The unit still auto-scales "
+                         "up toward the live bank via the ratchet on top of this. If you'd "
+                         "rather pin to your real balance, set `/bank " + str(round(live))
+                         + "` first, then `/unit " + str(pct) + "%`.")
             await update.message.reply_text(
                 "Unit pinned to " + str(pct) + "% of bank → EUR" + str(settings["unit_size"])
-                + " now.\nIt updates automatically whenever you change /bank, and still "
-                "auto-scales with the ratchet in between.")
+                + " now.\nIt recomputes whenever you change /bank, and still auto-scales "
+                "with the ratchet in between." + extra,
+                parse_mode="Markdown")
             return
         settings["unit_size"] = float(arg0)
         settings["unit_pct_of_bank"] = None      # explicit euro amount unpins
