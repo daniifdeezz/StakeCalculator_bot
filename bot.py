@@ -22,6 +22,16 @@ DEFAULT_SETTINGS = {
     "bank": 0,          # unconfigured — must be set via /bank before calculations run
     "unit_size": 0,     # unconfigured — must be set via /unit before calculations run
     "max_units": 2,
+    # Keep the unit (max-stake ceiling) locked to the same ratio of the bank
+    # it had when set, so that when the bank ratchets up the stake cap grows
+    # with it instead of silently clamping Kelly at the old limit. Scales in
+    # lockstep with effective_bank: up only via the ratchet, down instantly in
+    # a drawdown. Turn off to freeze the unit at its configured value.
+    "unit_autoscale": True,
+    # If set (e.g. 1.0), the unit is pinned to this percentage of the bank and
+    # recomputed whenever /bank changes. None = fixed euro unit. Independent of
+    # unit_autoscale, which handles the between-/bank ratchet/drawdown scaling.
+    "unit_pct_of_bank": None,
     "kelly": 0.50,
     # Raised from 3% -> 6% for 2.0+ odds. Measured execution slippage in the
     # tracked sample: bets taken at exactly the alerted price ran -17.9% ROI,
@@ -365,7 +375,24 @@ def effective_bank(user_id, settings):
     return max(sizing, 0)
 
 
-def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None):
+def effective_unit(user_id, settings, sizing_bank=None):
+    """The unit used for the max-stake ceiling. With unit_autoscale on, the
+    configured unit is scaled by the same factor the sizing bank has moved from
+    the configured bank — so the cap tracks the ratchet up and the drawdown
+    down, holding the unit's original share of the bank. Uses the same
+    conservative sizing bank, so it never grows the cap faster than the
+    ratchet. Returns the configured unit unchanged when autoscale is off."""
+    unit = settings.get("unit_size", 0)
+    bank = settings.get("bank", 0)
+    if not settings.get("unit_autoscale", True) or not unit or not bank:
+        return unit
+    if sizing_bank is None:
+        sizing_bank = effective_bank(user_id, settings)
+    scaled = unit * (sizing_bank / bank)
+    return max(scaled, unit * 0.25)   # floor so a deep drawdown can't zero the cap
+
+
+def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None, unit=None):
     """EV + Kelly stake.
 
     fair_odds          — the scanner's (multiplicative) fair odds; used for
@@ -392,14 +419,26 @@ def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None
     if bank is None:
         bank = settings["bank"]
 
+    # If a scaled sizing bank was passed but no explicit unit, scale the unit
+    # (max-stake ceiling) by the same ratio so the cap tracks the ratchet
+    # instead of clamping Kelly at the old limit. Respects unit_autoscale.
+    if unit is None:
+        cfg_bank = settings.get("bank", 0)
+        if (settings.get("unit_autoscale", True) and cfg_bank
+                and abs(bank - cfg_bank) > 1e-9):
+            unit = max(settings["unit_size"] * (bank / cfg_bank),
+                       settings["unit_size"] * 0.25)
+        else:
+            unit = settings["unit_size"]
+
     if shrunk_ev > 0:
         raw_stake = (shrunk_ev / (my_odds - 1)) * settings["kelly"] * bank
     else:
         raw_stake = 0
 
-    max_stake = settings["max_units"] * settings["unit_size"]
+    max_stake = settings["max_units"] * unit
     capped_stake = min(raw_stake, max_stake)
-    units = capped_stake / settings["unit_size"]
+    units = capped_stake / unit if unit else 0
     return {
         "prob": prob,
         "ev": ev,
@@ -802,6 +841,13 @@ def bank_drift_note(user_id):
     if pending > 0 and haircut > 0:
         parts.append("🔒 EUR" + str(round(pending * haircut)) + " reserved for "
                      + str(round(pending)) + " pending")
+    # note the scaled max-stake ceiling when unit autoscale is moving it
+    if settings.get("unit_autoscale", True) and settings.get("unit_size", 0):
+        eu = effective_unit(user_id, settings, sizing_bank=sizing)
+        if abs(eu - settings["unit_size"]) >= max(0.5, settings["unit_size"] * 0.05):
+            arrow = "↑" if eu > settings["unit_size"] else "↓"
+            parts.append("🎚 max-stake unit " + arrow + " EUR" + str(round(eu, 1))
+                         + " (from EUR" + str(round(settings["unit_size"], 1)) + ")")
     if not parts:
         return ""
     return "\n💼 sizing bank EUR" + str(round(sizing)) + " — " + "; ".join(parts)
@@ -1507,7 +1553,11 @@ def settings_text(settings):
     return (
         "*Current Settings*\n\n"
         "Bank: EUR" + str(settings["bank"]) + "\n"
-        "Unit size: EUR" + str(settings["unit_size"]) + "\n"
+        "Unit size: EUR" + str(settings["unit_size"])
+        + (" (auto-scales with bank; now ~EUR"
+           + str(round(effective_unit(update.message.from_user.id, settings), 1)) + ")"
+           if settings.get("unit_autoscale", True) and settings.get("unit_size", 0)
+           else " (fixed)") + "\n"
         "Kelly: " + str(int(settings["kelly"] * 100)) + "%\n"
         "Max units: " + str(settings["max_units"]) + "\n"
         "Min EV: " + str(round(settings["min_ev"] * 100, 1)) + "% (2.0+ odds) / "
@@ -1643,9 +1693,16 @@ async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # gone stale — the exact failure mode of July (fixed bank, shrinking
         # real balance, effectively 3x over-Kelly).
         settings["bank_set_date"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        # If the unit is pinned to a % of bank, recompute it so the new bank
+        # keeps the same unit share automatically.
+        pct = settings.get("unit_pct_of_bank")
+        if pct:
+            settings["unit_size"] = round(settings["bank"] * pct / 100, 2)
         persist_settings()
         _, pending_stake = pending_stake_total(bet_tracker.get(update.message.from_user.id, []))
         msg = "Bank updated to EUR" + str(settings["bank"])
+        if pct:
+            msg += " · unit set to EUR" + str(settings["unit_size"]) + " (" + str(pct) + "% of bank)"
         if pending_stake:
             msg += "\n(EUR" + str(round(pending_stake, 2)) + " currently pending is not part of this number — set your liquid balance only)"
         await update.message.reply_text(msg)
@@ -1655,8 +1712,42 @@ async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_unit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     settings = get_settings(update.message.from_user.id)
+    args = context.args or []
+    # /unit scale on|off — toggle whether the max-stake unit tracks the bank
+    if args and args[0].lower() in ("scale", "autoscale", "auto"):
+        state = args[1].lower() if len(args) > 1 else ""
+        if state in ("on", "off"):
+            settings["unit_autoscale"] = (state == "on")
+            persist_settings()
+        cur = "ON" if settings.get("unit_autoscale", True) else "OFF"
+        await update.message.reply_text(
+            "Unit auto-scaling is " + cur + ".\n\n"
+            "When ON, your max-stake unit (EUR" + str(settings.get("unit_size", 0))
+            + ") rises and falls with the sizing bank, holding its share of the "
+            "bankroll — so a ratcheted-up bank isn't capped at the old stake ceiling. "
+            "It only grows via the same sustained-gain ratchet, and shrinks instantly "
+            "in a drawdown. `/unit scale on|off`.",
+            parse_mode="Markdown")
+        return
     try:
-        settings["unit_size"] = float(context.args[0])
+        arg0 = context.args[0]
+        # `/unit 1%` pins the unit to a percentage of the bank; it recomputes
+        # now and again whenever /bank changes. `/unit 10` sets a fixed euro
+        # amount and unpins.
+        if arg0.strip().endswith("%"):
+            pct = float(arg0.strip().rstrip("%").replace(",", "."))
+            if pct <= 0:
+                raise ValueError
+            settings["unit_pct_of_bank"] = pct
+            settings["unit_size"] = round(settings.get("bank", 0) * pct / 100, 2)
+            persist_settings()
+            await update.message.reply_text(
+                "Unit pinned to " + str(pct) + "% of bank → EUR" + str(settings["unit_size"])
+                + " now.\nIt updates automatically whenever you change /bank, and still "
+                "auto-scales with the ratchet in between.")
+            return
+        settings["unit_size"] = float(arg0)
+        settings["unit_pct_of_bank"] = None      # explicit euro amount unpins
         persist_settings()
         await update.message.reply_text("Unit size updated to EUR" + str(settings["unit_size"]))
     except (IndexError, ValueError):
