@@ -392,6 +392,39 @@ def effective_unit(user_id, settings, sizing_bank=None):
     return max(scaled, unit * 0.25)   # floor so a deep drawdown can't zero the cap
 
 
+def build_duplicate_note(user_id, parsed, calc):
+    """Return (note_text, dup_kind, dup_idx, combine_calc_id_or_None) for a new
+    alert/recompute against still-pending bets. Recomputes the *existing* bet's
+    current EV from the new alert's price so the warning reflects the latest
+    odds, and offers a combine when it's the exact same selection.
+    combine ref is the pending bet's 1-based index."""
+    dup = find_exposure(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
+    if not dup:
+        return "", None, None, None
+    kind, dup_idx, dup_bet = dup
+    dup_ref = "#" + str(dup_idx + 1) + " " + dup_bet.get("bet", "") + " @ " + str(dup_bet.get("my_odds", ""))
+    note = ""
+    if kind == "exact":
+        note = ("\n\n⚠️ *Possible duplicate* — " + dup_ref + " is already pending. "
+                "Track again only if this is a separate bet (e.g. different bookmaker), "
+                "or combine/update the stake below.")
+    elif kind == "same_market":
+        note = ("\n\n⚠️ *Same market, different outcome* — you already have " + dup_ref
+                + " pending on this match. These can't both win — intentional?")
+    elif kind == "same_match":
+        market = _classify_market(dup_bet.get("bet", ""))
+        note = ("\n\nℹ️ *Same match, different market* — already have a " + market + " bet "
+                "(" + dup_ref + ") pending on this fixture. Check your total exposure.")
+    # recompute existing bet's EV from the new alert price, append advisory
+    if kind in ("exact", "same_market"):
+        dbi = dict(dup_bet)
+        dbi["_idx"] = dup_idx + 1
+        advisory = _position_advisory(dbi, parsed, calc["ev"] * 100, kind)
+        if advisory:
+            note += advisory
+    return note, kind, dup_idx, (dup_idx if kind == "exact" else None)
+
+
 def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None, unit=None):
     """EV + Kelly stake.
 
@@ -1403,9 +1436,9 @@ def apply_fair_odds(user_id, settings, fo):
     ctx = last_parsed.get(user_id)
     if not ctx or not ctx.get("my_odds"):
         return ("Forward the alert first, then this Fair Odds message — I attach "
-                "these odds to your last alert.", None)
+                "these odds to your last alert.", None, None, None)
     if not is_configured(settings):
-        return ("Set /bank and /unit first.", None)
+        return ("Set /bank and /unit first.", None, None, None)
 
     bet_text = (ctx.get("bet") or "")
     market = _classify_market(bet_text)
@@ -1433,7 +1466,7 @@ def apply_fair_odds(user_id, settings, fo):
             return ("This Fair-Odds message has: " + avail + ".\n"
                     "I couldn't find the exact line for *" + bet_text + "*. "
                     "Send its fair price directly with `/pinn <fair_odds>` "
-                    "(already devigged, used as-is).", None)
+                    "(already devigged, used as-is).", None, None, None)
     else:
         # ML (or generic) -> use the ML line.
         ml = fo.get("ml")
@@ -1443,7 +1476,7 @@ def apply_fair_odds(user_id, settings, fo):
                 lines.append(label + ": " + " / ".join(str(o) for o in odds))
             lines += ["", "No ML line here to match your selection. Send the fair price "
                       "for your pick with `/pinn <fair_odds>` (already devigged)."]
-            return ("\n".join(lines), None)
+            return ("\n".join(lines), None, None, None)
         pos = ctx.get("market_position_hint")
         pinn = ctx.get("pinnacle_parts") or []
         if pos is not None and len(ml) == len(pinn) and pos < len(ml):
@@ -1485,8 +1518,13 @@ def apply_fair_odds(user_id, settings, fo):
     if others:
         reply += "\n\n_Other lines in this message: " + ", ".join(others) \
                  + " (use /pinn to switch)._"
+    # re-run the duplicate check against the freshly recomputed EV, so a repeat
+    # alert flagged as a duplicate stays flagged after you send its lines
+    dup_note, _k, _i, combine_idx = build_duplicate_note(user_id, updated, calc)
+    if dup_note:
+        reply += dup_note
     calc_id = save_result(user_id, updated, calc)
-    return (reply, calc_id)
+    return (reply, calc_id, combine_idx, calc.get("stake"))
 
 
 def save_result(user_id, parsed, calc):
@@ -2046,16 +2084,81 @@ async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
 info_notes_cache = {}     # user_id -> {calc_id: info_text}
 
 
-def track_keyboard(calc_id, has_info=False):
-    # Track (primary) + Pinnacle shortcut + optional Details button that
-    # reveals the situational info notes (kept out of the chat by default).
+def track_keyboard(calc_id, has_info=False, combine_idx=None, new_stake=None):
+    # Track (primary) + Pinnacle shortcut + optional Details button. When this
+    # alert is an exact duplicate of a pending bet, also offer to combine the
+    # stakes or overwrite the pending bet's stake with the new suggestion.
+    rows = [[InlineKeyboardButton("✅ Track this bet", callback_data="track_" + str(calc_id))]]
+    if combine_idx is not None:
+        cs = ("_" + str(round(new_stake, 2))) if new_stake else "_0"
+        rows.append([
+            InlineKeyboardButton("➕ Add to pending #" + str(combine_idx + 1),
+                                 callback_data="comb_" + str(combine_idx) + cs),
+            InlineKeyboardButton("♻️ Replace stake",
+                                 callback_data="repl_" + str(combine_idx) + cs),
+        ])
     row2 = [InlineKeyboardButton("📌 Update Pinnacle", callback_data="hint_pinn")]
     if has_info:
         row2.append(InlineKeyboardButton("ℹ️ Details", callback_data="info_" + str(calc_id)))
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("✅ Track this bet", callback_data="track_" + str(calc_id))],
-        row2,
-    ])
+    rows.append(row2)
+    return InlineKeyboardMarkup(rows)
+
+
+async def on_combine_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """➕ combine (add the new bet's stake onto the pending bet) or ♻️ replace
+    (overwrite the pending bet's stake). Reads the CURRENT stake/odds of the
+    new alert from last_result, so any override you typed after the alert
+    (a bare number or /stake) is respected — the value frozen in the button is
+    only a fallback. When combining, the pending bet's recorded price becomes
+    the stake-weighted average of the two."""
+    query = update.callback_query
+    user_id = query.from_user.id
+    parts = query.data.split("_")
+    action = parts[0]                       # 'comb' or 'repl'
+    idx = int(parts[1])
+    fallback_stake = float(parts[2]) if len(parts) > 2 else 0
+
+    bets = bet_tracker.get(user_id, [])
+    if idx >= len(bets) or bets[idx].get("result", "Pending") != "Pending":
+        await query.answer("That bet is no longer pending.")
+        return
+    b = bets[idx]
+    old_stake = b.get("stake", 0) or 0
+
+    # Prefer the live values — last_result reflects the newest calc AND any
+    # stake override the user typed after the alert appeared.
+    lr = last_result.get(user_id) or {}
+    lp = last_parsed.get(user_id) or {}
+    new_stake = lr.get("stake", fallback_stake)
+    if new_stake in (None, ""):
+        new_stake = fallback_stake
+    new_odds = lr.get("my_odds") or lp.get("my_odds") or b.get("my_odds")
+
+    if action == "repl":
+        b["stake"] = round(float(new_stake), 2)
+        if new_odds:
+            b["my_odds"] = new_odds
+        b["manual_stake"] = True
+        persist_tracker()
+        await query.answer("Stake replaced.")
+        await query.edit_message_text(
+            "♻️ Updated *#" + str(idx + 1) + " " + b.get("bet", "") + "* — stake now EUR"
+            + str(b["stake"]) + " @ " + str(b.get("my_odds", "")) + ".", parse_mode="Markdown")
+        return
+
+    new_stake = float(new_stake)
+    total = old_stake + new_stake
+    if total > 0 and new_odds and b.get("my_odds"):
+        b["my_odds"] = round((old_stake * b["my_odds"] + new_stake * new_odds) / total, 3)
+    b["stake"] = round(total, 2)
+    b["manual_stake"] = True
+    persist_tracker()
+    await query.answer("Stakes combined.")
+    await query.edit_message_text(
+        "➕ Combined into *#" + str(idx + 1) + " " + b.get("bet", "") + "* — EUR"
+        + str(round(old_stake, 2)) + " + EUR" + str(round(new_stake, 2)) + " = *EUR"
+        + str(b["stake"]) + "* at blended odds " + str(b.get("my_odds", "")) + ".\n"
+        "_Weighted-average price of the two stakes._", parse_mode="Markdown")
 
 
 async def on_info_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4404,7 +4507,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 notes_msg = build_notes(user_id, settings, cached, calc)
                 calc_id = save_result(user_id, cached, calc)
                 sync_last_tracked(user_id)
-                await update.message.reply_text(response, parse_mode="Markdown", reply_markup=track_keyboard(calc_id))
+                dup_note, _k, _i, combine_idx = build_duplicate_note(user_id, cached, calc)
+                await update.message.reply_text(
+                    response, parse_mode="Markdown",
+                    reply_markup=track_keyboard(calc_id, combine_idx=combine_idx,
+                                                new_stake=calc.get("stake")))
+                if dup_note:
+                    notes_msg = (notes_msg + dup_note) if notes_msg else dup_note.strip()
                 if notes_msg.strip():
                     await update.message.reply_text(notes_msg, parse_mode="Markdown")
                 return
@@ -4418,10 +4527,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if re.search(r'Fair Odds for', forwarded_text, re.IGNORECASE):
         fo = parse_fair_odds_message(forwarded_text)
         if fo:
-            reply, calc_id = apply_fair_odds(user_id, settings, fo)
+            reply, calc_id, combine_idx, new_stake = apply_fair_odds(user_id, settings, fo)
             await update.message.reply_text(
                 reply, parse_mode="Markdown",
-                reply_markup=track_keyboard(calc_id) if calc_id is not None else None)
+                reply_markup=track_keyboard(calc_id, combine_idx=combine_idx,
+                                            new_stake=new_stake) if calc_id is not None else None)
             if calc_id is not None:
                 nmsg = build_notes(user_id, settings, last_parsed[user_id],
                                    calc_cache[user_id][calc_id])
@@ -4465,40 +4575,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 oldest = next(iter(info_notes_cache[user_id]))
                 info_notes_cache[user_id].pop(oldest, None)
 
-        dup = find_exposure(user_id, parsed["bet"], parsed["my_odds"], match=parsed.get("match", ""))
-        if dup:
-            kind, dup_idx, dup_bet = dup
-            dup_ref = "#" + str(dup_idx + 1) + " " + dup_bet.get("bet", "") + " @ " + str(dup_bet.get("my_odds", ""))
-            if kind == "exact":
-                crit_msg += (
-                    "\n\n⚠️ *Possible duplicate* — " + dup_ref + " is already pending. "
-                    "Track again only if this is a separate bet (e.g. different bookmaker)."
-                )
-            elif kind == "same_market":
-                crit_msg += (
-                    "\n\n⚠️ *Same market, different outcome* — you already have " + dup_ref + " pending "
-                    "on this match. These can't both win — intentional?"
-                )
-            elif kind == "same_match":
-                market = _classify_market(dup_bet.get("bet", ""))
-                crit_msg += (
-                    "\n\nℹ️ *Same match, different market* — already have a " + market + " bet "
-                    "(" + dup_ref + ") pending on this fixture. Check your total exposure."
-                )
+        dup_note, dup_kind, dup_idx, combine_idx = build_duplicate_note(user_id, parsed, calc)
+        if dup_note:
+            crit_msg += dup_note
 
-            # For exact + same_market: recalculate the existing bet's current EV
-            # using the new alert's Pinnacle line and append an actionable advisory
-            if kind in ("exact", "same_market"):
-                dup_bet_with_idx = dict(dup_bet)
-                dup_bet_with_idx["_idx"] = dup_idx + 1
-                advisory = _position_advisory(
-                    dup_bet_with_idx, parsed, calc["ev"] * 100, kind
-                )
-                if advisory:
-                    crit_msg += advisory
-
-        await update.message.reply_text(response, parse_mode="Markdown",
-                                        reply_markup=track_keyboard(calc_id, has_info=bool(info_msg)))
+        kb = track_keyboard(calc_id, has_info=bool(info_msg),
+                            combine_idx=combine_idx, new_stake=calc.get("stake"))
+        await update.message.reply_text(response, parse_mode="Markdown", reply_markup=kb)
         if crit_msg.strip():
             await update.message.reply_text(crit_msg.strip(), parse_mode="Markdown")
         return
@@ -4591,6 +4674,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
     app.add_handler(CallbackQueryHandler(on_hint_button, pattern="^hint_pinn$"))
     app.add_handler(CallbackQueryHandler(on_info_button, pattern="^info_"))
+    app.add_handler(CallbackQueryHandler(on_combine_stake, pattern="^(comb|repl)_"))
     app.add_handler(CallbackQueryHandler(on_graph_button, pattern="^graph_all$"))
     app.add_handler(CallbackQueryHandler(on_graph_choice, pattern="^g_(overview|breakdown|trends|quality|profiles|all)$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
