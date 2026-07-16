@@ -113,6 +113,7 @@ def is_configured(settings):
 user_settings = {}
 last_parsed = {}
 last_result = {}
+last_calc_id = {}   # user_id -> calc_id of the most recent BET card (for the untracked reminder)
 bet_tracker = {}
 awaiting_cashout = {}
 
@@ -1585,6 +1586,28 @@ def save_result(user_id, parsed, calc):
         user_cache.popitem(last=False)  # evict oldest
 
     return calc_id
+
+
+def untracked_reminder(user_id):
+    """Subtle ⚠️ note if the PREVIOUS calculated BET (met threshold, not
+    skipped) was never tracked before this new alert. Returns '' otherwise.
+    Skipped/blocked bets don't count — there's nothing to track there."""
+    prev_id = last_calc_id.get(user_id)
+    if prev_id is None:
+        return ""
+    cached = calc_cache.get(user_id, {}).get(prev_id)
+    if not cached:
+        return ""
+    if cached.get("skipped_by_filter") or cached.get("_tracked_idx") is not None:
+        return ""
+    return "\n\n⚠️ _Previous bet (" + str(cached.get("bet", "last one")) + ") wasn't tracked._"
+
+
+def note_bet_calculated(user_id, calc_id, calc):
+    """Record this calc as the 'previous BET' for the next alert's reminder —
+    but only if it was an actual BET, not a filtered skip."""
+    if not calc.get("blocked"):
+        last_calc_id[user_id] = calc_id
 
 
 def settings_text(settings, user_id=None):
@@ -4566,8 +4589,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             conservative_fair=parsed.get("conservative_fair"),
                             bank=effective_bank(user_id, settings))
         response = format_response(parsed, calc, settings, note)
+        reminder = untracked_reminder(user_id)
+        if reminder:
+            response += reminder
         crit_msg, info_msg = collect_notes(user_id, settings, parsed, calc, message=update.message)
         calc_id = save_result(user_id, parsed, calc)
+        note_bet_calculated(user_id, calc_id, calc)
         # info notes hidden behind the \u2139\ufe0f Details button
         if info_msg:
             info_notes_cache.setdefault(user_id, {})[str(calc_id)] = info_msg
