@@ -606,6 +606,31 @@ def to_betanalytix_sport(sport):
     return BET_ANALYTIX_SPORTS.get(sport) or "Football"
 
 
+def sanitize_name(s):
+    """Strip legacy-Markdown special characters from names that flow into
+    Markdown messages (team, selection, league). One normalization at parse
+    time protects every downstream render, export, and comparison — a name
+    like "FC_Wacker" was crashing Telegram's entity parser and silently
+    swallowing the whole alert card."""
+    if not s:
+        return s
+    return (s.replace("_", " ").replace("*", "")
+             .replace("`", "'").replace("[", "(").replace("]", ")").strip())
+
+
+async def safe_reply(message, text, reply_markup=None, parse_mode="Markdown"):
+    """reply_text that survives Markdown-breaking content: falls back to plain
+    text instead of dropping the message. Returns the sent message or None."""
+    try:
+        return await message.reply_text(text, parse_mode=parse_mode,
+                                        reply_markup=reply_markup)
+    except Exception:
+        try:
+            return await message.reply_text(text, reply_markup=reply_markup)
+        except Exception:
+            return None
+
+
 def parse_alert(text, entities=None):
     value_match = re.search(r'(\d+\.?\d*)%\s+value bet', text)
     header_value = float(value_match.group(1)) if value_match else None
@@ -620,7 +645,7 @@ def parse_alert(text, entities=None):
     league = ""
     match_name = ""
     for line in text.split('\n'):
-        m = re.search(r"([A-Za-z0-9.\-' ]+ vs [A-Za-z0-9.\-' ]+)", line)
+        m = re.search(r"([\w.\-'*&() ]+ vs [\w.\-'*&() ]+)", line)
         if m:
             match_name = m.group(1).strip()
             break
@@ -726,12 +751,17 @@ def parse_alert(text, entities=None):
     if bold_position is None and len(fair_parts) > 1:
         bold_position = fair_parts.index(best_fair)
 
-    # Kickoff datetime — alerts carry it as "01.07.2026 12:30" under the
-    # fixture line. Needed to test the time-to-kickoff hypothesis: alerts
-    # near kickoff are priced against a near-closing (stable) Pinnacle line,
-    # while early alerts have hours of potential drift ahead of them.
-    ko_match = re.search(r'(\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2})', text)
-    kickoff = ko_match.group(1) if ko_match else ""
+    # Kickoff datetime — alerts carry it under the fixture line, usually as
+    # "01.07.2026 12:30" but the day/hour can be single-digit ("1.07.2026 9:00")
+    # and some feeds use slashes or ISO. Capture broadly; parse_kickoff() later
+    # normalizes whatever shape we grab. Requiring two-digit hours here was the
+    # bug that left single-digit-hour kickoffs (e.g. 9:00) with no stored time,
+    # so they could never be flagged overdue.
+    ko_match = (
+        re.search(r'(\d{1,2}[./]\d{1,2}[./]\d{2,4}\s+\d{1,2}:\d{2})', text)
+        or re.search(r'(\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2})', text)
+    )
+    kickoff = ko_match.group(1).strip() if ko_match else ""
 
     # ── Power-devig fair odds for this selection ──────────────────────────────
     # Runs when the raw Pinnacle line was parsed, has the same shape as the
@@ -747,7 +777,7 @@ def parse_alert(text, entities=None):
             conservative_fair = round(1.0 / devigged[bold_position], 3)
 
     return {
-        "bet": bet_description,
+        "bet": sanitize_name(bet_description),
         "my_odds": my_odds,
         "alerted_odds": my_odds,
         "fair_odds": best_fair,
@@ -759,42 +789,23 @@ def parse_alert(text, entities=None):
         "market_position_hint": bold_position,  # direct from bold, or heuristic
         "bold_detected": bold_fair is not None,  # flag so save_result can trust it fully
         "header_value": header_value,
-        "match": match_name,
-        "league": league,
+        "match": sanitize_name(match_name),
+        "league": sanitize_name(league),
         "sport": sport,
         "kickoff": kickoff,
     }
 
 
-def execution_guidance(current_odds, alerted_odds):
-    """One-line execution read. Data (192 settled bets): above alerted odds
-    +14% ROI, at alerted -3%, below -19%; 3-5 bracket at alerted price -19%;
-    10+ odds bracket: zero wins. Below-alert is already an enforced SKIP in
-    the verdict, so this only annotates the rest."""
-    drift = current_odds - alerted_odds
-    if drift < -0.01:
-        return "\n\U0001f534 price below alert (-19% ROI pattern)"
-    if 3.0 <= current_odds < 5.0 and abs(drift) <= 0.01:
-        return "\n\u26a0\ufe0f 3-5 odds at alerted price ran -19% ROI — only bet if you can beat it"
-    if current_odds >= 10.0:
-        return "\n\u26a0\ufe0f 10+ odds: 0 wins in your sample"
-    if drift > 0.01:
-        return "\n\u2705 shopped +" + str(round(drift, 2)) + " above alert (+14% ROI pattern)"
-    return ""
-
-
 def _mins_to_kickoff(ko_raw):
-    """Minutes until the listed kickoff, or None. Approximate — the alert's
-    timezone and the server clock may differ by a constant offset, but a
-    constant offset preserves relative comparisons across bets, which is
-    what the time-to-kickoff analysis needs."""
-    if not ko_raw:
+    """Minutes until the listed kickoff, or None. Uses the same tolerant
+    parser as the overdue system, so single-digit hours and alternate date
+    formats work here too (the rigid strptime here was a second copy of the
+    capture bug). Timezone may differ from the server by a constant offset,
+    which preserves the relative comparisons the analysis needs."""
+    dt = parse_kickoff(ko_raw)
+    if dt is None:
         return None
-    try:
-        ko = datetime.strptime(ko_raw, "%d.%m.%Y %H:%M")
-    except ValueError:
-        return None
-    return round((ko - datetime.now()).total_seconds() / 60)
+    return round((dt - datetime.now()).total_seconds() / 60)
 
 
 def kickoff_note(parsed):
@@ -956,7 +967,7 @@ def parse_movements(text):
     if len(snaps) < 2:
         return None
     fixture = ""
-    fm = re.search(r"([A-Za-z0-9.\-' ]+ vs [A-Za-z0-9.\-' ]+)", text)
+    fm = re.search(r"([\w.\-'*&() ]+ vs [\w.\-'*&() ]+)", text)
     if fm:
         fixture = fm.group(1).strip()
     mk = re.search(r'movements\s+for\s+(\S+)', text, re.IGNORECASE)
@@ -1308,12 +1319,6 @@ def build_notes(user_id, settings, parsed, calc, message=None, extra=""):
     crit, inf = collect_notes(user_id, settings, parsed, calc, message, extra)
     return (crit + "\n\n" + inf).strip() if (crit and inf) else (crit or inf)
 
-def blocked_sizing_matches(calc, settings):
-    return not (calc.get("bank_used") is not None
-                and not calc.get("blocked")
-                and calc["bank_used"] < settings.get("bank", 0))
-
-
 def market_quality_note(parsed, verbose=False):
     """Market-quality flags from the alert's own numbers.
 
@@ -1391,7 +1396,7 @@ def parse_fair_odds_message(text):
     Verifies each market's implied probabilities sum to ~1.0 (these are
     already devigged); markets that don't are ignored as malformed."""
     fixture = ""
-    fm = re.search(r"([A-Za-z0-9.\-' ]+ vs [A-Za-z0-9.\-' ]+)", text)
+    fm = re.search(r"([\w.\-'*&() ]+ vs [\w.\-'*&() ]+)", text)
     if fm:
         fixture = fm.group(1).strip()
     ml = None
@@ -1585,6 +1590,14 @@ def save_result(user_id, parsed, calc):
     while len(user_cache) > CALC_CACHE_MAX_PER_USER:
         user_cache.popitem(last=False)  # evict oldest
 
+    # Point the untracked-reminder at the newest actual BET card from ANY
+    # flow (main alert, fair-odds recompute, movements, bare-number override,
+    # manual). Skipped bets don't set it — nothing to track there. This lives
+    # here so every save_result path stays consistent; a mismatch between the
+    # tracked calc_id and this one was causing the false "not tracked" note.
+    if not calc.get("blocked"):
+        last_calc_id[user_id] = calc_id
+
     return calc_id
 
 
@@ -1601,13 +1614,6 @@ def untracked_reminder(user_id):
     if cached.get("skipped_by_filter") or cached.get("_tracked_idx") is not None:
         return ""
     return "\n\n⚠️ _Previous bet (" + str(cached.get("bet", "last one")) + ") wasn't tracked._"
-
-
-def note_bet_calculated(user_id, calc_id, calc):
-    """Record this calc as the 'previous BET' for the next alert's reminder —
-    but only if it was an actual BET, not a filtered skip."""
-    if not calc.get("blocked"):
-        last_calc_id[user_id] = calc_id
 
 
 def settings_text(settings, user_id=None):
@@ -3390,17 +3396,6 @@ async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYP
         await query.edit_message_text(header + "No more pending bets 🎉")
 
 
-async def on_pending_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    user_id = query.from_user.id
-    kb, total, page, total_pages, _ = build_pending_keyboard(user_id, page=0)
-    if kb:
-        await query.edit_message_text("Tap a bet to set its result:", reply_markup=kb)
-    else:
-        await query.edit_message_text("No pending bets 🎉")
-
-
 async def cmd_search(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Sends search results as a regular persisted message (not an inline
     keyboard flow) so they stay in chat history and Telegram's own search
@@ -3496,15 +3491,6 @@ async def cmd_search(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 current = candidate
         if current.strip():
             await update.message.reply_text(current.rstrip(), parse_mode="Markdown")
-
-
-async def on_bets_search_hint(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Tapping the Search button shows a hint since you can't type into a button."""
-    query = update.callback_query
-    await query.answer(
-        "Type /search followed by what you're looking for — e.g. /search claypole",
-        show_alert=True
-    )
 
 
 BETS_PAGE_SIZE_PENDING = 12
@@ -4594,7 +4580,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             response += reminder
         crit_msg, info_msg = collect_notes(user_id, settings, parsed, calc, message=update.message)
         calc_id = save_result(user_id, parsed, calc)
-        note_bet_calculated(user_id, calc_id, calc)
         # info notes hidden behind the \u2139\ufe0f Details button
         if info_msg:
             info_notes_cache.setdefault(user_id, {})[str(calc_id)] = info_msg
@@ -4608,9 +4593,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         kb = track_keyboard(calc_id, has_info=bool(info_msg),
                             combine_idx=combine_idx, new_stake=calc.get("stake"))
-        await update.message.reply_text(response, parse_mode="Markdown", reply_markup=kb)
+        await safe_reply(update.message, response, reply_markup=kb)
         if crit_msg.strip():
-            await update.message.reply_text(crit_msg.strip(), parse_mode="Markdown")
+            await safe_reply(update.message, crit_msg.strip())
         return
 
     # Manual: fair_odds my_odds
@@ -4680,7 +4665,6 @@ def main():
     app.add_handler(CommandHandler("reopen", cmd_reopen))
     app.add_handler(CommandHandler("bets", cmd_bets))
     app.add_handler(CommandHandler("search", cmd_search))
-    app.add_handler(CallbackQueryHandler(on_bets_search_hint, pattern="^bets_search_hint$"))
     app.add_handler(CallbackQueryHandler(on_bets_nav, pattern="^bets_(menu|months|sec_(pending|final)_(all|\\d{6})_\\d+)$"))
     app.add_handler(CommandHandler("stake", cmd_stake))
     app.add_handler(CommandHandler("blend", cmd_blend))
@@ -4698,7 +4682,6 @@ def main():
     app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^(pendpage|overpage)_\\d+$"))
-    app.add_handler(CallbackQueryHandler(on_pending_back, pattern="^pending_back$"))
     app.add_handler(CallbackQueryHandler(on_hint_button, pattern="^hint_pinn$"))
     app.add_handler(CallbackQueryHandler(on_info_button, pattern="^info_"))
     app.add_handler(CallbackQueryHandler(on_combine_stake, pattern="^(comb|repl)_"))
