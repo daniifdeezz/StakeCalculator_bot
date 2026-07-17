@@ -1331,16 +1331,11 @@ def market_quality_note(parsed, verbose=False):
     Compact by default; /verbose restores the explanations.
     """
     notes = []
-    limit = parsed.get("pinnacle_limit")
-    if limit is not None and limit < 500:
-        sev = "\U0001f6a8" if limit < 200 else "\u26a0\ufe0f"
-        if verbose:
-            notes.append(
-                sev + " *Pinnacle limit EUR" + str(round(limit)) + "* — embryonic market. "
-                "One small bet moves this line; the fair odds are an opinion, not a market."
-            )
-        else:
-            notes.append(sev + " EUR" + str(round(limit)) + " limit")
+    # NOTE: the low-limit warning was removed after 58 tracked LOWLIM bets showed
+    # low-limit alerts OUTPERFORMING the core book (+10.5% CLV, 25 wins vs 19.5
+    # expected, +63% ROI). Limit size didn't predict CLV in the data (corr +0.014),
+    # so the warning was misleading for this flow. The [LOWLIM] export tag is kept
+    # (see build_export_tags) so the profile stays monitorable passively.
     payout = parsed.get("payout")
     if payout is not None and payout < 90 and parsed.get("my_odds", 0) >= 2.5:
         if verbose:
@@ -1364,7 +1359,9 @@ def _eval_tags(parsed, calc, settings):
     """Short tags identifying which pass-through profile a bet belongs to,
     so external CLV analysis can judge each on its own sample:
     HO = odds above the soft cap; EV20+ = claimed EV above the sizing cap;
-    BELOW = executed under the alerted price; LOWLIM = Pinnacle limit <200."""
+    BELOW = executed under the alerted price; LOWLIM = Pinnacle limit <200;
+    HI12 = odds >= 12 (the band where combined CLV goes soft — +1.8%, negative
+    in 12-20 — so it's isolated to accumulate toward its own 50-bet verdict)."""
     tags = []
     my_odds = parsed.get("my_odds") or 0
     if my_odds > settings.get("max_odds", 3.5):
@@ -1376,6 +1373,8 @@ def _eval_tags(parsed, calc, settings):
     lim = parsed.get("pinnacle_limit")
     if lim is not None and lim < 200:
         tags.append("LOWLIM")
+    if my_odds >= 12:
+        tags.append("HI12")
     return tags
 
 
@@ -3169,7 +3168,7 @@ def build_summary_graphs(settled, which="all"):
 
             # P&L by evaluation tag (a bet counts in every tag it carries)
             tag_groups = OrderedDict((t, {"pnl": 0.0, "stake": 0.0, "n": 0})
-                                     for t in ["Core", "HO", "EV20+", "BELOW", "LOWLIM"])
+                                     for t in ["Core", "HO", "EV20+", "BELOW", "LOWLIM", "HI12"])
             for b in dated:
                 tags = b.get("tags") or []
                 pnl = float(b.get("pnl") or 0)
@@ -3856,7 +3855,12 @@ async def cmd_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "than the 10-18% band (+21.9%) — treated as claim inflation for STAKING: the "
         "stake is sized as if EV were 20%.\n"
         "\u2022 *[BELOW]* executed under the alerted price (ran -16.5% ROI historically).\n"
-        "\u2022 *[LOWLIM]* Pinnacle limit under EUR200 — the line is one opinion, not a market.\n\n"
+        "\u2022 *[LOWLIM]* Pinnacle limit under EUR200 — monitored only. Cleared review at "
+        "58 bets (+10.5% CLV, +63% ROI, beating core), so the alert warning was removed; "
+        "the tag stays for passive tracking.\n\n"
+        "\u2022 *[HI12]* Odds 12.0 or higher — isolated to watch. Combined CLV is soft here "
+        "(+1.8%, negative in 12-20), unlike the healthy 6+ band; accumulating toward a "
+        "50-bet verdict on whether the edge holds at extreme odds.\n\n"
         "*Stake protections (always on):* power-devig check, sizing-EV cap, edge trust "
         "/shrink 50% (realized CLV ~9% vs claimed ~13%, r=0.04 — with 50% Kelly that's "
         "~quarter-Kelly), /autobank drawdown sizing, max units, exposure and daily-stop "
