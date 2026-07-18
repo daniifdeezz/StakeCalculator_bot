@@ -119,6 +119,7 @@ awaiting_cashout = {}
 
 DATA_DIR = "/data" if os.path.isdir("/data") else "."
 TRACKER_FILE = os.path.join(DATA_DIR, "bet_tracker.json")
+IMPORT_BACKUP_FILE = os.path.join(DATA_DIR, "import_backup.json")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 ALLOWED_FILE = os.path.join(DATA_DIR, "allowed_users.json")
 
@@ -141,6 +142,59 @@ def load_tracker():
 def persist_tracker():
     with open(TRACKER_FILE, "w") as f:
         json.dump(bet_tracker, f)
+
+
+def snapshot_before_import(user_id):
+    """Save this user's exact bet list to a backup file BEFORE an import writes
+    anything, so /undoimport can restore it. One backup per user (the most
+    recent import); a new import overwrites the previous restore point."""
+    try:
+        existing = {}
+        if os.path.exists(IMPORT_BACKUP_FILE):
+            with open(IMPORT_BACKUP_FILE, "r") as f:
+                existing = json.load(f)
+        existing[str(user_id)] = {
+            "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "bets": [dict(b) for b in bet_tracker.get(user_id, [])],
+        }
+        with open(IMPORT_BACKUP_FILE, "w") as f:
+            json.dump(existing, f)
+        return True
+    except Exception:
+        return False
+
+
+def restore_import_backup(user_id):
+    """Restore the pre-import snapshot for this user. Returns (ok, count_before,
+    count_after) or (False, None, None) if no backup exists."""
+    try:
+        if not os.path.exists(IMPORT_BACKUP_FILE):
+            return (False, None, None)
+        with open(IMPORT_BACKUP_FILE, "r") as f:
+            data = json.load(f)
+        snap = data.get(str(user_id))
+        if snap is None:
+            return (False, None, None)
+        before = len(bet_tracker.get(user_id, []))
+        bet_tracker[user_id] = [dict(b) for b in snap.get("bets", [])]
+        persist_tracker()
+        # consume the backup so a second undo can't wipe good data
+        del data[str(user_id)]
+        with open(IMPORT_BACKUP_FILE, "w") as f:
+            json.dump(data, f)
+        return (True, before, len(bet_tracker[user_id]))
+    except Exception:
+        return (False, None, None)
+
+
+def has_import_backup(user_id):
+    try:
+        if not os.path.exists(IMPORT_BACKUP_FILE):
+            return None
+        with open(IMPORT_BACKUP_FILE, "r") as f:
+            return json.load(f).get(str(user_id))
+    except Exception:
+        return None
 
 def load_settings():
     """Loads each user's persisted settings so a previous /bank or /unit
@@ -1532,6 +1586,119 @@ def apply_fair_odds(user_id, settings, fo):
     return (reply, calc_id, combine_idx, calc.get("stake"))
 
 
+def _import_dedup_key(b):
+    """Identity of a bet for duplicate detection across imports and live bets:
+    date (to the minute) + selection + odds. Enough to distinguish genuine
+    bets while catching re-imports of the same export."""
+    return (
+        str(b.get("datetime", ""))[:16],
+        str(b.get("bet", "")).strip().lower(),
+        round(float(b.get("my_odds") or 0), 2),
+    )
+
+
+def parse_betanalytix_export(text):
+    """Parse a Bet-Analytix CSV export (the format the user sends) into internal
+    bet records. Returns (records, skipped). Maps State->result, splits
+    'Selection (Match)' labels, derives CLV from Closing Odds, reads EV% from
+    the Comment. Tolerant of the semicolon delimiter and a BOM."""
+    import io as _io
+    records = []
+    skipped = {"unsettled": 0, "bad_row": 0}
+    reader = csv.DictReader(_io.StringIO(text.lstrip("\ufeff")), delimiter=";")
+
+    def num(x):
+        try:
+            return float(str(x).replace(",", ".").strip())
+        except (ValueError, AttributeError):
+            return None
+
+    state_map = {
+        "Won": "Win", "Half Won": "Win", "Lost": "Loss", "Half Lost": "Loss",
+        "Void": "Void", "Canceled": "Void", "Cancelled": "Void",
+        "Withdrawal": "Void", "Cashout": "Cashout", "Pending": "Pending",
+    }
+    for row in reader:
+        try:
+            result = state_map.get((row.get("State") or "").strip())
+            if result in (None, "Pending"):
+                skipped["unsettled"] += 1
+                continue
+            odds = num(row.get("Odds"))
+            if not odds:
+                skipped["bad_row"] += 1
+                continue
+            label = (row.get("Label of bet") or "").strip()
+            m = re.match(r"^(.*?)\s*\(([^()]+ vs [^()]+)\)\s*$", label)
+            selection, match = (m.group(1).strip(), m.group(2).strip()) if m else (label, "")
+            closing = num(row.get("Closing Odds"))
+            profit = num(row.get("Profit")) or 0.0
+            stake = num(row.get("Stake")) or 0.0
+            evm = re.match(r"EV ([\d.]+)%", row.get("Comment") or "")
+            ev_pct = float(evm.group(1)) if evm else num(row.get("EV"))
+            raw_date = (row.get("Date") or "").strip()
+            dt_norm = raw_date
+            for fmt in ("%m/%d/%Y %H:%M", "%m/%d/%Y %H:%M:%S", "%Y-%m-%d %H:%M"):
+                try:
+                    dt_norm = datetime.strptime(raw_date[:19], fmt).strftime("%Y-%m-%d %H:%M")
+                    break
+                except ValueError:
+                    continue
+            records.append({
+                "datetime": dt_norm,
+                "match": sanitize_name(match),
+                "league": (row.get("Competition") or "").strip(),
+                "sport": (row.get("Sport") or "Other").strip() or "Other",
+                "bet": sanitize_name(selection),
+                "my_odds": odds,
+                "alerted_odds": odds,
+                "fair_odds": closing if closing else None,
+                "closing_odds": closing,
+                "clv_pct": ((odds / closing - 1) * 100) if closing else None,
+                "ev_pct": ev_pct,
+                "stake": round(stake),
+                "result": result,
+                "pnl": round(profit, 2),
+                "tags": [],
+                "imported": True,
+                "kickoff": "",
+                "pinnacle_limit": None,
+            })
+        except Exception:
+            skipped["bad_row"] += 1
+    return records, skipped
+
+
+def import_bets(user_id, records):
+    """Merge imported records, skipping any that duplicate an existing bet
+    (date+selection+odds) or repeat within the same file. Snapshots the
+    tracker first so /undoimport can restore it, and auto-rolls back if
+    anything fails mid-merge. Returns (added, duplicates, backed_up)."""
+    backed_up = snapshot_before_import(user_id)
+    before_list = [dict(b) for b in bet_tracker.get(user_id, [])]
+    try:
+        existing = {_import_dedup_key(b) for b in bet_tracker.get(user_id, [])}
+        added = dups = 0
+        seen = set()
+        for rec in records:
+            key = _import_dedup_key(rec)
+            if key in existing or key in seen:
+                dups += 1
+                continue
+            seen.add(key)
+            bet_tracker.setdefault(user_id, []).append(rec)
+            added += 1
+        if added:
+            bet_tracker[user_id].sort(key=lambda b: str(b.get("datetime", "")))
+            persist_tracker()
+        return added, dups, backed_up
+    except Exception:
+        # roll back to the exact pre-import list so bad data never persists
+        bet_tracker[user_id] = before_list
+        persist_tracker()
+        raise
+
+
 def save_result(user_id, parsed, calc):
     fair_prob = 1 / parsed["fair_odds"] * 100
     soft_prob = 1 / parsed["my_odds"] * 100
@@ -1679,7 +1846,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• Line moved? Tap *📌 Update Pinnacle* / send `/pinn 5.2`\n"
         "• Settle open bets anytime from *📊 Pending*\n\n"
         "Bottom bar: 📊 Pending · 📋 My Bets · 📁 Export · ⚙️ Settings.\n"
-        "/summary for stats, /more for everything.\n\n"
+        "/summary for stats · /more for commands · /advanced for power tools.\n\n"
         + settings_text(settings, user_id),
         parse_mode="Markdown",
         reply_markup=main_menu_keyboard()
@@ -1687,63 +1854,82 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Concise everyday command menu. Power-user config lives in /advanced."""
+    await update.message.reply_text(
+        "*Commands*\n\n"
+
+        "\U0001f4e8 *Just send me things* (no command)\n"
+        "\u2022 Forward an *alert* \u2192 stake + Track button\n"
+        "\u2022 Send a bare number (`4.20`) \u2192 recompute at your odds\n"
+        "\u2022 Forward *Movements* / *Fair Odds* \u2192 refreshed EV + stake\n"
+        "\u2022 `/pinn 5.2` \u2192 plug the latest Pinnacle price into the last alert\n\n"
+
+        "\U0001f4ca *Track & review*\n"
+        "\u2022 /pending \u2014 open bets; tap to settle Win/Loss/Void\n"
+        "\u2022 /bets \u2014 full history\n"
+        "\u2022 /summary \u2014 P&L & ROI (today \u00b7 7d \u00b7 all-time)\n"
+        "\u2022 /graph \u2014 charts; add a period like `/graph june` or `/graph last30`\n"
+        "\u2022 /search [text] \u2014 find bets\n\n"
+
+        "\U0001f4b6 *Money*\n"
+        "\u2022 /bank [amount] \u2014 set your bankroll\n"
+        "\u2022 /unit [amount or %] \u2014 set stake unit (e.g. `/unit 1%`)\n"
+        "\u2022 /settings \u2014 view your current setup\n\n"
+
+        "\U0001f4c1 *Import / export*\n"
+        "\u2022 Send a Bet-Analytix CSV \u2192 imports past bets (/undoimport to revert)\n"
+        "\u2022 /export \u2014 new settled bets as CSV\n\n"
+
+        "\U0001f527 /advanced \u2014 sizing rules, filters, tags, admin\n"
+        "\u2753 /why \u2014 the data behind every rule",
+        parse_mode="Markdown"
+    )
+
+
+async def cmd_advanced(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Power-user reference: staking parameters, filters, tags, import/export
+    detail, and (owner only) admin commands. Kept out of /more so the everyday
+    menu stays short."""
     user_id = update.message.from_user.id
     is_owner = user_id == OWNER_ID
     await update.message.reply_text(
-        "*Full Command Reference*\n\n"
+        "*Advanced*\n\n"
 
-        "📨 *Just send me things* (no command needed)\n"
-        "• Forward an OddsNotifier *alert* → verdict card + stake, Track button. "
-        "Situational warnings arrive as a second message.\n"
-        "• Send a bare number (e.g. `2.35`) right after an alert → recalculated at your real odds\n"
-        "• Forward a *Movements* message → Home/Draw/Away trend read, reversals, limits, "
-        "DNB detection; updated EV + stake with a Track button when the line matches your "
-        "market, otherwise it asks for /pinn\n"
-        "• /pinn 5.2 (or full line `/pinn 1.33 5.28 5.12`) → plug the latest Pinnacle odds "
-        "into the last alert: fresh fair/EV/stake + Track button\n"
-        "• Forward a *Fair Odds* message (Showing Fair Odds for…) → uses those already-devigged "
-        "odds directly as the fair line for your last alert (best source)\n"
-        "• Send `fair_odds my_odds` (e.g. `1.85 1.95`) → manual calculation\n\n"
+        "\U0001f39a *Staking parameters*\n"
+        "\u2022 /kelly [0\u20131] \u2014 Kelly fraction (default 0.5)\n"
+        "\u2022 /shrink [%] \u2014 share of claimed edge used when sizing (default 50)\n"
+        "\u2022 /maxunits [N] \u2014 hard cap of units per bet (default 2)\n"
+        "\u2022 /maxev [%] \u2014 EV sizing cap; above it passes but sizes at the cap\n"
+        "\u2022 /recommend [bankroll] \u2014 suggested unit for a bank\n"
+        "\u2022 /blend [s1 o1 s2 o2] \u2014 effective odds of a split bet\n"
+        "\u2022 /stake [amount] \u2014 override the last alert's stake\n\n"
 
-        "📊 *Tracking*\n"
-        "• /pending — open bets; tap to mark Win / Loss / Void / Cashout\n"
-        "• /bets — paginated history split by Pending and Finalized\n"
-        "• /search [query] — search by team, market or result\n"
-        "• /summary — P&L and ROI for today, 7 days, all-time (with 📈 graphs)\n"
-        "• /graph — cumulative P&L, monthly ROI and P&L by odds range\n"
-        "• /result [N] W/L/V — set result by bet number\n"
-        "• /reopen [N] — revert a finalised bet back to pending\n\n"
+        "\U0001f6e1 *Bank protection (automatic)*\n"
+        "\u2022 /autobank on|off \u2014 shrink stakes off live bank in drawdowns\n"
+        "\u2022 /scaleup on|off \u2014 safe bank growth after sustained wins\n"
+        "\u2022 /unit scale on|off \u2014 let the unit track the bank\n\n"
 
-        "📐 *Calculations*\n"
-        "• /stake [amount] — override the stake on the last alert\n"
-        "• /blend [s1] [o1] [s2] [o2] — effective odds for a split bet\n"
-        "• /recommend [bankroll] — suggested unit size for current bank\n\n"
+        "\U0001f50d *Filters & thresholds*\n"
+        "\u2022 /minev [%] \u2014 min EV; `/minev 6 3` sets a lower floor for sub-2.0 odds\n"
+        "\u2022 /maxodds [3.5] \u2014 soft odds cap; above it passes with an [HO] tag\n"
+        "\u2022 /highodds [10] \u2014 EV%% below which 6+ odds bets are skipped\n\n"
 
-        "⚙️ *Settings*\n"
-        "• /bank [amount] — set your total bankroll\n"
-        "• /unit [amount] — set your flat unit size\n"
-        "• /settings — view current configuration\n"
-        "• /kelly [0.0–1.0] — Kelly fraction (default 0.5)\n"
-        "• /maxodds [3.5] — odds warning threshold; above it bets pass with an [HO] tag\n"
-        "• /highodds [10] — EV%% under which high-odds bets get the negative-CLV warning\n"
-        "• /maxev [20] — EV%% sizing cap; bets above pass ([EV20+] tag) but stakes size at the cap\n"
-        "• /shrink [50] — %% of claimed edge used when sizing stakes\n"
-        "• /autobank on|off — size stakes off live bank during drawdowns\n"
-        "• /scaleup on|off — safe automatic bank growth after sustained wins\n"
-        "• /maxunits [N] — max units per bet (default 2)\n"
-        "• /minev [%] — minimum EV threshold; `/minev 6 3` sets a lower one for sub-2.0 odds\n"
-        "• /why — the data behind every rule\n\n"
+        "\U0001f3f7 *Export tags* (for CLV analysis)\n"
+        "HO = odds over the cap \u00b7 EV20+ = EV over the sizing cap \u00b7 "
+        "BELOW = took under the alert price \u00b7 LOWLIM = limit <200 (monitored) \u00b7 "
+        "HI12 = odds \u2265 12 (watched)\n\n"
 
-        "📁 *Export*\n"
-        "• /export — new settled bets since last export (Bet-Analytix CSV; "
-        "comment holds EV + full match name)\n"
-        "• /export [month] — e.g. `/export jul` or `/export 2026-07`\n"
-        "• /export all — full history re-export\n"
-        "• /exportraw — complete JSON dump incl. `match_datetime` for CLV matching\n\n"
-        + ("👤 *Admin*\n"
-           "• /invite [id] — grant a user access\n"
-           "• /revoke [id] — remove a user's access\n\n"
-           if is_owner else ""),
+        "\U0001f4c1 *Import / export detail*\n"
+        "\u2022 /import \u2014 how to bring in past bets from a CSV\n"
+        "\u2022 /undoimport \u2014 revert the last import\n"
+        "\u2022 /export [month|all] \u2014 e.g. `/export jul`, `/export all`\n"
+        "\u2022 /exportraw \u2014 full JSON dump (incl. data for CLV matching)\n"
+        "\u2022 /reopen [N] \u2014 revert a settled bet to pending\n\n"
+        + ("\U0001f464 *Admin*\n"
+           "\u2022 /invite [id] \u2014 grant access\n"
+           "\u2022 /revoke [id] \u2014 remove access\n\n"
+           if is_owner else "")
+        + "\u2753 /why \u2014 the reasoning and data behind each rule",
         parse_mode="Markdown"
     )
 
@@ -2820,13 +3006,124 @@ async def on_graph_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _send_graphs(query.from_user.id, query.message.chat_id, context, which=which)
 
 
+async def on_graph_period_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """📅 button — show the period picker."""
+    query = update.callback_query
+    await query.answer()
+    await query.message.reply_text(
+        "*📅 Which period?* (shows all five charts for that window)",
+        parse_mode="Markdown", reply_markup=graph_period_keyboard())
+
+
+async def on_graph_period_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """gpp_<token> — render all charts for the chosen period."""
+    query = update.callback_query
+    token = query.data.split("_", 1)[1]
+    period = parse_period([token])
+    await query.answer("Building…")
+    await _send_graphs(query.from_user.id, query.message.chat_id, context,
+                       which="all", period=period)
+
+
+def _bet_date(b):
+    """Parse a bet's stored datetime to a datetime, tolerant of both formats."""
+    s = str(b.get("datetime", ""))[:16]
+    for fmt in ("%Y-%m-%d %H:%M", "%d.%m.%Y %H:%M"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    try:
+        return datetime.strptime(s[:10], "%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+MONTHS = {"january":1,"february":2,"march":3,"april":4,"may":5,"june":6,
+          "july":7,"august":8,"september":9,"october":10,"november":11,"december":12,
+          "jan":1,"feb":2,"mar":3,"apr":4,"jun":6,"jul":7,"aug":8,"sep":9,"sept":9,
+          "oct":10,"nov":11,"dec":12}
+
+
+def parse_period(args):
+    """Turn /graph arguments into (start_date, end_date, label) or None for
+    'all time'. Accepts:
+      • a month name: 'june'  (current or most recent that year)
+      • 'YYYY-MM'    : '2026-06'
+      • 'lastN'      : 'last30' (last N days)
+      • two ISO dates: '2026-06-01 2026-06-30'
+    Returns (start, end, label) with datetimes, or None if no period given."""
+    if not args:
+        return None
+    a = [x.lower() for x in args]
+    # two explicit ISO dates
+    iso = [x for x in a if re.match(r"\d{4}-\d{2}-\d{2}$", x)]
+    if len(iso) >= 2:
+        try:
+            s = datetime.strptime(iso[0], "%Y-%m-%d")
+            e = datetime.strptime(iso[1], "%Y-%m-%d").replace(hour=23, minute=59)
+            return (s, e, iso[0] + " to " + iso[1])
+        except ValueError:
+            return None
+    # single YYYY-MM
+    m = re.match(r"(\d{4})-(\d{2})$", a[0])
+    if m:
+        y, mo = int(m.group(1)), int(m.group(2))
+        s = datetime(y, mo, 1)
+        e = (datetime(y + (mo == 12), (mo % 12) + 1, 1)) - timedelta(minutes=1)
+        return (s, e, a[0])
+    # lastN days
+    m = re.match(r"last(\d+)$", a[0])
+    if m:
+        n = int(m.group(1))
+        e = datetime.now()
+        return (e - timedelta(days=n), e, "last " + str(n) + " days")
+    # month name
+    if a[0] in MONTHS:
+        mo = MONTHS[a[0]]
+        now = datetime.now()
+        # use this year, or last year if that month hasn't happened yet
+        y = now.year if mo <= now.month else now.year - 1
+        s = datetime(y, mo, 1)
+        e = (datetime(y + (mo == 12), (mo % 12) + 1, 1)) - timedelta(minutes=1)
+        return (s, e, a[0].capitalize() + " " + str(y))
+    return None
+
+
+def filter_by_period(bets, period):
+    """Keep only bets whose date falls in (start, end). period is the tuple
+    from parse_period, or None for all."""
+    if not period:
+        return bets
+    start, end, _ = period
+    out = []
+    for b in bets:
+        d = _bet_date(b)
+        if d and start <= d <= end:
+            out.append(b)
+    return out
+
+
 async def cmd_graph(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/graph — show the menu. `/graph all` (or overview/breakdown/trends)
-    skips the menu for power users."""
-    arg = (context.args[0].lower() if context.args else "")
-    if arg in ("all", "overview", "breakdown", "trends", "quality", "profiles"):
+    """/graph — show the menu. Power-user forms skip the menu:
+      /graph all|overview|breakdown|trends|quality|profiles   (optionally + a period)
+      /graph june              /graph 2026-06        /graph last30
+      /graph 2026-06-01 2026-06-30
+    A chart type + a period can combine: /graph overview june."""
+    args = [a for a in (context.args or [])]
+    types_ = {"all", "overview", "breakdown", "trends", "quality", "profiles"}
+    which = "all"
+    period_args = []
+    for a in args:
+        if a.lower() in types_:
+            which = a.lower()
+        else:
+            period_args.append(a)
+    period = parse_period(period_args) if period_args else None
+    # if a chart type OR a period was specified, go straight to rendering
+    if (args and any(a.lower() in types_ for a in args)) or period:
         await _send_graphs(update.message.from_user.id, update.message.chat_id,
-                           context, which=arg)
+                           context, which=which, period=period)
         return
     await update.message.reply_text("*📈 Which graphs?*", parse_mode="Markdown",
                                     reply_markup=graph_menu_keyboard())
@@ -2849,14 +3146,47 @@ def graph_menu_keyboard():
         [InlineKeyboardButton("🎯 Quality — calibration & EV reality", callback_data="g_quality")],
         [InlineKeyboardButton("🏷 Profiles — tags & sports", callback_data="g_profiles")],
         [InlineKeyboardButton("🗂 All five", callback_data="g_all")],
+        [InlineKeyboardButton("📅 By month / period…", callback_data="gp_menu")],
     ])
 
 
-async def _send_graphs(user_id, chat_id, context, which="all"):
+def graph_period_keyboard():
+    """Period picker. Builds buttons for the last few months present in nothing
+    — kept simple: recent months plus rolling windows. All-time returns to the
+    normal menu."""
+    now = datetime.now()
+    rows = []
+    # last 3 calendar months as quick buttons
+    monrow = []
+    for i in range(3):
+        mo = now.month - i
+        yr = now.year
+        while mo < 1:
+            mo += 12
+            yr -= 1
+        tag = str(yr) + "-" + str(mo).zfill(2)
+        lbl = datetime(yr, mo, 1).strftime("%b %Y")
+        monrow.append(InlineKeyboardButton(lbl, callback_data="gpp_" + tag))
+    rows.append(monrow)
+    rows.append([
+        InlineKeyboardButton("Last 7d", callback_data="gpp_last7"),
+        InlineKeyboardButton("Last 30d", callback_data="gpp_last30"),
+        InlineKeyboardButton("Last 90d", callback_data="gpp_last90"),
+    ])
+    rows.append([InlineKeyboardButton("🗂 All time", callback_data="g_all")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _send_graphs(user_id, chat_id, context, which="all", period=None):
     bets = bet_tracker.get(user_id, [])
+    bets = filter_by_period(bets, period)
     settled = [b for b in bets if b.get("result") in ("Win", "Loss", "Cashout")]
+    plabel = (" · " + period[2]) if period else ""
     if len(settled) < 2:
-        await context.bot.send_message(chat_id, "Not enough settled bets to graph yet.")
+        msg = "Not enough settled bets to graph yet."
+        if period:
+            msg = "No settled bets in that period (" + period[2] + ")."
+        await context.bot.send_message(chat_id, msg)
         return
     bufs, err = build_summary_graphs(settled, which=which)
     if not bufs:
@@ -2876,10 +3206,10 @@ async def _send_graphs(user_id, chat_id, context, which="all"):
         for i, buf in enumerate(bufs):
             await context.bot.send_photo(
                 chat_id, photo=buf,
-                caption=str(i + 1) + "/" + str(len(bufs)) + " · " + GRAPH_CAPTIONS[names[i]])
+                caption=str(i + 1) + "/" + str(len(bufs)) + " · " + GRAPH_CAPTIONS[names[i]] + plabel)
     else:
         await context.bot.send_photo(chat_id, photo=bufs[0],
-                                     caption=GRAPH_CAPTIONS.get(which, ""))
+                                     caption=GRAPH_CAPTIONS.get(which, "") + plabel)
 
 
 def build_summary_graphs(settled, which="all"):
@@ -4432,6 +4762,89 @@ def find_exposure(user_id, bet_desc, odds, match=""):
     return None
 
 
+async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Import a Bet-Analytix CSV sent as a file attachment. Adds settled bets
+    to history for the graphs, skipping duplicates so re-sending an export (or
+    overlapping months) is safe."""
+    user_id = update.message.from_user.id
+    doc = update.message.document
+    name = (doc.file_name or "").lower()
+    if not (name.endswith(".csv") or "bet-analytix" in name or "export" in name):
+        await update.message.reply_text(
+            "Send me a Bet-Analytix *.csv* export and I'll import the settled bets "
+            "into your history for the graphs. Duplicates are skipped automatically.",
+            parse_mode="Markdown")
+        return
+    try:
+        f = await doc.get_file()
+        raw = await f.download_as_bytearray()
+        text = bytes(raw).decode("utf-8-sig", errors="replace")
+    except Exception:
+        await update.message.reply_text("Couldn't read that file — try re-exporting and sending again.")
+        return
+    records, skipped = parse_betanalytix_export(text)
+    if not records:
+        await update.message.reply_text(
+            "No settled bets found in that file. (Unsettled/pending rows are skipped: "
+            + str(skipped.get("unsettled", 0)) + " skipped, "
+            + str(skipped.get("bad_row", 0)) + " unreadable.)")
+        return
+    try:
+        added, dups, backed_up = import_bets(user_id, records)
+    except Exception:
+        await update.message.reply_text(
+            "⚠️ Something went wrong during import — your existing bet history was "
+            "left untouched (automatically rolled back). Nothing was changed.")
+        return
+    with_clv = sum(1 for r in records if r.get("clv_pct") is not None)
+    msg = ("✅ Imported *" + str(added) + "* bet" + ("s" if added != 1 else "")
+           + " into your history.\n")
+    if dups:
+        msg += "↩️ Skipped *" + str(dups) + "* duplicate" + ("s" if dups != 1 else "") + " (already tracked).\n"
+    if skipped.get("unsettled"):
+        msg += "⏳ Skipped " + str(skipped["unsettled"]) + " unsettled/pending.\n"
+    msg += "\n" + str(with_clv) + " of " + str(len(records)) + " carried closing odds (CLV). "
+    msg += "Run /graph to see the fuller history."
+    if backed_up and added:
+        msg += "\n\n_Not what you expected? Send /undoimport to revert this — your data before the import was saved._"
+    await update.message.reply_text(msg, parse_mode="Markdown")
+
+
+async def cmd_undoimport(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Restore the bet history to its state just before the last import."""
+    user_id = update.message.from_user.id
+    snap = has_import_backup(user_id)
+    if not snap:
+        await update.message.reply_text(
+            "Nothing to undo — no import backup found. (A backup is created each "
+            "time you import a file, and consumed once you undo.)")
+        return
+    ok, before, after = restore_import_backup(user_id)
+    if ok:
+        await update.message.reply_text(
+            "↩️ Reverted to your history from before the last import ("
+            + str(snap.get("saved_at", "")) + ").\n"
+            "Bets now: *" + str(after) + "* (was *" + str(before) + "* after the import).",
+            parse_mode="Markdown")
+    else:
+        await update.message.reply_text(
+            "Couldn't restore the backup — your current data is unchanged. "
+            "Nothing was lost.")
+
+
+async def cmd_import(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "*Import past bets*\n\n"
+        "Send your Bet-Analytix CSV export here as a file attachment (the same "
+        "export you'd send for analysis). I'll add the settled bets to your "
+        "history so /graph shows the full picture.\n\n"
+        "• Duplicates are skipped automatically — safe to send overlapping "
+        "months or re-send the same file.\n"
+        "• Only settled bets import; pending/canceled rows are ignored.\n"
+        "• Closing odds in the export become CLV in your stats.",
+        parse_mode="Markdown")
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or update.message.caption or ""
     user_id = update.message.from_user.id
@@ -4691,6 +5104,12 @@ def main():
     app.add_handler(CallbackQueryHandler(on_combine_stake, pattern="^(comb|repl)_"))
     app.add_handler(CallbackQueryHandler(on_graph_button, pattern="^graph_all$"))
     app.add_handler(CallbackQueryHandler(on_graph_choice, pattern="^g_(overview|breakdown|trends|quality|profiles|all)$"))
+    app.add_handler(CallbackQueryHandler(on_graph_period_menu, pattern="^gp_menu$"))
+    app.add_handler(CallbackQueryHandler(on_graph_period_choice, pattern="^gpp_"))
+    app.add_handler(CommandHandler("import", cmd_import))
+    app.add_handler(CommandHandler("advanced", cmd_advanced))
+    app.add_handler(CommandHandler("undoimport", cmd_undoimport))
+    app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
     app.run_polling()
