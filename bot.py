@@ -119,7 +119,6 @@ awaiting_cashout = {}
 
 DATA_DIR = "/data" if os.path.isdir("/data") else "."
 TRACKER_FILE = os.path.join(DATA_DIR, "bet_tracker.json")
-IMPORT_BACKUP_FILE = os.path.join(DATA_DIR, "import_backup.json")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 ALLOWED_FILE = os.path.join(DATA_DIR, "allowed_users.json")
 
@@ -142,59 +141,6 @@ def load_tracker():
 def persist_tracker():
     with open(TRACKER_FILE, "w") as f:
         json.dump(bet_tracker, f)
-
-
-def snapshot_before_import(user_id):
-    """Save this user's exact bet list to a backup file BEFORE an import writes
-    anything, so /undoimport can restore it. One backup per user (the most
-    recent import); a new import overwrites the previous restore point."""
-    try:
-        existing = {}
-        if os.path.exists(IMPORT_BACKUP_FILE):
-            with open(IMPORT_BACKUP_FILE, "r") as f:
-                existing = json.load(f)
-        existing[str(user_id)] = {
-            "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "bets": [dict(b) for b in bet_tracker.get(user_id, [])],
-        }
-        with open(IMPORT_BACKUP_FILE, "w") as f:
-            json.dump(existing, f)
-        return True
-    except Exception:
-        return False
-
-
-def restore_import_backup(user_id):
-    """Restore the pre-import snapshot for this user. Returns (ok, count_before,
-    count_after) or (False, None, None) if no backup exists."""
-    try:
-        if not os.path.exists(IMPORT_BACKUP_FILE):
-            return (False, None, None)
-        with open(IMPORT_BACKUP_FILE, "r") as f:
-            data = json.load(f)
-        snap = data.get(str(user_id))
-        if snap is None:
-            return (False, None, None)
-        before = len(bet_tracker.get(user_id, []))
-        bet_tracker[user_id] = [dict(b) for b in snap.get("bets", [])]
-        persist_tracker()
-        # consume the backup so a second undo can't wipe good data
-        del data[str(user_id)]
-        with open(IMPORT_BACKUP_FILE, "w") as f:
-            json.dump(data, f)
-        return (True, before, len(bet_tracker[user_id]))
-    except Exception:
-        return (False, None, None)
-
-
-def has_import_backup(user_id):
-    try:
-        if not os.path.exists(IMPORT_BACKUP_FILE):
-            return None
-        with open(IMPORT_BACKUP_FILE, "r") as f:
-            return json.load(f).get(str(user_id))
-    except Exception:
-        return None
 
 def load_settings():
     """Loads each user's persisted settings so a previous /bank or /unit
@@ -1584,119 +1530,6 @@ def apply_fair_odds(user_id, settings, fo):
         reply += dup_note
     calc_id = save_result(user_id, updated, calc)
     return (reply, calc_id, combine_idx, calc.get("stake"))
-
-
-def _import_dedup_key(b):
-    """Identity of a bet for duplicate detection across imports and live bets:
-    date (to the minute) + selection + odds. Enough to distinguish genuine
-    bets while catching re-imports of the same export."""
-    return (
-        str(b.get("datetime", ""))[:16],
-        str(b.get("bet", "")).strip().lower(),
-        round(float(b.get("my_odds") or 0), 2),
-    )
-
-
-def parse_betanalytix_export(text):
-    """Parse a Bet-Analytix CSV export (the format the user sends) into internal
-    bet records. Returns (records, skipped). Maps State->result, splits
-    'Selection (Match)' labels, derives CLV from Closing Odds, reads EV% from
-    the Comment. Tolerant of the semicolon delimiter and a BOM."""
-    import io as _io
-    records = []
-    skipped = {"unsettled": 0, "bad_row": 0}
-    reader = csv.DictReader(_io.StringIO(text.lstrip("\ufeff")), delimiter=";")
-
-    def num(x):
-        try:
-            return float(str(x).replace(",", ".").strip())
-        except (ValueError, AttributeError):
-            return None
-
-    state_map = {
-        "Won": "Win", "Half Won": "Win", "Lost": "Loss", "Half Lost": "Loss",
-        "Void": "Void", "Canceled": "Void", "Cancelled": "Void",
-        "Withdrawal": "Void", "Cashout": "Cashout", "Pending": "Pending",
-    }
-    for row in reader:
-        try:
-            result = state_map.get((row.get("State") or "").strip())
-            if result in (None, "Pending"):
-                skipped["unsettled"] += 1
-                continue
-            odds = num(row.get("Odds"))
-            if not odds:
-                skipped["bad_row"] += 1
-                continue
-            label = (row.get("Label of bet") or "").strip()
-            m = re.match(r"^(.*?)\s*\(([^()]+ vs [^()]+)\)\s*$", label)
-            selection, match = (m.group(1).strip(), m.group(2).strip()) if m else (label, "")
-            closing = num(row.get("Closing Odds"))
-            profit = num(row.get("Profit")) or 0.0
-            stake = num(row.get("Stake")) or 0.0
-            evm = re.match(r"EV ([\d.]+)%", row.get("Comment") or "")
-            ev_pct = float(evm.group(1)) if evm else num(row.get("EV"))
-            raw_date = (row.get("Date") or "").strip()
-            dt_norm = raw_date
-            for fmt in ("%m/%d/%Y %H:%M", "%m/%d/%Y %H:%M:%S", "%Y-%m-%d %H:%M"):
-                try:
-                    dt_norm = datetime.strptime(raw_date[:19], fmt).strftime("%Y-%m-%d %H:%M")
-                    break
-                except ValueError:
-                    continue
-            records.append({
-                "datetime": dt_norm,
-                "match": sanitize_name(match),
-                "league": (row.get("Competition") or "").strip(),
-                "sport": (row.get("Sport") or "Other").strip() or "Other",
-                "bet": sanitize_name(selection),
-                "my_odds": odds,
-                "alerted_odds": odds,
-                "fair_odds": closing if closing else None,
-                "closing_odds": closing,
-                "clv_pct": ((odds / closing - 1) * 100) if closing else None,
-                "ev_pct": ev_pct,
-                "stake": round(stake),
-                "result": result,
-                "pnl": round(profit, 2),
-                "tags": [],
-                "imported": True,
-                "kickoff": "",
-                "pinnacle_limit": None,
-            })
-        except Exception:
-            skipped["bad_row"] += 1
-    return records, skipped
-
-
-def import_bets(user_id, records):
-    """Merge imported records, skipping any that duplicate an existing bet
-    (date+selection+odds) or repeat within the same file. Snapshots the
-    tracker first so /undoimport can restore it, and auto-rolls back if
-    anything fails mid-merge. Returns (added, duplicates, backed_up)."""
-    backed_up = snapshot_before_import(user_id)
-    before_list = [dict(b) for b in bet_tracker.get(user_id, [])]
-    try:
-        existing = {_import_dedup_key(b) for b in bet_tracker.get(user_id, [])}
-        added = dups = 0
-        seen = set()
-        for rec in records:
-            key = _import_dedup_key(rec)
-            if key in existing or key in seen:
-                dups += 1
-                continue
-            seen.add(key)
-            bet_tracker.setdefault(user_id, []).append(rec)
-            added += 1
-        if added:
-            bet_tracker[user_id].sort(key=lambda b: str(b.get("datetime", "")))
-            persist_tracker()
-        return added, dups, backed_up
-    except Exception:
-        # roll back to the exact pre-import list so bad data never persists
-        bet_tracker[user_id] = before_list
-        persist_tracker()
-        raise
 
 
 def save_result(user_id, parsed, calc):
@@ -4599,89 +4432,6 @@ def find_exposure(user_id, bet_desc, odds, match=""):
     return None
 
 
-async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Import a Bet-Analytix CSV sent as a file attachment. Adds settled bets
-    to history for the graphs, skipping duplicates so re-sending an export (or
-    overlapping months) is safe."""
-    user_id = update.message.from_user.id
-    doc = update.message.document
-    name = (doc.file_name or "").lower()
-    if not (name.endswith(".csv") or "bet-analytix" in name or "export" in name):
-        await update.message.reply_text(
-            "Send me a Bet-Analytix *.csv* export and I'll import the settled bets "
-            "into your history for the graphs. Duplicates are skipped automatically.",
-            parse_mode="Markdown")
-        return
-    try:
-        f = await doc.get_file()
-        raw = await f.download_as_bytearray()
-        text = bytes(raw).decode("utf-8-sig", errors="replace")
-    except Exception:
-        await update.message.reply_text("Couldn't read that file — try re-exporting and sending again.")
-        return
-    records, skipped = parse_betanalytix_export(text)
-    if not records:
-        await update.message.reply_text(
-            "No settled bets found in that file. (Unsettled/pending rows are skipped: "
-            + str(skipped.get("unsettled", 0)) + " skipped, "
-            + str(skipped.get("bad_row", 0)) + " unreadable.)")
-        return
-    try:
-        added, dups, backed_up = import_bets(user_id, records)
-    except Exception:
-        await update.message.reply_text(
-            "⚠️ Something went wrong during import — your existing bet history was "
-            "left untouched (automatically rolled back). Nothing was changed.")
-        return
-    with_clv = sum(1 for r in records if r.get("clv_pct") is not None)
-    msg = ("✅ Imported *" + str(added) + "* bet" + ("s" if added != 1 else "")
-           + " into your history.\n")
-    if dups:
-        msg += "↩️ Skipped *" + str(dups) + "* duplicate" + ("s" if dups != 1 else "") + " (already tracked).\n"
-    if skipped.get("unsettled"):
-        msg += "⏳ Skipped " + str(skipped["unsettled"]) + " unsettled/pending.\n"
-    msg += "\n" + str(with_clv) + " of " + str(len(records)) + " carried closing odds (CLV). "
-    msg += "Run /graph to see the fuller history."
-    if backed_up and added:
-        msg += "\n\n_Not what you expected? Send /undoimport to revert this — your data before the import was saved._"
-    await update.message.reply_text(msg, parse_mode="Markdown")
-
-
-async def cmd_undoimport(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Restore the bet history to its state just before the last import."""
-    user_id = update.message.from_user.id
-    snap = has_import_backup(user_id)
-    if not snap:
-        await update.message.reply_text(
-            "Nothing to undo — no import backup found. (A backup is created each "
-            "time you import a file, and consumed once you undo.)")
-        return
-    ok, before, after = restore_import_backup(user_id)
-    if ok:
-        await update.message.reply_text(
-            "↩️ Reverted to your history from before the last import ("
-            + str(snap.get("saved_at", "")) + ").\n"
-            "Bets now: *" + str(after) + "* (was *" + str(before) + "* after the import).",
-            parse_mode="Markdown")
-    else:
-        await update.message.reply_text(
-            "Couldn't restore the backup — your current data is unchanged. "
-            "Nothing was lost.")
-
-
-async def cmd_import(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "*Import past bets*\n\n"
-        "Send your Bet-Analytix CSV export here as a file attachment (the same "
-        "export you'd send for analysis). I'll add the settled bets to your "
-        "history so /graph shows the full picture.\n\n"
-        "• Duplicates are skipped automatically — safe to send overlapping "
-        "months or re-send the same file.\n"
-        "• Only settled bets import; pending/canceled rows are ignored.\n"
-        "• Closing odds in the export become CLV in your stats.",
-        parse_mode="Markdown")
-
-
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or update.message.caption or ""
     user_id = update.message.from_user.id
@@ -4941,9 +4691,6 @@ def main():
     app.add_handler(CallbackQueryHandler(on_combine_stake, pattern="^(comb|repl)_"))
     app.add_handler(CallbackQueryHandler(on_graph_button, pattern="^graph_all$"))
     app.add_handler(CallbackQueryHandler(on_graph_choice, pattern="^g_(overview|breakdown|trends|quality|profiles|all)$"))
-    app.add_handler(CommandHandler("import", cmd_import))
-    app.add_handler(CommandHandler("undoimport", cmd_undoimport))
-    app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
     app.run_polling()
