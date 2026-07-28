@@ -8,7 +8,6 @@ import itertools
 from collections import OrderedDict
 from datetime import datetime, timedelta
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
-from telegram.error import TimedOut, NetworkError
 from telegram.ext import (
     Application, MessageHandler, filters, ContextTypes, CommandHandler,
     CallbackQueryHandler, TypeHandler, ApplicationHandlerStop,
@@ -4306,16 +4305,27 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
     csv_file = io.BytesIO(csv_bytes)
     csv_file.name = "betanalytix_" + filename_tag + ".csv"
 
-    # Only mark as exported for the default incremental mode
+    # Mark as exported only AFTER the file is confirmed sent. Marking first
+    # (the previous order) meant a failed/timed-out send left bets flagged as
+    # exported with no file ever delivered — permanently invisible to /export
+    # with no way to recover them. Sending first and flagging on success means
+    # a failure just leaves the bets eligible to try again next time.
+    try:
+        await update.message.reply_document(
+            document=csv_file,
+            caption=str(len(to_export)) + " bets exported" + caption_suffix
+        )
+    except Exception:
+        await update.message.reply_text(
+            "⚠️ The export file failed to send (network issue) — nothing was "
+            "marked as exported, so your bets are still there. Try /export again."
+        )
+        return
+
     if not full_mode and not month_filter:
         for b in to_export:
             b["exported"] = True
         persist_tracker()
-
-    await update.message.reply_document(
-        document=csv_file,
-        caption=str(len(to_export)) + " bets exported" + caption_suffix
-    )
 
 
 async def cmd_exportraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4836,6 +4846,36 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(msg, parse_mode="Markdown")
 
 
+async def cmd_reexport(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Recovery for the export-flag-without-delivery bug: clears the
+    'exported' flag on settled bets so they're eligible for /export again.
+    /reexport N — un-marks the N most recently settled bets (default 50).
+    /reexport all — un-marks every bet ever flagged exported."""
+    user_id = update.message.from_user.id
+    bets = bet_tracker.get(user_id, [])
+    arg = (context.args[0].lower() if context.args else "")
+    flagged = [b for b in bets if b.get("exported")]
+    if not flagged:
+        await update.message.reply_text("No bets are currently marked as exported — nothing to recover.")
+        return
+    if arg == "all":
+        target = flagged
+    else:
+        try:
+            n = int(arg) if arg else 50
+        except ValueError:
+            n = 50
+        flagged_sorted = sorted(flagged, key=lambda b: str(b.get("datetime", "")), reverse=True)
+        target = flagged_sorted[:n]
+    for b in target:
+        b["exported"] = False
+    persist_tracker()
+    await update.message.reply_text(
+        "↩️ Un-marked *" + str(len(target)) + "* bet" + ("s" if len(target) != 1 else "")
+        + " as exported. Run /export now to get them.",
+        parse_mode="Markdown")
+
+
 async def cmd_undoimport(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Restore the bet history to its state just before the last import."""
     user_id = update.message.from_user.id
@@ -5148,29 +5188,19 @@ def main():
     app.add_handler(CommandHandler("import", cmd_import))
     app.add_handler(CommandHandler("advanced", cmd_advanced))
     app.add_handler(CommandHandler("undoimport", cmd_undoimport))
+    app.add_handler(CommandHandler("reexport", cmd_reexport))
     app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
-    # Retry startup on transient network errors instead of letting the process
-    # die. Railway restarts a crashed container, but retrying in-process comes
-    # back faster and rides out brief Telegram/API blips (the TimedOut at
-    # get_me() that took the bot down). run_polling only returns on a clean
-    # shutdown; a raised network error means boot failed, so we back off and
-    # try again a few times before giving up to the platform's restart.
-    import time as _time
-    attempts = 0
-    while True:
-        try:
-            app.run_polling(drop_pending_updates=True)
-            break
-        except (TimedOut, NetworkError) as e:
-            attempts += 1
-            if attempts >= 6:
-                logger.error("Giving up after %d startup retries: %s", attempts, e)
-                raise
-            wait = min(60, 5 * attempts)
-            logger.warning("Network error on startup (%s); retry %d in %ds", e, attempts, wait)
-            _time.sleep(wait)
+    # NOTE: run_polling() closes its own event loop on exit and is NOT safe to
+    # call twice in the same process — an in-process retry loop here caused
+    # "RuntimeError: Event loop is closed" on the second attempt, which
+    # crashed the process anyway and produced a crash/restart loop that never
+    # got past startup. The longer connect/read timeouts above (30s) already
+    # absorb brief network blips; anything that still fails is a real problem,
+    # so we let it crash cleanly and rely on Railway's own restart policy
+    # rather than retrying inside the process.
+    app.run_polling(drop_pending_updates=True)
 
 
 if __name__ == "__main__":
