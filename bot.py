@@ -8,6 +8,7 @@ import itertools
 from collections import OrderedDict
 from datetime import datetime, timedelta
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
+from telegram.error import TimedOut, NetworkError
 from telegram.ext import (
     Application, MessageHandler, filters, ContextTypes, CommandHandler,
     CallbackQueryHandler, TypeHandler, ApplicationHandlerStop,
@@ -401,6 +402,28 @@ def ratchet_bank(user_id, settings):
     if bets_held < sustain:
         return base
     return base + total_pnl * convert
+
+
+def effective_min_ev(my_odds, settings):
+    """The EV floor a bet must clear, interpolated smoothly across the 2.0
+    boundary instead of a hard step. Slow sub-2.0 markets earn a lower bar
+    (min_ev_low) because their execution slippage is tiny; fast 2.0+ markets
+    need the full min_ev. Rather than treat 1.99 and 2.00 very differently, the
+    floor ramps linearly over a transition band [1.90, 2.10]:
+      odds <= 1.90  -> min_ev_low (e.g. 3%)
+      odds >= 2.10  -> min_ev      (e.g. 6%)
+      in between     -> linear blend (2.00 sits at the midpoint, ~4.5%)."""
+    hi = settings["min_ev"]
+    lo = settings.get("min_ev_low", hi)
+    if lo >= hi:                      # low floor disabled or misconfigured
+        return hi
+    lo_odds, hi_odds = 1.90, 2.10
+    if my_odds <= lo_odds:
+        return lo
+    if my_odds >= hi_odds:
+        return hi
+    frac = (my_odds - lo_odds) / (hi_odds - lo_odds)
+    return lo + frac * (hi - lo)
 
 
 def effective_bank(user_id, settings):
@@ -1156,9 +1179,8 @@ def analyze_movements(user_id, mv):
                     updated["pinnacle_parts"] = snaps[-1]["odds"][:n_cols]
                     fresh = calculate_ev(fair_now, ctx["my_odds"], settings,
                                          bank=effective_bank(user_id, settings))
-                    fresh["blocked"] = ev_now / 100 < (
-                        min(settings["min_ev"], settings.get("min_ev_low", 0.05))
-                        if ctx["my_odds"] < 2.0 else settings["min_ev"])
+                    fresh["blocked"] = ev_now / 100 < effective_min_ev(
+                        ctx["my_odds"], settings)
                     lines.append("Updated stake: EUR" + str(round(0 if fresh["blocked"] else fresh["stake"]))
                                  + (" (below your EV threshold)" if fresh["blocked"] else
                                     " (" + str(round(fresh["units"], 2)) + "u)"))
@@ -1237,11 +1259,11 @@ def format_response(parsed, calc, settings, note=""):
     edge = fair_prob - soft_prob
 
     # Bracket-aware threshold: min_ev absorbs execution slippage, which the
-    # data showed concentrates in fast 2.0+ markets; slow sub-2.0 markets
-    # keep a lower bar (they were perfectly calibrated).
-    effective_min_ev = min(settings["min_ev"], settings.get("min_ev_low", 0.05)) \
-        if parsed["my_odds"] < 2.0 else settings["min_ev"]
-    min_odds = parsed["fair_odds"] * (1 + effective_min_ev)
+    # data showed concentrates in fast 2.0+ markets; slow sub-2.0 markets keep
+    # a lower bar (they were perfectly calibrated). Interpolated across [1.9,
+    # 2.1] so odds either side of 2.00 aren't treated as a cliff.
+    eff_min_ev = effective_min_ev(parsed["my_odds"], settings)
+    min_odds = parsed["fair_odds"] * (1 + eff_min_ev)
 
     max_odds = settings.get("max_odds", 3.5)
     price_drift = parsed["my_odds"] - parsed.get("alerted_odds", parsed["my_odds"])
@@ -1256,7 +1278,7 @@ def format_response(parsed, calc, settings, note=""):
     highodds_min_ev = settings.get("highodds_min_ev", 0.10)
     if calc["ev"] < 0:
         verdict = "\u274c SKIP - Negative EV"
-    elif calc["ev"] < effective_min_ev:
+    elif calc["ev"] < eff_min_ev:
         verdict = "\u274c SKIP - Below threshold"
     elif parsed["my_odds"] >= skip_at and calc["ev"] < highodds_min_ev:
         verdict = ("\u274c SKIP - Odds " + str(parsed["my_odds"]) + " with EV under "
@@ -4247,19 +4269,23 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if full_mode:
         to_export = [b for b in bets
-                     if b.get("result", "Pending") not in ("Pending", "Deleted")]
-        caption_suffix = " — FULL re-export (use only for a one-off resync; will create duplicates in Bet-Analytix if already imported)"
+                     if b.get("result", "Pending") not in ("Pending", "Deleted")
+                     and not b.get("imported", False)]
+        caption_suffix = " — FULL re-export of bets tracked in the bot (imported bets are excluded; they already live in Bet-Analytix)"
     elif month_filter:
-        # Month-scoped export: all settled bets in that month, regardless of
-        # the exported flag — this is for creating a clean per-month import file
+        # Month-scoped export: settled bets tracked in the bot for that month.
+        # Imported bets are skipped — they came from Bet-Analytix, so sending
+        # them back would duplicate.
         to_export = [b for b in bets
                      if b.get("result", "Pending") not in ("Pending", "Deleted")
+                     and not b.get("imported", False)
                      and _in_month(b)]
-        caption_suffix = " — " + month_label + " (full month, for Bet-Analytix import)"
+        caption_suffix = " — " + month_label + " (bot-tracked bets for import)"
     else:
         to_export = [b for b in bets
                      if b.get("result", "Pending") not in ("Pending", "Deleted")
-                     and not b.get("exported", False)]
+                     and not b.get("exported", False)
+                     and not b.get("imported", False)]
         caption_suffix = " — new settled bets since your last export"
 
     pending_count = sum(1 for b in bets if b.get("result", "Pending") == "Pending")
@@ -5057,7 +5083,20 @@ def main():
     load_tracker()
     load_settings()
     load_allowed()
-    app = Application.builder().token(TOKEN).build()
+    # Generous network timeouts so a slow or briefly unreachable Telegram API
+    # during boot or a long-poll doesn't instantly error out. The default
+    # connect/read timeouts are short; on Railway's network the startup get_me()
+    # call was timing out and killing the process.
+    app = (
+        Application.builder()
+        .token(TOKEN)
+        .connect_timeout(30.0)
+        .read_timeout(30.0)
+        .write_timeout(30.0)
+        .pool_timeout(30.0)
+        .get_updates_read_timeout(42.0)
+        .build()
+    )
     app.add_handler(TypeHandler(Update, access_gate), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("more", cmd_more))
@@ -5112,7 +5151,26 @@ def main():
     app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     logger.info("Bot running...")
-    app.run_polling()
+    # Retry startup on transient network errors instead of letting the process
+    # die. Railway restarts a crashed container, but retrying in-process comes
+    # back faster and rides out brief Telegram/API blips (the TimedOut at
+    # get_me() that took the bot down). run_polling only returns on a clean
+    # shutdown; a raised network error means boot failed, so we back off and
+    # try again a few times before giving up to the platform's restart.
+    import time as _time
+    attempts = 0
+    while True:
+        try:
+            app.run_polling(drop_pending_updates=True)
+            break
+        except (TimedOut, NetworkError) as e:
+            attempts += 1
+            if attempts >= 6:
+                logger.error("Giving up after %d startup retries: %s", attempts, e)
+                raise
+            wait = min(60, 5 * attempts)
+            logger.warning("Network error on startup (%s); retry %d in %ds", e, attempts, wait)
+            _time.sleep(wait)
 
 
 if __name__ == "__main__":
