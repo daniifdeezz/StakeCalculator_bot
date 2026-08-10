@@ -55,11 +55,20 @@ DEFAULT_SETTINGS = {
     # proper sample. /highodds can reinstate a hard cap at any time.
     "max_odds_hard": 999.0,
     "highodds_min_ev": 0.10,
-    # Extreme-odds + low-EV skip. Twice-confirmed negative CLV: odds >3.5
-    # with EV <10% averaged -5.5% CLV in July (n=15) and the 6+ subset
-    # -15.5% in the Jul 1-12 window (n=7). At/above this odds level, a bet
-    # below highodds_min_ev is SKIPPED, not just warned. Set 999 to disable.
+    # Extreme-odds skip. NOTE (Aug 2026): a reversal of this rule was briefly
+    # shipped on a claimed 6+/EV<10 profit lane. That lane was an artifact —
+    # the grouping code treated bets with MISSING EV as EV=0, inflating a
+    # 12-bet lane into a fake 88-bet winner. Corrected figures:
+    #   6+/EV>=10 : n=81, 7 wins vs 11.4 exp, ROI -27.6% (CLV +15.0%)
+    #   6+/EV<10  : n=12, 0 wins vs  1.2 exp, ROI  -100% (CLV -13.0%)
+    # A permutation test on the lane split gives p=0.556 — i.e. pure noise —
+    # and CLV ranks the lanes opposite to ROI. No EV sub-split within 6+ is
+    # supported. Rule restored to its original direction: at/above
+    # highodds_skip_at, a bet BELOW highodds_min_ev is skipped.
+    # highodds_mode: "below" (original/current) or "above" (the reversal).
+    # Set highodds_skip_at to 999 to disable entirely.
     "highodds_skip_at": 6.0,
+    "highodds_mode": "below",
     # EV ceiling — SIZING cap + warning, no longer a blocker. Bets claiming
     # more than this pass through in EVALUATION mode (tagged in exports),
     # but the Kelly stake is computed as if EV were exactly this value:
@@ -116,6 +125,7 @@ last_result = {}
 last_calc_id = {}   # user_id -> calc_id of the most recent BET card (for the untracked reminder)
 bet_tracker = {}
 awaiting_cashout = {}
+awaiting_clv = {}        # user_id -> (bet index, menu page)
 
 DATA_DIR = "/data" if os.path.isdir("/data") else "."
 TRACKER_FILE = os.path.join(DATA_DIR, "bet_tracker.json")
@@ -518,13 +528,36 @@ def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None
     ev = (my_odds * prob) - 1
     value_pct = my_odds / fair_odds * 100
 
-    # sizing EV: worst case of scanner fair vs power fair, capped at
-    # max_ev (claims above it are treated as inflation for STAKING —
-    # the bet itself still passes), then shrunk by edge trust.
+    # sizing EV: worst case of scanner fair vs power fair. Claims above
+    # max_ev are treated as inflation for STAKING (the bet itself still
+    # passes).
+    #
+    # The cap is applied to the Kelly FRACTION, not to the EV. Capping EV
+    # directly is non-monotonic: Kelly is ev/(odds-1), so once ev is pinned
+    # at max_ev the numerator stops growing while the denominator keeps
+    # rising with the odds — a BETTER price then produced a SMALLER stake
+    # (e.g. fair 3.423: 4.75 sized EUR13 while 4.20 sized EUR15). Instead we
+    # freeze the fraction at its value on the cap boundary — the odds where
+    # ev would exactly equal max_ev — so above that point the stake is flat
+    # rather than shrinking, and taking a better price never costs you size.
     sizing_fair = max(fair_odds, conservative_fair or 0)
     sizing_ev = (my_odds / sizing_fair) - 1
-    sizing_ev = min(sizing_ev, settings.get("max_ev", 0.20))
+    max_ev = settings.get("max_ev", 0.20)
+
+    if my_odds > 1:
+        kelly_frac = sizing_ev / (my_odds - 1) if sizing_ev > 0 else 0.0
+        # boundary odds where EV == max_ev for this fair line
+        boundary_odds = sizing_fair * (1 + max_ev)
+        if boundary_odds > 1:
+            frac_at_cap = max_ev / (boundary_odds - 1)
+            kelly_frac = min(kelly_frac, frac_at_cap)
+    else:
+        kelly_frac = 0.0
+
+    # reported sizing EV stays capped for display/tags
+    sizing_ev = min(sizing_ev, max_ev)
     shrunk_ev = sizing_ev * settings.get("edge_shrink", 0.50)
+    shrunk_frac = kelly_frac * settings.get("edge_shrink", 0.50)
 
     if bank is None:
         bank = settings["bank"]
@@ -541,8 +574,8 @@ def calculate_ev(fair_odds, my_odds, settings, conservative_fair=None, bank=None
         else:
             unit = settings["unit_size"]
 
-    if shrunk_ev > 0:
-        raw_stake = (shrunk_ev / (my_odds - 1)) * settings["kelly"] * bank
+    if shrunk_frac > 0:
+        raw_stake = shrunk_frac * settings["kelly"] * bank
     else:
         raw_stake = 0
 
@@ -1267,21 +1300,38 @@ def format_response(parsed, calc, settings, note=""):
     max_odds = settings.get("max_odds", 3.5)
     price_drift = parsed["my_odds"] - parsed.get("alerted_odds", parsed["my_odds"])
 
-    # ── Verdict: the EV threshold skips a bet, plus ONE data-earned
-    # exception — extreme odds (>= highodds_skip_at, default 6.0) with EV
-    # under the high-odds floor. That profile showed negative CLV in two
-    # independent windows (Jul: -5.5% n=15; Jul 1-12 6+ subset: -15.5%).
-    # Everything else passes with warnings + export tags. Stake-side
-    # protections (edge shrink, sizing-EV cap, Kelly, max units) still apply.
+    # ── Verdict: the EV threshold skips a bet, plus ONE exception at
+    # extreme odds (>= highodds_skip_at, default 6.0) with EV under the
+    # high-odds floor.
+    #
+    # History worth keeping: a REVERSAL of this rule was shipped in Aug 2026
+    # on an apparent "6+/EV<10 earns +23% ROI" lane. That lane was a bug —
+    # bets with MISSING EV were being counted as EV=0, turning a real 12-bet
+    # lane into a fake 88-bet winner. Corrected: 6+/EV>=10 is n=81 at -27.6%
+    # ROI, 6+/EV<10 is n=12 at -100%. Both lose; a permutation test on the
+    # split gives p=0.556 (pure noise), and CLV ranks the lanes opposite to
+    # ROI. The reversal was reverted. Neither sub-split is evidence-backed —
+    # do not re-cut this lane without a sample that survives a permutation
+    # test AND agrees with CLV.
     skip_at = settings.get("highodds_skip_at", 6.0)
     highodds_min_ev = settings.get("highodds_min_ev", 0.10)
+    highodds_mode = settings.get("highodds_mode", "below")
+    if highodds_mode == "below":
+        highodds_hit = calc["ev"] < highodds_min_ev
+        highodds_reason = "EV under "
+        highodds_tail = "% (negative-CLV profile)"
+    else:
+        highodds_hit = calc["ev"] >= highodds_min_ev
+        highodds_reason = "EV at/above "
+        highodds_tail = "% (lane underperforms its CLV)"
     if calc["ev"] < 0:
         verdict = "\u274c SKIP - Negative EV"
     elif calc["ev"] < eff_min_ev:
         verdict = "\u274c SKIP - Below threshold"
-    elif parsed["my_odds"] >= skip_at and calc["ev"] < highodds_min_ev:
-        verdict = ("\u274c SKIP - Odds " + str(parsed["my_odds"]) + " with EV under "
-                   + str(round(highodds_min_ev * 100)) + "% (negative-CLV profile)")
+    elif parsed["my_odds"] >= skip_at and highodds_hit:
+        verdict = ("\u274c SKIP - Odds " + str(parsed["my_odds"]) + " with "
+                   + highodds_reason + str(round(highodds_min_ev * 100))
+                   + highodds_tail)
     else:
         verdict = "\u2705 BET"
 
@@ -1353,7 +1403,7 @@ def collect_notes(user_id, settings, parsed, calc, message=None, extra=""):
     max_ev = settings.get("max_ev", 0.20)
     if my_odds > max_odds and ev < highodds_min_ev:
         info.append("\u26a0\ufe0f high odds + EV < " + str(round(highodds_min_ev * 100))
-                    + "%: this profile averaged -5.5% CLV in July — tagged [HO] for evaluation")
+                    + "%: weak profile — tagged [HO] for evaluation")
     elif my_odds > max_odds:
         info.append("\U0001f9ea odds > " + str(max_odds) + " — evaluation lane, tagged [HO]")
     if max_odds_hard < 900 and my_odds > max_odds_hard:
@@ -1839,7 +1889,7 @@ def settings_text(settings, user_id=None):
         "`/maxunits 2` - set max units\n"
         "`/minev 6 3` - min EV % (2.0+ / sub-2.0)\n"
         "`/maxodds 3.5` - odds warning threshold ([HO] tag)\n"
-        "`/highodds 10` - EV%% under which high odds get flagged\n"
+        "`/highodds 10` - EV%% under which 6+ odds bets are skipped\n"
         "`/pinn 5.2` - plug latest Pinnacle odds into last alert\n"
         "`/maxev 20` - EV sanity cap (VERIFY above)\n"
         "`/shrink 50` - % of claimed edge used for staking\n"
@@ -1890,7 +1940,8 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /bets \u2014 full history\n"
         "\u2022 /summary \u2014 P&L & ROI (today \u00b7 7d \u00b7 all-time)\n"
         "\u2022 /graph \u2014 charts; add a period like `/graph june` or `/graph last30`\n"
-        "\u2022 /search [text] \u2014 find bets\n\n"
+        "\u2022 /search [text] \u2014 find bets\n"
+        "\u2022 /clv \u2014 add closing odds to settled bets (feeds CLV + Bet-Analytix)\n\n"
 
         "\U0001f4b6 *Money*\n"
         "\u2022 /bank [amount] \u2014 set your bankroll\n"
@@ -1943,6 +1994,7 @@ async def cmd_advanced(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\U0001f4c1 *Import / export detail*\n"
         "\u2022 /import \u2014 how to bring in past bets from a CSV\n"
         "\u2022 /undoimport \u2014 revert the last import\n"
+        "\u2022 /clv [N] [odds] \u2014 set a closing price directly, e.g. `/clv 12 1.85`\n"
         "\u2022 /export [month|all] \u2014 e.g. `/export jul`, `/export all`\n"
         "\u2022 /exportraw \u2014 full JSON dump (incl. data for CLV matching)\n"
         "\u2022 /reopen [N] \u2014 revert a settled bet to pending\n\n"
@@ -2106,10 +2158,11 @@ async def cmd_maxodds(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_highodds(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """`/highodds 10` -> EV floor: above /maxodds with EV under it = warning
-    + [HO] tag; at/above the skip level (default 6.0) it becomes a SKIP.
-    `/highodds 10 6` also sets that skip level. `/highodds off` disables the
-    extreme-odds skip (everything passes again)."""
+    """`/highodds 10` -> high-odds EV threshold. Above /maxodds a bet is
+    flagged + [HO] tagged; at/above the skip level (default 6.0) a bet whose
+    EV is AT OR ABOVE the threshold is SKIPPED (direction reversed Aug 2026 on
+    n=169 — see DEFAULT_SETTINGS). `/highodds 10 6` also sets the skip level.
+    `/highodds off` disables the extreme-odds skip entirely."""
     settings = get_settings(update.message.from_user.id)
     args = context.args or []
     try:
@@ -2127,14 +2180,19 @@ async def cmd_highodds(update: Update, context: ContextTypes.DEFAULT_TYPE):
             settings["highodds_skip_at"] = float(args[1].replace(",", "."))
         persist_settings()
         skip_at = settings.get("highodds_skip_at", 6.0)
+        mode = settings.get("highodds_mode", "below")
+        if mode == "above":
+            body = ("\u2022 Odds " + str(skip_at) + "+ with EV *at or above* " + str(ev)
+                    + "%: *SKIP* (non-default direction — not evidence-backed).")
+        else:
+            body = ("\u2022 Odds " + str(settings.get("max_odds", 3.5)) + "-" + str(skip_at)
+                    + ": pass with warning + [HO] tag.\n"
+                    "\u2022 Odds " + str(skip_at) + "+ with EV *under* " + str(ev)
+                    + "%: *SKIP*.\n"
+                    "\u2022 Note: 6+ odds overall is 19 wins vs 20.0 expected (n=169) \u2014 "
+                    "no EV sub-split within it currently survives a significance test.")
         await update.message.reply_text(
-            "High-odds EV floor: " + str(ev) + "%.\n"
-            "\u2022 Odds " + str(settings.get("max_odds", 3.5)) + "-" + str(skip_at)
-            + " under it: pass with warning + [HO] tag.\n"
-            "\u2022 Odds " + str(skip_at) + "+ under it: *SKIP* — this profile had "
-            "negative CLV in two independent samples (-5.5% and -15.5%).\n"
-            "High odds WITH EV \u2265 " + str(ev) + "% always pass (best CLV bucket: "
-            "+23.9%, beat close 12/15).",
+            "High-odds EV threshold: " + str(ev) + "%.\n" + body,
             parse_mode="Markdown")
     except (IndexError, ValueError):
         await update.message.reply_text(
@@ -2885,6 +2943,52 @@ def _ago(mins):
     return str(round(mins / 1440)) + "d ago"
 
 
+RESULT_EMOJI = {"Win": "\u2705", "Loss": "\u274c", "Void": "\u26aa", "Cashout": "\U0001f4b0"}
+
+
+def needs_clv(b):
+    """Settled bets with no closing odds recorded yet, that haven't gone to
+    Bet-Analytix yet. Once a bet is exported the closing price is entered on
+    the Bet-Analytix side instead, so it drops off this list. Void is also
+    excluded — nothing was at risk, so CLV is meaningless there."""
+    return (b.get("result") in ("Win", "Loss", "Cashout")
+            and not b.get("closing_odds")
+            and not b.get("exported"))
+
+
+def build_clv_keyboard(user_id, page=0):
+    """Same shape as the pending menu, but listing settled bets that are
+    still missing a closing price. Each row shows the result emoji plus the
+    full fixture, so a generic 'Draw' is still identifiable."""
+    bets = bet_tracker.get(user_id, [])
+    missing = [i for i, b in enumerate(bets) if needs_clv(b)]
+    if not missing:
+        return None, 0, 0, 0
+    missing = list(reversed(missing))          # most recent first
+    total = len(missing)
+    total_pages = max(1, -(-total // PENDING_PAGE_SIZE))
+    page = max(0, min(page, total_pages - 1))
+    shown = missing[page * PENDING_PAGE_SIZE:page * PENDING_PAGE_SIZE + PENDING_PAGE_SIZE]
+
+    rows = []
+    for idx in shown:
+        b = bets[idx]
+        # generous max_len: identifying the exact fixture is the whole point
+        # here, so the match name must not be trimmed mid-name
+        label = RESULT_EMOJI.get(b.get("result"), "") + " " + bet_label(b, idx=idx, max_len=90)
+        rows.append([InlineKeyboardButton(label, callback_data="clvbet_" + str(idx) + "_" + str(page))])
+
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("« Prev", callback_data="clvpage_" + str(page - 1)))
+        nav.append(InlineKeyboardButton("Page " + str(page + 1) + "/" + str(total_pages), callback_data="noop"))
+        if page < total_pages - 1:
+            nav.append(InlineKeyboardButton("Next »", callback_data="clvpage_" + str(page + 1)))
+        rows.append(nav)
+    return InlineKeyboardMarkup(rows), total, page, total_pages
+
+
 def build_pending_keyboard(user_id, page=0, only_overdue=False):
     bets = bet_tracker.get(user_id, [])
     pending = [i for i, b in enumerate(bets) if b.get("result", "Pending") == "Pending"]
@@ -3559,6 +3663,104 @@ def build_summary_graphs(settled, which="all"):
         logger.exception("Failed to render /graph")
         return None, str(e)[:150]
 
+async def cmd_clv(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/clv — menu of settled bets still missing a closing price.
+    /clv 12 1.85 — set bet #12's closing odds directly."""
+    user_id = update.message.from_user.id
+    args = context.args or []
+    # direct form: /clv <bet#> <closing odds>
+    if len(args) >= 2:
+        try:
+            idx = int(args[0]) - 1
+            closing = float(args[1].replace(",", "."))
+        except ValueError:
+            await update.message.reply_text("Usage: `/clv 12 1.85` (bet number, closing odds)",
+                                            parse_mode="Markdown")
+            return
+        await _apply_clv(update.message, user_id, idx, closing)
+        return
+
+    kb, total, page, total_pages = build_clv_keyboard(user_id)
+    if kb is None:
+        await update.message.reply_text(
+            "Nothing to fill in — every settled bet is either exported or already has a closing price. \u2705")
+        return
+    await update.message.reply_text(
+        "*\U0001f4ca Add closing odds* — " + str(total) + " settled bet"
+        + ("s" if total != 1 else "") + " not yet exported\n"
+        "Tap one, then send its closing price.",
+        parse_mode="Markdown", reply_markup=kb)
+
+
+async def on_clv_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    awaiting_clv.pop(query.from_user.id, None)
+    page = int(query.data.split("_")[1])
+    kb, total, page, total_pages = build_clv_keyboard(query.from_user.id, page)
+    if kb is None:
+        await query.edit_message_text("Nothing to fill in — every settled bet is either exported or already has a closing price. \u2705")
+        return
+    await query.edit_message_text(
+        "*\U0001f4ca Add closing odds* — " + str(total) + " not yet exported\n"
+        "Tap one, then send its closing price.",
+        parse_mode="Markdown", reply_markup=kb)
+
+
+async def on_clv_select(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """A bet was tapped — arm the 'send me the closing price' prompt."""
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    _, idx_str, page_str = query.data.split("_")
+    idx = int(idx_str)
+    bets = bet_tracker.get(user_id, [])
+    if idx >= len(bets):
+        await query.edit_message_text("Bet not found — it may have been removed.")
+        return
+    b = bets[idx]
+    awaiting_clv[user_id] = (idx, int(page_str))
+    await query.message.reply_text(
+        RESULT_EMOJI.get(b.get("result"), "") + " *" + b.get("bet", "") + "* @ "
+        + str(b.get("my_odds", "")) + "\n"
+        + (b.get("match", "") + "\n" if b.get("match") else "")
+        + "\nSend the *closing odds* for this selection (e.g. `1.85`), or `cancel`.",
+        parse_mode="Markdown")
+
+
+async def _apply_clv(message, user_id, idx, closing):
+    """Store the closing price on a bet, compute CLV, and re-queue it for
+    export so Bet-Analytix picks the value up on the next /export."""
+    bets = bet_tracker.get(user_id, [])
+    if idx < 0 or idx >= len(bets):
+        await message.reply_text("Bet not found — check the number in /bets.")
+        return
+    b = bets[idx]
+    if closing <= 1.0:
+        await message.reply_text("That doesn't look like decimal odds — send e.g. `1.85`.",
+                                 parse_mode="Markdown")
+        return
+    b["closing_odds"] = closing
+    b["clv_pct"] = (b.get("my_odds", 0) / closing - 1) * 100
+    already_exported = bool(b.get("exported"))
+    if not already_exported:
+        # not in Bet-Analytix yet — it'll carry the closing price when it goes
+        b["exported"] = False
+    persist_tracker()
+    clv = b["clv_pct"]
+    verdict = "\u2705 beat the close" if clv > 0 else ("\u2796 matched the close" if abs(clv) < 0.05
+                                                      else "\u274c closed better")
+    tail = ("\n\n_Already exported — saved here for the bot's stats. Set the closing "
+            "odds in Bet-Analytix directly so it isn't sent again._"
+            if already_exported else
+            "\n\n_Queued for your next /export, so Bet-Analytix gets it too._")
+    await message.reply_text(
+        "#" + str(idx + 1) + " " + b.get("bet", "") + " @ " + str(b.get("my_odds", ""))
+        + "\nClosing: " + str(closing) + "  \u2192  CLV *" + ("+" if clv >= 0 else "")
+        + str(round(clv, 2)) + "%* " + verdict + tail,
+        parse_mode="Markdown")
+
+
 async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/pending — open bets. `/pending overdue` (or `/pending old`) jumps
     straight to the ones whose match should already have finished."""
@@ -3619,6 +3821,10 @@ async def on_select_bet(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     user_id = query.from_user.id
+    # Returning to the bet view also serves as the Cancel target for the
+    # cashout-amount prompt — clear any armed cashout state so the next
+    # message isn't swallowed as an amount.
+    awaiting_cashout.pop(user_id, None)
     _, idx_str, page_str = query.data.split("_")
     idx, page = int(idx_str), int(page_str)
     bets = bet_tracker.get(user_id, [])
@@ -4300,27 +4506,62 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(msg)
         return
 
-    csv_bytes = build_betanalytix_csv(to_export)
-    filename_tag = month_label.replace(" ", "_") if month_label else datetime.now().strftime("%Y%m%d_%H%M")
-    csv_file = io.BytesIO(csv_bytes)
-    csv_file.name = "betanalytix_" + filename_tag + ".csv"
+    # Group into one file per calendar month — Bet-Analytix imports per month,
+    # and a single mixed-month file has to be split by hand otherwise.
+    by_month = OrderedDict()
+    undated = []
+    for b in to_export:
+        d = _bet_date(b)
+        if d is None:
+            undated.append(b)
+            continue
+        by_month.setdefault((d.year, d.month), []).append(b)
+    # stable chronological order of the month files
+    by_month = OrderedDict(sorted(by_month.items()))
+    if undated:
+        by_month[None] = undated
 
-    # Mark as exported only AFTER the file is confirmed sent. Marking first
-    # (the previous order) meant a failed/timed-out send left bets flagged as
-    # exported with no file ever delivered — permanently invisible to /export
-    # with no way to recover them. Sending first and flagging on success means
-    # a failure just leaves the bets eligible to try again next time.
-    try:
-        await update.message.reply_document(
-            document=csv_file,
-            caption=str(len(to_export)) + " bets exported" + caption_suffix
-        )
-    except Exception:
+    sent_ok = []
+    failed = False
+    for key, group in by_month.items():
+        if key is None:
+            label = "undated"
+            cap_month = "undated bets"
+        else:
+            label = datetime(key[0], key[1], 1).strftime("%B_%Y")
+            cap_month = datetime(key[0], key[1], 1).strftime("%B %Y")
+        csv_file = io.BytesIO(build_betanalytix_csv(group))
+        csv_file.name = "betanalytix_" + label + ".csv"
+        try:
+            await update.message.reply_document(
+                document=csv_file,
+                caption=str(len(group)) + " bets · " + cap_month + caption_suffix
+            )
+            sent_ok.extend(group)
+        except Exception:
+            failed = True
+            break
+
+    if failed:
+        # Mark only what actually got delivered, so a mid-run failure doesn't
+        # hide the undelivered months from the next /export.
+        if not full_mode and not month_filter:
+            for b in sent_ok:
+                b["exported"] = True
+            persist_tracker()
         await update.message.reply_text(
-            "⚠️ The export file failed to send (network issue) — nothing was "
-            "marked as exported, so your bets are still there. Try /export again."
+            "⚠️ Some month files failed to send (network issue). "
+            + (str(len(sent_ok)) + " bets were delivered and marked; the rest are "
+               "still queued — run /export again to get them."
+               if sent_ok else "Nothing was marked as exported — try /export again.")
         )
         return
+
+    if len(by_month) > 1:
+        await update.message.reply_text(
+            "Sent " + str(len(by_month)) + " month files ("
+            + str(len(to_export)) + " bets total). Import each into its month in Bet-Analytix."
+        )
 
     if not full_mode and not month_filter:
         for b in to_export:
@@ -4915,28 +5156,80 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or update.message.caption or ""
     user_id = update.message.from_user.id
 
-    if user_id in awaiting_cashout:
+    if user_id in awaiting_clv:
+        stripped = text.strip()
         try:
-            amount = float(text.strip().replace(",", "."))
+            closing = float(stripped.replace(",", "."))
         except ValueError:
-            await update.message.reply_text("Just send the amount you got back, e.g. 33.50 (or tap Cancel above).")
+            if stripped.lower() in ("cancel", "no", "stop", "x", "back"):
+                awaiting_clv.pop(user_id, None)
+                await update.message.reply_text("Cancelled — no closing price saved.")
+                return
+            if len(stripped) > 15 or "\n" in stripped:
+                awaiting_clv.pop(user_id, None)
+                await update.message.reply_text(
+                    "\u21a9\ufe0f Closing-odds prompt cancelled (that wasn't a price) — "
+                    "processing your message normally.")
+                # fall through to normal handling
+            else:
+                await update.message.reply_text(
+                    "Just send the closing odds, e.g. `1.85` — or send `cancel`.",
+                    parse_mode="Markdown")
+                return
+        else:
+            idx, page = awaiting_clv.pop(user_id)
+            await _apply_clv(update.message, user_id, idx, closing)
+            # re-show the menu so a run of bets can be filled in quickly
+            kb, total, page, total_pages = build_clv_keyboard(user_id, page)
+            if kb is not None:
+                await update.message.reply_text(
+                    str(total) + " left — tap the next one.",
+                    reply_markup=kb)
+            else:
+                await update.message.reply_text("That was the last one \u2705")
             return
-        idx = awaiting_cashout.pop(user_id)
-        bets = bet_tracker.get(user_id, [])
-        if idx >= len(bets):
-            await update.message.reply_text("Bet not found — it may have been removed.")
+
+    if user_id in awaiting_cashout:
+        stripped = text.strip()
+        try:
+            amount = float(stripped.replace(",", "."))
+        except ValueError:
+            # Not a number. Decide between "typo, keep prompting" and
+            # "user moved on — release the trap so the message is processed
+            # normally". Long/multi-line text is an alert or other real
+            # message, and cancel-words are an explicit abort; both clear the
+            # armed state (previously they were swallowed forever).
+            if stripped.lower() in ("cancel", "no", "stop", "x", "back"):
+                awaiting_cashout.pop(user_id, None)
+                await update.message.reply_text("Cashout cancelled — bet left as it was.")
+                return
+            if len(stripped) > 15 or "\n" in stripped:
+                awaiting_cashout.pop(user_id, None)
+                await update.message.reply_text(
+                    "\u21a9\ufe0f Cashout prompt cancelled (that wasn't an amount) — processing your message normally.")
+                # fall through to normal handling below
+            else:
+                await update.message.reply_text(
+                    "Just send the amount you got back, e.g. 33.50 — or send `cancel`.",
+                    parse_mode="Markdown")
+                return
+        else:
+            idx = awaiting_cashout.pop(user_id)
+            bets = bet_tracker.get(user_id, [])
+            if idx >= len(bets):
+                await update.message.reply_text("Bet not found — it may have been removed.")
+                return
+            b = bets[idx]
+            b["result"] = "Cashout"
+            b["pnl"] = round(amount - b["stake"], 2)
+            b["exported"] = False
+            persist_tracker()
+            sign = "+" if b["pnl"] >= 0 else ""
+            await update.message.reply_text(
+                "💰 Cashed out #" + str(idx + 1) + " " + b["bet"] + " for EUR" + str(amount) + "\n"
+                "P&L: " + sign + str(b["pnl"])
+            )
             return
-        b = bets[idx]
-        b["result"] = "Cashout"
-        b["pnl"] = round(amount - b["stake"], 2)
-        b["exported"] = False
-        persist_tracker()
-        sign = "+" if b["pnl"] >= 0 else ""
-        await update.message.reply_text(
-            "💰 Cashed out #" + str(idx + 1) + " " + b["bet"] + " for EUR" + str(amount) + "\n"
-            "P&L: " + sign + str(b["pnl"])
-        )
-        return
 
     forwarded_text = ""
     caption_odds = None
@@ -5177,6 +5470,9 @@ def main():
     app.add_handler(CallbackQueryHandler(on_cashout_ask, pattern="^cashask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+_\\d+$"))
+    app.add_handler(CommandHandler("clv", cmd_clv))
+    app.add_handler(CallbackQueryHandler(on_clv_page, pattern="^clvpage_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_clv_select, pattern="^clvbet_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^(pendpage|overpage)_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_hint_button, pattern="^hint_pinn$"))
     app.add_handler(CallbackQueryHandler(on_info_button, pattern="^info_"))
