@@ -4376,7 +4376,7 @@ def build_betanalytix_csv(bets):
             "",   # Category — same restriction
             "",   # Competition — same restriction (confirmed: this caused the import errors)
             "",   # BetType — same restriction, likely; selection text moved to Comment instead
-            "",   # Closing — CLV handled by external tool
+            (f"{b['closing_odds']:.3f}" if b.get("closing_odds") else ""),
             round(b.get("pinnacle_prob", 0), 2),
             "",   # Commission
             "",   # Live
