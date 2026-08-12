@@ -1941,7 +1941,8 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /summary \u2014 P&L & ROI (today \u00b7 7d \u00b7 all-time)\n"
         "\u2022 /graph \u2014 charts; add a period like `/graph june` or `/graph last30`\n"
         "\u2022 /search [text] \u2014 find bets\n"
-        "\u2022 /clv \u2014 add closing odds to settled bets (feeds CLV + Bet-Analytix)\n\n"
+        "\u2022 /clv \u2014 add closing odds to settled bets (feeds CLV + Bet-Analytix)\n"
+        "\u2022 /add \u2014 log a bet manually from fair odds, e.g. `/add 3.42 4.75 Kitara`\n\n"
 
         "\U0001f4b6 *Money*\n"
         "\u2022 /bank [amount] \u2014 set your bankroll\n"
@@ -1974,7 +1975,8 @@ async def cmd_advanced(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /maxev [%] \u2014 EV sizing cap; above it passes but sizes at the cap\n"
         "\u2022 /recommend [bankroll] \u2014 suggested unit for a bank\n"
         "\u2022 /blend [s1 o1 s2 o2] \u2014 effective odds of a split bet\n"
-        "\u2022 /stake [amount] \u2014 override the last alert's stake\n\n"
+        "\u2022 /stake [amount] \u2014 override the last alert's stake\n"
+        "\u2022 /add <fair> <odds> <Selection (Match)> [| Sport] \u2014 manual bet entry\n\n"
 
         "\U0001f6e1 *Bank protection (automatic)*\n"
         "\u2022 /autobank on|off \u2014 shrink stakes off live bank in drawdowns\n"
@@ -2216,6 +2218,16 @@ async def cmd_pinn(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ctx = last_parsed.get(user_id)
     if not ctx or not ctx.get("my_odds") or not ctx.get("fair_odds"):
         await update.message.reply_text("No recent alert to update — forward the alert first.")
+        return
+    if ctx.get("manual"):
+        # A manual /add carries a fair price directly; there are no raw
+        # Pinnacle lines or payout to re-devig, so /pinn would produce a
+        # meaningless verdict. Send a bare number instead to re-price it.
+        await update.message.reply_text(
+            "That was a manual entry (/add), so there are no Pinnacle lines to re-devig.\n"
+            "Send a bare number (e.g. `4.20`) to recalculate at different odds, "
+            "or run /add again with a new fair price.",
+            parse_mode="Markdown")
         return
     if not is_configured(settings):
         await update.message.reply_text("Set /bank and /unit first.")
@@ -3662,6 +3674,197 @@ def build_summary_graphs(settled, which="all"):
     except Exception as e:
         logger.exception("Failed to render /graph")
         return None, str(e)[:150]
+
+add_flow = {}            # user_id -> {"step": str, "data": dict}
+
+# Order for the picker: the sports actually bet most often first, then the
+# rest alphabetically. Values must match SPORT_EMOJI names so the emoji shown
+# in /pending, /bets and the CLV menu is the same one picked here.
+SPORT_PICKER = [
+    "Football", "Tennis", "Basketball",
+    "Ice hockey", "Baseball", "Volleyball",
+    "American football", "Badminton", "Boxing",
+    "Cricket", "Cycling", "Esports",
+    "Fencing", "Field hockey", "Floorball",
+    "Golf", "Handball", "Horse racing",
+    "MMA", "Motorsport", "Rugby",
+    "Snooker", "Table tennis", "Water polo",
+    "Weightlifting", "Winter sports", "Wrestling",
+    "Other",
+]
+
+
+def sport_picker_keyboard():
+    """Grid of every supported sport with its emoji, 3 per row."""
+    rows, row = [], []
+    for i, name in enumerate(SPORT_PICKER):
+        emoji = SPORT_EMOJI_BY_NAME.get(name, "\U0001f3b2")
+        row.append(InlineKeyboardButton(emoji + " " + name, callback_data="addsport_" + str(i)))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton("\u2716\ufe0f Cancel", callback_data="addcancel")])
+    return InlineKeyboardMarkup(rows)
+
+
+def add_step_keyboard(skip=False):
+    rows = []
+    if skip:
+        rows.append([InlineKeyboardButton("\u23ed Skip", callback_data="addskip")])
+    rows.append([InlineKeyboardButton("\u2716\ufe0f Cancel", callback_data="addcancel")])
+    return InlineKeyboardMarkup(rows)
+
+
+ADD_PROMPTS = {
+    "selection": ("*Add a bet* \u2014 step 1 of 5\n\nWhat are you backing? "
+                  "(e.g. `Kitara`, `Draw`, `Over 2.5`)", False),
+    "match": ("*Step 2 of 5* \u2014 the fixture\n\ne.g. `Kitara vs Busoga`", True),
+    "my_odds": ("*Step 3 of 5* \u2014 your odds\n\ne.g. `4.75`", False),
+    "fair_odds": ("*Step 4 of 5* \u2014 fair odds\n\ne.g. `3.42`", False),
+}
+
+
+async def _add_prompt(message, step):
+    text, skip = ADD_PROMPTS[step]
+    await message.reply_text(text, parse_mode="Markdown",
+                             reply_markup=add_step_keyboard(skip=skip))
+
+
+async def _add_finish(message, user_id):
+    """All five answers collected — size it, show the card, offer Track."""
+    data = add_flow.pop(user_id, {}).get("data", {})
+    settings = get_settings(user_id)
+    calc = calculate_ev(data["fair_odds"], data["my_odds"], settings,
+                        bank=effective_bank(user_id, settings))
+    parsed_manual = {
+        "bet": sanitize_name(data.get("selection", "Manual entry")),
+        "my_odds": data["my_odds"],
+        "alerted_odds": data["my_odds"],
+        "fair_odds": data["fair_odds"],
+        "match": sanitize_name(data.get("match", "")),
+        "sport": data.get("sport", "Other"),
+        "conservative_fair": None,
+        "fair_parts": [],
+        "manual": True,
+    }
+    response = format_response(parsed_manual, calc, settings)
+    dup_note, _k, _i, combine_idx = build_duplicate_note(user_id, parsed_manual, calc)
+    last_parsed[user_id] = dict(parsed_manual)
+    calc_id = save_result(user_id, parsed_manual, calc)
+    await safe_reply(message, response + (dup_note or ""),
+                     reply_markup=track_keyboard(calc_id, combine_idx=combine_idx,
+                                                 new_stake=calc.get("stake")))
+
+
+async def on_add_sport(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    if user_id not in add_flow:
+        await query.edit_message_text("That entry expired — send /add to start again.")
+        return
+    idx = int(query.data.split("_")[1])
+    sport = SPORT_PICKER[idx] if 0 <= idx < len(SPORT_PICKER) else "Other"
+    add_flow[user_id]["data"]["sport"] = sport
+    await query.edit_message_text(
+        "Sport: " + SPORT_EMOJI_BY_NAME.get(sport, "\U0001f3b2") + " " + sport)
+    await _add_finish(query.message, user_id)
+
+
+async def on_add_skip(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Skip the optional fixture step."""
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    flow = add_flow.get(user_id)
+    if not flow or flow["step"] != "match":
+        await query.edit_message_text("That entry expired — send /add to start again.")
+        return
+    flow["data"]["match"] = ""
+    flow["step"] = "my_odds"
+    await query.edit_message_text("Fixture skipped.")
+    await _add_prompt(query.message, "my_odds")
+
+
+async def on_add_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    add_flow.pop(query.from_user.id, None)
+    await query.edit_message_text("Cancelled \u2014 nothing was added.")
+
+
+async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/add <fair> <my odds> <Selection (Match)> [| Sport]
+
+    Manual bet entry for anything that didn't come from an alert. Runs the
+    same sizing and verdict as a forwarded alert, then offers the usual Track
+    button — but with a real selection and fixture, so the bet is usable in
+    /pending, /clv, /bets and the Bet-Analytix export.
+
+    Examples:
+      /add 3.42 4.75 Kitara (Kitara vs Busoga)
+      /add 2.10 2.25 Over 2.5 (Lahti vs Gnistan) | Football
+      /add 1.80 1.95 Sabalenka | Tennis
+    """
+    user_id = update.message.from_user.id
+    settings = get_settings(user_id)
+    args = context.args or []
+    if len(args) < 2:
+        # No arguments — run the guided step-by-step flow.
+        add_flow[user_id] = {"step": "selection", "data": {}}
+        await _add_prompt(update.message, "selection")
+        return
+    try:
+        fair_odds = float(args[0].replace(",", "."))
+        my_odds = float(args[1].replace(",", "."))
+    except ValueError:
+        await update.message.reply_text(
+            "First two values must be odds, e.g. `/add 3.42 4.75 Kitara`",
+            parse_mode="Markdown")
+        return
+    if fair_odds <= 1 or my_odds <= 1:
+        await update.message.reply_text("Odds must be greater than 1.0 (decimal odds).")
+        return
+
+    rest = " ".join(args[2:]).strip()
+    sport = "Other"
+    if "|" in rest:
+        rest, sport_part = rest.rsplit("|", 1)
+        rest = rest.strip()
+        sport = sport_part.strip().title() or "Other"
+    # "Selection (Match)" — same shape as the Bet-Analytix label
+    match = ""
+    m = re.match(r"^(.*?)\s*\(([^()]*(?:\([^()]*\))?[^()]*)\)\s*$", rest)
+    if m and m.group(2):
+        selection, match = m.group(1).strip(), m.group(2).strip()
+    else:
+        selection = rest
+    if not selection:
+        selection = "Manual entry"
+
+    calc = calculate_ev(fair_odds, my_odds, settings,
+                        bank=effective_bank(user_id, settings))
+    parsed_manual = {
+        "bet": sanitize_name(selection),
+        "my_odds": my_odds,
+        "alerted_odds": my_odds,
+        "fair_odds": fair_odds,
+        "match": sanitize_name(match),
+        "sport": sport,
+        "conservative_fair": None,
+        "fair_parts": [],
+        "manual": True,
+    }
+    response = format_response(parsed_manual, calc, settings)
+    dup_note, _k, _i, combine_idx = build_duplicate_note(user_id, parsed_manual, calc)
+    last_parsed[user_id] = dict(parsed_manual)
+    calc_id = save_result(user_id, parsed_manual, calc)
+    await safe_reply(update.message, response + (dup_note or ""),
+                     reply_markup=track_keyboard(calc_id, combine_idx=combine_idx,
+                                                 new_stake=calc.get("stake")))
+
 
 async def cmd_clv(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/clv — menu of settled bets still missing a closing price.
@@ -5156,6 +5359,46 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or update.message.caption or ""
     user_id = update.message.from_user.id
 
+    if user_id in add_flow:
+        stripped = text.strip()
+        flow = add_flow[user_id]
+        step = flow["step"]
+        if stripped.lower() in ("cancel", "stop"):
+            add_flow.pop(user_id, None)
+            await update.message.reply_text("Cancelled \u2014 nothing was added.")
+            return
+        # a forwarded alert (or any long/multi-line text) means the user has
+        # moved on — release the flow and handle the message normally
+        if len(stripped) > 60 or "\n" in stripped:
+            add_flow.pop(user_id, None)
+            await update.message.reply_text(
+                "\u21a9\ufe0f Manual entry cancelled \u2014 processing your message normally.")
+        elif step in ("selection", "match"):
+            flow["data"][step] = stripped
+            flow["step"] = "my_odds" if step == "match" else "match"
+            await _add_prompt(update.message, flow["step"])
+            return
+        elif step in ("my_odds", "fair_odds"):
+            try:
+                val = float(stripped.replace(",", "."))
+            except ValueError:
+                await update.message.reply_text(
+                    "Send decimal odds, e.g. `4.75` \u2014 or `cancel`.", parse_mode="Markdown")
+                return
+            if val <= 1:
+                await update.message.reply_text("Odds must be greater than 1.0.")
+                return
+            flow["data"][step] = val
+            if step == "my_odds":
+                flow["step"] = "fair_odds"
+                await _add_prompt(update.message, "fair_odds")
+            else:
+                flow["step"] = "sport"
+                await update.message.reply_text(
+                    "*Step 5 of 5* \u2014 pick the sport", parse_mode="Markdown",
+                    reply_markup=sport_picker_keyboard())
+            return
+
     if user_id in awaiting_clv:
         stripped = text.strip()
         try:
@@ -5470,6 +5713,10 @@ def main():
     app.add_handler(CallbackQueryHandler(on_cashout_ask, pattern="^cashask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+_\\d+$"))
+    app.add_handler(CommandHandler("add", cmd_add))
+    app.add_handler(CallbackQueryHandler(on_add_sport, pattern="^addsport_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_add_skip, pattern="^addskip$"))
+    app.add_handler(CallbackQueryHandler(on_add_cancel, pattern="^addcancel$"))
     app.add_handler(CommandHandler("clv", cmd_clv))
     app.add_handler(CallbackQueryHandler(on_clv_page, pattern="^clvpage_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_clv_select, pattern="^clvbet_\\d+_\\d+$"))
