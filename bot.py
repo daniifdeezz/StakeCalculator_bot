@@ -1942,7 +1942,8 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /graph \u2014 charts; add a period like `/graph june` or `/graph last30`\n"
         "\u2022 /search [text] \u2014 find bets\n"
         "\u2022 /clv \u2014 add closing odds to settled bets (feeds CLV + Bet-Analytix)\n"
-        "\u2022 /add \u2014 log a bet manually from fair odds, e.g. `/add 3.42 4.75 Kitara`\n\n"
+        "\u2022 /add \u2014 log a bet manually (guided steps)\n"
+        "\u2022 /calc <fair> <odds> \u2014 quick stake, nothing saved\n\n"
 
         "\U0001f4b6 *Money*\n"
         "\u2022 /bank [amount] \u2014 set your bankroll\n"
@@ -1976,7 +1977,8 @@ async def cmd_advanced(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /recommend [bankroll] \u2014 suggested unit for a bank\n"
         "\u2022 /blend [s1 o1 s2 o2] \u2014 effective odds of a split bet\n"
         "\u2022 /stake [amount] \u2014 override the last alert's stake\n"
-        "\u2022 /add <fair> <odds> <Selection (Match)> [| Sport] \u2014 manual bet entry\n\n"
+        "\u2022 /add <fair> <odds> <Selection (Match)> [| Sport] \u2014 one-line manual entry\n"
+        "\u2022 /calc <fair> <odds> \u2014 stake only, no bet saved, no side effects\n\n"
 
         "\U0001f6e1 *Bank protection (automatic)*\n"
         "\u2022 /autobank on|off \u2014 shrink stakes off live bank in drawdowns\n"
@@ -3793,6 +3795,68 @@ async def on_add_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     add_flow.pop(query.from_user.id, None)
     await query.edit_message_text("Cancelled \u2014 nothing was added.")
+
+
+async def cmd_calc(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/calc <fair> <your odds> — stake only, nothing saved.
+
+    A pure calculator: no Track button, no bet stored, and deliberately no
+    touching of last_parsed / last_calc_id, so running it in the middle of an
+    alert doesn't hijack the bare-number override, /pinn or the untracked
+    reminder."""
+    user_id = update.message.from_user.id
+    settings = get_settings(user_id)
+    args = context.args or []
+    if len(args) < 2:
+        await update.message.reply_text(
+            "*Quick stake calculator*\n\n"
+            "`/calc <fair odds> <your odds>`\n"
+            "e.g. `/calc 3.42 4.75`\n\n"
+            "Nothing is saved \u2014 use /add to log a bet.",
+            parse_mode="Markdown")
+        return
+    try:
+        fair_odds = float(args[0].replace(",", "."))
+        my_odds = float(args[1].replace(",", "."))
+    except ValueError:
+        await update.message.reply_text("Two decimal odds, e.g. `/calc 3.42 4.75`",
+                                        parse_mode="Markdown")
+        return
+    if fair_odds <= 1 or my_odds <= 1:
+        await update.message.reply_text("Odds must be greater than 1.0.")
+        return
+    if not is_configured(settings):
+        await update.message.reply_text("Set /bank and /unit first.")
+        return
+
+    calc = calculate_ev(fair_odds, my_odds, settings,
+                        bank=effective_bank(user_id, settings))
+    # Run the real verdict path and take its first line, so /calc can never
+    # disagree with what an alert would say. format_response also sets
+    # calc["blocked"], which decides whether a stake is shown at all.
+    parsed_probe = {
+        "bet": "", "my_odds": my_odds, "alerted_odds": my_odds,
+        "fair_odds": fair_odds, "match": "", "conservative_fair": None,
+        "fair_parts": [],
+    }
+    verdict_line = format_response(parsed_probe, calc, settings).split("\n")[0].strip()
+
+    unit = effective_unit(user_id, settings)
+    ev_pct = calc["ev"] * 100
+    stake = 0 if calc.get("blocked") else round(calc["stake"])
+    units = (stake / unit) if unit else 0
+    min_odds = fair_odds * (1 + effective_min_ev(my_odds, settings))
+
+    if calc.get("blocked"):
+        head = verdict_line + "\n_would have been EUR" + str(round(calc["stake"])) + "_"
+    else:
+        head = "\u2705 *EUR" + str(stake) + "*  (" + str(round(units, 2)) + "u)"
+    await update.message.reply_text(
+        head + "\n"
+        "EV " + ("+" if ev_pct >= 0 else "") + str(round(ev_pct, 2)) + "%  \u00b7  "
+        + str(fair_odds) + " \u2192 " + str(my_odds) + "\n"
+        "Min odds to bet: " + str(round(min_odds, 3)),
+        parse_mode="Markdown")
 
 
 async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5713,6 +5777,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_cashout_ask, pattern="^cashask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+_\\d+$"))
+    app.add_handler(CommandHandler("calc", cmd_calc))
     app.add_handler(CommandHandler("add", cmd_add))
     app.add_handler(CallbackQueryHandler(on_add_sport, pattern="^addsport_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_add_skip, pattern="^addskip$"))
