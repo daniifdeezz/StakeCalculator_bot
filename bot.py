@@ -5,6 +5,8 @@ import csv
 import io
 import json
 import itertools
+import statistics
+import math
 from collections import OrderedDict
 from datetime import datetime, timedelta
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
@@ -99,7 +101,25 @@ DEFAULT_SETTINGS = {
     "auto_scale_up": True,
     "ratchet_step": 0.09,        # profit must reach +9% of base to step up
     "ratchet_convert": 0.50,     # only 50% of the realized gain becomes bank
-    "ratchet_sustain": 25,       # gain must hold this many settled bets first
+    # sustain 15 + cap 1.5x (Aug 2026, changed from sustain 25 + no cap).
+    # Monte-Carlo'd against random outcomes (not replayed history) across a
+    # range of true edges, since the measured +9% ROI has a wide bootstrap CI
+    # (90% CI: +0.4% to +17.9%). This combo came out ahead or tied on every
+    # metric (median, 10th pct, drawdown) at every edge level tested,
+    # including zero edge -- reacting to a winning stretch sooner (15 vs 25
+    # bets) and capping how far the unit can scale (1.5x) turned out to be
+    # complementary, not opposing. The down-shrink below is untouched.
+    "ratchet_sustain": 15,       # gain must hold this many settled bets first
+    "ratchet_cap": 1.5,          # stake multiplier never exceeds this
+    # Automatic daily/weekly/monthly recaps. Off by default (opt-in via
+    # /autoreport) so upgrading doesn't suddenly start messaging every
+    # invited user. autoreport_hour is the UTC hour the daily check job runs;
+    # weekly fires on Mondays, monthly on the 1st, both for the period just
+    # finished.
+    "autoreport_daily": False,
+    "autoreport_weekly": False,
+    "autoreport_monthly": False,
+    "autoreport_hour": 8,
     # Fraction of pending-bet stakes subtracted from the sizing bank. Not 0
     # (pending money isn't free) and not 1 (pending bets aren't lost) — half
     # is the middle ground: open exposure throttles new stakes without being
@@ -410,7 +430,12 @@ def ratchet_bank(user_id, settings):
     bets_held = len(rows) - crossed_at
     if bets_held < sustain:
         return base
-    return base + total_pnl * convert
+    ratcheted = base + total_pnl * convert
+    # Cap how far the stake multiplier can rise, independent of how large the
+    # sustained gain is -- stops one hot run from inflating stakes to a size
+    # a normal losing streak can't survive.
+    cap_mult = settings.get("ratchet_cap", 1.5)
+    return min(ratcheted, base * cap_mult)
 
 
 def effective_min_ev(my_odds, settings):
@@ -1879,7 +1904,8 @@ def settings_text(settings, user_id=None):
         "Auto scale-up (ratchet): " + ("ON" if settings.get("auto_scale_up", True) else "OFF")
         + " (+" + str(round(settings.get("ratchet_step", 0.09) * 100)) + "% step, "
         + str(round(settings.get("ratchet_convert", 0.50) * 100)) + "% of gain, "
-        + str(int(settings.get("ratchet_sustain", 25))) + "-bet hold)\n"
+        + str(int(settings.get("ratchet_sustain", 15))) + "-bet hold, cap "
+        + str(settings.get("ratchet_cap", 1.5)) + "x)\n"
         "Pending haircut: " + str(round(settings.get("pending_haircut", 0.50) * 100)) + "%\n"
         "Exposure warning: " + str(int(settings.get("max_exposure", 0.20) * 100)) + "% of bank\n\n"
         "*Commands to update:*\n"
@@ -1940,6 +1966,7 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /bets \u2014 full history\n"
         "\u2022 /summary \u2014 P&L & ROI (today \u00b7 7d \u00b7 all-time)\n"
         "\u2022 /graph \u2014 charts; add a period like `/graph june` or `/graph last30`\n"
+        "\u2022 /daily /weekly /monthly \u2014 recap with CLV analysis\n"
         "\u2022 /search [text] \u2014 find bets\n"
         "\u2022 /clv \u2014 add closing odds to settled bets (feeds CLV + Bet-Analytix)\n"
         "\u2022 /add \u2014 log a bet manually (guided steps)\n"
@@ -1978,7 +2005,8 @@ async def cmd_advanced(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /blend [s1 o1 s2 o2] \u2014 effective odds of a split bet\n"
         "\u2022 /stake [amount] \u2014 override the last alert's stake\n"
         "\u2022 /add <fair> <odds> <Selection (Match)> [| Sport] \u2014 one-line manual entry\n"
-        "\u2022 /calc <fair> <odds> \u2014 stake only, no bet saved, no side effects\n\n"
+        "\u2022 /calc <fair> <odds> \u2014 stake only, no bet saved, no side effects\n"
+        "\u2022 /autoreport \u2014 auto-send daily/weekly/monthly recaps\n\n"
 
         "\U0001f6e1 *Bank protection (automatic)*\n"
         "\u2022 /autobank on|off \u2014 shrink stakes off live bank in drawdowns\n"
@@ -2352,7 +2380,7 @@ async def cmd_autobank(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Toggle/tune the safe upward bank ratchet.
-    /scaleup on|off  · /scaleup 9 25 50  (step% , sustain bets , convert%)"""
+    /scaleup on|off  · /scaleup 9 15 50 1.5  (step% , sustain bets , convert% , cap x)"""
     settings = get_settings(update.message.from_user.id)
     args = context.args or []
     if args and args[0].lower() in ("on", "off"):
@@ -2365,12 +2393,14 @@ async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 settings["ratchet_sustain"] = max(1, int(args[1]))
             if len(args) >= 3:
                 settings["ratchet_convert"] = float(args[2].replace(",", ".")) / 100
+            if len(args) >= 4:
+                settings["ratchet_cap"] = max(1.0, float(args[3].replace(",", ".")))
             settings["auto_scale_up"] = True
             persist_settings()
         except (ValueError, IndexError):
             await update.message.reply_text(
-                "Usage: `/scaleup on|off` or `/scaleup 9 25 50` "
-                "(step %, sustain bets, convert %)", parse_mode="Markdown")
+                "Usage: `/scaleup on|off` or `/scaleup 9 15 50 1.5` "
+                "(step %, sustain bets, convert %, cap ×)", parse_mode="Markdown")
             return
     state = "ON" if settings.get("auto_scale_up", True) else "OFF"
     await update.message.reply_text(
@@ -2378,12 +2408,14 @@ async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "When ON, your bank grows on its own only when a winning run is *real, not variance*:\n"
         "• profit must reach +" + str(round(settings.get("ratchet_step", 0.09) * 100))
         + "% of your bank, and\n"
-        "• hold above it for " + str(int(settings.get("ratchet_sustain", 25)))
+        "• hold above it for " + str(int(settings.get("ratchet_sustain", 15)))
         + " settled bets, and then\n"
         "• only " + str(round(settings.get("ratchet_convert", 0.50) * 100))
-        + "% of the gain is added to the bank.\n\n"
+        + "% of the gain is added to the bank, and\n"
+        "• the stake multiplier never exceeds " + str(settings.get("ratchet_cap", 1.5))
+        + "x, no matter how large the gain.\n\n"
         "Drawdowns still shrink the bank instantly and fully. A manual `/bank` always "
-        "overrides. Tune with `/scaleup 9 25 50` (step %, sustain bets, convert %).",
+        "overrides. Tune with `/scaleup 9 15 50 1.5` (step %, sustain bets, convert %, cap x).",
         parse_mode="Markdown"
     )
 
@@ -3677,6 +3709,305 @@ def build_summary_graphs(settled, which="all"):
         logger.exception("Failed to render /graph")
         return None, str(e)[:150]
 
+
+# ═══════════════════ Periodic reports (daily/weekly/monthly) ═══════════════════
+
+def sign_test_p(beats, n):
+    """Two-sided exact binomial p-value for H0: beating the close is a coin
+    flip (p=0.5). Answers 'how likely is a split this lopsided by pure luck,
+    if there were truly no edge?' Exact for small n; normal approximation
+    (continuity-corrected) for n>200 to stay fast and avoid huge binomials."""
+    if n == 0:
+        return 1.0
+    if n > 200:
+        z = (beats - n / 2.0 - (0.5 if beats < n / 2.0 else -0.5)) / math.sqrt(n / 4.0)
+        return min(1.0, math.erfc(abs(z) / math.sqrt(2)))
+    from math import comb
+    total = 2 ** n
+    p_le = sum(comb(n, i) for i in range(0, beats + 1)) / total
+    p_ge = sum(comb(n, i) for i in range(beats, n + 1)) / total
+    return min(1.0, 2 * min(p_le, p_ge))
+
+
+def _plain_luck_read(p):
+    """One-line, non-overclaiming translation of a p-value."""
+    if p < 0.01:
+        return "very unlikely to be luck"
+    if p < 0.05:
+        return "unlikely to be luck"
+    if p < 0.20:
+        return "could still be luck"
+    return "consistent with no edge at all — small sample or a real cold patch"
+
+
+def compute_period_stats(bets):
+    """Core numbers for a period's worth of bets. Every field degrades
+    gracefully (None/0) when the sample is too small to say anything —
+    callers decide what to display, this just refuses to fabricate."""
+    settled = [b for b in bets if b.get("result") in ("Win", "Loss", "Cashout")]
+    withclv = [b for b in settled if b.get("clv_pct") is not None]
+    stats = {
+        "n_total": len(bets), "n_settled": len(settled), "n_clv": len(withclv),
+        "staked": sum(float(b.get("stake") or 0) for b in settled),
+        "pnl": sum(float(b.get("pnl") or 0) for b in settled),
+        "clv_mean": None, "clv_median": None, "clv_t": None,
+        "beats": 0, "belows": 0, "sign_p": None,
+        "wins": sum(1 for b in settled if b.get("result") == "Win"),
+        "exp_wins": None, "calib_z": None,
+        "best_bet": None, "worst_bet": None,
+        "streak_now": 0, "streak_kind": None, "longest_streak": 0,
+        "odds_buckets": {}, "tag_stats": {},
+    }
+    stats["roi"] = (stats["pnl"] / stats["staked"] * 100) if stats["staked"] else 0.0
+
+    if withclv:
+        cl = [b["clv_pct"] for b in withclv]
+        stats["clv_mean"] = statistics.mean(cl)
+        stats["clv_median"] = statistics.median(cl)
+        stats["beats"] = sum(1 for c in cl if c > 0)
+        stats["belows"] = sum(1 for c in cl if c < 0)
+        decided = stats["beats"] + stats["belows"]
+        if decided >= 4:
+            stats["sign_p"] = sign_test_p(stats["beats"], decided)
+        if len(cl) >= 2 and statistics.stdev(cl) > 0:
+            stats["clv_t"] = stats["clv_mean"] / (statistics.stdev(cl) / math.sqrt(len(cl)))
+        best = max(withclv, key=lambda b: b["clv_pct"])
+        worst = min(withclv, key=lambda b: b["clv_pct"])
+        stats["best_bet"] = (best.get("bet", ""), best.get("match", ""), best["clv_pct"])
+        stats["worst_bet"] = (worst.get("bet", ""), worst.get("match", ""), worst["clv_pct"])
+
+    # calibration: implied win prob from closing odds (fallback fair_odds)
+    calib_pool = [b for b in settled if b.get("result") in ("Win", "Loss")
+                  and (b.get("closing_odds") or b.get("fair_odds"))]
+    if calib_pool:
+        exp = sum(1.0 / (b.get("closing_odds") or b.get("fair_odds")) for b in calib_pool)
+        var = sum((1.0 / o) * (1 - 1.0 / o) for o in
+                  [(b.get("closing_odds") or b.get("fair_odds")) for b in calib_pool])
+        stats["exp_wins"] = exp
+        w = sum(1 for b in calib_pool if b.get("result") == "Win")
+        stats["calib_z"] = (w - exp) / math.sqrt(var) if var > 0 else None
+
+    # streaks, in chronological order
+    ordered = sorted(settled, key=lambda b: str(b.get("datetime", "")))
+    results = [b.get("result") for b in ordered if b.get("result") in ("Win", "Loss")]
+    if results:
+        longest = cur = 1
+        cur_kind = results[0]
+        for r in results[1:]:
+            if r == cur_kind:
+                cur += 1
+            else:
+                longest = max(longest, cur)
+                cur = 1
+                cur_kind = r
+        longest = max(longest, cur)
+        stats["streak_now"] = cur
+        stats["streak_kind"] = cur_kind
+        stats["longest_streak"] = longest
+
+    # odds buckets (only meaningful with some volume)
+    if len(settled) >= 6:
+        for lo, hi, lbl in [(0, 2, "<2.0"), (2, 3.5, "2.0-3.5"), (3.5, 6, "3.5-6.0"), (6, 999, "6.0+")]:
+            pool = [b for b in settled if lo <= (b.get("my_odds") or 0) < hi]
+            if pool:
+                st = sum(float(b.get("stake") or 0) for b in pool)
+                pn = sum(float(b.get("pnl") or 0) for b in pool)
+                stats["odds_buckets"][lbl] = {
+                    "n": len(pool), "roi": (pn / st * 100) if st else 0.0}
+
+    # tags
+    tag_pool = {}
+    for b in settled:
+        for t in (b.get("tags") or []):
+            tag_pool.setdefault(t, []).append(b)
+    for t, pool in tag_pool.items():
+        if len(pool) >= 3:
+            st = sum(float(b.get("stake") or 0) for b in pool)
+            pn = sum(float(b.get("pnl") or 0) for b in pool)
+            stats["tag_stats"][t] = {"n": len(pool), "roi": (pn / st * 100) if st else 0.0}
+
+    return stats
+
+
+def format_period_report(label, period_type, stats, prev_stats=None):
+    """period_type: 'daily' | 'weekly' | 'monthly' — controls verbosity."""
+    icon = {"daily": "\U0001f4c5", "weekly": "\U0001f4c6", "monthly": "\U0001f5d3\ufe0f"}[period_type]
+    if stats["n_settled"] == 0:
+        return icon + " *" + label + "*\n\nNo settled bets in this period."
+
+    lines = [icon + " *" + label + "*", ""]
+    lines.append(
+        str(stats["n_settled"]) + " settled \u00b7 ROI "
+        + ("+" if stats["roi"] >= 0 else "") + str(round(stats["roi"], 1)) + "% \u00b7 P&L "
+        + ("+" if stats["pnl"] >= 0 else "") + "\u20ac" + str(round(stats["pnl"])))
+
+    if prev_stats and prev_stats["n_settled"] > 0:
+        d_roi = stats["roi"] - prev_stats["roi"]
+        arrow = "\u2197\ufe0f" if d_roi > 0.5 else ("\u2198\ufe0f" if d_roi < -0.5 else "\u2192")
+        lines.append("vs previous period: " + arrow + " ROI " + ("+" if d_roi >= 0 else "") + str(round(d_roi, 1)) + "pp")
+
+    if stats["n_clv"] >= 2:
+        lines.append("")
+        lines.append("*CLV:* " + ("+" if stats["clv_mean"] >= 0 else "") + str(round(stats["clv_mean"], 2))
+                     + "% avg (n=" + str(stats["n_clv"]) + ")"
+                     + (", t=" + str(round(stats["clv_t"], 2)) if stats["clv_t"] is not None else ""))
+        if stats["beats"] + stats["belows"] >= 4:
+            lines.append(
+                "Beat the close " + str(stats["beats"]) + "x, lost to it " + str(stats["belows"]) + "x")
+            if stats["sign_p"] is not None:
+                lines.append(
+                    "Sign test: p=" + str(round(stats["sign_p"], 3)) + " \u2014 "
+                    + _plain_luck_read(stats["sign_p"]))
+        if prev_stats and prev_stats.get("clv_mean") is not None and stats["clv_mean"] is not None:
+            d_clv = stats["clv_mean"] - prev_stats["clv_mean"]
+            arrow = "\u2197\ufe0f" if d_clv > 0.5 else ("\u2198\ufe0f" if d_clv < -0.5 else "\u2192")
+            lines.append("vs previous: " + arrow + " CLV " + ("+" if d_clv >= 0 else "") + str(round(d_clv, 1)) + "pp")
+
+    if stats["exp_wins"] is not None:
+        lines.append("")
+        lines.append("*Calibration:* " + str(stats["wins"]) + " wins vs " + str(round(stats["exp_wins"], 1))
+                     + " expected" + (" (z=" + str(round(stats["calib_z"], 2)) + ")" if stats["calib_z"] is not None else ""))
+
+    if stats["longest_streak"] >= 3 and period_type != "daily":
+        lines.append("")
+        lines.append("Longest streak: " + str(stats["longest_streak"]) + " "
+                     + ("wins" if stats.get("streak_kind") == "Win" else "in a row"))
+    if stats["streak_now"] >= 3:
+        kind = "win" if stats.get("streak_kind") == "Win" else "loss"
+        lines.append("Currently on a " + str(stats["streak_now"]) + "-bet " + kind + " streak.")
+
+    if stats["best_bet"] and period_type != "daily":
+        b = stats["best_bet"]
+        lines.append("")
+        lines.append("\U0001f3af Best CLV: " + b[0] + (" (" + b[1] + ")" if b[1] else "")
+                     + " " + ("+" if b[2] >= 0 else "") + str(round(b[2], 1)) + "%")
+    if stats["worst_bet"] and period_type != "daily":
+        w = stats["worst_bet"]
+        lines.append("\U0001f4c9 Worst CLV: " + w[0] + (" (" + w[1] + ")" if w[1] else "")
+                     + " " + ("+" if w[2] >= 0 else "") + str(round(w[2], 1)) + "%")
+
+    if stats["odds_buckets"] and period_type == "monthly":
+        lines.append("")
+        lines.append("*By odds:*")
+        for lbl, d in stats["odds_buckets"].items():
+            lines.append("  " + lbl + ": n=" + str(d["n"]) + " ROI " + ("+" if d["roi"] >= 0 else "") + str(round(d["roi"], 1)) + "%")
+
+    if stats["tag_stats"] and period_type == "monthly":
+        lines.append("")
+        lines.append("*By tag:*")
+        for t, d in stats["tag_stats"].items():
+            lines.append("  [" + t + "] n=" + str(d["n"]) + " ROI " + ("+" if d["roi"] >= 0 else "") + str(round(d["roi"], 1)) + "%")
+
+    return "\n".join(lines)
+
+
+def build_clv_analysis_graph(bets, title):
+    """CLV-per-bet over time with a rolling average, plus a beat/below bar.
+    Only bets with a recorded closing price are used."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import io as _io
+    except Exception:
+        return None
+    withclv = [b for b in bets if b.get("clv_pct") is not None]
+
+    def ts(b):
+        try:
+            return datetime.strptime(b.get("datetime", ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            return None
+    dated = sorted([b for b in withclv if ts(b)], key=ts)
+    if len(dated) < 3:
+        return None
+    try:
+        NAVY = "#17212B"; GREEN = "#27AE60"; RED = "#E74C3C"; GREY = "#8A99A8"; BLUE = "#2B9FD8"
+        plt.rcParams.update({"font.size": 10, "axes.edgecolor": GREY, "axes.grid": True,
+                             "grid.color": "#E4EBF1", "grid.linewidth": 0.6})
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.5))
+
+        xs = [ts(b) for b in dated]
+        cl = [b["clv_pct"] for b in dated]
+        colors = [GREEN if c > 0 else RED for c in cl]
+        ax1.bar(range(len(cl)), cl, color=colors, alpha=0.85, width=0.8)
+        window = max(3, len(cl) // 8)
+        roll = [statistics.mean(cl[max(0, i - window + 1):i + 1]) for i in range(len(cl))]
+        ax1.plot(range(len(cl)), roll, color=BLUE, linewidth=2, label="rolling avg")
+        ax1.axhline(0, color=NAVY, linewidth=0.8)
+        ax1.set_title("CLV per bet", color=NAVY, fontweight="bold")
+        ax1.set_ylabel("CLV %")
+        ax1.legend(fontsize=8, loc="upper left")
+
+        beats = sum(1 for c in cl if c > 0); belows = sum(1 for c in cl if c < 0)
+        ax2.bar(["Beat close", "Lost to close"], [beats, belows], color=[GREEN, RED], alpha=0.85)
+        for i, v in enumerate([beats, belows]):
+            ax2.text(i, v, str(v), ha="center", va="bottom", fontsize=10, color=NAVY)
+        ax2.set_title("Beat vs lost to the close", color=NAVY, fontweight="bold")
+
+        fig.suptitle(title, color=NAVY, fontweight="bold")
+        fig.tight_layout()
+        buf = _io.BytesIO()
+        fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
+        plt.close(fig)
+        buf.seek(0)
+        buf.name = "clv_analysis.png"
+        return buf
+    except Exception:
+        logger.exception("Failed to render CLV analysis graph")
+        return None
+
+
+def _day_bounds(d):
+    start = datetime(d.year, d.month, d.day)
+    return start, start + timedelta(days=1) - timedelta(minutes=1)
+
+
+def _week_bounds(d):
+    start = d - timedelta(days=d.weekday())          # Monday
+    start = datetime(start.year, start.month, start.day)
+    return start, start + timedelta(days=7) - timedelta(minutes=1)
+
+
+def _month_bounds(d):
+    start = datetime(d.year, d.month, 1)
+    end = (datetime(d.year + (d.month == 12), (d.month % 12) + 1, 1)) - timedelta(minutes=1)
+    return start, end
+
+
+async def send_period_report(bot_obj, chat_id, user_id, period_type, anchor_date, send_graph=True):
+    """Build and send one report for the given period_type, anchored on
+    anchor_date (the date to report ON — 'today' for daily, any day in the
+    target week/month for weekly/monthly)."""
+    bounds_fn = {"daily": _day_bounds, "weekly": _week_bounds, "monthly": _month_bounds}[period_type]
+    start, end = bounds_fn(anchor_date)
+    period = (start, end, "")
+    bets = filter_by_period(bet_tracker.get(user_id, []), period)
+
+    prev_anchor = {"daily": anchor_date - timedelta(days=1),
+                   "weekly": anchor_date - timedelta(days=7),
+                   "monthly": (start - timedelta(days=1))}[period_type]
+    pstart, pend = bounds_fn(prev_anchor)
+    prev_bets = filter_by_period(bet_tracker.get(user_id, []), (pstart, pend, ""))
+
+    stats = compute_period_stats(bets)
+    prev_stats = compute_period_stats(prev_bets) if prev_bets else None
+
+    label_fmt = {"daily": "%a %d %b", "weekly": None, "monthly": "%B %Y"}
+    if period_type == "weekly":
+        label = start.strftime("%d %b") + " \u2013 " + end.strftime("%d %b")
+    else:
+        label = start.strftime(label_fmt[period_type])
+
+    text = format_period_report(label, period_type, stats, prev_stats)
+    await bot_obj.send_message(chat_id, text, parse_mode="Markdown")
+
+    if send_graph and stats["n_clv"] >= 5:
+        buf = build_clv_analysis_graph(bets, label)
+        if buf:
+            await bot_obj.send_photo(chat_id, photo=buf)
+
+
 add_flow = {}            # user_id -> {"step": str, "data": dict}
 
 # Order for the picker: the sports actually bet most often first, then the
@@ -3795,6 +4126,90 @@ async def on_add_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     add_flow.pop(query.from_user.id, None)
     await query.edit_message_text("Cancelled \u2014 nothing was added.")
+
+
+async def _cmd_period_report(update, context, period_type):
+    """Shared body for /daily /weekly /monthly — reports on the CURRENT
+    (in-progress) period when run manually, unlike the automatic version
+    which reports on the just-completed one."""
+    user_id = update.message.from_user.id
+    if not bet_tracker.get(user_id):
+        await update.message.reply_text("No tracked bets yet.")
+        return
+    await send_period_report(context.bot, update.message.chat_id, user_id,
+                             period_type, datetime.now())
+
+
+async def cmd_daily(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _cmd_period_report(update, context, "daily")
+
+
+async def cmd_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _cmd_period_report(update, context, "weekly")
+
+
+async def cmd_monthly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _cmd_period_report(update, context, "monthly")
+
+
+async def cmd_autoreport(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/autoreport [daily|weekly|monthly|on|off] [on|off]
+    /autoreport time HH  — set the UTC hour the daily job runs.
+    Automatic reports are opt-in and sent once a day at a fixed UTC hour:
+    a daily recap for yesterday every day, a weekly recap every Monday for
+    the week just finished, and a monthly recap on the 1st for the month
+    just finished."""
+    user_id = update.message.from_user.id
+    settings = get_settings(user_id)
+    args = [a.lower() for a in (context.args or [])]
+
+    if len(args) >= 2 and args[0] == "time":
+        try:
+            hour = int(args[1])
+            if not (0 <= hour <= 23):
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("Usage: `/autoreport time 8` (UTC hour, 0-23)",
+                                            parse_mode="Markdown")
+            return
+        settings["autoreport_hour"] = hour
+        persist_settings()
+        await update.message.reply_text("Reports will run around " + str(hour).zfill(2) + ":00 UTC.")
+        return
+
+    if len(args) >= 1 and args[0] in ("on", "off"):
+        val = args[0] == "on"
+        settings["autoreport_daily"] = val
+        settings["autoreport_weekly"] = val
+        settings["autoreport_monthly"] = val
+        persist_settings()
+        await update.message.reply_text(
+            "Automatic reports " + ("enabled" if val else "disabled") + " (daily, weekly, monthly)."
+            + (" They'll arrive around " + str(settings.get("autoreport_hour", 8)).zfill(2)
+               + ":00 UTC." if val else ""))
+        return
+
+    if len(args) >= 2 and args[0] in ("daily", "weekly", "monthly") and args[1] in ("on", "off"):
+        settings["autoreport_" + args[0]] = (args[1] == "on")
+        persist_settings()
+        await update.message.reply_text(
+            args[0].capitalize() + " reports " + ("enabled" if args[1] == "on" else "disabled") + ".")
+        return
+
+    d = "ON" if settings.get("autoreport_daily") else "off"
+    w = "ON" if settings.get("autoreport_weekly") else "off"
+    m = "ON" if settings.get("autoreport_monthly") else "off"
+    hr = settings.get("autoreport_hour", 8)
+    await update.message.reply_text(
+        "*Automatic reports*\n\n"
+        "Daily: " + d + " \u00b7 Weekly: " + w + " \u00b7 Monthly: " + m + "\n"
+        "Runs around " + str(hr).zfill(2) + ":00 UTC.\n\n"
+        "\u2022 `/autoreport on` / `off` \u2014 all three at once\n"
+        "\u2022 `/autoreport daily on` \u2014 just one (also weekly/monthly)\n"
+        "\u2022 `/autoreport time 8` \u2014 change the UTC hour\n\n"
+        "Or run `/daily`, `/weekly`, `/monthly` any time for an on-demand "
+        "recap of the period so far \u2014 no need to enable anything.",
+        parse_mode="Markdown")
 
 
 async def cmd_calc(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5719,6 +6134,51 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def autoreport_job(context: ContextTypes.DEFAULT_TYPE):
+    """Runs roughly hourly. For each known user, at their chosen UTC hour:
+    sends a daily recap for yesterday every day, a weekly recap on Mondays
+    for the week just finished, and a monthly recap on the 1st for the
+    month just finished. A persisted last-sent date per period stops a
+    duplicate send if this fires more than once within the target hour."""
+    now = datetime.utcnow()
+    today_str = now.strftime("%Y-%m-%d")
+    user_ids = {OWNER_ID} | set(allowed_users)
+    user_ids.discard(0)
+    changed = False
+    for uid in user_ids:
+        if not bet_tracker.get(uid):
+            continue
+        settings = get_settings(uid)
+        if now.hour != settings.get("autoreport_hour", 8):
+            continue
+        if settings.get("autoreport_daily") and settings.get("_ar_last_daily") != today_str:
+            try:
+                await send_period_report(context.bot, uid, uid, "daily", now - timedelta(days=1))
+                settings["_ar_last_daily"] = today_str
+                changed = True
+            except Exception:
+                logger.exception("daily autoreport failed for %s", uid)
+        if (settings.get("autoreport_weekly") and now.weekday() == 0
+                and settings.get("_ar_last_weekly") != today_str):
+            try:
+                await send_period_report(context.bot, uid, uid, "weekly", now - timedelta(days=7))
+                settings["_ar_last_weekly"] = today_str
+                changed = True
+            except Exception:
+                logger.exception("weekly autoreport failed for %s", uid)
+        if (settings.get("autoreport_monthly") and now.day == 1
+                and settings.get("_ar_last_monthly") != today_str):
+            try:
+                prev_month_anchor = datetime(now.year, now.month, 1) - timedelta(days=1)
+                await send_period_report(context.bot, uid, uid, "monthly", prev_month_anchor)
+                settings["_ar_last_monthly"] = today_str
+                changed = True
+            except Exception:
+                logger.exception("monthly autoreport failed for %s", uid)
+    if changed:
+        persist_settings()
+
+
 def main():
     load_tracker()
     load_settings()
@@ -5778,6 +6238,10 @@ def main():
     app.add_handler(CallbackQueryHandler(on_delete_ask, pattern="^delask_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_delete_confirmed, pattern="^delyes_\\d+_\\d+$"))
     app.add_handler(CommandHandler("calc", cmd_calc))
+    app.add_handler(CommandHandler("daily", cmd_daily))
+    app.add_handler(CommandHandler("weekly", cmd_weekly))
+    app.add_handler(CommandHandler("monthly", cmd_monthly))
+    app.add_handler(CommandHandler("autoreport", cmd_autoreport))
     app.add_handler(CommandHandler("add", cmd_add))
     app.add_handler(CallbackQueryHandler(on_add_sport, pattern="^addsport_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_add_skip, pattern="^addskip$"))
@@ -5799,6 +6263,19 @@ def main():
     app.add_handler(CommandHandler("reexport", cmd_reexport))
     app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+
+    # Daily/weekly/monthly recaps (opt-in via /autoreport). Requires the
+    # optional job-queue extra (python-telegram-bot[job-queue], adds
+    # APScheduler) — see requirements.txt. If it isn't installed,
+    # app.job_queue is None and we skip scheduling rather than crash;
+    # /daily /weekly /monthly still work as on-demand commands either way.
+    if app.job_queue:
+        app.job_queue.run_repeating(autoreport_job, interval=3600, first=30)
+    else:
+        logger.warning(
+            "job_queue unavailable (install python-telegram-bot[job-queue]) — "
+            "automatic /autoreport recaps are disabled; /daily, /weekly, /monthly still work on demand.")
+
     logger.info("Bot running...")
     # NOTE: run_polling() closes its own event loop on exit and is NOT safe to
     # call twice in the same process — an in-process retry loop here caused
