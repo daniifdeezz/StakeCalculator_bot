@@ -2028,8 +2028,11 @@ async def cmd_advanced(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /undoimport \u2014 revert the last import\n"
         "\u2022 /clv [N] [odds] \u2014 set a closing price directly, e.g. `/clv 12 1.85`\n"
         "\u2022 /export [month|all] \u2014 e.g. `/export jul`, `/export all`\n"
+        "\u2022 /reexport [N|all] \u2014 recover bets stuck flagged exported with no file delivered\n"
         "\u2022 /exportraw \u2014 full JSON dump (incl. data for CLV matching)\n"
-        "\u2022 /reopen [N] \u2014 revert a settled bet to pending\n\n"
+        "\u2022 /reopen [N] \u2014 revert a settled bet to pending\n"
+        "\u2022 /result [N] W/L/V \u2014 settle a bet by number, without the /pending buttons\n"
+        "\u2022 /track \u2014 track the last alert by text instead of tapping the button\n\n"
         + ("\U0001f464 *Admin*\n"
            "\u2022 /invite [id] \u2014 grant access\n"
            "\u2022 /revoke [id] \u2014 remove access\n\n"
@@ -4363,6 +4366,12 @@ async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     settings = get_settings(user_id)
     args = context.args or []
+    # Starting any one of the three "waiting for your next message" flows
+    # (cashout amount, CLV closing price, this wizard) should retire the
+    # other two — otherwise a stale prompt from an abandoned flow can
+    # silently swallow a later, unrelated message.
+    awaiting_cashout.pop(user_id, None)
+    awaiting_clv.pop(user_id, None)
     if len(args) < 2:
         # No arguments — run the guided step-by-step flow.
         add_flow[user_id] = {"step": "selection", "data": {}}
@@ -4474,6 +4483,8 @@ async def on_clv_select(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Bet not found — it may have been removed.")
         return
     b = bets[idx]
+    add_flow.pop(user_id, None)
+    awaiting_cashout.pop(user_id, None)
     awaiting_clv[user_id] = (idx, int(page_str))
     await query.message.reply_text(
         RESULT_EMOJI.get(b.get("result"), "") + " *" + b.get("bet", "") + "* @ "
@@ -4616,6 +4627,8 @@ async def on_cashout_ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Bet not found — it may have been removed.")
         return
     b = bets[idx]
+    add_flow.pop(user_id, None)
+    awaiting_clv.pop(user_id, None)
     awaiting_cashout[user_id] = idx
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("« Cancel", callback_data="selbet_" + str(idx) + "_" + str(page))]])
     await query.edit_message_text(
@@ -4700,11 +4713,22 @@ async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYP
     persist_tracker()
 
     header = "#" + str(idx + 1) + " marked " + result_label + " | P&L: EUR" + str(b["pnl"]) + "\n\n"
+    # Offer to add the closing price right here — saves a separate trip
+    # through /clv for the common case of settling then wanting CLV on it.
+    # Void bets are skipped: nothing was at risk, so CLV isn't meaningful.
+    clv_row = []
+    if result_label in ("Win", "Loss") and not b.get("closing_odds"):
+        clv_row = [[InlineKeyboardButton("\U0001f4ca Add closing odds for this bet",
+                                         callback_data="clvbet_" + str(idx) + "_" + str(page))]]
     kb, total, page, total_pages, _ = build_pending_keyboard(user_id, page=page)
     if kb:
-        await query.edit_message_text(header + "Tap the next one:", reply_markup=kb)
+        merged = InlineKeyboardMarkup(clv_row + kb.inline_keyboard)
+        await query.edit_message_text(header + "Tap the next one:", reply_markup=merged)
+    elif clv_row:
+        await query.edit_message_text(header + "No more pending bets \U0001f389",
+                                      reply_markup=InlineKeyboardMarkup(clv_row))
     else:
-        await query.edit_message_text(header + "No more pending bets 🎉")
+        await query.edit_message_text(header + "No more pending bets \U0001f389")
 
 
 async def cmd_search(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5149,36 +5173,45 @@ async def cmd_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
     warns + tags the bet so its profile can be judged on its own CLV sample
     (the old hard caps rested on 15-bet buckets)."""
     await update.message.reply_text(
-        "*How the system decides* (v3 — evaluation mode)\n"
-        "_Evidence: 218 settled bets (P&L/calibration) + 91 July bets with closing "
-        "odds (CLV). July: avg CLV *+8.7%*, beat the close *66/91* (t=3.41) — a real "
-        "edge under heavy variance._\n\n"
-        "*Skip 1: EV below /minev (6% / 3% sub-2.0).* Alerts under 6% EV had "
-        "*negative* avg CLV in three independent samples — no edge survives the market "
-        "move. Sub-2.0 markets were perfectly calibrated so they keep the lower bar.\n\n"
-        "*Skip 2: odds 6.0+ with EV under 10%.* Twice-confirmed negative CLV "
-        "(-5.5% then -15.5%). Extreme odds WITH EV \u2265 10% still pass — that's the "
-        "best CLV bucket of all (+23.9%, beat close 12/15). /highodds tunes both numbers.\n\n"
+        "*How the system decides* (v3 \u2014 evaluation mode)\n"
+        "_Evidence: 1,000+ settled bets, 487 with closing odds. All-time CLV "
+        "*+9.8%*, beat the close *344/487* (t=8.6) \u2014 a real, well-calibrated "
+        "edge across a full summer of variance._\n\n"
+        "*Skip 1: EV below /minev (6% / 3% sub-2.0, interpolated across the "
+        "1.90-2.10 boundary).* Alerts under the floor ran negative CLV across "
+        "multiple independent samples \u2014 no edge survives the market move. "
+        "Sub-2.0 markets stay perfectly calibrated so they keep the lower bar.\n\n"
+        "*Skip 2: odds 6.0+ with EV under /highodds (10%).* This one has a "
+        "history worth being honest about: a reversal of this rule was briefly "
+        "shipped on an apparent 6+/EV<10 profit lane that turned out to be a "
+        "counting bug (bets with no EV recorded were read as EV=0). Corrected: "
+        "6+/EV\u226510% is n=81 at -27.6% ROI, 6+/EV<10% is n=12 at -100% \u2014 both "
+        "lose, and a permutation test on the split gives p=0.56 (pure noise). "
+        "The rule is back to its original direction and *no EV sub-split within "
+        "6+ is currently evidence-backed* \u2014 this is the simplest defensible "
+        "line, not a proven optimum. /highodds tunes both numbers.\n\n"
         "*Everything else passes with a warning + export tag*, so each profile can be "
         "judged on a proper CLV sample:\n"
-        "\u2022 *[HO]* odds above /maxodds (3.5). With EV <10% this profile averaged "
-        "-5.5% CLV in July; with EV 10-18%, +21.9% (beat close 13/15).\n"
-        "\u2022 *[EV20+]* claimed EV above /maxev. EV 18%+ realized LESS CLV (+14.6%) "
-        "than the 10-18% band (+21.9%) — treated as claim inflation for STAKING: the "
-        "stake is sized as if EV were 20%.\n"
-        "\u2022 *[BELOW]* executed under the alerted price (ran -16.5% ROI historically).\n"
-        "\u2022 *[LOWLIM]* Pinnacle limit under EUR200 — monitored only. Cleared review at "
-        "58 bets (+10.5% CLV, +63% ROI, beating core), so the alert warning was removed; "
-        "the tag stays for passive tracking.\n\n"
-        "\u2022 *[HI12]* Odds 12.0 or higher — isolated to watch. Combined CLV is soft here "
-        "(+1.8%, negative in 12-20), unlike the healthy 6+ band; accumulating toward a "
-        "50-bet verdict on whether the edge holds at extreme odds.\n\n"
-        "*Stake protections (always on):* power-devig check, sizing-EV cap, edge trust "
-        "/shrink 50% (realized CLV ~9% vs claimed ~13%, r=0.04 — with 50% Kelly that's "
-        "~quarter-Kelly), /autobank drawdown sizing, max units, exposure and daily-stop "
-        "warnings.\n\n"
-        "_Review the tags' CLV monthly: if a profile stays negative on 50+ bets, cut it; "
-        "if it holds up, it earned its place._",
+        "\u2022 *[HO]* odds above /maxodds (3.5) \u2014 evaluation lane, watch its CLV.\n"
+        "\u2022 *[EV20+]* claimed EV above /maxev \u2014 treated as claim inflation for "
+        "STAKING (survival ratio ~0.68: claimed edge typically overstates realized "
+        "CLV), so the stake is sized as if EV were capped at 20%.\n"
+        "\u2022 *[BELOW]* executed under the alerted price \u2014 monitored, currently "
+        "positive.\n"
+        "\u2022 *[LOWLIM]* Pinnacle limit under EUR200 \u2014 monitored only. Cleared "
+        "review at 58 bets (+10.5% CLV, +63% ROI, beating core), so the alert "
+        "warning was removed; the tag stays for passive tracking.\n"
+        "\u2022 *[HI12]* Odds 12.0+ \u2014 isolated to watch. CLV has stayed soft here "
+        "across every cut so far, unlike the healthy core book; still short of a "
+        "50-bet verdict.\n\n"
+        "*Stake protections (always on):* power-devig check, sizing-EV cap "
+        "(fixed to never SHRINK for a better price \u2014 the cap freezes the Kelly "
+        "fraction at the boundary, not the raw EV), edge trust /shrink 50%, "
+        "/autobank drawdown sizing (instant, full shrink), a safe up-ratchet "
+        "(sustained gains only, capped at 1.5x), max units, exposure warnings.\n\n"
+        "_Review the tags' CLV monthly: if a profile stays negative on 50+ bets AND "
+        "its CLV agrees with the results (not just the win count), cut it; a split "
+        "that only looks bad on wins but fine on CLV is usually still variance._",
         parse_mode="Markdown"
     )
 
@@ -5425,9 +5458,15 @@ async def cmd_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
         bet["pnl"] = 0
     persist_tracker()
 
+    kb = None
+    if result_label in ("Win", "Loss") and not bet.get("closing_odds"):
+        idx = bets.index(bet)
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+            "\U0001f4ca Add closing odds for this bet", callback_data="clvbet_" + str(idx) + "_0")]])
     await update.message.reply_text(
         "Result saved: " + result_label + "\n"
-        "P&L: EUR" + str(bet["pnl"])
+        "P&L: EUR" + str(bet["pnl"]),
+        reply_markup=kb
     )
 
 
@@ -6020,9 +6059,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             b["exported"] = False
             persist_tracker()
             sign = "+" if b["pnl"] >= 0 else ""
+            kb = None
+            if not b.get("closing_odds"):
+                kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "\U0001f4ca Add closing odds for this bet",
+                    callback_data="clvbet_" + str(idx) + "_0")]])
             await update.message.reply_text(
                 "💰 Cashed out #" + str(idx + 1) + " " + b["bet"] + " for EUR" + str(amount) + "\n"
-                "P&L: " + sign + str(b["pnl"])
+                "P&L: " + sign + str(b["pnl"]),
+                reply_markup=kb
             )
             return
 
