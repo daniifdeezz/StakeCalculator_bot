@@ -3282,7 +3282,7 @@ async def cmd_graph(update: Update, context: ContextTypes.DEFAULT_TYPE):
       /graph 2026-06-01 2026-06-30
     A chart type + a period can combine: /graph overview june."""
     args = [a for a in (context.args or [])]
-    types_ = {"all", "overview", "breakdown", "trends", "quality", "profiles"}
+    types_ = {"all", "overview", "breakdown", "trends", "quality", "clv", "profiles"}
     which = "all"
     period_args = []
     for a in args:
@@ -3305,6 +3305,7 @@ GRAPH_CAPTIONS = {
     "breakdown": "P&L by odds range, and profit by EV bucket (ROI + win rate + n).",
     "trends": "Rolling 20-bet ROI and weekly P&L.",
     "quality": "Calibration (implied vs actual win rate) and expected-vs-actual P&L.",
+    "clv": "CLV per bet over time, and stated (claimed EV) vs realized CLV by bucket.",
     "profiles": "P&L by evaluation tag and by sport (ROI + n).",
 }
 
@@ -3315,8 +3316,9 @@ def graph_menu_keyboard():
         [InlineKeyboardButton("🧮 Breakdown — odds & EV buckets", callback_data="g_breakdown")],
         [InlineKeyboardButton("📉 Trends — rolling ROI + weekly", callback_data="g_trends")],
         [InlineKeyboardButton("🎯 Quality — calibration & EV reality", callback_data="g_quality")],
+        [InlineKeyboardButton("📊 CLV — per-bet + stated vs realized", callback_data="g_clv")],
         [InlineKeyboardButton("🏷 Profiles — tags & sports", callback_data="g_profiles")],
-        [InlineKeyboardButton("🗂 All five", callback_data="g_all")],
+        [InlineKeyboardButton("🗂 All six", callback_data="g_all")],
         [InlineKeyboardButton("📅 By month / period…", callback_data="gp_menu")],
     ])
 
@@ -3368,16 +3370,20 @@ async def _send_graphs(user_id, chat_id, context, which="all", period=None):
         elif err == "no_dates":
             msg = ("Your settled bets don't have usable timestamps yet, so I can't plot "
                    "them over time.")
+        elif err == "no_clv":
+            msg = ("No bets with closing odds yet, so there's no CLV to chart. "
+                   "Use /clv to add closing prices to settled bets, or import a CSV that has them.")
         elif err:
             msg = "Couldn't build the charts: " + err
         await context.bot.send_message(chat_id, msg, parse_mode="Markdown")
         return
     if which == "all":
-        names = ["overview", "breakdown", "trends", "quality", "profiles"]
         for i, buf in enumerate(bufs):
+            key = getattr(buf, "name", "").rsplit(".", 1)[0]
             await context.bot.send_photo(
                 chat_id, photo=buf,
-                caption=str(i + 1) + "/" + str(len(bufs)) + " · " + GRAPH_CAPTIONS[names[i]] + plabel)
+                caption=str(i + 1) + "/" + str(len(bufs)) + " · "
+                       + GRAPH_CAPTIONS.get(key, "") + plabel)
     else:
         await context.bot.send_photo(chat_id, photo=bufs[0],
                                      caption=GRAPH_CAPTIONS.get(which, "") + plabel)
@@ -3408,6 +3414,8 @@ def build_summary_graphs(settled, which="all"):
         dated = sorted([b for b in settled if ts(b)], key=ts)
         if len(dated) < 2:
             return None, "no_dates"
+        if which == "clv" and not any(b.get("clv_pct") is not None for b in dated):
+            return None, "no_clv"
 
         from collections import OrderedDict
         NAVY = "#17212B"; BLUE = "#2B9FD8"; GREEN = "#27AE60"; RED = "#E74C3C"; GREY = "#8A99A8"
@@ -3637,6 +3645,71 @@ def build_summary_graphs(settled, which="all"):
             ax8.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
             fig.tight_layout(pad=2.0)
             out.append(save(fig, "quality.png"))
+
+        if which in ("all", "clv"):
+            withclv = [b for b in dated if b.get("clv_pct") is not None]
+            if withclv:
+                fig, (ax9, ax10) = plt.subplots(1, 2, figsize=(13, 5))
+
+                # CLV per bet over time + rolling average
+                clv_vals = [b["clv_pct"] for b in withclv]
+                colors9 = [GREEN if c > 0 else RED for c in clv_vals]
+                ax9.bar(range(len(clv_vals)), clv_vals, color=colors9, alpha=0.85, width=0.85)
+                window = max(3, len(clv_vals) // 10)
+                roll = [statistics.mean(clv_vals[max(0, i - window + 1):i + 1])
+                        for i in range(len(clv_vals))]
+                ax9.plot(range(len(clv_vals)), roll, color=BLUE, linewidth=2,
+                        label="rolling avg (" + str(window) + ")")
+                ax9.axhline(0, color=NAVY, linewidth=0.8)
+                beats9 = sum(1 for c in clv_vals if c > 0)
+                ax9.set_title("CLV per bet  (beat close " + str(beats9) + "/" + str(len(clv_vals)) + ")",
+                              color=NAVY, fontweight="bold")
+                ax9.set_ylabel("CLV %")
+                ax9.legend(fontsize=8, loc="upper left")
+
+                # stated (claimed EV) vs realized CLV, by claimed-EV bucket —
+                # the bucketed version of "how much of the claim survives"
+                ev_defs = [("<6%", 0, 6), ("6-10%", 6, 10), ("10-15%", 10, 15),
+                          ("15-20%", 15, 20), ("20%+", 20, 999)]
+                buckets = OrderedDict((lbl, {"n": 0, "ev_sum": 0.0, "clv_sum": 0.0})
+                                       for lbl, _, _ in ev_defs)
+                for b in withclv:
+                    ev = b.get("ev_pct")
+                    if ev is None:
+                        continue
+                    for lbl, lo, hi in ev_defs:
+                        if lo <= ev < hi:
+                            d = buckets[lbl]
+                            d["n"] += 1
+                            d["ev_sum"] += ev
+                            d["clv_sum"] += b["clv_pct"]
+                            break
+                used9 = [(lbl, d) for lbl, d in buckets.items() if d["n"] > 0]
+                if used9:
+                    xs9 = range(len(used9))
+                    stated = [d["ev_sum"] / d["n"] for _, d in used9]
+                    realized = [d["clv_sum"] / d["n"] for _, d in used9]
+                    w = 0.38
+                    ax10.bar([x - w / 2 for x in xs9], stated, width=w, color=GREY, alpha=0.7,
+                            label="stated (claimed EV)")
+                    ax10.bar([x + w / 2 for x in xs9], realized, width=w,
+                            color=[GREEN if r > 0 else RED for r in realized],
+                            alpha=0.9, label="realized (CLV)")
+                    ax10.axhline(0, color=NAVY, linewidth=0.6)
+                    ax10.set_xticks(list(xs9))
+                    ax10.set_xticklabels([lbl + "\n(n=" + str(d["n"]) + ")" for lbl, d in used9])
+                    for x, r in enumerate(realized):
+                        ax10.text(x + w / 2, r + (0.5 if r >= 0 else -1.5), "%.1f%%" % r,
+                                  ha="center", fontsize=8)
+                    ax10.legend(fontsize=8)
+                else:
+                    ax10.text(0.5, 0.5, "No EV-claim data yet", ha="center", va="center",
+                              transform=ax10.transAxes, color=GREY)
+                ax10.set_title("Stated EV vs realized CLV, by claimed bucket",
+                               color=NAVY, fontweight="bold")
+                ax10.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
+                fig.tight_layout(pad=2.0)
+                out.append(save(fig, "clv.png"))
 
         if which in ("all", "profiles"):
             fig, (ax9, ax10) = plt.subplots(1, 2, figsize=(13, 5))
@@ -6254,7 +6327,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_info_button, pattern="^info_"))
     app.add_handler(CallbackQueryHandler(on_combine_stake, pattern="^(comb|repl)_"))
     app.add_handler(CallbackQueryHandler(on_graph_button, pattern="^graph_all$"))
-    app.add_handler(CallbackQueryHandler(on_graph_choice, pattern="^g_(overview|breakdown|trends|quality|profiles|all)$"))
+    app.add_handler(CallbackQueryHandler(on_graph_choice, pattern="^g_(overview|breakdown|trends|quality|clv|profiles|all)$"))
     app.add_handler(CallbackQueryHandler(on_graph_period_menu, pattern="^gp_menu$"))
     app.add_handler(CallbackQueryHandler(on_graph_period_choice, pattern="^gpp_"))
     app.add_handler(CommandHandler("import", cmd_import))
