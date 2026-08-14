@@ -4722,7 +4722,7 @@ async def on_set_result_button(update: Update, context: ContextTypes.DEFAULT_TYP
                                          callback_data="clvbet_" + str(idx) + "_" + str(page))]]
     kb, total, page, total_pages, _ = build_pending_keyboard(user_id, page=page)
     if kb:
-        merged = InlineKeyboardMarkup(clv_row + kb.inline_keyboard)
+        merged = InlineKeyboardMarkup(clv_row + list(kb.inline_keyboard))
         await query.edit_message_text(header + "Tap the next one:", reply_markup=merged)
     elif clv_row:
         await query.edit_message_text(header + "No more pending bets \U0001f389",
