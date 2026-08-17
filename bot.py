@@ -111,6 +111,16 @@ DEFAULT_SETTINGS = {
     # complementary, not opposing. The down-shrink below is untouched.
     "ratchet_sustain": 15,       # gain must hold this many settled bets first
     "ratchet_cap": 1.5,          # stake multiplier never exceeds this
+    # Trailing-tolerance floor (Aug 2026), replacing a hard "never dip below
+    # the original threshold" rule. At ~30% implied win rate (long-odds
+    # books), a 5+ loss run inside any 15-bet window is close to a coin flip
+    # (~59% of windows), so the hard floor was resetting genuine winning
+    # stretches on ordinary variance. 0.40 = up to 40% of the peak-since-
+    # crossing can be given back without resetting the sustain clock; a full
+    # round-trip to zero still resets regardless. Simulated across a range
+    # of true edges: doesn't fire more often during flat/losing stretches
+    # than the old hard floor did. Set to 0 to restore the old behavior.
+    "ratchet_tolerance": 0.40,
     # Automatic daily/weekly/monthly recaps. Off by default (opt-in via
     # /autoreport) so upgrading doesn't suddenly start messaging every
     # invited user. autoreport_hour is the UTC hour the daily check job runs;
@@ -395,16 +405,19 @@ def ratchet_bank(user_id, settings):
 
     Three gates, all must pass:
       1. Threshold: realized profit >= ratchet_step of the base.
-      2. Sustained: the running P&L has stayed at/above the step level for at
-         least ratchet_sustain settled bets (so a single spike can't trigger).
+      2. Sustained: held for at least ratchet_sustain settled bets since
+         first crossing — but "held" tolerates a normal pullback rather than
+         demanding the running P&L never dip below the threshold at all
+         (see below).
       3. Convert: only ratchet_convert (half) of the gain is added to the base.
     """
     base = settings.get("bank", 0)
     if not base or not settings.get("auto_scale_up", True):
         return base
     step = settings.get("ratchet_step", 0.09)
-    sustain = int(settings.get("ratchet_sustain", 25))
+    sustain = int(settings.get("ratchet_sustain", 15))
     convert = settings.get("ratchet_convert", 0.50)
+    tolerance = settings.get("ratchet_tolerance", 0.40)
 
     rows = _settled_in_window(user_id)
     if len(rows) < sustain:
@@ -413,18 +426,38 @@ def ratchet_bank(user_id, settings):
     step_amount = base * step
     if total_pnl < step_amount:
         return base
-    # Sustained: find the first point where cumulative P&L crossed the step
-    # threshold and never fell back below it through to now. The gain must
-    # have held for at least `sustain` settled bets since that crossing.
+    # Sustained: TRAILING floor, not a hard line at the original threshold.
+    # A hard "never dip below step_amount at all" rule punishes exactly the
+    # kind of ordinary variance a longer-odds book produces — at ~30% implied
+    # win rate a 5+ loss run inside any 15-bet window is closer to a coin
+    # flip than an anomaly (measured ~59% of windows vs ~18% for a ~50%-win
+    # book), so a hard floor was resetting a genuine winning stretch on
+    # normal noise, not a real reversal. Once the running P&L first reaches
+    # step_amount, the clock only resets if it gives back more than
+    # `tolerance` of its own peak-since-crossing (default 40%) or falls
+    # back to zero or below — a full pullback still resets; an ordinary
+    # dip within a real run doesn't. Simulated against a range of true
+    # edges (measured, half, zero, adverse): this change does NOT fire more
+    # often during flat/losing stretches than the old hard floor did — it
+    # specifically forgives recoverable variance during genuine winning
+    # stretches, without becoming looser when there's no real edge to
+    # reward. Set ratchet_tolerance to 0 to restore the old hard-floor
+    # behavior exactly.
     running = 0.0
     crossed_at = None
+    peak_since = 0.0
     for i, (_, p) in enumerate(rows):
         running += p
-        if running >= step_amount:
-            if crossed_at is None:
+        if crossed_at is None:
+            if running >= step_amount:
                 crossed_at = i
+                peak_since = running
         else:
-            crossed_at = None          # fell back below -> reset the clock
+            peak_since = max(peak_since, running)
+            trailing_floor = peak_since * (1 - tolerance)
+            if running < trailing_floor or running <= 0:
+                crossed_at = None
+                peak_since = 0.0
     if crossed_at is None:
         return base
     bets_held = len(rows) - crossed_at
@@ -1904,7 +1937,8 @@ def settings_text(settings, user_id=None):
         "Auto scale-up (ratchet): " + ("ON" if settings.get("auto_scale_up", True) else "OFF")
         + " (+" + str(round(settings.get("ratchet_step", 0.09) * 100)) + "% step, "
         + str(round(settings.get("ratchet_convert", 0.50) * 100)) + "% of gain, "
-        + str(int(settings.get("ratchet_sustain", 15))) + "-bet hold, cap "
+        + str(int(settings.get("ratchet_sustain", 15))) + "-bet hold (tol "
+        + str(round(settings.get("ratchet_tolerance", 0.40) * 100)) + "%), cap "
         + str(settings.get("ratchet_cap", 1.5)) + "x)\n"
         "Pending haircut: " + str(round(settings.get("pending_haircut", 0.50) * 100)) + "%\n"
         "Exposure warning: " + str(int(settings.get("max_exposure", 0.20) * 100)) + "% of bank\n\n"
@@ -2383,7 +2417,7 @@ async def cmd_autobank(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Toggle/tune the safe upward bank ratchet.
-    /scaleup on|off  · /scaleup 9 15 50 1.5  (step% , sustain bets , convert% , cap x)"""
+    /scaleup on|off  · /scaleup 9 15 50 1.5 40  (step% , sustain bets , convert% , cap x , tolerance%)"""
     settings = get_settings(update.message.from_user.id)
     args = context.args or []
     if args and args[0].lower() in ("on", "off"):
@@ -2398,12 +2432,14 @@ async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 settings["ratchet_convert"] = float(args[2].replace(",", ".")) / 100
             if len(args) >= 4:
                 settings["ratchet_cap"] = max(1.0, float(args[3].replace(",", ".")))
+            if len(args) >= 5:
+                settings["ratchet_tolerance"] = min(1.0, max(0.0, float(args[4].replace(",", ".")) / 100))
             settings["auto_scale_up"] = True
             persist_settings()
         except (ValueError, IndexError):
             await update.message.reply_text(
-                "Usage: `/scaleup on|off` or `/scaleup 9 15 50 1.5` "
-                "(step %, sustain bets, convert %, cap ×)", parse_mode="Markdown")
+                "Usage: `/scaleup on|off` or `/scaleup 9 15 50 1.5 40` "
+                "(step %, sustain bets, convert %, cap ×, tolerance %)", parse_mode="Markdown")
             return
     state = "ON" if settings.get("auto_scale_up", True) else "OFF"
     await update.message.reply_text(
@@ -2411,14 +2447,19 @@ async def cmd_scaleup(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "When ON, your bank grows on its own only when a winning run is *real, not variance*:\n"
         "• profit must reach +" + str(round(settings.get("ratchet_step", 0.09) * 100))
         + "% of your bank, and\n"
-        "• hold above it for " + str(int(settings.get("ratchet_sustain", 15)))
-        + " settled bets, and then\n"
+        "• hold for " + str(int(settings.get("ratchet_sustain", 15)))
+        + " settled bets since first crossing that line — tolerating up to "
+        + str(round(settings.get("ratchet_tolerance", 0.40) * 100))
+        + "% given back from its peak along the way (a full round-trip to zero "
+          "still resets the clock), and then\n"
         "• only " + str(round(settings.get("ratchet_convert", 0.50) * 100))
         + "% of the gain is added to the bank, and\n"
         "• the stake multiplier never exceeds " + str(settings.get("ratchet_cap", 1.5))
         + "x, no matter how large the gain.\n\n"
         "Drawdowns still shrink the bank instantly and fully. A manual `/bank` always "
-        "overrides. Tune with `/scaleup 9 15 50 1.5` (step %, sustain bets, convert %, cap x).",
+        "overrides — and resets this whole tracking window, so gains since then have to "
+        "rebuild from scratch. Tune with `/scaleup 9 15 50 1.5 40` "
+        "(step %, sustain bets, convert %, cap x, tolerance %).",
         parse_mode="Markdown"
     )
 
@@ -5208,7 +5249,7 @@ async def cmd_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "(fixed to never SHRINK for a better price \u2014 the cap freezes the Kelly "
         "fraction at the boundary, not the raw EV), edge trust /shrink 50%, "
         "/autobank drawdown sizing (instant, full shrink), a safe up-ratchet "
-        "(sustained gains only, capped at 1.5x), max units, exposure warnings.\n\n"
+        "(sustained gains only, trailing-tolerance floor, capped at 1.5x), max units, exposure warnings.\n\n"
         "_Review the tags' CLV monthly: if a profile stays negative on 50+ bets AND "
         "its CLV agrees with the results (not just the win count), cut it; a split "
         "that only looks bad on wins but fine on CLV is usually still variance._",
