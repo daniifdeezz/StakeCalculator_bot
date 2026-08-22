@@ -4527,11 +4527,19 @@ async def on_clv_select(update: Update, context: ContextTypes.DEFAULT_TYPE):
     add_flow.pop(user_id, None)
     awaiting_cashout.pop(user_id, None)
     awaiting_clv[user_id] = (idx, int(page_str))
+    stated = b.get("ev_pct")
+    ev_hint = ""
+    if stated is not None and b.get("my_odds"):
+        # the closing price at which realized CLV would exactly equal the claim
+        target = b["my_odds"] / (1 + stated / 100.0)
+        ev_hint = ("\nAlert claimed *" + ("+" if stated >= 0 else "") + str(round(stated, 2))
+                   + "% EV* \u2014 that needs a close of ~" + str(round(target, 3)) + " to hold up.")
     await query.message.reply_text(
         RESULT_EMOJI.get(b.get("result"), "") + " *" + b.get("bet", "") + "* @ "
         + str(b.get("my_odds", "")) + "\n"
         + (b.get("match", "") + "\n" if b.get("match") else "")
-        + "\nSend the *closing odds* for this selection (e.g. `1.85`), or `cancel`.",
+        + ev_hint
+        + "\n\nSend the *closing odds* for this selection (e.g. `1.85`), or `cancel`.",
         parse_mode="Markdown")
 
 
@@ -4557,6 +4565,47 @@ async def _apply_clv(message, user_id, idx, closing):
     clv = b["clv_pct"]
     verdict = "\u2705 beat the close" if clv > 0 else ("\u2796 matched the close" if abs(clv) < 0.05
                                                       else "\u274c closed better")
+    # Compare what the alert CLAIMED against what the market actually gave.
+    # This is the per-bet view of the survival ratio (~0.68 historically):
+    # the scanner's EV is systematically optimistic, which is exactly why
+    # stakes are sized off a shrunk edge rather than the raw claim.
+    ev_line = ""
+    stated = b.get("ev_pct")
+    if stated is not None:
+        delta = clv - stated
+        if stated > 0:
+            survived = clv / stated
+            if survived >= 0.9:
+                read = "held up"
+            elif survived >= 0.5:
+                read = "partly survived"
+            elif survived > 0:
+                read = "mostly evaporated"
+            else:
+                read = "didn't survive"
+            ev_line = ("\nStated EV *" + ("+" if stated >= 0 else "") + str(round(stated, 2))
+                       + "%* \u2192 realized *" + ("+" if clv >= 0 else "") + str(round(clv, 2))
+                       + "%*  (" + str(round(survived * 100)) + "% " + read + ", "
+                       + ("+" if delta >= 0 else "") + str(round(delta, 2)) + "pp)")
+        else:
+            ev_line = ("\nStated EV *" + str(round(stated, 2)) + "%* \u2192 realized *"
+                       + ("+" if clv >= 0 else "") + str(round(clv, 2)) + "%*  ("
+                       + ("+" if delta >= 0 else "") + str(round(delta, 2)) + "pp)")
+
+    # Running survival ratio across every bet that has BOTH figures, so the
+    # single-bet number above is readable against your own baseline.
+    paired = [x for x in bets
+              if x.get("clv_pct") is not None and x.get("ev_pct") is not None
+              and x.get("ev_pct") > 0]
+    ratio_line = ""
+    if len(paired) >= 5:
+        tot_stated = sum(x["ev_pct"] for x in paired)
+        tot_real = sum(x["clv_pct"] for x in paired)
+        if tot_stated > 0:
+            ratio = tot_real / tot_stated
+            ratio_line = ("\n_Across " + str(len(paired)) + " bets with both: "
+                          + str(round(ratio * 100)) + "% of claimed EV has shown up as CLV._")
+
     tail = ("\n\n_Already exported — saved here for the bot's stats. Set the closing "
             "odds in Bet-Analytix directly so it isn't sent again._"
             if already_exported else
@@ -4564,7 +4613,8 @@ async def _apply_clv(message, user_id, idx, closing):
     await message.reply_text(
         "#" + str(idx + 1) + " " + b.get("bet", "") + " @ " + str(b.get("my_odds", ""))
         + "\nClosing: " + str(closing) + "  \u2192  CLV *" + ("+" if clv >= 0 else "")
-        + str(round(clv, 2)) + "%* " + verdict + tail,
+        + str(round(clv, 2)) + "%* " + verdict
+        + ev_line + ratio_line + tail,
         parse_mode="Markdown")
 
 
@@ -6449,3 +6499,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
