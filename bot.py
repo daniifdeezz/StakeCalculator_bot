@@ -2003,6 +2003,7 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /daily /weekly /monthly \u2014 recap with CLV analysis\n"
         "\u2022 /search [text] \u2014 find bets\n"
         "\u2022 /clv \u2014 add closing odds to settled bets (feeds CLV + Bet-Analytix)\n"
+        "\u2022 /evclv \u2014 stated EV vs realized CLV, per bet\n"
         "\u2022 /add \u2014 log a bet manually (guided steps)\n"
         "\u2022 /calc <fair> <odds> \u2014 quick stake, nothing saved\n\n"
 
@@ -2061,6 +2062,7 @@ async def cmd_advanced(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /import \u2014 how to bring in past bets from a CSV\n"
         "\u2022 /undoimport \u2014 revert the last import\n"
         "\u2022 /clv [N] [odds] \u2014 set a closing price directly, e.g. `/clv 12 1.85`\n"
+        "\u2022 /evclv [n|all] \u2014 claim-vs-reality list + survival ratio\n"
         "\u2022 /export [month|all] \u2014 e.g. `/export jul`, `/export all`\n"
         "\u2022 /reexport [N|all] \u2014 recover bets stuck flagged exported with no file delivered\n"
         "\u2022 /exportraw \u2014 full JSON dump (incl. data for CLV matching)\n"
@@ -4468,6 +4470,75 @@ async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                                  new_stake=calc.get("stake")))
 
 
+async def cmd_evclv(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/evclv [n] — list bets that have BOTH a stated EV and a realized CLV,
+    newest first, so the claim can be read against what the market gave.
+    `/evclv all` lists everything; default is the 25 most recent."""
+    user_id = update.message.from_user.id
+    bets = bet_tracker.get(user_id, [])
+    paired = [b for b in bets
+              if b.get("clv_pct") is not None and b.get("ev_pct") is not None]
+    if not paired:
+        await update.message.reply_text(
+            "No bets yet with both a stated EV and a closing price.\n"
+            "Use /clv to add closing odds to settled bets — once a bet has both, it shows up here.")
+        return
+    paired.sort(key=lambda b: str(b.get("datetime", "")), reverse=True)
+
+    arg = (context.args[0].lower() if context.args else "")
+    if arg == "all":
+        shown = paired
+    else:
+        try:
+            limit = int(arg) if arg else 25
+        except ValueError:
+            limit = 25
+        shown = paired[:max(1, limit)]
+
+    lines = ["*Stated EV vs realized CLV* — " + str(len(shown))
+             + " of " + str(len(paired)) + " paired bets\n"]
+    for b in shown:
+        stated = b["ev_pct"]
+        real = b["clv_pct"]
+        # survival only means something against a positive claim
+        if stated > 0:
+            surv = real / stated * 100
+            mark = "\u2705" if surv >= 90 else ("\u2796" if surv >= 50 else "\u274c")
+            surv_txt = str(round(surv)) + "%"
+        else:
+            mark = "\u2796"
+            surv_txt = "n/a"
+        name = b.get("bet", "")[:22]
+        lines.append(
+            mark + " `" + name.ljust(22) + "` "
+            + ("+" if stated >= 0 else "") + str(round(stated, 1)) + "% \u2192 "
+            + ("+" if real >= 0 else "") + str(round(real, 1)) + "%  (" + surv_txt + ")")
+
+    # aggregates over the FULL paired set, not just the shown slice
+    pos = [b for b in paired if b["ev_pct"] > 0]
+    if pos:
+        tot_stated = sum(b["ev_pct"] for b in pos)
+        tot_real = sum(b["clv_pct"] for b in pos)
+        ratio = (tot_real / tot_stated * 100) if tot_stated else 0
+        held = sum(1 for b in pos if b["clv_pct"] >= b["ev_pct"] * 0.9)
+        died = sum(1 for b in pos if b["clv_pct"] <= 0)
+        lines.append("\n*Across all " + str(len(pos)) + " with a positive claim:*")
+        lines.append("Avg stated " + str(round(statistics.mean(b["ev_pct"] for b in pos), 2))
+                     + "% \u2192 avg realized " + str(round(statistics.mean(b["clv_pct"] for b in pos), 2)) + "%")
+        lines.append("Survival ratio: *" + str(round(ratio)) + "%* of claimed EV showed up as CLV")
+        lines.append("Held up (\u226590%): " + str(held) + " \u00b7 Went negative: " + str(died))
+        if len(pos) >= 8:
+            xs = [b["ev_pct"] for b in pos]
+            ys = [b["clv_pct"] for b in pos]
+            mx, my = statistics.mean(xs), statistics.mean(ys)
+            sx, sy = statistics.stdev(xs), statistics.stdev(ys)
+            if sx > 0 and sy > 0:
+                r = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (len(xs) * sx * sy)
+                lines.append("Correlation claim\u2194realized: r=" + str(round(r, 2))
+                             + (" (claim ranks bets weakly)" if abs(r) < 0.4 else ""))
+    await safe_reply(update.message, "\n".join(lines))
+
+
 async def cmd_clv(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/clv — menu of settled bets still missing a closing price.
     /clv 12 1.85 — set bet #12's closing odds directly."""
@@ -6456,6 +6527,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_add_skip, pattern="^addskip$"))
     app.add_handler(CallbackQueryHandler(on_add_cancel, pattern="^addcancel$"))
     app.add_handler(CommandHandler("clv", cmd_clv))
+    app.add_handler(CommandHandler("evclv", cmd_evclv))
     app.add_handler(CallbackQueryHandler(on_clv_page, pattern="^clvpage_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_clv_select, pattern="^clvbet_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^(pendpage|overpage)_\\d+$"))
@@ -6499,5 +6571,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
