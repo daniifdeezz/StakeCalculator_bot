@@ -1781,6 +1781,24 @@ def _import_dedup_key(b):
     )
 
 
+# "Selection (Home vs Away)" — the shape build_betanalytix_csv() writes when
+# the selection doesn't already name a team. The fixture is matched greedily to
+# the FINAL closing paren so nested parens inside team names survive: women's
+# fixtures like "Draw (Sao Paulo (W) vs Mirassol (W))" used to fail the split,
+# leaving the whole label as the selection. That broke duplicate detection —
+# the stored bet is "Draw", the re-imported one was the full string — so every
+# such bet was appended again on each import instead of being recognised.
+LABEL_MATCH_RE = re.compile(r"^(.*?)\s*\((.+\s+vs\s+.+)\)\s*$")
+
+
+def _split_label(label):
+    """('selection', 'match') from an exported label; match is '' if absent."""
+    m = LABEL_MATCH_RE.match(label)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return label, ""
+
+
 def parse_betanalytix_export(text):
     """Parse a Bet-Analytix CSV export (the format the user sends) into internal
     bet records. Returns (records, skipped). Maps State->result, splits
@@ -1813,8 +1831,7 @@ def parse_betanalytix_export(text):
                 skipped["bad_row"] += 1
                 continue
             label = (row.get("Label of bet") or "").strip()
-            m = re.match(r"^(.*?)\s*\(([^()]+ vs [^()]+)\)\s*$", label)
-            selection, match = (m.group(1).strip(), m.group(2).strip()) if m else (label, "")
+            selection, match = _split_label(label)
             closing = num(row.get("Closing Odds"))
             profit = num(row.get("Profit")) or 0.0
             stake = num(row.get("Stake")) or 0.0
@@ -1853,29 +1870,65 @@ def parse_betanalytix_export(text):
     return records, skipped
 
 
+def _backfill_clv(existing_bet, rec):
+    """Fill a closing price onto a bet the bot already has. Returns
+    "filled", "conflict" or None.
+
+    Strictly additive: an existing closing price is never overwritten, because
+    a value already in the bot may have been entered by hand through /clv and
+    the export is not automatically the better source. A row that disagrees is
+    reported instead of applied."""
+    closing = rec.get("closing_odds")
+    if not closing:
+        return None
+    have = existing_bet.get("closing_odds")
+    if have:
+        return "conflict" if abs(float(have) - float(closing)) > 0.005 else None
+    existing_bet["closing_odds"] = closing
+    existing_bet["clv_pct"] = rec.get("clv_pct")
+    return "filled"
+
+
 def import_bets(user_id, records):
-    """Merge imported records, skipping any that duplicate an existing bet
-    (date+selection+odds) or repeat within the same file. Snapshots the
-    tracker first so /undoimport can restore it, and auto-rolls back if
-    anything fails mid-merge. Returns (added, duplicates, backed_up)."""
+    """Merge imported records into the tracker.
+
+    A record that duplicates an existing bet (date+selection+odds) is not
+    added again, but it is no longer discarded outright: if it carries a
+    closing price the bot is missing, that price is backfilled onto the bet it
+    matches. A full Bet-Analytix export is therefore the way to bring months of
+    CLV in at once, instead of retyping it bet by bet through /clv.
+
+    Snapshots the tracker first so /undoimport can restore it, and auto-rolls
+    back if anything fails mid-merge.
+    Returns (added, duplicates, updated, conflicts, backed_up)."""
     backed_up = snapshot_before_import(user_id)
     before_list = [dict(b) for b in bet_tracker.get(user_id, [])]
     try:
-        existing = {_import_dedup_key(b) for b in bet_tracker.get(user_id, [])}
-        added = dups = 0
+        by_key = {}
+        for b in bet_tracker.get(user_id, []):
+            by_key.setdefault(_import_dedup_key(b), b)
+        added = dups = updated = conflicts = 0
         seen = set()
         for rec in records:
             key = _import_dedup_key(rec)
-            if key in existing or key in seen:
+            match = by_key.get(key)
+            if match is not None or key in seen:
                 dups += 1
+                if match is not None:
+                    outcome = _backfill_clv(match, rec)
+                    if outcome == "filled":
+                        updated += 1
+                    elif outcome == "conflict":
+                        conflicts += 1
                 continue
             seen.add(key)
             bet_tracker.setdefault(user_id, []).append(rec)
+            by_key[key] = rec
             added += 1
-        if added:
-            bet_tracker[user_id].sort(key=lambda b: str(b.get("datetime", "")))
+        if added or updated:
+            bet_tracker[user_id].sort(key=lambda b: _bet_date(b) or datetime.min)
             persist_tracker()
-        return added, dups, backed_up
+        return added, dups, updated, conflicts, backed_up
     except Exception:
         # roll back to the exact pre-import list so bad data never persists
         bet_tracker[user_id] = before_list
@@ -6580,7 +6633,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
             + str(skipped.get("bad_row", 0)) + " unreadable.)")
         return
     try:
-        added, dups, backed_up = import_bets(user_id, records)
+        added, dups, updated, conflicts, backed_up = import_bets(user_id, records)
     except Exception:
         await update.message.reply_text(
             "⚠️ Something went wrong during import — your existing bet history was "
@@ -6589,13 +6642,22 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     with_clv = sum(1 for r in records if r.get("clv_pct") is not None)
     msg = ("✅ Imported *" + str(added) + "* bet" + ("s" if added != 1 else "")
            + " into your history.\n")
+    if updated:
+        msg += ("📊 Filled in closing odds on *" + str(updated) + "* bet"
+                + ("s" if updated != 1 else "") + " you already had.\n")
     if dups:
-        msg += "↩️ Skipped *" + str(dups) + "* duplicate" + ("s" if dups != 1 else "") + " (already tracked).\n"
+        already = dups - updated
+        msg += ("↩️ " + str(already) + " row" + ("s" if already != 1 else "")
+                + " already complete — nothing to add.\n")
+    if conflicts:
+        msg += ("⚠️ " + str(conflicts) + " row" + ("s" if conflicts != 1 else "")
+                + " had a different closing price to the one already saved — "
+                "kept yours, nothing overwritten.\n")
     if skipped.get("unsettled"):
         msg += "⏳ Skipped " + str(skipped["unsettled"]) + " unsettled/pending.\n"
     msg += "\n" + str(with_clv) + " of " + str(len(records)) + " carried closing odds (CLV). "
-    msg += "Run /graph to see the fuller history."
-    if backed_up and added:
+    msg += "Run /evclv to see claim vs reality, or /graph for the fuller history."
+    if backed_up and (added or updated):
         msg += "\n\n_Not what you expected? Send /undoimport to revert this — your data before the import was saved._"
     await update.message.reply_text(msg, parse_mode="Markdown")
 
@@ -6658,10 +6720,13 @@ async def cmd_import(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Send your Bet-Analytix CSV export here as a file attachment (the same "
         "export you'd send for analysis). I'll add the settled bets to your "
         "history so /graph shows the full picture.\n\n"
-        "• Duplicates are skipped automatically — safe to send overlapping "
-        "months or re-send the same file.\n"
+        "• Duplicates aren't added twice — safe to send overlapping months or "
+        "re-send the same file.\n"
         "• Only settled bets import; pending/canceled rows are ignored.\n"
-        "• Closing odds in the export become CLV in your stats.",
+        "• Closing odds in the export become CLV in your stats — including on "
+        "bets you already have, so re-sending a full export backfills months of "
+        "CLV at once instead of typing them into /clv one by one.\n"
+        "• A closing price already saved in the bot is never overwritten.",
         parse_mode="Markdown")
 
 
