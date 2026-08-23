@@ -169,6 +169,19 @@ ALLOWED_FILE = os.path.join(DATA_DIR, "allowed_users.json")
 OWNER_ID = int(os.environ.get("OWNER_TELEGRAM_ID", "0"))
 allowed_users = set()
 
+def _atomic_write_json(path, data):
+    """Write JSON through a temp file + rename, so an interrupted write can
+    never leave a truncated file behind. A half-written bet_tracker.json used
+    to be loaded as {} on the next start and then saved back over the real
+    file — silently wiping the whole bet history."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def load_tracker():
     global bet_tracker
     if os.path.exists(TRACKER_FILE):
@@ -180,8 +193,7 @@ def load_tracker():
             bet_tracker = {}
 
 def persist_tracker():
-    with open(TRACKER_FILE, "w") as f:
-        json.dump(bet_tracker, f)
+    _atomic_write_json(TRACKER_FILE, bet_tracker)
 
 
 def snapshot_before_import(user_id):
@@ -197,8 +209,7 @@ def snapshot_before_import(user_id):
             "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "bets": [dict(b) for b in bet_tracker.get(user_id, [])],
         }
-        with open(IMPORT_BACKUP_FILE, "w") as f:
-            json.dump(existing, f)
+        _atomic_write_json(IMPORT_BACKUP_FILE, existing)
         return True
     except Exception:
         return False
@@ -220,8 +231,7 @@ def restore_import_backup(user_id):
         persist_tracker()
         # consume the backup so a second undo can't wipe good data
         del data[str(user_id)]
-        with open(IMPORT_BACKUP_FILE, "w") as f:
-            json.dump(data, f)
+        _atomic_write_json(IMPORT_BACKUP_FILE, data)
         return (True, before, len(bet_tracker[user_id]))
     except Exception:
         return (False, None, None)
@@ -249,8 +259,7 @@ def load_settings():
             user_settings = {}
 
 def persist_settings():
-    with open(SETTINGS_FILE, "w") as f:
-        json.dump(user_settings, f)
+    _atomic_write_json(SETTINGS_FILE, user_settings)
 
 def load_allowed():
     global allowed_users
@@ -262,8 +271,7 @@ def load_allowed():
             allowed_users = set()
 
 def persist_allowed():
-    with open(ALLOWED_FILE, "w") as f:
-        json.dump(list(allowed_users), f)
+    _atomic_write_json(ALLOWED_FILE, list(allowed_users))
 
 def is_allowed(user_id):
     return user_id == OWNER_ID or user_id in allowed_users
@@ -2003,7 +2011,7 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /daily /weekly /monthly \u2014 recap with CLV analysis\n"
         "\u2022 /search [text] \u2014 find bets\n"
         "\u2022 /clv \u2014 add closing odds to settled bets (feeds CLV + Bet-Analytix)\n"
-        "\u2022 /evclv \u2014 stated EV vs realized CLV, per bet\n"
+        "\u2022 /evclv \u2014 stated EV vs realized CLV, per bet (paged)\n"
         "\u2022 /add \u2014 log a bet manually (guided steps)\n"
         "\u2022 /calc <fair> <odds> \u2014 quick stake, nothing saved\n\n"
 
@@ -2062,7 +2070,7 @@ async def cmd_advanced(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /import \u2014 how to bring in past bets from a CSV\n"
         "\u2022 /undoimport \u2014 revert the last import\n"
         "\u2022 /clv [N] [odds] \u2014 set a closing price directly, e.g. `/clv 12 1.85`\n"
-        "\u2022 /evclv [n|all] \u2014 claim-vs-reality list + survival ratio\n"
+        "\u2022 /evclv [page] \u2014 paged claim-vs-reality list + survival ratio\n"
         "\u2022 /export [month|all] \u2014 e.g. `/export jul`, `/export all`\n"
         "\u2022 /reexport [N|all] \u2014 recover bets stuck flagged exported with no file delivered\n"
         "\u2022 /exportraw \u2014 full JSON dump (incl. data for CLV matching)\n"
@@ -3243,17 +3251,22 @@ async def on_graph_period_choice(update: Update, context: ContextTypes.DEFAULT_T
 
 
 def _bet_date(b):
-    """Parse a bet's stored datetime to a datetime, tolerant of both formats."""
+    """Parse a bet's stored datetime, tolerant of every format that can end up
+    in the field: the normalised "YYYY-MM-DD HH:MM", and the day-first forms an
+    import leaves untouched when none of its own patterns matched (a CSV row
+    dated "15/07/2025 20:00" fails the month-first parse and is stored raw)."""
     s = str(b.get("datetime", ""))[:16]
-    for fmt in ("%Y-%m-%d %H:%M", "%d.%m.%Y %H:%M"):
+    for fmt in ("%Y-%m-%d %H:%M", "%d.%m.%Y %H:%M", "%d/%m/%Y %H:%M"):
         try:
             return datetime.strptime(s, fmt)
         except ValueError:
             continue
-    try:
-        return datetime.strptime(s[:10], "%Y-%m-%d")
-    except ValueError:
-        return None
+    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(s[:10], fmt)
+        except ValueError:
+            continue
+    return None
 
 
 MONTHS = {"january":1,"february":2,"march":3,"april":4,"may":5,"june":6,
@@ -4470,73 +4483,159 @@ async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                                  new_stake=calc.get("stake")))
 
 
-async def cmd_evclv(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/evclv [n] — list bets that have BOTH a stated EV and a realized CLV,
-    newest first, so the claim can be read against what the market gave.
-    `/evclv all` lists everything; default is the 25 most recent."""
-    user_id = update.message.from_user.id
-    bets = bet_tracker.get(user_id, [])
-    paired = [b for b in bets
-              if b.get("clv_pct") is not None and b.get("ev_pct") is not None]
-    if not paired:
-        await update.message.reply_text(
-            "No bets yet with both a stated EV and a closing price.\n"
-            "Use /clv to add closing odds to settled bets — once a bet has both, it shows up here.")
-        return
-    paired.sort(key=lambda b: str(b.get("datetime", "")), reverse=True)
+EVCLV_PAGE_SIZE = 15
 
-    arg = (context.args[0].lower() if context.args else "")
-    if arg == "all":
-        shown = paired
+
+def _evclv_pairs(user_id):
+    """Bets carrying BOTH a stated EV and a realized CLV, newest first.
+    Soft-deleted bets are dropped the same way /bets and the period stats drop
+    them, so this list and its aggregates agree with the rest of the bot."""
+    pairs = [b for b in bet_tracker.get(user_id, [])
+             if b.get("result") != "Deleted"
+             and b.get("clv_pct") is not None and b.get("ev_pct") is not None]
+    # sort on the parsed date, not the raw string: an un-normalised import date
+    # ("15/07/2025 20:00") sorts below every "2025-..." under string compare and
+    # would push genuinely recent bets off the first page.
+    pairs.sort(key=lambda b: _bet_date(b) or datetime.min, reverse=True)
+    return pairs
+
+
+def _evclv_line(b):
+    """One row: the claim, what the market actually gave, and how much survived."""
+    stated = b["ev_pct"]
+    real = b["clv_pct"]
+    # survival only means something against a positive claim
+    if stated > 0:
+        surv = real / stated * 100
+        mark = "✅" if surv >= 90 else ("➖" if surv >= 50 else "❌")
+        surv_txt = str(round(surv)) + "%"
     else:
-        try:
-            limit = int(arg) if arg else 25
-        except ValueError:
-            limit = 25
-        shown = paired[:max(1, limit)]
-
-    lines = ["*Stated EV vs realized CLV* — " + str(len(shown))
-             + " of " + str(len(paired)) + " paired bets\n"]
-    for b in shown:
-        stated = b["ev_pct"]
-        real = b["clv_pct"]
-        # survival only means something against a positive claim
-        if stated > 0:
-            surv = real / stated * 100
-            mark = "\u2705" if surv >= 90 else ("\u2796" if surv >= 50 else "\u274c")
-            surv_txt = str(round(surv)) + "%"
-        else:
-            mark = "\u2796"
-            surv_txt = "n/a"
-        name = b.get("bet", "")[:22]
-        lines.append(
-            mark + " `" + name.ljust(22) + "` "
-            + ("+" if stated >= 0 else "") + str(round(stated, 1)) + "% \u2192 "
+        mark = "➖"
+        surv_txt = "n/a"
+    name = str(b.get("bet", ""))[:22]
+    return (mark + " `" + name.ljust(22) + "` "
+            + ("+" if stated >= 0 else "") + str(round(stated, 1)) + "% → "
             + ("+" if real >= 0 else "") + str(round(real, 1)) + "%  (" + surv_txt + ")")
 
-    # aggregates over the FULL paired set, not just the shown slice
-    pos = [b for b in paired if b["ev_pct"] > 0]
-    if pos:
-        tot_stated = sum(b["ev_pct"] for b in pos)
-        tot_real = sum(b["clv_pct"] for b in pos)
-        ratio = (tot_real / tot_stated * 100) if tot_stated else 0
-        held = sum(1 for b in pos if b["clv_pct"] >= b["ev_pct"] * 0.9)
-        died = sum(1 for b in pos if b["clv_pct"] <= 0)
-        lines.append("\n*Across all " + str(len(pos)) + " with a positive claim:*")
-        lines.append("Avg stated " + str(round(statistics.mean(b["ev_pct"] for b in pos), 2))
-                     + "% \u2192 avg realized " + str(round(statistics.mean(b["clv_pct"] for b in pos), 2)) + "%")
-        lines.append("Survival ratio: *" + str(round(ratio)) + "%* of claimed EV showed up as CLV")
-        lines.append("Held up (\u226590%): " + str(held) + " \u00b7 Went negative: " + str(died))
-        if len(pos) >= 8:
-            xs = [b["ev_pct"] for b in pos]
-            ys = [b["clv_pct"] for b in pos]
-            mx, my = statistics.mean(xs), statistics.mean(ys)
-            sx, sy = statistics.stdev(xs), statistics.stdev(ys)
-            if sx > 0 and sy > 0:
-                r = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (len(xs) * sx * sy)
-                lines.append("Correlation claim\u2194realized: r=" + str(round(r, 2))
-                             + (" (claim ranks bets weakly)" if abs(r) < 0.4 else ""))
-    await safe_reply(update.message, "\n".join(lines))
+
+def _evclv_summary_lines(pairs):
+    """Aggregates over the FULL paired set, never just the page on screen."""
+    pos = [b for b in pairs if b["ev_pct"] > 0]
+    if not pos:
+        return ["_No bet with a positive stated EV yet, so there is nothing to "
+                "hold the claim against._"]
+    tot_stated = sum(b["ev_pct"] for b in pos)
+    tot_real = sum(b["clv_pct"] for b in pos)
+    ratio = (tot_real / tot_stated * 100) if tot_stated else 0
+    held = sum(1 for b in pos if b["clv_pct"] >= b["ev_pct"] * 0.9)
+    died = sum(1 for b in pos if b["clv_pct"] <= 0)
+    lines = [
+        "*Across all " + str(len(pos)) + " with a positive claim:*",
+        "Avg stated " + str(round(statistics.mean(b["ev_pct"] for b in pos), 2))
+        + "% → avg realized "
+        + str(round(statistics.mean(b["clv_pct"] for b in pos), 2)) + "%",
+        "Survival ratio: *" + str(round(ratio)) + "%* of claimed EV showed up as CLV",
+        "Held up (≥90%): " + str(held) + " · Went negative: " + str(died),
+    ]
+    if len(pos) >= 8:
+        xs = [b["ev_pct"] for b in pos]
+        ys = [b["clv_pct"] for b in pos]
+        mx, my = statistics.mean(xs), statistics.mean(ys)
+        sx, sy = statistics.stdev(xs), statistics.stdev(ys)
+        if sx > 0 and sy > 0:
+            # stdev above is the sample one (n-1), so the covariance needs the
+            # same denominator; dividing by n understated r by (n-1)/n and could
+            # trip the "weak" label on a claim that ranks bets perfectly well.
+            r = (sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+                 / ((len(xs) - 1) * sx * sy))
+            lines.append("Correlation claim↔realized: r=" + str(round(r, 2))
+                         + (" (claim ranks bets weakly)" if abs(r) < 0.4 else ""))
+    return lines
+
+
+def _evclv_page_text(pairs, page, total_pages):
+    """One page of rows, hard-capped under Telegram's message limit."""
+    chunk = pairs[page * EVCLV_PAGE_SIZE:(page + 1) * EVCLV_PAGE_SIZE]
+    header = ("*Stated EV vs realized CLV* — " + str(len(pairs))
+              + " paired bet" + ("s" if len(pairs) != 1 else ""))
+    if total_pages > 1:
+        header += "  (page " + str(page + 1) + "/" + str(total_pages) + ")"
+    body = [_evclv_line(b) for b in chunk] or ["_nothing on this page_"]
+    text = header + "\n\n" + "\n".join(body)
+    if len(text) > TELEGRAM_TEXT_LIMIT:
+        text = text[:TELEGRAM_TEXT_LIMIT - 20] + "\n…(truncated)"
+    return text
+
+
+def _evclv_summary_text(pairs):
+    return "*\U0001f4ca EV claim vs. reality*\n\n" + "\n".join(_evclv_summary_lines(pairs))
+
+
+def _evclv_keyboard(page, total_pages, view="list"):
+    if view == "summary":
+        return InlineKeyboardMarkup(
+            [[InlineKeyboardButton("« Back to list", callback_data="evclv_list_0")]])
+    rows = []
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("« Prev", callback_data="evclv_list_" + str(page - 1)))
+        nav.append(InlineKeyboardButton("Page " + str(page + 1) + "/" + str(total_pages),
+                                        callback_data="noop"))
+        if page < total_pages - 1:
+            nav.append(InlineKeyboardButton("Next »", callback_data="evclv_list_" + str(page + 1)))
+        rows.append(nav)
+    rows.append([InlineKeyboardButton("\U0001f4ca Summary", callback_data="evclv_summary")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _evclv_total_pages(pairs):
+    return max(1, -(-len(pairs) // EVCLV_PAGE_SIZE))  # ceil division
+
+
+EVCLV_EMPTY = ("No bets yet with both a stated EV and a closing price.\n"
+               "Use /clv to add closing odds to settled bets — once a bet has both, "
+               "it shows up here.")
+
+
+async def cmd_evclv(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/evclv — bets that have BOTH a stated EV and a realized CLV, newest
+    first, so the claim can be read against what the market gave. Paged like
+    /bets, with the aggregates behind a Summary button; `/evclv 3` opens page 3."""
+    user_id = update.message.from_user.id
+    pairs = _evclv_pairs(user_id)
+    if not pairs:
+        await update.message.reply_text(EVCLV_EMPTY)
+        return
+
+    total_pages = _evclv_total_pages(pairs)
+    try:
+        page = int(context.args[0]) - 1 if context.args else 0
+    except ValueError:
+        page = 0
+    page = max(0, min(page, total_pages - 1))
+    await safe_reply(update.message, _evclv_page_text(pairs, page, total_pages),
+                     reply_markup=_evclv_keyboard(page, total_pages))
+
+
+async def on_evclv_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Page navigation and the summary toggle for /evclv."""
+    query = update.callback_query
+    await query.answer()
+    pairs = _evclv_pairs(query.from_user.id)
+    if not pairs:
+        await _safe_edit(query, EVCLV_EMPTY)
+        return
+    total_pages = _evclv_total_pages(pairs)
+
+    if query.data == "evclv_summary":
+        await _safe_edit(query, _evclv_summary_text(pairs),
+                         reply_markup=_evclv_keyboard(0, total_pages, view="summary"))
+        return
+
+    page = max(0, min(int(query.data.rsplit("_", 1)[1]), total_pages - 1))
+    await _safe_edit(query, _evclv_page_text(pairs, page, total_pages),
+                     reply_markup=_evclv_keyboard(page, total_pages))
 
 
 async def cmd_clv(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6528,6 +6627,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_add_cancel, pattern="^addcancel$"))
     app.add_handler(CommandHandler("clv", cmd_clv))
     app.add_handler(CommandHandler("evclv", cmd_evclv))
+    app.add_handler(CallbackQueryHandler(on_evclv_nav, pattern="^evclv_(summary|list_\\d+)$"))
     app.add_handler(CallbackQueryHandler(on_clv_page, pattern="^clvpage_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_clv_select, pattern="^clvbet_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^(pendpage|overpage)_\\d+$"))
