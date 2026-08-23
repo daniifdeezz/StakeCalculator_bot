@@ -14,7 +14,11 @@ try:
     from zoneinfo import ZoneInfo
 except ImportError:                       # pragma: no cover - Python < 3.9
     ZoneInfo = None
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
+from telegram import (
+    Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup,
+    BotCommand, BotCommandScopeDefault, BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
+)
 from telegram.ext import (
     Application, MessageHandler, filters, ContextTypes, CommandHandler,
     CallbackQueryHandler, TypeHandler, ApplicationHandlerStop,
@@ -7075,6 +7079,117 @@ async def autoreport_job(context: ContextTypes.DEFAULT_TYPE):
         persist_settings()
 
 
+
+# ── The "/" menu in Telegram ────────────────────────────────────────────────
+# This list is the ONLY thing that controls the command menu. Whatever was
+# typed into BotFather once is stored server-side under the default scope and
+# stays there forever until setMyCommands overwrites it — editing the code,
+# adding handlers, or redeploying does nothing on its own. Publishing on every
+# start means the menu can never drift from the handlers again.
+MENU_COMMANDS = [
+    ("start",     "What this bot does + the daily flow"),
+    ("pending",   "Open bets — tap to settle Win/Loss/Void"),
+    ("bets",      "Full bet history"),
+    ("track",     "Track the last alert as a bet"),
+    ("add",       "Log a bet manually (guided steps)"),
+    ("calc",      "Quick stake from fair + your odds"),
+    ("clv",       "Add closing odds to settled bets"),
+    ("evclv",     "Stated EV vs realized CLV, per bet"),
+    ("summary",   "P&L and ROI — today, 7d, all-time"),
+    ("risk",      "Drawdown, exposure and losing runs"),
+    ("sim",       "Replay your history under different settings"),
+    ("graph",     "Charts — add a period like june or last30"),
+    ("daily",     "Yesterday's recap with CLV analysis"),
+    ("weekly",    "Last week's recap"),
+    ("monthly",   "Last month's recap"),
+    ("search",    "Find bets by text"),
+    ("bank",      "Set or show your bankroll"),
+    ("unit",      "Set stake unit (amount or % of bank)"),
+    ("minev",     "Minimum EV to bet (high odds, low odds)"),
+    ("maxev",     "EV sizing cap"),
+    ("kelly",     "Kelly fraction used for sizing"),
+    ("settings",  "View your current setup"),
+    ("import",    "Import past bets from a Bet-Analytix CSV"),
+    ("export",    "Export bets for Bet-Analytix"),
+    ("more",      "Every command, grouped"),
+    ("advanced",  "Advanced commands and tuning"),
+]
+
+# The owner also gets the tuning and admin commands.
+OWNER_EXTRA_COMMANDS = [
+    ("maxodds",    "Soft odds cap for staking"),
+    ("highodds",   "Extreme-odds skip rule"),
+    ("shrink",     "Share of claimed edge used when sizing"),
+    ("autobank",   "Shrink stakes off the live bank in drawdowns"),
+    ("scaleup",    "Bankroll ratchet settings"),
+    ("maxunits",   "Max stake in units"),
+    ("autoreport", "Automatic daily/weekly/monthly recaps"),
+    ("exportraw",  "Full JSON dump of every bet"),
+    ("undoimport", "Revert the last import"),
+    ("reopen",     "Revert a settled bet to pending"),
+    ("result",     "Settle a bet by number"),
+    ("why",        "Explain the last stake calculation"),
+    ("recommend",  "Suggested settings from your own history"),
+    ("reexport",   "Recover bets stuck flagged as exported"),
+    ("refreshmenu","Re-publish this command menu"),
+    ("invite",     "Grant someone access"),
+    ("revoke",     "Remove someone's access"),
+]
+
+
+def _bot_commands(pairs):
+    return [BotCommand(c, d) for c, d in pairs]
+
+
+async def publish_commands(app):
+    """Push the command menu to Telegram on every startup.
+
+    Also clears the all-private-chats scope: scopes are resolved most-specific
+    first, so a list left there by an older version would keep shadowing the
+    default one no matter how often the default is rewritten — a likely reason
+    an old BotFather menu appears stuck."""
+    try:
+        await app.bot.delete_my_commands(scope=BotCommandScopeAllPrivateChats())
+    except Exception:
+        logger.debug("no all-private-chats command scope to clear")
+    try:
+        await app.bot.set_my_commands(_bot_commands(MENU_COMMANDS),
+                                      scope=BotCommandScopeDefault())
+        logger.info("Published %d commands to the Telegram menu.", len(MENU_COMMANDS))
+        if OWNER_ID:
+            await app.bot.set_my_commands(
+                _bot_commands(MENU_COMMANDS + OWNER_EXTRA_COMMANDS),
+                scope=BotCommandScopeChat(OWNER_ID))
+            logger.info("Published owner menu (%d commands) to chat %s.",
+                        len(MENU_COMMANDS) + len(OWNER_EXTRA_COMMANDS), OWNER_ID)
+    except Exception:
+        # never let a menu problem stop the bot from starting
+        logger.exception("Could not publish the command menu")
+
+
+async def cmd_refreshmenu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/refreshmenu — owner only. Re-push the menu and report what Telegram
+    actually holds, so a stale menu can be told apart from a client-side cache."""
+    user_id = update.message.from_user.id
+    if OWNER_ID and user_id != OWNER_ID:
+        await update.message.reply_text("Owner only.")
+        return
+    await publish_commands(context.application)
+    try:
+        default = await context.bot.get_my_commands(scope=BotCommandScopeDefault())
+        mine = await context.bot.get_my_commands(scope=BotCommandScopeChat(user_id))
+    except Exception as exc:
+        await update.message.reply_text("Re-published, but couldn't read it back: " + str(exc))
+        return
+    await update.message.reply_text(
+        "\u2705 Menu re-published.\n\n"
+        "Telegram now holds *" + str(len(default)) + "* commands on the default scope"
+        + (" and *" + str(len(mine)) + "* for this chat" if mine else "") + ".\n\n"
+        "_If the \"/\" menu still looks old, that's your client's cache — fully close "
+        "and reopen Telegram, or clear its cache. The server side is correct now._",
+        parse_mode="Markdown")
+
+
 def main():
     load_tracker()
     load_settings()
@@ -7091,6 +7206,7 @@ def main():
         .write_timeout(30.0)
         .pool_timeout(30.0)
         .get_updates_read_timeout(42.0)
+        .post_init(publish_commands)
         .build()
     )
     app.add_handler(TypeHandler(Update, access_gate), group=-1)
@@ -7160,6 +7276,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_graph_period_choice, pattern="^gpp_"))
     app.add_handler(CommandHandler("import", cmd_import))
     app.add_handler(CommandHandler("advanced", cmd_advanced))
+    app.add_handler(CommandHandler("refreshmenu", cmd_refreshmenu))
     app.add_handler(CommandHandler("undoimport", cmd_undoimport))
     app.add_handler(CommandHandler("reexport", cmd_reexport))
     app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
