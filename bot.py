@@ -9,6 +9,11 @@ import statistics
 import math
 from collections import OrderedDict
 from datetime import datetime, timedelta
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:                       # pragma: no cover - Python < 3.9
+    ZoneInfo = None
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
 from telegram.ext import (
     Application, MessageHandler, filters, ContextTypes, CommandHandler,
@@ -19,6 +24,28 @@ from telegram.ext import (
 # SECURITY: token now loaded from environment, never hardcoded.
 # Set it before running, e.g.:  export BOT_TOKEN="your-token-here"
 TOKEN = os.environ["BOT_TOKEN"]
+
+# Every timestamp the bot writes or compares is wall-clock time in this zone,
+# not the host's. Hosting runs UTC, which silently cut "today" at 02:00 local
+# in summer: a bet placed at 00:30 Madrid landed in the previous day's /daily
+# recap, and /autoreport's hour meant a different hour depending on DST.
+# Override with BOT_TIMEZONE if you move.
+LOCAL_TZ_NAME = os.environ.get("BOT_TIMEZONE", "Europe/Madrid")
+try:
+    LOCAL_TZ = ZoneInfo(LOCAL_TZ_NAME) if ZoneInfo else None
+except Exception:                          # no tzdata on the host
+    LOCAL_TZ = None
+
+
+def now_local():
+    """Current wall-clock time in LOCAL_TZ, as a NAIVE datetime.
+
+    Naive on purpose: every stored "YYYY-MM-DD HH:MM" is naive local, so
+    returning an aware value here would raise on every comparison against
+    them. Falls back to the host clock if the zone database is unavailable."""
+    if LOCAL_TZ is None:
+        return datetime.now()
+    return datetime.now(LOCAL_TZ).replace(tzinfo=None)
 
 DEFAULT_SETTINGS = {
     "bank": 0,          # unconfigured — must be set via /bank before calculations run
@@ -123,7 +150,7 @@ DEFAULT_SETTINGS = {
     "ratchet_tolerance": 0.40,
     # Automatic daily/weekly/monthly recaps. Off by default (opt-in via
     # /autoreport) so upgrading doesn't suddenly start messaging every
-    # invited user. autoreport_hour is the UTC hour the daily check job runs;
+    # invited user. autoreport_hour is the local (LOCAL_TZ) hour the daily job runs;
     # weekly fires on Mondays, monthly on the 1st, both for the period just
     # finished.
     "autoreport_daily": False,
@@ -156,6 +183,7 @@ last_calc_id = {}   # user_id -> calc_id of the most recent BET card (for the un
 bet_tracker = {}
 awaiting_cashout = {}
 awaiting_clv = {}        # user_id -> (bet index, menu page)
+clv_skipped = {}         # user_id -> set of bet indices skipped this run
 
 DATA_DIR = "/data" if os.path.isdir("/data") else "."
 TRACKER_FILE = os.path.join(DATA_DIR, "bet_tracker.json")
@@ -206,7 +234,7 @@ def snapshot_before_import(user_id):
             with open(IMPORT_BACKUP_FILE, "r") as f:
                 existing = json.load(f)
         existing[str(user_id)] = {
-            "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "saved_at": now_local().strftime("%Y-%m-%d %H:%M"),
             "bets": [dict(b) for b in bet_tracker.get(user_id, [])],
         }
         _atomic_write_json(IMPORT_BACKUP_FILE, existing)
@@ -499,6 +527,27 @@ def effective_min_ev(my_odds, settings):
         return hi
     frac = (my_odds - lo_odds) / (hi_odds - lo_odds)
     return lo + frac * (hi - lo)
+
+
+def skip_reason(ev, my_odds, settings):
+    """The reason this bet fails the filters, or None if it passes.
+
+    Pure and settings-driven so /sim can replay the real rule under
+    hypothetical settings rather than reimplementing it. `ev` is the fraction
+    (0.06 = 6%), matching calc["ev"]."""
+    if ev < 0:
+        return "negative"
+    if ev < effective_min_ev(my_odds, settings):
+        return "below_min_ev"
+    skip_at = settings.get("highodds_skip_at", 6.0)
+    hi_min_ev = settings.get("highodds_min_ev", 0.10)
+    if my_odds >= skip_at:
+        if settings.get("highodds_mode", "below") == "below":
+            if ev < hi_min_ev:
+                return "highodds"
+        elif ev >= hi_min_ev:
+            return "highodds"
+    return None
 
 
 def effective_bank(user_id, settings):
@@ -980,7 +1029,7 @@ def _mins_to_kickoff(ko_raw):
     dt = parse_kickoff(ko_raw)
     if dt is None:
         return None
-    return round((dt - datetime.now()).total_seconds() / 60)
+    return round((dt - now_local()).total_seconds() / 60)
 
 
 def kickoff_note(parsed):
@@ -1096,7 +1145,7 @@ def risk_notes(user_id, settings):
         notes += ("\n\U0001f4b0 EUR" + str(round(pending_stake)) + " pending ("
                   + str(round(pending_stake / bank * 100)) + "% of bank)")
 
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = now_local().strftime("%Y-%m-%d")
     day_pnl = 0.0
     for b in bets:
         if b.get("result") in ("Pending", "Deleted", None):
@@ -1379,22 +1428,20 @@ def format_response(parsed, calc, settings, note=""):
     # ROI. The reversal was reverted. Neither sub-split is evidence-backed —
     # do not re-cut this lane without a sample that survives a permutation
     # test AND agrees with CLV.
-    skip_at = settings.get("highodds_skip_at", 6.0)
     highodds_min_ev = settings.get("highodds_min_ev", 0.10)
-    highodds_mode = settings.get("highodds_mode", "below")
-    if highodds_mode == "below":
-        highodds_hit = calc["ev"] < highodds_min_ev
+    # the rule itself lives in skip_reason(); these only phrase it
+    if settings.get("highodds_mode", "below") == "below":
         highodds_reason = "EV under "
         highodds_tail = "% (negative-CLV profile)"
     else:
-        highodds_hit = calc["ev"] >= highodds_min_ev
         highodds_reason = "EV at/above "
         highodds_tail = "% (lane underperforms its CLV)"
-    if calc["ev"] < 0:
+    reason = skip_reason(calc["ev"], parsed["my_odds"], settings)
+    if reason == "negative":
         verdict = "\u274c SKIP - Negative EV"
-    elif calc["ev"] < eff_min_ev:
+    elif reason == "below_min_ev":
         verdict = "\u274c SKIP - Below threshold"
-    elif parsed["my_odds"] >= skip_at and highodds_hit:
+    elif reason == "highodds":
         verdict = ("\u274c SKIP - Odds " + str(parsed["my_odds"]) + " with "
                    + highodds_reason + str(round(highodds_min_ev * 100))
                    + highodds_tail)
@@ -1852,7 +1899,7 @@ def save_result(user_id, parsed, calc):
         market_position = 0
 
     bet = {
-        "datetime": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "datetime": now_local().strftime("%Y-%m-%d %H:%M"),
         "match": parsed.get("match", ""),
         "league": parsed.get("league", ""),
         "sport": parsed.get("sport", "Other"),
@@ -2007,6 +2054,8 @@ async def cmd_more(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "\u2022 /pending \u2014 open bets; tap to settle Win/Loss/Void\n"
         "\u2022 /bets \u2014 full history\n"
         "\u2022 /summary \u2014 P&L & ROI (today \u00b7 7d \u00b7 all-time)\n"
+        "\u2022 /risk \u2014 drawdown, exposure and losing runs\n"
+        "\u2022 /sim \u2014 replay your history under different settings\n"
         "\u2022 /graph \u2014 charts; add a period like `/graph june` or `/graph last30`\n"
         "\u2022 /daily /weekly /monthly \u2014 recap with CLV analysis\n"
         "\u2022 /search [text] \u2014 find bets\n"
@@ -2099,7 +2148,7 @@ async def cmd_bank(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # from the configured bank, so the bot can warn when Kelly sizing has
         # gone stale — the exact failure mode of July (fixed bank, shrinking
         # real balance, effectively 3x over-Kelly).
-        settings["bank_set_date"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        settings["bank_set_date"] = now_local().strftime("%Y-%m-%d %H:%M")
         # If the unit is pinned to a % of bank, recompute it so the new bank
         # keeps the same unit share automatically.
         pct = settings.get("unit_pct_of_bank")
@@ -2669,7 +2718,7 @@ def sync_last_tracked(user_id):
 
     current = last_result[user_id]
     bets = bet_tracker[user_id]
-    now = datetime.now()
+    now = now_local()
     cur_bet   = current.get("bet", "")
     cur_match = current.get("match", "")
 
@@ -2960,7 +3009,7 @@ def parse_kickoff(ko):
     try:
         parts = s.split(":")
         if len(parts) in (2, 3) and all(p.isdigit() for p in parts):
-            now = datetime.now()
+            now = now_local()
             dt = now.replace(hour=int(parts[0]), minute=int(parts[1]),
                              second=int(parts[2]) if len(parts) == 3 else 0,
                              microsecond=0)
@@ -2983,7 +3032,7 @@ def mins_since_kickoff(b):
     dt = parse_kickoff(b.get("kickoff"))
     if dt is None:
         return None
-    return round((datetime.now() - dt).total_seconds() / 60)
+    return round((now_local() - dt).total_seconds() / 60)
 
 
 def _tracked_dt(b):
@@ -3013,7 +3062,7 @@ def is_overdue(b, after_min=None):
     td = _tracked_dt(b)
     if td is None:
         return False
-    tracked_ago = (datetime.now() - td).total_seconds() / 60
+    tracked_ago = (now_local() - td).total_seconds() / 60
     return tracked_ago >= thresh + 360      # +6h cushion vs kickoff-based
 
 
@@ -3027,7 +3076,7 @@ def overdue_pending(user_id, after_min=None):
             m = mins_since_kickoff(b)
             if m is None:
                 td = _tracked_dt(b)
-                m = round((datetime.now() - td).total_seconds() / 60) if td else 0
+                m = round((now_local() - td).total_seconds() / 60) if td else 0
             out.append((i, b, m))
     out.sort(key=lambda r: -(r[2] or 0))
     return out
@@ -3180,7 +3229,7 @@ async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("No tracked bets yet.")
         return
 
-    now = datetime.now()
+    now = now_local()
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_start = now - timedelta(days=7)
 
@@ -3306,12 +3355,12 @@ def parse_period(args):
     m = re.match(r"last(\d+)$", a[0])
     if m:
         n = int(m.group(1))
-        e = datetime.now()
+        e = now_local()
         return (e - timedelta(days=n), e, "last " + str(n) + " days")
     # month name
     if a[0] in MONTHS:
         mo = MONTHS[a[0]]
-        now = datetime.now()
+        now = now_local()
         # use this year, or last year if that month hasn't happened yet
         y = now.year if mo <= now.month else now.year - 1
         s = datetime(y, mo, 1)
@@ -3386,7 +3435,7 @@ def graph_period_keyboard():
     """Period picker. Builds buttons for the last few months present in nothing
     — kept simple: recent months plus rolling windows. All-time returns to the
     normal menu."""
-    now = datetime.now()
+    now = now_local()
     rows = []
     # last 3 calendar months as quick buttons
     monrow = []
@@ -4269,7 +4318,7 @@ async def _cmd_period_report(update, context, period_type):
         await update.message.reply_text("No tracked bets yet.")
         return
     await send_period_report(context.bot, update.message.chat_id, user_id,
-                             period_type, datetime.now())
+                             period_type, now_local())
 
 
 async def cmd_daily(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4286,8 +4335,8 @@ async def cmd_monthly(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_autoreport(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/autoreport [daily|weekly|monthly|on|off] [on|off]
-    /autoreport time HH  — set the UTC hour the daily job runs.
-    Automatic reports are opt-in and sent once a day at a fixed UTC hour:
+    /autoreport time HH  — set the local hour the daily job runs.
+    Automatic reports are opt-in and sent once a day at a fixed local hour:
     a daily recap for yesterday every day, a weekly recap every Monday for
     the week just finished, and a monthly recap on the 1st for the month
     just finished."""
@@ -4301,12 +4350,13 @@ async def cmd_autoreport(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not (0 <= hour <= 23):
                 raise ValueError
         except ValueError:
-            await update.message.reply_text("Usage: `/autoreport time 8` (UTC hour, 0-23)",
+            await update.message.reply_text("Usage: `/autoreport time 8` (hour 0-23, " + LOCAL_TZ_NAME + " time)",
                                             parse_mode="Markdown")
             return
         settings["autoreport_hour"] = hour
         persist_settings()
-        await update.message.reply_text("Reports will run around " + str(hour).zfill(2) + ":00 UTC.")
+        await update.message.reply_text("Reports will run around " + str(hour).zfill(2)
+                                        + ":00 " + LOCAL_TZ_NAME + " time.")
         return
 
     if len(args) >= 1 and args[0] in ("on", "off"):
@@ -4318,7 +4368,7 @@ async def cmd_autoreport(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             "Automatic reports " + ("enabled" if val else "disabled") + " (daily, weekly, monthly)."
             + (" They'll arrive around " + str(settings.get("autoreport_hour", 8)).zfill(2)
-               + ":00 UTC." if val else ""))
+               + ":00 " + LOCAL_TZ_NAME + " time." if val else ""))
         return
 
     if len(args) >= 2 and args[0] in ("daily", "weekly", "monthly") and args[1] in ("on", "off"):
@@ -4335,10 +4385,10 @@ async def cmd_autoreport(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "*Automatic reports*\n\n"
         "Daily: " + d + " \u00b7 Weekly: " + w + " \u00b7 Monthly: " + m + "\n"
-        "Runs around " + str(hr).zfill(2) + ":00 UTC.\n\n"
+        "Runs around " + str(hr).zfill(2) + ":00 " + LOCAL_TZ_NAME + " time.\n\n"
         "\u2022 `/autoreport on` / `off` \u2014 all three at once\n"
         "\u2022 `/autoreport daily on` \u2014 just one (also weekly/monthly)\n"
-        "\u2022 `/autoreport time 8` \u2014 change the UTC hour\n\n"
+        "\u2022 `/autoreport time 8` \u2014 change the hour (" + LOCAL_TZ_NAME + " time)\n\n"
         "Or run `/daily`, `/weekly`, `/monthly` any time for an on-demand "
         "recap of the period so far \u2014 no need to enable anything.",
         parse_mode="Markdown")
@@ -4481,6 +4531,350 @@ async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await safe_reply(update.message, response + (dup_note or ""),
                      reply_markup=track_keyboard(calc_id, combine_idx=combine_idx,
                                                  new_stake=calc.get("stake")))
+
+
+# ── /risk and /sim ──────────────────────────────────────────────────────────
+# Both read only what is already on each bet record, so they work on imported
+# history as well as bets tracked live.
+
+def _settled_chronological(user_id):
+    """Settled, non-deleted bets oldest first, each with a usable P&L.
+    Ordered by _bet_date so an un-normalised import date can't shuffle the
+    equity curve (a raw "15/07/2025" string sorts below every "2025-...")."""
+    rows = []
+    for b in bet_tracker.get(user_id, []):
+        # same definition of "settled" compute_period_stats uses, so /risk and
+        # /sim report the same turnover and ROI as /summary
+        if b.get("result") not in ("Win", "Loss", "Cashout"):
+            continue
+        p = b.get("pnl")
+        if p in ("", None):
+            continue
+        try:
+            rows.append((_bet_date(b) or datetime.min, b, float(p)))
+        except (TypeError, ValueError):
+            continue
+    rows.sort(key=lambda r: r[0])
+    return rows
+
+
+def _drawdown_curve(pnls):
+    """(max_drawdown, peak_equity, trough_equity, final) over a P&L sequence.
+    Drawdown is measured in currency from the running high-water mark — the
+    number that actually decides whether a bankroll survives a bad run."""
+    equity = 0.0
+    peak = 0.0
+    max_dd = 0.0
+    dd_peak = dd_trough = 0.0
+    for p in pnls:
+        equity += p
+        if equity > peak:
+            peak = equity
+        dd = peak - equity
+        if dd > max_dd:
+            max_dd = dd
+            dd_peak, dd_trough = peak, equity
+    return round(max_dd, 2), round(dd_peak, 2), round(dd_trough, 2), round(equity, 2)
+
+
+def _worst_run(pnls):
+    """Largest cumulative loss over any consecutive stretch (Kadane, inverted).
+    A losing STREAK counts bets; this counts money, which is what hurts."""
+    worst = cur = 0.0
+    length = cur_len = 0
+    for p in pnls:
+        if cur + p < 0:
+            cur += p
+            cur_len += 1
+        else:
+            cur, cur_len = 0.0, 0
+        if cur < worst:
+            worst, length = cur, cur_len
+    return round(worst, 2), length
+
+
+async def cmd_risk(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/risk — the downside view: drawdown, exposure and losing runs.
+    /summary answers "am I winning". This answers "how bad does it get"."""
+    user_id = update.message.from_user.id
+    settings = get_settings(user_id)
+    rows = _settled_chronological(user_id)
+    if not rows:
+        await update.message.reply_text(
+            "No settled bets yet — nothing to measure risk against.")
+        return
+
+    pnls = [p for _, _, p in rows]
+    staked = sum(b.get("stake", 0) or 0 for _, b, _ in rows)
+    max_dd, dd_peak, dd_trough, final = _drawdown_curve(pnls)
+    worst_run, worst_len = _worst_run(pnls)
+
+    bank = settings.get("bank", 0)
+    sizing = effective_bank(user_id, settings)
+    n_pending, pending_stake = pending_stake_total(bet_tracker.get(user_id, []))
+
+    def pct_of_bank(x):
+        return ("  (" + str(round(x / bank * 100, 1)) + "% of bank)") if bank else ""
+
+    lines = ["*⚠️ Risk profile* — " + str(len(rows)) + " settled bets", ""]
+
+    lines.append("*Drawdown*")
+    lines.append("Worst peak-to-trough: *EUR" + str(round(max_dd)) + "*" + pct_of_bank(max_dd))
+    if max_dd > 0:
+        lines.append("_from EUR" + str(round(dd_peak)) + " down to EUR" + str(round(dd_trough)) + " cumulative_")
+    lines.append("Worst losing run: EUR" + str(round(abs(worst_run)))
+                 + " over " + str(worst_len) + " bet" + ("s" if worst_len != 1 else ""))
+    lines.append("Net now: " + ("+" if final >= 0 else "") + "EUR" + str(round(final, 2)))
+
+    # longest losing streak, in bets
+    seq = [b.get("result") for _, b, _ in rows if b.get("result") in ("Win", "Loss")]
+    longest = cur = 0
+    cur_now = 0
+    for r in seq:
+        if r == "Loss":
+            cur += 1
+            longest = max(longest, cur)
+        else:
+            cur = 0
+    for r in reversed(seq):
+        if r == "Loss":
+            cur_now += 1
+        else:
+            break
+    lines.append("Longest losing streak: " + str(longest) + " bets"
+                 + ("  ·  on " + str(cur_now) + " now" if cur_now else ""))
+
+    lines.append("")
+    lines.append("*Exposure right now*")
+    if n_pending:
+        cap = settings.get("max_exposure", 0.20)
+        over = bank and pending_stake > bank * cap
+        lines.append(str(n_pending) + " open bet" + ("s" if n_pending != 1 else "")
+                     + " · EUR" + str(round(pending_stake)) + " at risk" + pct_of_bank(pending_stake))
+        if bank:
+            lines.append(("🔴 above" if over else "🟢 within") + " your "
+                         + str(round(cap * 100)) + "% exposure cap")
+    else:
+        lines.append("Nothing open. 🟢")
+
+    if bank:
+        lines.append("")
+        lines.append("*Bankroll*")
+        lines.append("Configured EUR" + str(round(bank))
+                     + " · sizing off EUR" + str(round(sizing)))
+        # a repeat of the worst drawdown, from here
+        if max_dd > 0:
+            survives = sizing - max_dd
+            lines.append("A repeat of the worst drawdown leaves EUR" + str(round(survives))
+                         + (" — that is inside your bank." if survives > 0
+                            else " — that would wipe the sizing bank."))
+
+    if staked:
+        lines.append("")
+        lines.append("_Turnover EUR" + str(round(staked)) + " · ROI "
+                     + str(round(final / staked * 100, 2)) + "%_")
+
+    await safe_reply(update.message, "\n".join(lines))
+
+
+# ── /sim ────────────────────────────────────────────────────────────────────
+# Only knobs that actually move a replay. max_odds is deliberately absent: it
+# tags a bet (HO) but skip_reason() never reads it, so "/sim maxodds 3" would
+# have printed an identical line and looked like a finding.
+SIM_KNOBS = {
+    "kelly": ("kelly", lambda v: v / 100 if v > 1 else v),
+    "shrink": ("edge_shrink", lambda v: v / 100 if v > 1 else v),
+    "minev": ("min_ev", lambda v: v / 100 if v > 1 else v),
+    "minevlow": ("min_ev_low", lambda v: v / 100 if v > 1 else v),
+    "maxev": ("max_ev", lambda v: v / 100 if v > 1 else v),
+    "skipat": ("highodds_skip_at", float),
+    "hiev": ("highodds_min_ev", lambda v: v / 100 if v > 1 else v),
+    "maxunits": ("max_units", float),
+    "unit": ("unit_size", float),
+    "bank": ("bank", float),
+}
+
+
+def _sim_replay(user_id, overrides, flat=None):
+    """Re-size every settled bet under `overrides` and replay the results.
+
+    Uses the same calculate_ev() and skip_reason() the live bot uses, fed the
+    odds stored on each bet, so the counterfactual is the real rule rather than
+    a second implementation. `flat` (a stake amount) replaces Kelly sizing.
+    Returns None when nothing in the history can be replayed."""
+    settings = dict(get_settings(user_id))
+    overrides = dict(overrides)
+    # A bank override is passed to calculate_ev as the SIZING bank while
+    # settings["bank"] stays at the configured value — that is what makes its
+    # unit_autoscale branch fire, so the stake ceiling tracks the hypothetical
+    # bank the same way it does live.
+    sim_bank = overrides.pop("bank", None)
+    settings.update(overrides)
+    bank = sim_bank if sim_bank is not None else settings.get("bank", 0)
+    rows = _settled_chronological(user_id)
+
+    pnls, n_bet, n_skipped, staked = [], 0, 0, 0.0
+    for _, b, actual_pnl in rows:
+        my_odds = b.get("my_odds")
+        fair = b.get("fair_odds")
+        result = b.get("result")
+        if not my_odds or not fair or my_odds <= 1:
+            continue
+        calc = calculate_ev(fair, my_odds, settings,
+                            conservative_fair=b.get("conservative_fair"),
+                            bank=bank)
+        if skip_reason(calc["ev"], my_odds, settings) is not None:
+            n_skipped += 1
+            continue
+        stake = float(flat) if flat is not None else calc["stake"]
+        if stake <= 0:
+            n_skipped += 1
+            continue
+        n_bet += 1
+        staked += stake
+        if result == "Win":
+            pnls.append((my_odds - 1) * stake)
+        elif result == "Loss":
+            pnls.append(-stake)
+        else:                                   # Cashout
+            # can't re-derive a cashout price; scale the realised result by the
+            # change in stake so the bet still contributes something honest
+            actual_stake = b.get("stake") or 0
+            pnls.append(actual_pnl * (stake / actual_stake) if actual_stake else 0.0)
+    if not pnls:
+        return None
+    max_dd, _, _, final = _drawdown_curve(pnls)
+    return {
+        "n": n_bet, "skipped": n_skipped, "staked": round(staked, 2),
+        "pnl": round(final, 2),
+        "roi": round(final / staked * 100, 2) if staked else 0.0,
+        "max_dd": max_dd,
+        # return per unit of worst drawdown — the only figure that compares
+        # fairly across plans that stake different amounts
+        "rr": round(final / max_dd, 2) if max_dd > 0 else None,
+    }
+
+
+SIM_CAVEAT = ("\n_Replayed over bets you actually placed, at a fixed bank. "
+              "Loosening a filter can't add back bets you never took, so only "
+              "tightening shows a real change in which bets are played._")
+
+
+def _sim_row(label, r, base=None):
+    if r is None:
+        return label + ": _nothing replayable_"
+    rr = ("  ·  return/risk " + str(r["rr"])) if r.get("rr") is not None else ""
+    delta = ""
+    if base and base.get("rr") is not None and r.get("rr") is not None:
+        d = r["rr"] - base["rr"]
+        delta = "  (" + ("+" if d >= 0 else "") + str(round(d, 2)) + ")"
+    return (label + ": " + ("+" if r["pnl"] >= 0 else "") + "EUR" + str(round(r["pnl"]))
+            + " · ROI " + str(r["roi"]) + "% · " + str(r["n"]) + " bets · maxDD EUR"
+            + str(round(r["max_dd"])) + rr + delta)
+
+
+async def cmd_sim(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/sim — replay your settled history under different settings.
+
+    /sim              — your current settings vs a few standard alternatives
+    /sim kelly 0.25   — one knob changed
+    /sim minev 8 skipat 4   — several at once
+    /sim flat 10      — flat EUR10 stakes instead of Kelly
+    Same sizing and skip rules the live bot uses, so the comparison is honest.
+    Past results are a small sample — treat a difference smaller than the
+    drawdown as noise."""
+    user_id = update.message.from_user.id
+    args = [a.lower() for a in (context.args or [])]
+    settings = get_settings(user_id)
+    if not settings.get("bank"):
+        await update.message.reply_text(
+            "Set a bankroll first with /bank — sizing can't be replayed without one.")
+        return
+
+    base = _sim_replay(user_id, {})
+    if base is None:
+        await update.message.reply_text(
+            "Not enough settled history to replay yet — bets need stored odds and a result.")
+        return
+
+    # ── no args: current settings against a standard menu of alternatives ──
+    if not args:
+        cur_kelly = settings.get("kelly", 0.5)
+        lines = ["*🧪 Settings replay* — " + str(base["n"]) + " replayable bets", "",
+                 _sim_row("*Now* (kelly " + str(cur_kelly) + ")", base), ""]
+        for k in (0.25, 0.35, 0.5, 0.75, 1.0):
+            if abs(k - cur_kelly) < 1e-9:
+                continue
+            lines.append(_sim_row("kelly " + str(k), _sim_replay(user_id, {"kelly": k}), base))
+        lines.append("")
+        for mev in (0.03, 0.05, 0.08):
+            lines.append(_sim_row("min EV " + str(round(mev * 100)) + "%",
+                                  _sim_replay(user_id, {"min_ev": mev}), base))
+        lines.append("")
+        lines.append(_sim_row("flat EUR" + str(round(settings.get("unit_size", 10) or 10)),
+                              _sim_replay(user_id, {}, flat=settings.get("unit_size", 10) or 10), base))
+        lines.append("")
+        lines.append("_Try `/sim kelly 0.25`, `/sim minev 8`, `/sim flat 10`. "
+                     "Compare on return/risk, not P&L._")
+        lines.append(SIM_CAVEAT)
+        await safe_reply(update.message, "\n".join(lines))
+        return
+
+    # ── explicit knobs ────────────────────────────────────────────────────
+    overrides, flat, labels, bad = {}, None, [], []
+    i = 0
+    while i < len(args) - 1:
+        knob, raw = args[i], args[i + 1]
+        try:
+            val = float(raw.replace(",", "."))
+        except ValueError:
+            bad.append(knob)
+            i += 2
+            continue
+        if knob == "flat":
+            flat = val
+            labels.append("flat EUR" + str(round(val)))
+        elif knob in SIM_KNOBS:
+            key, conv = SIM_KNOBS[knob]
+            overrides[key] = conv(val)
+            labels.append(knob + " " + str(raw))
+        else:
+            bad.append(knob)
+        i += 2
+
+    if not overrides and flat is None:
+        await update.message.reply_text(
+            "Usage: `/sim kelly 0.25`, `/sim minev 8 skipat 4`, `/sim flat 10`.\n"
+            "Knobs: " + ", ".join(sorted(SIM_KNOBS)) + ", flat.",
+            parse_mode="Markdown")
+        return
+
+    alt = _sim_replay(user_id, overrides, flat=flat)
+    label = " · ".join(labels)
+    lines = ["*🧪 Settings replay*", "",
+             _sim_row("*Now*", base), _sim_row("*" + label + "*", alt, base), ""]
+    if alt:
+        moved = alt["n"] - base["n"]
+        if moved:
+            lines.append(("Bets " + ("added: +" if moved > 0 else "dropped: ")
+                          + str(moved)) + "  ·  " + str(alt["skipped"]) + " filtered out")
+        # judge on return-per-drawdown, not raw P&L: a plan that stakes less
+        # earns less by construction and would always look worse
+        if base.get("rr") is not None and alt.get("rr") is not None:
+            d = alt["rr"] - base["rr"]
+            if abs(d) < 0.15:
+                lines.append("_Same return for the risk taken — this sample "
+                             "can't tell the two apart._")
+            elif d > 0:
+                lines.append("_More return per unit of drawdown. One sample, "
+                             "and the past can't promise the future._")
+            else:
+                lines.append("_Less return per unit of drawdown._")
+        lines.append(SIM_CAVEAT)
+    if bad:
+        lines.append("\n_Ignored: " + ", ".join(bad) + "_")
+    await safe_reply(update.message, "\n".join(lines))
+
 
 
 EVCLV_PAGE_SIZE = 15
@@ -4638,6 +5032,64 @@ async def on_evclv_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
                      reply_markup=_evclv_keyboard(page, total_pages))
 
 
+def _clv_queue(user_id):
+    """Bets still needing a closing price, in the same order the menu lists
+    them (most recent first), minus anything skipped during this run."""
+    bets = bet_tracker.get(user_id, [])
+    skipped = clv_skipped.get(user_id, set())
+    return [i for i in reversed(range(len(bets)))
+            if needs_clv(bets[i]) and i not in skipped]
+
+
+def _clv_next_index(user_id):
+    q = _clv_queue(user_id)
+    return q[0] if q else None
+
+
+def _clv_prompt_text(b, remaining):
+    """The 'send me the closing price' prompt for one bet."""
+    stated = b.get("ev_pct")
+    ev_hint = ""
+    if stated is not None and b.get("my_odds"):
+        # the closing price at which realized CLV would exactly equal the claim
+        target = b["my_odds"] / (1 + stated / 100.0)
+        ev_hint = ("\nAlert claimed *" + ("+" if stated >= 0 else "") + str(round(stated, 2))
+                   + "% EV* \u2014 that needs a close of ~" + str(round(target, 3)) + " to hold up.")
+    left = ("  ·  " + str(remaining) + " left") if remaining > 1 else "  ·  last one"
+    return (RESULT_EMOJI.get(b.get("result"), "") + " *" + b.get("bet", "") + "* @ "
+            + str(b.get("my_odds", "")) + left + "\n"
+            + (b.get("match", "") + "\n" if b.get("match") else "")
+            + ev_hint
+            + "\n\nSend the *closing odds* for this selection (e.g. `1.85`), or `cancel`.")
+
+
+def _clv_prompt_keyboard(idx, page):
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("\u23ed Skip", callback_data="clvskip_" + str(idx) + "_" + str(page)),
+        InlineKeyboardButton("\U0001f4cb Menu", callback_data="clvpage_" + str(page)),
+    ]])
+
+
+async def _clv_arm_next(message, user_id, page):
+    """Arm the next bet in the queue and send its prompt. This is what makes a
+    run of closing prices a straight sequence of numbers: fill one in and the
+    next is already waiting, no tap in between. Returns True if one was armed."""
+    idx = _clv_next_index(user_id)
+    if idx is None:
+        awaiting_clv.pop(user_id, None)
+        skipped = len(clv_skipped.get(user_id, set()))
+        clv_skipped.pop(user_id, None)
+        await message.reply_text(
+            "That was the last one \u2705"
+            + ("\n" + str(skipped) + " skipped \u2014 /clv to come back to them." if skipped else ""))
+        return False
+    b = bet_tracker[user_id][idx]
+    awaiting_clv[user_id] = (idx, page)
+    await safe_reply(message, _clv_prompt_text(b, len(_clv_queue(user_id))),
+                     reply_markup=_clv_prompt_keyboard(idx, page))
+    return True
+
+
 async def cmd_clv(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/clv — menu of settled bets still missing a closing price.
     /clv 12 1.85 — set bet #12's closing odds directly."""
@@ -4655,6 +5107,7 @@ async def cmd_clv(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _apply_clv(update.message, user_id, idx, closing)
         return
 
+    clv_skipped.pop(user_id, None)      # a fresh run — nothing skipped yet
     kb, total, page, total_pages = build_clv_keyboard(user_id)
     if kb is None:
         await update.message.reply_text(
@@ -4663,7 +5116,8 @@ async def cmd_clv(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "*\U0001f4ca Add closing odds* — " + str(total) + " settled bet"
         + ("s" if total != 1 else "") + " not yet exported\n"
-        "Tap one, then send its closing price.",
+        "Tap one, then send its closing price — the next bet is armed automatically, "
+        "so you can just keep sending prices.",
         parse_mode="Markdown", reply_markup=kb)
 
 
@@ -4672,6 +5126,7 @@ async def on_clv_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     awaiting_clv.pop(query.from_user.id, None)
     page = int(query.data.split("_")[1])
+    _ = clv_skipped.setdefault(query.from_user.id, set())   # keep this run's skips
     kb, total, page, total_pages = build_clv_keyboard(query.from_user.id, page)
     if kb is None:
         await query.edit_message_text("Nothing to fill in — every settled bet is either exported or already has a closing price. \u2705")
@@ -4696,21 +5151,24 @@ async def on_clv_select(update: Update, context: ContextTypes.DEFAULT_TYPE):
     b = bets[idx]
     add_flow.pop(user_id, None)
     awaiting_cashout.pop(user_id, None)
-    awaiting_clv[user_id] = (idx, int(page_str))
-    stated = b.get("ev_pct")
-    ev_hint = ""
-    if stated is not None and b.get("my_odds"):
-        # the closing price at which realized CLV would exactly equal the claim
-        target = b["my_odds"] / (1 + stated / 100.0)
-        ev_hint = ("\nAlert claimed *" + ("+" if stated >= 0 else "") + str(round(stated, 2))
-                   + "% EV* \u2014 that needs a close of ~" + str(round(target, 3)) + " to hold up.")
-    await query.message.reply_text(
-        RESULT_EMOJI.get(b.get("result"), "") + " *" + b.get("bet", "") + "* @ "
-        + str(b.get("my_odds", "")) + "\n"
-        + (b.get("match", "") + "\n" if b.get("match") else "")
-        + ev_hint
-        + "\n\nSend the *closing odds* for this selection (e.g. `1.85`), or `cancel`.",
-        parse_mode="Markdown")
+    page = int(page_str)
+    # tapping a specific bet un-skips it — the user just asked for it by name
+    clv_skipped.get(user_id, set()).discard(idx)
+    awaiting_clv[user_id] = (idx, page)
+    await safe_reply(query.message, _clv_prompt_text(b, len(_clv_queue(user_id))),
+                     reply_markup=_clv_prompt_keyboard(idx, page))
+
+
+async def on_clv_skip(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Skip button — park this bet for the rest of the run and arm the next.
+    Skipped bets stay in /clv; they just stop interrupting the sequence."""
+    query = update.callback_query
+    await query.answer("Skipped")
+    user_id = query.from_user.id
+    _, idx_str, page_str = query.data.split("_")
+    clv_skipped.setdefault(user_id, set()).add(int(idx_str))
+    awaiting_clv.pop(user_id, None)
+    await _clv_arm_next(query.message, user_id, int(page_str))
 
 
 async def _apply_clv(message, user_id, idx, closing):
@@ -5503,8 +5961,8 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
             for fmt in ("%B", "%b", "%m"):
                 try:
                     dt = datetime.strptime(arg, fmt)
-                    month_filter = (datetime.now().year, dt.month)
-                    month_label = dt.strftime("%B") + " " + str(datetime.now().year)
+                    month_filter = (now_local().year, dt.month)
+                    month_label = dt.strftime("%B") + " " + str(now_local().year)
                     break
                 except ValueError:
                     continue
@@ -5650,7 +6108,7 @@ async def cmd_exportraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
         enriched.append(e)
     json_bytes = json.dumps(enriched, indent=2, ensure_ascii=False).encode("utf-8")
     doc = io.BytesIO(json_bytes)
-    doc.name = "bot_bets_raw_" + datetime.now().strftime("%Y%m%d_%H%M") + ".json"
+    doc.name = "bot_bets_raw_" + now_local().strftime("%Y%m%d_%H%M") + ".json"
 
     await update.message.reply_document(
         document=doc,
@@ -6274,14 +6732,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             idx, page = awaiting_clv.pop(user_id)
             await _apply_clv(update.message, user_id, idx, closing)
-            # re-show the menu so a run of bets can be filled in quickly
-            kb, total, page, total_pages = build_clv_keyboard(user_id, page)
-            if kb is not None:
-                await update.message.reply_text(
-                    str(total) + " left — tap the next one.",
-                    reply_markup=kb)
-            else:
-                await update.message.reply_text("That was the last one \u2705")
+            # straight on to the next one — no tap needed, just send the price
+            await _clv_arm_next(update.message, user_id, page)
             return
 
     if user_id in awaiting_cashout:
@@ -6514,12 +6966,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def autoreport_job(context: ContextTypes.DEFAULT_TYPE):
-    """Runs roughly hourly. For each known user, at their chosen UTC hour:
+    """Runs roughly hourly. For each known user, at their chosen local hour:
     sends a daily recap for yesterday every day, a weekly recap on Mondays
     for the week just finished, and a monthly recap on the 1st for the
     month just finished. A persisted last-sent date per period stops a
     duplicate send if this fires more than once within the target hour."""
-    now = datetime.utcnow()
+    now = now_local()
     today_str = now.strftime("%Y-%m-%d")
     user_ids = {OWNER_ID} | set(allowed_users)
     user_ids.discard(0)
@@ -6606,6 +7058,8 @@ def main():
     app.add_handler(CommandHandler("recommend", cmd_recommend))
     app.add_handler(CommandHandler("pending", cmd_pending))
     app.add_handler(CommandHandler("summary", cmd_summary))
+    app.add_handler(CommandHandler("risk", cmd_risk))
+    app.add_handler(CommandHandler("sim", cmd_sim))
     app.add_handler(CommandHandler("graph", cmd_graph))
     app.add_handler(CommandHandler("invite", cmd_invite))
     app.add_handler(CommandHandler("revoke", cmd_revoke))
@@ -6630,6 +7084,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_evclv_nav, pattern="^evclv_(summary|list_\\d+)$"))
     app.add_handler(CallbackQueryHandler(on_clv_page, pattern="^clvpage_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_clv_select, pattern="^clvbet_\\d+_\\d+$"))
+    app.add_handler(CallbackQueryHandler(on_clv_skip, pattern="^clvskip_\\d+_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_pending_page, pattern="^(pendpage|overpage)_\\d+$"))
     app.add_handler(CallbackQueryHandler(on_hint_button, pattern="^hint_pinn$"))
     app.add_handler(CallbackQueryHandler(on_info_button, pattern="^info_"))
