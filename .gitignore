@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+
+# runtime state written next to bot.py when /data isn't mounted
+bet_tracker.json
+import_backup.json
+settings.json
+allowed_users.json
+*.json.tmp
