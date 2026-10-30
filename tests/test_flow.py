@@ -25,13 +25,6 @@ def raw_bet(**kw):
     return base
 
 
-@pytest.fixture
-def fresh_db(tmp_path, monkeypatch):
-    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "t.db"))
-    db.init()
-    return db
-
-
 def fake_extract(bets):
     async def _fake(images=(), text="", note=""):
         return list(bets), 0

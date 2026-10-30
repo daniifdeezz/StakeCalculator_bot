@@ -1,0 +1,297 @@
+"""Paged bet browser (/apuestas, /pendientes, /buscar), in the style of
+StakeCalculator's /bets: one message that is edited in place, every bet is a
+button that opens its card, and the card has the actions.
+
+The current filter lives in context.user_data["bl"], so callback data only
+carries a page number or a bet id and never hits Telegram's 64-byte limit."""
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
+from telegram.error import BadRequest
+from telegram.ext import ContextTypes
+
+from . import db
+from .betlogic import norm_text, realized_profit
+from .ui import RESULT_CODES, esc, fmt_bet, money
+
+PAGE_SIZE = 8
+ICON = {"pending": "⏳", "won": "✅", "lost": "❌", "void": "↩️",
+        "half_won": "½✅", "half_lost": "½❌", "cashout": "💸"}
+SECTIONS = {"p": "⏳ Pendientes", "f": "✅ Resueltas", "a": "📋 Todas"}
+MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def bet_date(b):
+    return b.get("placed_at") or b.get("kickoff") or b.get("created_at") or ""
+
+
+def month_label(ym):
+    y, m = ym.split("-")
+    return "%s %s" % (MONTHS_SHORT[int(m) - 1], y)
+
+
+def state(context, **changes):
+    st = context.user_data.setdefault(
+        "bl", {"sec": "a", "month": None, "tip": None, "q": None, "page": 0})
+    st.update(changes)
+    return st
+
+
+def filtered(user_id, st):
+    bets = db.bets_where(user_id, "state='saved'")
+    if st["sec"] == "p":
+        bets = [b for b in bets if b["status"] == "pending"]
+    elif st["sec"] == "f":
+        bets = [b for b in bets if b["status"] != "pending"]
+    if st["month"]:
+        bets = [b for b in bets if bet_date(b).startswith(st["month"])]
+    if st["tip"]:
+        bets = [b for b in bets if b["tipster_id"] == st["tip"]]
+    if st["q"]:
+        words = norm_text(st["q"]).split()
+        def hay(b):
+            return norm_text(" ".join(str(b.get(k) or "") for k in (
+                "event", "selection", "market_raw", "competition", "sport")))
+        bets = [b for b in bets if all(w in hay(b) for w in words)]
+    bets.sort(key=lambda b: (bet_date(b), b["id"]), reverse=True)
+    return bets
+
+
+def button_label(b):
+    d = bet_date(b)
+    day = "%s/%s " % (d[8:10], d[5:7]) if len(d) >= 10 else ""
+    sel = b.get("selection") or b.get("market_raw") or "?"
+    odds = " @%.2f" % b["odds"] if b.get("odds") else ""
+    label = "%s #%d %s%s%s" % (ICON.get(b["status"], "⏳"), b["id"], day, sel, odds)
+    p = realized_profit(b)
+    if p is not None:
+        label += " %+.2f" % p
+    if b.get("event"):
+        label += " · " + b["event"]
+    return label[:64]
+
+
+def list_view(user_id, st):
+    bets = filtered(user_id, st)
+    pages = max(1, -(-len(bets) // PAGE_SIZE))
+    st["page"] = page = max(0, min(st["page"], pages - 1))
+    shown = bets[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
+
+    title = [SECTIONS[st["sec"]]]
+    if st["month"]:
+        title.append("📅 " + month_label(st["month"]))
+    if st["tip"]:
+        t = db.tipster(st["tip"])
+        title.append("👤 " + (t["name"] if t else "?"))
+    if st["q"]:
+        title.append("🔍 «%s»" % st["q"])
+    lines = ["<b>%s</b>" % esc(" · ".join(title))]
+
+    settled = [b for b in bets if b["status"] != "pending"]
+    pend = [b for b in bets if b["status"] == "pending"]
+    stats = ["%d apuesta%s" % (len(bets), "" if len(bets) == 1 else "s")]
+    if settled:
+        staked = sum(b["stake"] or 0 for b in settled if not b.get("is_freebet"))
+        profit = sum(realized_profit(b) for b in settled)
+        stats.append("%s%s" % ("+" if profit >= 0 else "", money(profit)))
+        if staked:
+            stats.append("yield %+.1f%%" % (profit / staked * 100))
+    if pend:
+        stats.append("%s en juego" % money(sum(b["stake"] or 0 for b in pend)))
+    lines.append(" · ".join(stats))
+    if not bets:
+        lines.append("\n<i>No hay apuestas con estos filtros.</i>")
+    else:
+        lines.append("\nPágina %d/%d — toca una apuesta para verla o cambiarla." % (page + 1, pages))
+
+    rows = [[InlineKeyboardButton(button_label(b), callback_data="lb:%d" % b["id"])] for b in shown]
+    if pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("‹ Anterior", callback_data="lp:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton("%d/%d" % (page + 1, pages), callback_data="lx"))
+        if page < pages - 1:
+            nav.append(InlineKeyboardButton("Siguiente ›", callback_data="lp:%d" % (page + 1)))
+        rows.append(nav)
+    rows.append([InlineKeyboardButton(("• " if st["sec"] == k else "") + v, callback_data="ls:" + k)
+                 for k, v in SECTIONS.items()])
+    rows.append([InlineKeyboardButton("📅 Mes", callback_data="lM"),
+                 InlineKeyboardButton("👤 Tipster", callback_data="lT"),
+                 InlineKeyboardButton("🔍 Buscar", callback_data="lS")])
+    if st["month"] or st["tip"] or st["q"]:
+        rows.append([InlineKeyboardButton("✖️ Quitar filtros", callback_data="lc")])
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+def detail_view(user_id, b):
+    lines = [fmt_bet(b)]
+    t = db.tipster(b["tipster_id"]) if b.get("tipster_id") else None
+    lines.append("    👤 " + esc(t["name"] if t else "sin tipster"))
+    if b.get("market_raw") and b.get("market_raw") != b.get("selection"):
+        lines.append("    🏷 " + esc(b["market_raw"]))
+    if b.get("competition"):
+        lines.append("    🏆 " + esc(b["competition"]))
+    p = realized_profit(b)
+    if p is not None:
+        lines.append("    💰 %s%s" % ("+" if p >= 0 else "", money(p)))
+    if b.get("group_id"):
+        g = db.get_group(user_id, b["group_id"])
+        if g:
+            lines.append("    🔗 Grupo %d: %s @ %.3f" % (g["id"], esc(g["label"]), g["odds"]))
+    if b.get("exported_at"):
+        lines.append("    📤 Exportada a Bet-Analytix")
+    i = b["id"]
+    rows = [
+        [InlineKeyboardButton("✅ Ganada", callback_data="lr:%d:w" % i),
+         InlineKeyboardButton("❌ Perdida", callback_data="lr:%d:l" % i),
+         InlineKeyboardButton("↩️ Nula", callback_data="lr:%d:v" % i)],
+        [InlineKeyboardButton("½ Ganada", callback_data="lr:%d:hw" % i),
+         InlineKeyboardButton("½ Perdida", callback_data="lr:%d:hl" % i),
+         InlineKeyboardButton("💸 Cashout", callback_data="lr:%d:co" % i)],
+    ]
+    if b["status"] != "pending":
+        rows.append([InlineKeyboardButton("⏳ Volver a pendiente", callback_data="lr:%d:p" % i)])
+    rows.append([InlineKeyboardButton("👤 Cambiar tipster", callback_data="lbt:%d" % i),
+                 InlineKeyboardButton("🗑 Borrar", callback_data="lbd:%d" % i)])
+    rows.append([InlineKeyboardButton("« Volver a la lista", callback_data="lv")])
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+def month_picker(user_id):
+    months = sorted({bet_date(b)[:7] for b in db.bets_where(user_id, "state='saved'")
+                     if len(bet_date(b)) >= 7}, reverse=True)[:18]
+    rows, row = [], []
+    for m in months:
+        row.append(InlineKeyboardButton(month_label(m), callback_data="lmo:" + m))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton("Todos los meses", callback_data="lmo:0"),
+                 InlineKeyboardButton("« Volver", callback_data="lv")])
+    return InlineKeyboardMarkup(rows)
+
+
+def tipster_picker(user_id, prefix, back):
+    rows, row = [], []
+    for t in db.tipsters(user_id):
+        row.append(InlineKeyboardButton(t["name"], callback_data="%s:%d" % (prefix, t["id"])))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    return rows, [InlineKeyboardButton("« Volver", callback_data=back)]
+
+
+async def _edit(q, text, kb):
+    try:
+        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                                  disable_web_page_preview=True)
+    except BadRequest as e:                 # same content re-rendered
+        if "not modified" not in str(e).lower():
+            raise
+
+
+async def send_list(message, context, **changes):
+    """Open the browser in a new message with the given filter changes."""
+    st = state(context, **changes)
+    text, kb = list_view(message.from_user.id, st)
+    await message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                             disable_web_page_preview=True)
+
+
+async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_list(update.message, context, sec="a", month=None, tip=None, q=None, page=0)
+
+
+async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_list(update.message, context, sec="p", month=None, tip=None, q=None, page=0)
+
+
+async def cmd_search(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = " ".join(context.args or []).strip()
+    if not q:
+        context.user_data["await"] = ("search",)
+        await update.message.reply_text("¿Qué buscas? (equipo, selección, competición…)")
+        return
+    await send_list(update.message, context, sec="a", q=q, page=0)
+
+
+async def search_answer(message, context, text):
+    await send_list(message, context, q=text.strip() or None, page=0)
+
+
+async def on_browse(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    user_id = q.from_user.id
+    parts = (q.data or "").split(":")
+    op = parts[0]
+    await q.answer()
+    st = state(context)
+
+    if op == "lx":
+        return
+    if op == "lp":
+        st["page"] = int(parts[1])
+    elif op == "ls":
+        state(context, sec=parts[1], page=0)
+    elif op == "lc":
+        state(context, month=None, tip=None, q=None, page=0)
+    elif op == "lmo":
+        state(context, month=None if parts[1] == "0" else parts[1], page=0)
+    elif op == "lti":
+        state(context, tip=int(parts[1]) or None, page=0)
+    elif op == "lM":
+        await _edit(q, "📅 <b>Elige un mes</b>", month_picker(user_id))
+        return
+    elif op == "lT":
+        rows, back = tipster_picker(user_id, "lti", "lv")
+        rows.append([InlineKeyboardButton("Todos los tipsters", callback_data="lti:0")] + back)
+        await _edit(q, "👤 <b>Elige un tipster</b>", InlineKeyboardMarkup(rows))
+        return
+    elif op == "lS":
+        context.user_data["await"] = ("search",)
+        await q.message.reply_text("¿Qué buscas? (equipo, selección, competición…)")
+        return
+    elif op in ("lb", "lr", "lbt", "lbs", "lbd", "lbD"):
+        bet_id = int(parts[1])
+        b = db.get_bet(user_id, bet_id)
+        if not b or b["state"] != "saved":
+            await _edit(q, "Esa apuesta ya no existe.", InlineKeyboardMarkup(
+                [[InlineKeyboardButton("« Volver a la lista", callback_data="lv")]]))
+            return
+        if op == "lr":
+            code = parts[2]
+            if code == "co":
+                context.user_data["await"] = ("cashout", bet_id)
+                await q.message.reply_text("¿Cuánto te devolvieron con el cashout? (importe total)")
+                return
+            db.settle(user_id, bet_id, "pending" if code == "p" else RESULT_CODES[code])
+            b = db.get_bet(user_id, bet_id)
+        elif op == "lbt":
+            rows, back = tipster_picker(user_id, "lbs:%d" % bet_id, "lb:%d" % bet_id)
+            rows.append(back)
+            await _edit(q, fmt_bet(b) + "\n\n👤 <b>¿De qué tipster es?</b>", InlineKeyboardMarkup(rows))
+            return
+        elif op == "lbs":
+            db.update_bet(user_id, bet_id, tipster_id=int(parts[2]))
+            db.touch_tipster(int(parts[2]))
+            b = db.get_bet(user_id, bet_id)
+        elif op == "lbd":
+            await _edit(q, fmt_bet(b) + "\n\n🗑 <b>¿Seguro que la borras?</b>", InlineKeyboardMarkup([[
+                InlineKeyboardButton("Sí, borrar", callback_data="lbD:%d" % bet_id),
+                InlineKeyboardButton("No", callback_data="lb:%d" % bet_id)]]))
+            return
+        elif op == "lbD":
+            db.discard(user_id, [bet_id])
+            text, kb = list_view(user_id, st)
+            await _edit(q, "🗑 Borrada la #%d.\n\n%s" % (bet_id, text), kb)
+            return
+        text, kb = detail_view(user_id, b)
+        await _edit(q, text, kb)
+        return
+    # "lv" and every filter change fall through to the list
+    text, kb = list_view(user_id, st)
+    await _edit(q, text, kb)

@@ -281,6 +281,7 @@ bet_tracker/
 | **0. Base** ✅ | Esqueleto, configuración, SQLite, exportador portado con tests, config de Railway con `/health` | Listo para desplegar |
 | **1. MVP Telegram** ✅ | Captura/álbum/texto/.txt → IA → lista → botones de tipster → guardar; `/tipsters`; `/pendientes` con botones de resultado; `/exportar` por tipster y mes; deduplicado y actualización; `/editar`, `/borrar`, `/resumen`, `/backup` | **Ya sustituye la entrada manual** |
 | **2. Equivalencias** ✅ | Motor con tests (AH −1, −1,25, −0,75, DNB, Más 2,75…); propuesta automática; `/unir` y `/separar`; exportación del grupo | EH + EH se exporta como AH |
+| **2b. Buscador** ✅ | `/apuestas`, `/pendientes`, `/buscar`: páginas con un botón por apuesta, ficha con acciones, filtros por estado, mes, tipster y texto | Revisar y corregir sin comandos |
 | **3. Masivo + Web** | Historial pegado o `.txt`/`.csv` (troceado de ~40 apuestas por llamada); panel web: subida múltiple, tabla editable, tipster en bloque, ZIP de CSVs | Importar meses de golpe |
 | **4. Extras** | Estadísticas más completas; mapeo opcional de nombres exactos de Bet-Analytix (si algún día creas los tipsters allí); stake en unidades del tipster; banco de capturas para medir la precisión | Comodidades |
 

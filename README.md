@@ -37,7 +37,11 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - Manda capturas (una o un álbum), pega el historial o manda un `.txt`.
 - Elige el tipster con los botones (o "➕ Nuevo tipster").
 - Cuando se resuelvan, vuelve a mandar la captura/historial: se actualizan
-  solas. O usa `/pendientes`.
+  solas.
+- `/apuestas` — buscador por páginas (como en StakeCalculator): cada apuesta
+  es un botón que abre su ficha (resultado, tipster, borrar). Filtros
+  Pendientes / Resueltas / Todas, por mes, por tipster y por texto.
+  `/pendientes` abre directamente las pendientes; `/buscar madrid` busca.
 - `/exportar` → un CSV por tipster y mes. `/exportar todo`, `/exportar oct`.
 - La **fecha** guardada es la de la apuesta (sale en cada tarjeta con 📅).
   Si no aparece en el ticket se avisa con ⚠️; corrígela con

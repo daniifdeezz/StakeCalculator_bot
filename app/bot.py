@@ -1,7 +1,6 @@
 """Telegram interface."""
 
 import asyncio
-import html
 import io
 import logging
 import re
@@ -13,12 +12,13 @@ from telegram.ext import (
     ContextTypes, MessageHandler, TypeHandler, filters,
 )
 
-from . import db, service
+from . import browse, db, service
 from .betlogic import STATUS_ES, dedup_key, parse_date
 from .config import ALLOWED_USERS, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
 from .extract import ExtractError
+from .ui import esc, fmt_bet, money, reply, tipster_keyboard
 
 log = logging.getLogger(__name__)
 
@@ -26,8 +26,6 @@ ALBUM_WAIT = 2.5            # seconds to collect every photo of an album
 LIST_MAX = 25               # bets listed in one message
 MIN_TEXT_FOR_BETS = 15
 
-RESULT_CODES = {"w": "won", "l": "lost", "v": "void", "hw": "half_won",
-                "hl": "half_lost", "co": "cashout"}
 MONTHS_ES = {m: i + 1 for i, m in enumerate(
     ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"])}
 
@@ -38,8 +36,10 @@ HELP = (
     "Si quieres, escribe algo en el pie de foto (p. ej. <i>en directo</i>, <i>ayer 21:00</i>) y lo tendré en cuenta.\n"
     "Cuando se resuelvan, mándame la captura o el historial otra vez y las actualizo.\n\n"
     "<b>Comandos</b>\n"
-    "/pendientes — marcar resultados a mano\n"
-    "/apuestas — últimas apuestas guardadas\n"
+    "/apuestas — buscador por páginas: toca una apuesta para verla, cambiar el resultado, "
+    "el tipster o borrarla. Filtros por mes, tipster y texto\n"
+    "/pendientes — solo las pendientes\n"
+    "/buscar madrid — buscar por equipo, selección o competición\n"
     "/exportar — CSV para Bet-Analytix (uno por tipster y mes). "
     "<code>/exportar todo</code>, <code>/exportar oct</code>, <code>/exportar 2026-10</code>\n"
     "/unir 12 13 — juntar apuestas en una (p. ej. EH -1 + EH empate = AH -1; "
@@ -51,67 +51,6 @@ HELP = (
     "/resumen — beneficio por tipster\n"
     "/backup — copia de la base de datos"
 )
-
-
-def esc(s):
-    return html.escape(str(s or ""))
-
-
-def money(v):
-    return ("%.2f" % v).replace(".", ",") + " €"
-
-
-def fmt_bet(b, with_id=True):
-    head = ("<b>#%d</b> " % b["id"] if with_id else "") + esc(
-        b.get("event") or "¿partido?")
-    sel = esc(b.get("selection") or b.get("market_raw") or "¿selección?")
-    odds = "%.2f" % b["odds"] if b.get("odds") else "¿cuota?"
-    stake = money(b["stake"]) if b.get("stake") else "¿stake?"
-    line = "%s\n    %s @ %s · %s · %s" % (head, sel, odds, stake, STATUS_ES.get(b["status"], b["status"]))
-    if b.get("placed_at"):
-        line += "\n    📅 " + fmt_when(b["placed_at"])
-    elif b.get("kickoff"):
-        line += "\n    📅 " + fmt_when(b["kickoff"]) + " (fecha del partido)"
-    else:
-        line += "\n    📅 " + (fmt_when(b.get("created_at")) or "hoy") + " (cuando la mandaste)"
-    tags = []
-    if b.get("is_live"):
-        tags.append("directo")
-    if b.get("is_freebet"):
-        tags.append("freebet")
-    if b.get("group_id"):
-        tags.append("grupo %d" % b["group_id"])
-    if tags:
-        line += " · " + ", ".join(tags)
-    if b.get("needs_review") and b.get("review_reasons"):
-        line += "\n    ⚠️ " + esc(b["review_reasons"])
-    return line
-
-
-def fmt_when(v):
-    m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?", v or "")
-    if not m:
-        return ""
-    return "%s/%s/%s" % (m.group(3), m.group(2), m.group(1)) + (" " + m.group(4) if m.group(4) else "")
-
-
-def tipster_keyboard(user_id, prefix, extra_rows=()):
-    tips = db.tipsters(user_id)[:8]
-    rows, row = [], []
-    for t in tips:
-        row.append(InlineKeyboardButton(t["name"], callback_data="%s:%d" % (prefix, t["id"])))
-        if len(row) == 2:
-            rows.append(row)
-            row = []
-    if row:
-        rows.append(row)
-    rows.extend(extra_rows)
-    return InlineKeyboardMarkup(rows)
-
-
-async def reply(message, text, **kw):
-    return await message.reply_text(text, parse_mode=ParseMode.HTML,
-                                    disable_web_page_preview=True, **kw)
 
 
 # ── access ──────────────────────────────────────────────────────────────
@@ -249,6 +188,8 @@ async def _answer_prompt(update, context, pending):
         await reply(msg, "✅ %d guardada%s para <b>%s</b>." % (
             len(ids), "" if len(ids) == 1 else "s", esc(value)))
         await _send_suggestions(context, msg.chat_id, user_id, ids)
+    elif kind == "search":
+        await browse.search_answer(msg, context, value)
     elif kind == "cashout":
         amount = _num(value)
         if amount is None:
@@ -362,59 +303,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             gid, esc(label), f.odds, money(f.stake)), parse_mode=ParseMode.HTML)
     elif op == "gx":
         await q.edit_message_reply_markup(None)
-    elif op == "p":                      # pending bet picked -> result buttons
-        b = db.get_bet(user_id, int(parts[1]))
-        if not b:
-            return
-        kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("✅ Ganada", callback_data="rs:%d:w" % b["id"]),
-             InlineKeyboardButton("❌ Perdida", callback_data="rs:%d:l" % b["id"]),
-             InlineKeyboardButton("↩️ Nula", callback_data="rs:%d:v" % b["id"])],
-            [InlineKeyboardButton("½ Ganada", callback_data="rs:%d:hw" % b["id"]),
-             InlineKeyboardButton("½ Perdida", callback_data="rs:%d:hl" % b["id"]),
-             InlineKeyboardButton("💸 Cashout", callback_data="rs:%d:co" % b["id"])],
-        ])
-        await context.bot.send_message(q.message.chat_id, fmt_bet(b),
-                                       parse_mode=ParseMode.HTML, reply_markup=kb)
-    elif op == "rs":
-        bet_id, status = int(parts[1]), RESULT_CODES[parts[2]]
-        if status == "cashout":
-            context.user_data["await"] = ("cashout", bet_id)
-            await q.message.reply_text("¿Cuánto te devolvieron con el cashout? (importe total)")
-            return
-        db.settle(user_id, bet_id, status)
-        await q.edit_message_text(fmt_bet(db.get_bet(user_id, bet_id)), parse_mode=ParseMode.HTML)
 
 
 # ── commands ────────────────────────────────────────────────────────────
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update.message, HELP)
-
-
-async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.message.from_user.id
-    bets = db.bets_where(user_id, "state='saved' AND status='pending'",
-                         order="COALESCE(kickoff, placed_at, created_at)")
-    if not bets:
-        await reply(update.message, "No tienes apuestas pendientes. ✅")
-        return
-    rows = [[InlineKeyboardButton(
-        ("#%d %s · %s" % (b["id"], b.get("selection") or "?", b.get("event") or ""))[:60],
-        callback_data="p:%d" % b["id"])] for b in bets[:30]]
-    await reply(update.message, "⏳ <b>%d pendiente%s</b> — toca una para marcar el resultado:"
-                % (len(bets), "" if len(bets) == 1 else "s"),
-                reply_markup=InlineKeyboardMarkup(rows))
-
-
-async def cmd_bets(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.message.from_user.id
-    n = int(context.args[0]) if context.args and context.args[0].isdigit() else 15
-    bets = db.bets_where(user_id, "state='saved'", order="id DESC")[:min(n, LIST_MAX)]
-    if not bets:
-        await reply(update.message, "Aún no hay apuestas guardadas.")
-        return
-    await reply(update.message, "\n".join(fmt_bet(b) for b in bets))
 
 
 def _parse_month(arg):
@@ -599,7 +493,8 @@ async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 COMMANDS = [
-    ("pendientes", "Marcar resultados"), ("apuestas", "Últimas apuestas"),
+    ("apuestas", "Buscador de apuestas"), ("pendientes", "Apuestas pendientes"),
+    ("buscar", "Buscar por equipo o selección"),
     ("exportar", "CSV para Bet-Analytix"), ("unir", "Juntar apuestas (EH+EH = AH)"),
     ("separar", "Deshacer un grupo"), ("editar", "Corregir una apuesta"),
     ("borrar", "Eliminar una apuesta"), ("tipsters", "Ver tipsters"),
@@ -615,13 +510,14 @@ def build_application(token, updater=True):
         builder = builder.updater(None)
     app = builder.build()
     app.add_handler(TypeHandler(Update, access_gate), group=-1)
-    for name, fn in [("start", cmd_start), ("ayuda", cmd_start), ("pendientes", cmd_pending),
-                     ("apuestas", cmd_bets), ("exportar", cmd_export), ("editar", cmd_edit),
+    for name, fn in [("start", cmd_start), ("ayuda", cmd_start), ("pendientes", browse.cmd_pending),
+                     ("apuestas", browse.cmd_bets), ("buscar", browse.cmd_search), ("exportar", cmd_export), ("editar", cmd_edit),
                      ("borrar", cmd_delete), ("unir", cmd_join), ("separar", cmd_split),
                      ("tipsters", cmd_tipsters), ("nuevotipster", cmd_add_tipster),
                      ("borrartipster", cmd_del_tipster), ("resumen", cmd_summary),
                      ("backup", cmd_backup)]:
         app.add_handler(CommandHandler(name, fn))
+    app.add_handler(CallbackQueryHandler(browse.on_browse, pattern=r"^l"))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
     app.add_handler(MessageHandler(
