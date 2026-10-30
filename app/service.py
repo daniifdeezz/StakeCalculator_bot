@@ -6,6 +6,7 @@ from itertools import combinations
 
 from . import db
 from .betlogic import clean_extracted, norm_text, realized_profit
+from .config import now_local
 from .equivalence import axis_of, fit, fit_label
 from .export_betanalytix import bet_month, bet_row, build_csv, group_row, safe_filename
 from .extract import extract
@@ -21,7 +22,7 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     for r in raw:
-        b = clean_extracted(r)
+        b = clean_extracted(r, now=now_local())
         old = db.find_existing(user_id, b)
         if old:
             if b["status"] != "pending" and b["status"] != old["status"]:

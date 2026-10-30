@@ -45,14 +45,13 @@ BET_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": [
-        "bookmaker", "ticket_id", "placed_at", "sport", "competition", "event",
+        "ticket_id", "placed_at", "sport", "competition", "event",
         "home", "away", "kickoff", "is_live", "market_raw", "market_type",
         "selection", "team_side", "line", "home_handicap", "odds", "stake",
         "currency", "is_freebet", "status", "payout", "is_parlay", "legs",
         "confidence", "doubts",
     ],
     "properties": {
-        "bookmaker": _nullable("string"),
         "ticket_id": _nullable("string"),
         "placed_at": _nullable("string"),
         "sport": {"type": "string", "enum": SPORTS},
@@ -88,17 +87,15 @@ RESPONSE_SCHEMA = {
     "properties": {"bets": {"type": "array", "items": BET_SCHEMA}},
 }
 
-SYSTEM_PROMPT = """You transcribe sports bets from bookmaker screenshots or copied bet histories (mostly Spanish bookmakers: Winamax, PokerStars, Betfair, Retabet, 888sport, Luckia, DAZN Bet, Versus, Speedybet, Bet365, Bwin, Codere...) into JSON.
+SYSTEM_PROMPT = """You transcribe sports bets from bookmaker screenshots or copied bet histories (mostly Spanish bookmakers) into JSON.
 
 Return every distinct bet slip you can see, and nothing that is not a placed bet (ignore promotions, odds boards not yet bet, balance, menus). If there is no bet, return {"bets": []}. Transcribe; never invent. Use null for anything not visible and lower `confidence` (0-1) when you had to guess.
 
-doubts: null unless you are unsure about something the user must check: odds, stake, payout, status, market/selection/line, or which bookmaker it is. Then at most 12 words in Spanish naming the field, e.g. "cuota poco legible", "no sé si el hándicap es europeo o asiático". Missing kickoff, live/pre-match, the ticket reference, the competition or the bookmaker are NOT doubts.
+doubts: null unless you are unsure about something the user must check: odds, stake, payout, status, market/selection/line, or the bet date. Then at most 12 words in Spanish naming the field, e.g. "cuota poco legible", "no sé si el hándicap es europeo o asiático". Missing kickoff, live/pre-match, the ticket reference or the competition are NOT doubts.
 
 Fields
-- bookmaker: the bookmaker's brand ("Winamax", "Bet365"...): from the user's note, a logo, name or URL, or else from the app's recognisable layout (see below). null if you can't tell; it's not important, so don't add doubts about it. Never put a status or UI label here ("Ganada", "Perdida", "Pendiente", "Cash out", "Mis apuestas"...).
-  Layouts: Winamax = dark navy cards, result badge top-left ("Ganada 👍" in green, "Perdida", "En curso"), date + sport icon above the fixture box with the live/final score between team names, market line like "Número total de goles Más de 2,5" with the odds in a white rounded box with red digits, rows "Importe" and "Ganancias", footer "Ref: XXXXXXXX / 1234567890" with time and date.
-- ticket_id: the bookmaker's bet/ticket reference if shown.
-- placed_at: when the bet was placed, as shown on the slip (often next to the reference, e.g. "22:35 - 30 octubre"). kickoff: match start if shown. Both "YYYY-MM-DD HH:MM" (24h). The current date is given in the user message; resolve "hoy", "ayer", weekday names and dates without a year against it.
+- ticket_id: the bet/ticket reference if shown (e.g. "Ref: 6KRPIBA4 / 2964925619" -> "6KRPIBA4 / 2964925619").
+- placed_at (IMPORTANT): the date and time the bet was placed, as printed on the slip — usually in the footer next to the reference ("22:35 - 30 octubre 2026") or as "Fecha de la apuesta". Do not use the match date for it unless the slip shows no other date. kickoff: match start if shown (often a date/time above the teams). Both "YYYY-MM-DD HH:MM" (24h), or "YYYY-MM-DD" if no time is shown. Never guess a date: null if none is visible. Month names are Spanish (ene, feb, mar, abr, may, jun, jul, ago, sep/sept, oct, nov, dic). The current date is given in the user message; resolve "hoy", "ayer", weekday names and dates without a year against it.
 - event: "Home vs Away" exactly as the teams appear; home and away separately too. For tennis etc. use "Player A vs Player B".
 - sport: one of the enum values (English). Football = soccer.
 - market_raw: the market and selection text exactly as printed, e.g. "Hándicap (0:1) - Empate", "Total de goles - Más de 2.5".
@@ -118,7 +115,7 @@ market_type, team_side, line, home_handicap
 - TEAM_TOTAL (goles de un equipo), BTTS (ambos marcan: yes|no), CORRECT_SCORE, PLAYER_PROP (jugador: goleador, tiros, tarjetas...), OUTRIGHT (ganador del torneo), OTHER (corners, cards, anything else): fill line if there is one, team_side other unless obvious.
 For non-football sports use the closest type (e.g. tennis match winner -> MATCH_1X2 home/away; game handicap -> ASIAN_HANDICAP; total games -> TOTAL).
 
-Copied text histories may list many bets in a row: return each one. Bets can be split by blank lines or repeated headers; keep their own dates."""
+Copied text histories may list many bets in a row: return each one with its own date. A date written once as a heading (e.g. "30 de octubre") applies to every bet under it until the next heading."""
 
 
 def _clean_json(text):

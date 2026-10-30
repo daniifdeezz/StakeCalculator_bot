@@ -12,7 +12,7 @@ from app.extract import _clean_json, chunk_text
 
 def raw_bet(**kw):
     base = {
-        "bookmaker": "Winamax", "ticket_id": None, "placed_at": "2026-10-30 20:30",
+        "ticket_id": None, "placed_at": "2026-10-30 20:30",
         "sport": "Football", "competition": "LaLiga", "event": "Real Madrid vs Getafe",
         "home": "Real Madrid", "away": "Getafe", "kickoff": "2026-10-30 21:00",
         "is_live": False, "market_raw": "Hándicap (0:1) - Real Madrid",
@@ -161,3 +161,29 @@ def test_bot_builds():
     from app.bot import build_application
     app = build_application("123456:TESTTOKEN", updater=False)
     assert app.handlers
+
+
+def test_parse_date_formats_and_future_year():
+    from datetime import datetime
+    from app.betlogic import parse_date
+    now = datetime(2026, 1, 5, 12, 0)
+    assert parse_date("2026-01-04 22:35", now) == ("2026-01-04 22:35", False)
+    assert parse_date("04/01/2026", now) == ("2026-01-04", False)
+    assert parse_date("2026-12-30 21:00", now) == ("2025-12-30 21:00", True)
+    assert parse_date("mañana", now) == ("", False)
+
+
+def test_missing_date_is_flagged():
+    b = clean_extracted(raw_bet(placed_at=None, kickoff="2026-10-30 21:00"))
+    assert b["placed_at"] == "" and b["kickoff"] == "2026-10-30 21:00"
+    assert "sin fecha de apuesta" in b["review_reasons"]
+
+
+def test_user_date_input(monkeypatch):
+    from datetime import datetime
+    from app import bot
+    monkeypatch.setattr(bot, "now_local", lambda: datetime(2026, 1, 5, 12, 0))
+    assert bot.parse_user_date("30/12 22:35") == "2025-12-30 22:35"
+    assert bot.parse_user_date("04/01/2026") == "2026-01-04"
+    assert bot.parse_user_date("2026-01-04 10:00") == "2026-01-04 10:00"
+    assert bot.parse_user_date("32/01") == ""

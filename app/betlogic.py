@@ -4,6 +4,7 @@ bot, the export and the tests agree on it."""
 
 import re
 import unicodedata
+from datetime import datetime, timedelta
 
 STATUSES = ("pending", "won", "lost", "void", "half_won", "half_lost", "cashout")
 STATUS_ES = {
@@ -20,9 +21,6 @@ TEAM_SIDES = (
     "over", "under", "yes", "no", "other",
 )
 LOW_CONFIDENCE = 0.7
-# UI labels the model has mistaken for the bookmaker's name.
-NOT_BOOKMAKERS = {"ganada", "perdida", "pendiente", "nula", "cash out", "cashout",
-                  "reembolsada", "abierta", "cerrada", "mis apuestas", "en curso"}
 
 
 def _num(v):
@@ -56,20 +54,47 @@ def split_event(event):
     return "", ""
 
 
-def clean_extracted(raw):
+DATE_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S",
+                "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d")
+
+
+def parse_date(value, now=None):
+    """('YYYY-MM-DD HH:MM' or 'YYYY-MM-DD', year_fixed) from whatever the model
+    wrote, or ('', False). A date more than two days in the future is almost
+    always a year resolved wrongly (a December slip read in January), so it is
+    moved back one year and reported."""
+    raw = _str(value)
+    for fmt in DATE_FORMATS:
+        try:
+            dt = datetime.strptime(raw[:19], fmt)
+        except ValueError:
+            continue
+        has_time = "%H" in fmt
+        fixed = False
+        if now is not None and dt > now + timedelta(days=2):
+            try:
+                dt = dt.replace(year=dt.year - 1)
+                fixed = True
+            except ValueError:            # 29 Feb
+                pass
+        return dt.strftime("%Y-%m-%d %H:%M" if has_time else "%Y-%m-%d"), fixed
+    return "", False
+
+
+def clean_extracted(raw, now=None):
     """Turn one model-extracted bet into a DB-ready dict. Never raises: bad
-    fields are blanked and the reason recorded so the card can flag them."""
+    fields are blanked and the reason recorded so the card can flag them.
+    `now` (naive local) enables the future-date check."""
     reasons = []
     b = {
-        "bookmaker": "" if _str(raw.get("bookmaker")).lower() in NOT_BOOKMAKERS else _str(raw.get("bookmaker")),
         "ticket_id": _str(raw.get("ticket_id")),
-        "placed_at": _str(raw.get("placed_at")),
+        "placed_at": "",
         "sport": _str(raw.get("sport")) or "Football",
         "competition": _str(raw.get("competition")),
         "event": _str(raw.get("event")),
         "home": _str(raw.get("home")),
         "away": _str(raw.get("away")),
-        "kickoff": _str(raw.get("kickoff")),
+        "kickoff": "",
         "is_live": 1 if raw.get("is_live") else 0,
         "market_raw": _str(raw.get("market_raw")),
         "market_type": raw.get("market_type") if raw.get("market_type") in MARKET_TYPES else "OTHER",
@@ -88,6 +113,13 @@ def clean_extracted(raw):
         "confidence": _num(raw.get("confidence")),
         "doubts": _str(raw.get("doubts")),
     }
+    for field in ("placed_at", "kickoff"):
+        value, fixed = parse_date(raw.get(field), now)
+        b[field] = value
+        if fixed and field == "placed_at":
+            reasons.append("fecha en el futuro: he puesto el año anterior, revísala")
+    if not b["placed_at"]:
+        reasons.append("sin fecha de apuesta" + (": uso la del partido" if b["kickoff"] else ""))
     if b["event"] and not (b["home"] and b["away"]):
         h, a = split_event(b["event"])
         b["home"] = b["home"] or h
@@ -124,7 +156,7 @@ def dedup_key(b):
     def r(v):
         return "" if v is None else "%.2f" % v
     return "|".join([
-        norm_text(b.get("bookmaker")), norm_text(b.get("event")),
+        norm_text(b.get("event")),
         b.get("market_type") or "", b.get("team_side") or "",
         r(b.get("line")), r(b.get("home_handicap")),
         r(b.get("odds")), r(b.get("stake")),

@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS bets (
     batch_id INTEGER,
     state TEXT NOT NULL DEFAULT 'draft',      -- draft | saved | discarded
     created_at TEXT NOT NULL,
-    placed_at TEXT, bookmaker TEXT, ticket_id TEXT, sport TEXT,
+    placed_at TEXT, bookmaker TEXT, ticket_id TEXT, sport TEXT,   -- bookmaker: unused
     competition TEXT, event TEXT, home TEXT, away TEXT, kickoff TEXT,
     is_live INTEGER DEFAULT 0,
     market_raw TEXT, market_type TEXT, selection TEXT, team_side TEXT,
@@ -64,7 +64,7 @@ CREATE INDEX IF NOT EXISTS bets_dedup ON bets (user_id, dedup_key);
 """
 
 BET_FIELDS = (
-    "placed_at", "bookmaker", "ticket_id", "sport", "competition", "event",
+    "placed_at", "ticket_id", "sport", "competition", "event",
     "home", "away", "kickoff", "is_live", "market_raw", "market_type",
     "selection", "team_side", "line", "home_handicap", "odds", "stake",
     "currency", "is_freebet", "status", "payout", "is_parlay", "legs",
@@ -160,9 +160,7 @@ def insert_bet(user_id, batch_id, b):
 
 def find_existing(user_id, b):
     """A live (draft or saved) bet that is the same bet as `b`: same ticket
-    reference if it has one (references are unique enough on their own, and
-    the bookmaker may be unreadable on one of the two screenshots), otherwise
-    the same dedup key."""
+    reference if it has one, otherwise the same dedup key."""
     with conn() as c:
         if b.get("ticket_id"):
             r = c.execute(

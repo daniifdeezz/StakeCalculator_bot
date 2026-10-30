@@ -14,7 +14,7 @@ from telegram.ext import (
 )
 
 from . import db, service
-from .betlogic import STATUS_ES, dedup_key
+from .betlogic import STATUS_ES, dedup_key, parse_date
 from .config import ALLOWED_USERS, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
@@ -35,7 +35,7 @@ HELP = (
     "<b>BetTracker</b>\n\n"
     "📸 Mándame <b>capturas</b> de tus apuestas (una o un álbum) o <b>pega el historial</b> "
     "copiado de la casa (también vale un .txt). Las leo, eliges el tipster con un botón y listo.\n"
-    "Si quieres, escribe algo en el pie de foto (p. ej. <i>Winamax</i>, <i>en directo</i>) y lo tendré en cuenta.\n"
+    "Si quieres, escribe algo en el pie de foto (p. ej. <i>en directo</i>, <i>ayer 21:00</i>) y lo tendré en cuenta.\n"
     "Cuando se resuelvan, mándame la captura o el historial otra vez y las actualizo.\n\n"
     "<b>Comandos</b>\n"
     "/pendientes — marcar resultados a mano\n"
@@ -45,7 +45,7 @@ HELP = (
     "/unir 12 13 — juntar apuestas en una (p. ej. EH -1 + EH empate = AH -1; "
     "Más 2.5 + Más 3 = Más 2.75)\n"
     "/separar 4 — deshacer un grupo\n"
-    "/editar 12 cuota 2.10 — corregir (cuota, stake, estado, pago, seleccion, partido, tipster)\n"
+    "/editar 12 cuota 2.10 — corregir (fecha, cuota, stake, estado, pago, seleccion, partido, tipster)\n"
     "/borrar 12 — eliminar una apuesta\n"
     "/tipsters, /nuevotipster Nombre, /borrartipster Nombre\n"
     "/resumen — beneficio por tipster\n"
@@ -63,13 +63,17 @@ def money(v):
 
 def fmt_bet(b, with_id=True):
     head = ("<b>#%d</b> " % b["id"] if with_id else "") + esc(
-        " · ".join(p for p in (b.get("bookmaker"), b.get("event")) if p) or "¿partido?")
+        b.get("event") or "¿partido?")
     sel = esc(b.get("selection") or b.get("market_raw") or "¿selección?")
     odds = "%.2f" % b["odds"] if b.get("odds") else "¿cuota?"
     stake = money(b["stake"]) if b.get("stake") else "¿stake?"
     line = "%s\n    %s @ %s · %s · %s" % (head, sel, odds, stake, STATUS_ES.get(b["status"], b["status"]))
-    when = fmt_when(b.get("placed_at") or b.get("kickoff"))
-    line += "\n    📅 " + (when if when else "sin fecha en la apuesta: uso " + (fmt_when(b.get("created_at")) or "hoy"))
+    if b.get("placed_at"):
+        line += "\n    📅 " + fmt_when(b["placed_at"])
+    elif b.get("kickoff"):
+        line += "\n    📅 " + fmt_when(b["kickoff"]) + " (fecha del partido)"
+    else:
+        line += "\n    📅 " + (fmt_when(b.get("created_at")) or "hoy") + " (cuando la mandaste)"
     tags = []
     if b.get("is_live"):
         tags.append("directo")
@@ -252,6 +256,27 @@ async def _answer_prompt(update, context, pending):
             return
         db.settle(user_id, pending[1], "cashout", amount)
         await reply(msg, "✅ #%d cerrada con cashout de %s." % (pending[1], money(amount)))
+
+
+def parse_user_date(s):
+    """'30/10 22:35', '30/10/2026 22:35', '30/10' or '2026-10-30 22:35' ->
+    'YYYY-MM-DD[ HH:MM]'. A day/month without year is the most recent one."""
+    s = s.strip()
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?:\s+(\d{1,2})[:.h](\d{2}))?", s)
+    if not m:
+        return parse_date(s)[0]
+    day, month = int(m.group(1)), int(m.group(2))
+    now = now_local()
+    year = int(m.group(3)) if m.group(3) else now.year
+    year += 2000 if year < 100 else 0
+    try:
+        dt = now.replace(year=year, month=month, day=day, hour=int(m.group(4) or 0),
+                         minute=int(m.group(5) or 0), second=0, microsecond=0)
+    except ValueError:
+        return ""
+    if not m.group(3) and dt > now:
+        dt = dt.replace(year=year - 1)
+    return dt.strftime("%Y-%m-%d %H:%M" if m.group(4) else "%Y-%m-%d")
 
 
 def _num(s):
@@ -445,7 +470,7 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 EDIT_FIELDS = {"cuota": "odds", "stake": "stake", "estado": "status", "pago": "payout",
                "seleccion": "selection", "selección": "selection", "partido": "event",
-               "casa": "bookmaker", "tipster": "tipster_id"}
+               "fecha": "placed_at", "tipster": "tipster_id"}
 STATUS_WORDS = {"ganada": "won", "perdida": "lost", "nula": "void", "pendiente": "pending",
                 "mediaganada": "half_won", "mediaperdida": "half_lost", "cashout": "cashout"}
 
@@ -473,6 +498,12 @@ async def cmd_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
         value = STATUS_WORDS.get(raw.lower().replace(" ", "").replace("½", "media"))
         if not value:
             await reply(update.message, "Estados: " + ", ".join(STATUS_WORDS))
+            return
+    elif field == "placed_at":
+        value = parse_user_date(raw)
+        if not value:
+            await reply(update.message, "Fecha no válida. Ejemplos: <code>30/10 22:35</code>, "
+                                        "<code>30/10/2026 22:35</code>, <code>30/10</code>")
             return
     elif field == "tipster_id":
         value = db.add_tipster(user_id, raw)

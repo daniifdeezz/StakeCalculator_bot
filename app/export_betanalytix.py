@@ -5,7 +5,7 @@ Import-Bet-Analytix-Template.csv).
 Bookmaker, Tipster, Category, Competition and BetType must match an entry that
 already exists in the Bet-Analytix account exactly, or the row is rejected, so
 they stay blank: the split by tipster is done with one file per tipster, and
-tipster/bookmaker/fixture go in Comment.
+tipster and fixture go in Comment.
 """
 
 import csv
@@ -103,7 +103,7 @@ def bet_row(b, tipster):
         tags.append("CASHOUT %.2f" % (b.get("payout") or 0))
     return _row(b.get("placed_at"), b.get("kickoff"), b.get("created_at"),
                 b.get("sport"), label, b["odds"], b["stake"], profit,
-                tipster, b.get("bookmaker"), b.get("event"), b.get("market_raw"), tags)
+                tipster, b.get("event"), b.get("market_raw"), tags)
 
 
 def group_row(group, legs, tipster):
@@ -120,7 +120,7 @@ def group_row(group, legs, tipster):
         tags.append("línea aproximada")
     return _row(first.get("placed_at"), first.get("kickoff"), first.get("created_at"),
                 first.get("sport"), label, group["odds"], group["stake"], profit,
-                tipster, first.get("bookmaker"), first.get("event"), "", tags)
+                tipster, first.get("event"), "", tags)
 
 
 def _names_team(label, b):
@@ -129,10 +129,10 @@ def _names_team(label, b):
 
 
 def _row(placed, kickoff, created, sport, label, odds, stake, profit,
-         tipster, bookmaker, event, market_raw, tags):
+         tipster, event, market_raw, tags):
     state, x_odds, x_stake, note = export_state(stake, odds, profit)
     parts = ["Tipster: " + tipster] if tipster else []
-    for p in (bookmaker, event, market_raw):
+    for p in (event, market_raw):
         if p:
             parts.append(p)
     if note:

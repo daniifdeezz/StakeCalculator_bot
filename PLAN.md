@@ -37,7 +37,7 @@ confirmación, y nunca es un cálculo silenciosamente malo.
 2. El bot responde en ~5–10 s con la lista de lo que ha leído (aquí, una
    apuesta) y botones de tipster para todo el lote, o "📝 Uno a uno":
    ```
-   🧾 Winamax · Real Madrid vs Getafe · 30/10 21:00
+   🧾 #12 Real Madrid vs Getafe
    Hándicap europeo Real Madrid (-1) @ 2.10 · 10,00 €
    Estado: Pendiente
    ¿Tipster?  [Pepe Picks] [ValueBets Pro] [Propias] [➕ Nuevo]
@@ -84,7 +84,7 @@ confirmación, y nunca es un cálculo silenciosamente malo.
 
 ### Esquema de extracción (por apuesta) — `app/extract.py`
 ```
-bookmaker, ticket_id?, placed_at?, sport, competition?, event, home?, away?,
+ticket_id?, placed_at? (fecha de la apuesta), sport, competition?, event, home?, away?,
 kickoff?, is_live, market_raw (texto literal), market_type, selection,
 team_side (home|away|draw|over|under|yes|no|other), line?, eh_handicap? ("0:1"),
 odds, stake, currency, is_freebet, status (pending|won|lost|void|half_won|
@@ -194,8 +194,9 @@ ya probado contra la plantilla oficial:
   porque Bet-Analytix rechaza la fila si el nombre no coincide exactamente con
   uno de tu cuenta (lección aprendida en el otro bot). En su lugar:
   - **un archivo por tipster y mes**: `betanalytix_<Tipster>_<YYYY-MM>.csv`;
-  - el tipster, la casa y el partido van en `Comment`:
-    `Tipster: Pepe | Winamax | Real Madrid vs Getafe | KO 2026-10-30 21:00`.
+  - el tipster y el partido van en `Comment`:
+    `Tipster: Pepe | Real Madrid vs Getafe | Hándicap (0:1) - Real Madrid`.
+- **No se registra la casa** (decisión: no compensa).
 - `Live = 1` si es en directo y `Freebet` si aplica.
 - Exporta **solo lo nuevo** por defecto (se marca `exported_at`). También hay
   `/exportar oct`, `/exportar todo` y `/reexportar` si un envío falla, como en el
@@ -234,8 +235,8 @@ bet_tracker/
   (para OpenRouter).
 - **SQLite** en lugar de JSON (bot y web comparten datos y es fácil de
   consultar). Tablas: `tipsters`, `bets`, `legs`, `groups`, `exports`.
-- **Deduplicado:** `ticket_id` de la casa si aparece; si no, el hash de
-  (casa, partido normalizado, mercado, selección, línea, cuota, stake, hora). Si
+- **Deduplicado:** referencia del ticket si aparece; si no, la clave
+  (partido normalizado, mercado, lado, línea, cuota, stake). Si
   llega una captura de una apuesta que ya existe pero ahora cerrada, se
   **actualiza** el estado en lugar de duplicarla.
 - **Acceso:** lista blanca de usuarios de Telegram (como `access_gate` del otro
@@ -307,4 +308,10 @@ bet_tracker/
 3. **Unidades del tipster**: de momento no; solo euros.
 4. **Banco de capturas** para medir la precisión: más adelante.
 5. **Modelo**: vía OpenRouter.
+7. **Casa de apuestas**: no se registra.
+8. **Fecha (clave)**: la de la apuesta tal como sale en el ticket; si no
+   aparece, la del partido; si tampoco, el momento del envío. Todo lo que no
+   sea la fecha del ticket se marca con ⚠️ y se corrige con
+   `/editar 12 fecha 30/10 22:35`. Una fecha en el futuro (año mal deducido)
+   se pasa al año anterior y se avisa.
 6. **Despliegue**: Railway.

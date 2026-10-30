@@ -39,6 +39,9 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - Cuando se resuelvan, vuelve a mandar la captura/historial: se actualizan
   solas. O usa `/pendientes`.
 - `/exportar` → un CSV por tipster y mes. `/exportar todo`, `/exportar oct`.
+- La **fecha** guardada es la de la apuesta (sale en cada tarjeta con 📅).
+  Si no aparece en el ticket se avisa con ⚠️; corrígela con
+  `/editar 12 fecha 30/10 22:35`.
 - `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
   `/resumen`, `/backup`, `/ayuda`.
 
