@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, Request
 from telegram import Update
 
-from . import db
+from . import db, web
 from .bot import build_application, publish_commands
 from .config import BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
 
@@ -48,7 +48,8 @@ async def lifespan(app: FastAPI):
         await tg.shutdown()
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(web.router)
 
 
 @app.get("/health")

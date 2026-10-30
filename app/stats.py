@@ -1,0 +1,134 @@
+"""Per-tipster statistics, shared by the bot and the web panel.
+
+A synthetic group (EH + EH = AH) counts as ONE bet with the group's stake and
+odds, exactly as it is exported, so counts, hit rate and average odds match
+what Bet-Analytix shows."""
+
+from collections import OrderedDict
+from datetime import timedelta
+
+from . import db
+from .betlogic import MONEY_EPS, realized_profit
+from .config import now_local
+
+EPS = MONEY_EPS
+
+
+def _date(b):
+    return b.get("placed_at") or b.get("kickoff") or b.get("created_at") or ""
+
+
+def units(user_id):
+    """(settled, pending): settled units sorted by date, each a dict with
+    tipster_id, date, stake (money at risk), odds, profit, label."""
+    bets = db.bets_where(user_id, "state='saved'")
+    settled, pending, groups = [], [], OrderedDict()
+    for b in bets:
+        if b.get("group_id"):
+            groups.setdefault(b["group_id"], []).append(b)
+        elif b["status"] == "pending":
+            pending.append({"tipster_id": b["tipster_id"], "stake": b["stake"] or 0.0})
+        else:
+            settled.append({
+                "tipster_id": b["tipster_id"], "date": _date(b), "odds": b["odds"] or 0.0,
+                "stake": 0.0 if b.get("is_freebet") else (b["stake"] or 0.0),
+                "profit": realized_profit(b), "label": b.get("selection") or "",
+            })
+    for gid, legs in groups.items():
+        g = db.get_group(user_id, gid)
+        if not g:
+            continue
+        if any(l["status"] == "pending" for l in legs):
+            pending.append({"tipster_id": legs[0]["tipster_id"], "stake": g["stake"]})
+            continue
+        settled.append({
+            "tipster_id": legs[0]["tipster_id"], "date": min(_date(l) for l in legs),
+            "odds": g["odds"], "stake": g["stake"],
+            "profit": sum(realized_profit(l) for l in legs), "label": g["label"],
+        })
+    settled.sort(key=lambda u: u["date"])
+    return settled, pending
+
+
+def summarize(us):
+    n = len(us)
+    wins = sum(1 for u in us if u["profit"] > EPS)
+    losses = sum(1 for u in us if u["profit"] < -EPS)
+    staked = sum(u["stake"] for u in us)
+    profit = sum(u["profit"] for u in us)
+    odds = [u["odds"] for u in us if u["odds"]]
+    streak_kind, streak = None, 0
+    for u in reversed(us):                       # latest first, pushes skipped
+        kind = "W" if u["profit"] > EPS else ("L" if u["profit"] < -EPS else None)
+        if kind is None:
+            continue
+        if streak_kind in (None, kind):
+            streak_kind, streak = kind, streak + 1
+        else:
+            break
+    peak = cum = drawdown = 0.0
+    for u in us:
+        cum += u["profit"]
+        peak = max(peak, cum)
+        drawdown = max(drawdown, peak - cum)
+    return {
+        "n": n, "wins": wins, "losses": losses, "pushes": n - wins - losses,
+        "staked": round(staked, 2), "profit": round(profit, 2),
+        "yield": round(profit / staked * 100, 2) if staked else 0.0,
+        "hit_rate": round(wins / (wins + losses) * 100, 1) if wins + losses else 0.0,
+        "avg_odds": round(sum(odds) / len(odds), 3) if odds else 0.0,
+        "streak": (streak_kind, streak) if streak_kind else None,
+        "max_drawdown": round(drawdown, 2),
+    }
+
+
+def monthly(us):
+    by = OrderedDict()
+    for u in us:
+        by.setdefault(u["date"][:7] or "sin fecha", []).append(u)
+    return OrderedDict((m, summarize(v)) for m, v in by.items())
+
+
+def curve(us):
+    """[(date 'YYYY-MM-DD HH:MM', cumulative profit)] in bet order, starting
+    from 0 at the first bet's date so the line shows the first result too."""
+    out, cum = ([(us[0]["date"], 0.0)] if us else []), 0.0
+    for u in us:
+        cum += u["profit"]
+        out.append((u["date"], round(cum, 2)))
+    return out
+
+
+def report(user_id, tipster_id=None):
+    """Everything the bot and the web need. tipster_id None = all tipsters."""
+    settled, pending = units(user_id)
+    tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
+    for u in settled + pending:
+        if u["tipster_id"] not in tips:
+            t = db.tipster(u["tipster_id"]) if u["tipster_id"] else None
+            tips[u["tipster_id"]] = t["name"] if t else "Sin tipster"
+    if tipster_id:
+        settled = [u for u in settled if u["tipster_id"] == tipster_id]
+        pending = [u for u in pending if u["tipster_id"] == tipster_id]
+    since = (now_local() - timedelta(days=30)).strftime("%Y-%m-%d")
+    per_tipster = []
+    for tid in sorted({u["tipster_id"] for u in settled + pending}, key=lambda t: t or 0):
+        us = [u for u in settled if u["tipster_id"] == tid]
+        s = summarize(us)
+        s.update(tipster_id=tid, name=tips.get(tid, "?"),
+                 pending=sum(1 for u in pending if u["tipster_id"] == tid),
+                 curve=curve(us))
+        per_tipster.append(s)
+    per_tipster.sort(key=lambda s: -s["profit"])
+    return {
+        "tipster_id": tipster_id,
+        "name": tips.get(tipster_id) if tipster_id else "Todos",
+        "total": summarize(settled),
+        "last30": summarize([u for u in settled if u["date"] >= since]),
+        "months": monthly(settled),
+        "curve": curve(settled),
+        "pending": len(pending),
+        "at_risk": round(sum(u["stake"] for u in pending), 2),
+        "tipsters": per_tipster,
+        "color_order": sorted(tips, key=lambda t: t or 0),
+    }

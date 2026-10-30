@@ -14,7 +14,7 @@ import io
 import re
 from datetime import datetime
 
-from .betlogic import realized_profit
+from .betlogic import MONEY_EPS, realized_profit
 
 HEADER = [
     "Date", "Type", "Sport", "Label", "Odds", "Stake", "State",
@@ -39,7 +39,7 @@ BET_ANALYTIX_SPORTS = {
 }
 SPORTS = list(BET_ANALYTIX_SPORTS) + ["Other"]
 
-EPS = 0.01
+EPS = MONEY_EPS
 
 
 def to_betanalytix_sport(sport):

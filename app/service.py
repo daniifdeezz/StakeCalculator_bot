@@ -174,20 +174,3 @@ def build_exports(user_id, mode="new", month=None):
         ids = [i for e in entries for i in e[2]]
         out.append((name, build_csv([e[1] for e in entries]), len(entries), ids))
     return out, pending
-
-
-def tipster_summary(user_id):
-    """[(name, n_settled, staked, profit, n_pending)] per tipster."""
-    tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
-    acc = OrderedDict()
-    for b in db.bets_where(user_id, "state='saved'"):
-        name = tips.get(b["tipster_id"]) or (db.tipster(b["tipster_id"]) or {}).get("name", "?")
-        a = acc.setdefault(name, [0, 0.0, 0.0, 0])
-        p = realized_profit(b)
-        if p is None:
-            a[3] += 1
-        else:
-            a[0] += 1
-            a[1] += 0.0 if b.get("is_freebet") else (b["stake"] or 0)
-            a[2] += p
-    return [(k, *v) for k, v in acc.items()]

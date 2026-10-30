@@ -28,6 +28,7 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
      | `DATA_DIR` | `/data` |
      | `OPENROUTER_MODEL` | opcional; por defecto `anthropic/claude-sonnet-5.5` |
      | `BOT_TIMEZONE` | opcional; por defecto `Europe/Madrid` |
+     | `WEB_SECRET` | opcional; clave de las sesiones web (por defecto se deriva de `BOT_TOKEN`) |
 
 5. Railway arranca `uvicorn app.main:app` (ver `railway.json`) y comprueba
    `/health`. Escríbele `/start` al bot.
@@ -46,6 +47,13 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - La **fecha** guardada es la de la apuesta (sale en cada tarjeta con 📅).
   Si no aparece en el ticket se avisa con ⚠️; corrígela con
   `/editar 12 fecha 30/10 22:35`.
+- `/estadisticas` — por tipster: beneficio, yield, acierto, cuota media,
+  racha, máxima caída, últimos 30 días, por mes y gráfica (o
+  `/estadisticas pepe` para uno). Con "Todos" compara a los tipsters.
+- `/web` — te manda un enlace (un solo uso, 15 min) al **panel web**:
+  importar en bloque (arrastrar capturas o pegar historial), revisar y
+  corregir en tabla, asignar tipster en bloque, unir apuestas, estadísticas
+  con gráfica y exportar un ZIP con los CSV. La sesión dura 30 días.
 - `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
   `/resumen`, `/backup`, `/ayuda`.
 

@@ -1,0 +1,117 @@
+import io
+import zipfile
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app import charts, service, stats, web
+from tests.test_flow import fake_extract, raw_bet
+
+UID = 42
+H = {"X-BT": "1"}
+
+
+@pytest.fixture
+def client(fresh_db, monkeypatch):
+    monkeypatch.setattr(web, "ALLOWED_USERS", {UID})
+    monkeypatch.setattr(web, "PUBLIC_URL", "https://example.up.railway.app")
+    app = FastAPI()
+    app.include_router(web.router)
+    c = TestClient(app, base_url="https://testserver")
+    link = web.login_link(UID)
+    r = c.get(link.replace("https://example.up.railway.app", ""), follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/web"
+    return c
+
+
+def test_login_is_one_time_and_required(fresh_db, monkeypatch):
+    monkeypatch.setattr(web, "ALLOWED_USERS", {UID})
+    monkeypatch.setattr(web, "PUBLIC_URL", "https://example.up.railway.app")
+    app = FastAPI()
+    app.include_router(web.router)
+    c = TestClient(app, base_url="https://testserver")
+    assert c.get("/api/me").status_code == 401
+    path = web.login_link(UID).split("://", 1)[1].split("/", 1)[1]
+    assert c.get("/" + path, follow_redirects=False).headers["location"] == "/web"
+    c2 = TestClient(app, base_url="https://testserver")
+    assert c2.get("/" + path, follow_redirects=False).headers["location"].endswith("expired")
+    assert c.get("/web/login?t=forged.token", follow_redirects=False).headers["location"].endswith("expired")
+
+
+def test_mutations_need_header(client):
+    assert client.post("/api/tipsters", json={"name": "X"}).status_code == 403
+    assert client.post("/api/tipsters", json={"name": "X"}, headers=H).status_code == 200
+
+
+def test_web_flow(client, monkeypatch):
+    legs = [raw_bet(),
+            raw_bet(market_raw="Hándicap (0:1) - Empate", selection="Empate (Real Madrid -1) EH",
+                    team_side="draw", odds=4.0, stake=3.33)]
+    monkeypatch.setattr(service, "extract", fake_extract(legs))
+    r = client.post("/api/import", data={"text": "", "note": ""},
+                    files=[("files", ("a.png", b"\x89PNG", "image/png"))], headers=H)
+    assert r.status_code == 200 and r.json()["new"] == 2
+
+    drafts = client.get("/api/drafts").json()["bets"]
+    assert len(drafts) == 2 and drafts[0]["date_source"] == "slip"
+    tid = client.post("/api/tipsters", json={"name": "Pepe"}, headers=H).json()["id"]
+
+    # edit a draft cell before saving
+    b = client.patch("/api/bets/%d" % drafts[0]["id"], json={"date": "30/10/2026 20:40"}, headers=H).json()
+    assert b["date"] == "2026-10-30 20:40"
+    assert client.patch("/api/bets/%d" % drafts[0]["id"], json={"odds": "0.5"}, headers=H).status_code == 400
+
+    r = client.post("/api/drafts/save", json={"items": [{"id": d["id"], "tipster_id": tid} for d in drafts]},
+                    headers=H).json()
+    assert r["saved"] == 2 and r["suggestions"][0]["label"] == "Real Madrid AH -1"
+
+    g = client.post("/api/groups", json={"ids": r["suggestions"][0]["ids"], "approx": False}, headers=H).json()
+    assert g["exact"]
+
+    bets = client.get("/api/bets?sec=p").json()
+    assert len(bets["bets"]) == 2 and bets["months"] == ["2026-10"]
+    assert bets["bets"][0]["group"]["label"] == "Real Madrid AH -1"
+
+    # settle: Madrid won by exactly 1 -> push for the group
+    home = next(x for x in bets["bets"] if x["selection"].startswith("Real Madrid"))
+    draw = next(x for x in bets["bets"] if x["selection"].startswith("Empate"))
+    client.patch("/api/bets/%d" % home["id"], json={"status": "lost"}, headers=H)
+    client.patch("/api/bets/%d" % draw["id"], json={"status": "won"}, headers=H)
+
+    st = client.get("/api/stats").json()
+    assert st["total"]["n"] == 1 and st["total"]["pushes"] == 1     # group counts once
+    assert st["months"][0]["month"] == "2026-10"
+
+    r = client.post("/api/export", json={"mode": "new"}, headers=H)
+    assert r.status_code == 200 and r.headers["x-files"] == "1"
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert z.namelist() == ["betanalytix_Pepe_2026-10.csv"]
+    assert client.post("/api/export", json={"mode": "new"}, headers=H).status_code == 404
+
+
+def test_page_served(client):
+    r = client.get("/web")
+    assert r.status_code == 200 and "BetTracker" in r.text
+
+
+def test_stats_and_charts(fresh_db, monkeypatch):
+    import asyncio
+    from app import db
+    bets = [raw_bet(event="A%d vs B" % i, status="won" if i % 3 else "lost", payout=21.0,
+                    placed_at="2026-%02d-%02d 20:00" % (9 + i % 2, 1 + i)) for i in range(12)]
+    monkeypatch.setattr(service, "extract", fake_extract(bets))
+    res = asyncio.run(service.ingest(1, text="x"))
+    t1, t2 = db.add_tipster(1, "Uno"), db.add_tipster(1, "Dos")
+    for i, bid in enumerate(res["new"]):
+        db.save_batch(1, res["batch_id"], t1 if i % 2 else t2, only_bet=bid)
+    rep = stats.report(1)
+    assert rep["total"]["n"] == 12 and len(rep["tipsters"]) == 2
+    assert rep["total"]["wins"] == 8 and rep["total"]["profit"] == pytest.approx(8 * 11 - 4 * 10)
+    png = charts.compare_chart(rep, rep["color_order"]).getvalue()
+    assert png[:4] == b"\x89PNG"
+    one = stats.report(1, t1)
+    assert one["total"]["n"] == 6
+    assert charts.tipster_chart(one, one["color_order"]).getvalue()[:4] == b"\x89PNG"
+    from app.stats_view import format_report
+    assert "Ranking" in format_report(rep) and "Por mes" in format_report(one)

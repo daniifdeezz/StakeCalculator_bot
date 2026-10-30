@@ -12,9 +12,9 @@ from telegram.ext import (
     ContextTypes, MessageHandler, TypeHandler, filters,
 )
 
-from . import browse, db, service
+from . import browse, db, service, stats_view, web
 from .betlogic import STATUS_ES, dedup_key, parse_date
-from .config import ALLOWED_USERS, now_local
+from .config import ALLOWED_USERS, PUBLIC_URL, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
 from .extract import ExtractError
@@ -48,7 +48,9 @@ HELP = (
     "/editar 12 cuota 2.10 — corregir (fecha, cuota, stake, estado, pago, seleccion, partido, tipster)\n"
     "/borrar 12 — eliminar una apuesta\n"
     "/tipsters, /nuevotipster Nombre, /borrartipster Nombre\n"
-    "/resumen — beneficio por tipster\n"
+    "/estadisticas — beneficio, yield, racha y gráfica por tipster "
+    "(<code>/estadisticas pepe</code> para uno)\n"
+    "/web — enlace al panel web (importar en bloque, editar en tabla, exportar)\n"
     "/backup — copia de la base de datos"
 )
 
@@ -471,18 +473,14 @@ async def cmd_del_tipster(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if n else "No existe ese tipster.")
 
 
-async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    rows = service.tipster_summary(update.message.from_user.id)
-    if not rows:
-        await reply(update.message, "Aún no hay apuestas guardadas.")
+async def cmd_web(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not PUBLIC_URL:
+        await reply(update.message, "El panel web necesita el dominio público de Railway "
+                                    "(Settings → Networking → Generate Domain).")
         return
-    lines = ["<b>Resumen por tipster</b>"]
-    for name, n, staked, profit, pend in rows:
-        yld = (profit / staked * 100) if staked else 0.0
-        lines.append("• <b>%s</b>: %d resueltas · %s · yield %+.1f%%%s" % (
-            esc(name), n, ("+" if profit >= 0 else "") + money(profit), yld,
-            " · %d pend." % pend if pend else ""))
-    await reply(update.message, "\n".join(lines))
+    link = web.login_link(update.message.from_user.id)
+    await reply(update.message, "🌐 <a href=\"%s\">Abrir el panel web</a>\n"
+                "<i>Enlace de un solo uso, caduca en 15 minutos. La sesión dura 30 días.</i>" % esc(link))
 
 
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -499,7 +497,8 @@ COMMANDS = [
     ("separar", "Deshacer un grupo"), ("editar", "Corregir una apuesta"),
     ("borrar", "Eliminar una apuesta"), ("tipsters", "Ver tipsters"),
     ("nuevotipster", "Crear tipster"), ("borrartipster", "Archivar tipster"),
-    ("resumen", "Beneficio por tipster"), ("backup", "Copia de la base de datos"),
+    ("estadisticas", "Estadísticas por tipster"), ("web", "Abrir el panel web"),
+    ("backup", "Copia de la base de datos"),
     ("ayuda", "Cómo funciona"),
 ]
 
@@ -514,10 +513,13 @@ def build_application(token, updater=True):
                      ("apuestas", browse.cmd_bets), ("buscar", browse.cmd_search), ("exportar", cmd_export), ("editar", cmd_edit),
                      ("borrar", cmd_delete), ("unir", cmd_join), ("separar", cmd_split),
                      ("tipsters", cmd_tipsters), ("nuevotipster", cmd_add_tipster),
-                     ("borrartipster", cmd_del_tipster), ("resumen", cmd_summary),
+                     ("borrartipster", cmd_del_tipster), ("estadisticas", stats_view.cmd_stats),
+                     ("stats", stats_view.cmd_stats), ("resumen", stats_view.cmd_stats),
+                     ("web", cmd_web),
                      ("backup", cmd_backup)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(browse.on_browse, pattern=r"^l"))
+    app.add_handler(CallbackQueryHandler(stats_view.on_stats, pattern=r"^es:"))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
     app.add_handler(MessageHandler(

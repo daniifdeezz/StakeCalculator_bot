@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BetTracker</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #f2f1ed; --border: rgba(11,11,11,.10);
+  --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9; --baseline: #c3c2b7;
+  --accent: #2a78d6; --accent-ink: #ffffff; --pos: #006300; --neg: #c42f2f; --warn-bg: #fff4d6; --warn-ink: #6b4a00;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
+  --bar-pos: #2a78d6; --bar-neg: #e34948;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --border: rgba(255,255,255,.10);
+    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a; --baseline: #383835;
+    --accent: #3987e5; --pos: #0ca30c; --neg: #e66767; --warn-bg: #3a2f12; --warn-ink: #f5d58a;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+    --bar-pos: #3987e5; --bar-neg: #e66767;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --border: rgba(255,255,255,.10);
+  --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a; --baseline: #383835;
+  --accent: #3987e5; --pos: #0ca30c; --neg: #e66767; --warn-bg: #3a2f12; --warn-ink: #f5d58a;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+  --bar-pos: #3987e5; --bar-neg: #e66767;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--border); }
+.bar { max-width: 1180px; margin: 0 auto; padding: 0 16px; display: flex; align-items: center; gap: 16px; min-height: 52px; flex-wrap: wrap; }
+.brand { font-weight: 700; letter-spacing: -.01em; }
+nav { display: flex; gap: 4px; flex: 1; overflow-x: auto; }
+nav button { background: none; border: 0; color: var(--ink-2); padding: 14px 10px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 64px; }
+section[hidden] { display: none; }
+h2 { font-size: 18px; margin: 0 0 12px; }
+h3 { font-size: 15px; margin: 24px 0 8px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.grow { flex: 1; min-width: 160px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+button, select, input, textarea { font: inherit; color: var(--ink); }
+.btn { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+.btn:hover { border-color: var(--baseline); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+.btn.danger { color: var(--neg); }
+.btn:disabled { opacity: .5; cursor: default; }
+.link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
+select, input[type=text], input[type=search], textarea { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
+textarea { width: 100%; min-height: 110px; resize: vertical; }
+.drop { display: block; border: 2px dashed var(--baseline); border-radius: 10px; padding: 26px 16px; text-align: center; cursor: pointer; background: var(--surface); }
+.drop.over { border-color: var(--accent); }
+.drop input { display: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { background: var(--surface-2); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
+.msg { margin: 12px 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
+.msg.error { color: var(--neg); }
+.tablewrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: middle; white-space: nowrap; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--surface); }
+td.num, th.num { text-align: right; }
+td input[type=text] { display: block; width: 100%; min-width: 60px; padding: 4px 6px; border-color: transparent; background: transparent; }
+td input[type=text]:hover, td input[type=text]:focus { border-color: var(--border); background: var(--surface); }
+td input.w-odds { width: 68px; text-align: right; margin-left: auto; }
+td input.w-stake { width: 76px; text-align: right; margin-left: auto; }
+td input.w-date { width: 152px; }
+td input.w-sel { min-width: 200px; }
+td input.w-ev { min-width: 190px; }
+td select { padding: 4px 6px; }
+tr.selected td { background: var(--surface-2); }
+.pos { color: var(--pos); } .neg { color: var(--neg); }
+.warn { display: inline-block; margin-top: 2px; background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 1px 6px; font-size: 12px; white-space: normal; }
+.badge { display: inline-block; border-radius: 6px; padding: 0 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.tile .k { font-size: 12px; color: var(--muted); }
+.tile .v { font-size: 22px; font-weight: 650; margin-top: 2px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0 8px; font-size: 12px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.mbar { display: inline-block; height: 8px; border-radius: 4px; vertical-align: middle; }
+.actions { position: sticky; bottom: 0; background: var(--page); padding: 10px 0; }
+.pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 8px; }
+#login { max-width: 460px; margin: 12vh auto; text-align: center; }
+@media (max-width: 720px) {
+  .tile .v { font-size: 18px; }
+  .bar { gap: 0 12px; }
+  .brand { flex: 1; padding: 12px 0 0; }
+  #logout { padding-top: 12px; }
+  nav { order: 3; flex-basis: 100%; }
+  nav button { padding: 10px 8px; }
+  /* bet tables become one card per bet */
+  table.cards thead { display: none; }
+  table.cards, table.cards tbody { display: block; }
+  table.cards tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 10px 12px; border-bottom: 1px solid var(--grid); }
+  table.cards td { display: block; border: 0; padding: 0; white-space: normal; text-align: left; }
+  table.cards td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); }
+  table.cards td.wide { grid-column: 1 / -1; }
+  table.cards td input[type=text] { border-color: var(--border); background: var(--surface); width: 100%; min-width: 0; text-align: left; margin: 0; }
+  table.cards td select { width: 100%; }
+  .hide-sm { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <span class="brand">BetTracker</span>
+    <nav id="tabs" role="tablist">
+      <button role="tab" data-tab="import" aria-selected="true">Importar</button>
+      <button role="tab" data-tab="bets">Apuestas</button>
+      <button role="tab" data-tab="stats">Estadísticas</button>
+      <button role="tab" data-tab="export">Exportar</button>
+    </nav>
+    <button class="link small" id="logout">Salir</button>
+  </div>
+</header>
+
+<div id="login" class="card" hidden>
+  <h2>Panel de BetTracker</h2>
+  <p>Para entrar, escribe <b>/web</b> al bot de Telegram y abre el enlace que te manda.</p>
+  <p class="muted small" id="login-note"></p>
+</div>
+
+<main id="app" hidden>
+  <!-- IMPORTAR -->
+  <section id="tab-import">
+    <h2>Importar apuestas</h2>
+    <div class="card">
+      <label class="drop" id="drop">
+        <input type="file" id="files" multiple accept="image/*,.txt,.csv">
+        <b>Arrastra aquí capturas</b> o toca para elegirlas<br>
+        <span class="muted small">También .txt / .csv con el historial · hasta 40 archivos</span>
+      </label>
+      <div class="chips" id="file-chips"></div>
+      <h3>…o pega el historial copiado</h3>
+      <textarea id="paste" placeholder="Pega aquí el historial de la casa (p. ej. Mis apuestas de Winamax)"></textarea>
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="note" class="grow" placeholder="Nota opcional para la IA (p. ej. «todas en directo»)">
+        <button class="btn primary" id="read-btn">Leer apuestas</button>
+      </div>
+      <div id="import-msg"></div>
+    </div>
+
+    <h3>Por guardar <span class="muted" id="draft-count"></span></h3>
+    <p class="muted small" style="margin-top:0">Revisa, corrige lo que haga falta (se guarda al salir de cada celda) y asigna el tipster.</p>
+    <div class="row" style="margin-bottom:8px">
+      <label class="small"><input type="checkbox" id="draft-all"> Todas</label>
+      <select id="draft-bulk-tip"></select>
+      <button class="btn" id="draft-apply">Aplicar tipster a las marcadas</button>
+    </div>
+    <div class="tablewrap"><table id="drafts" class="cards"></table></div>
+    <div class="actions row">
+      <button class="btn primary" id="draft-save">Guardar marcadas</button>
+      <button class="btn danger" id="draft-discard">Descartar marcadas</button>
+    </div>
+    <div id="suggestions"></div>
+  </section>
+
+  <!-- APUESTAS -->
+  <section id="tab-bets" hidden>
+    <h2>Apuestas</h2>
+    <div class="row" style="margin-bottom:10px">
+      <select id="f-sec"><option value="a">Todas</option><option value="p">Pendientes</option><option value="f">Resueltas</option></select>
+      <select id="f-month"><option value="">Todos los meses</option></select>
+      <select id="f-tip"><option value="0">Todos los tipsters</option></select>
+      <input type="search" id="f-q" class="grow" placeholder="Buscar equipo, selección, competición…">
+    </div>
+    <div id="bets-summary" class="muted" style="margin-bottom:8px"></div>
+    <div class="tablewrap"><table id="bets" class="cards"></table></div>
+    <div class="pager" id="pager"></div>
+    <div class="actions row">
+      <button class="btn" id="join-btn" disabled title="Junta varias apuestas en una línea asiática: EH -1 + EH empate = AH -1, Más 2.5 + Más 3 = Más 2.75">🔗 Unir marcadas</button>
+      <button class="btn danger" id="del-btn" disabled>Borrar marcadas</button>
+      <span id="bets-msg" class="small"></span>
+    </div>
+  </section>
+
+  <!-- ESTADISTICAS -->
+  <section id="tab-stats" hidden>
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 style="margin:0">Estadísticas</h2>
+      <select id="s-tip"><option value="0">Todos los tipsters</option></select>
+    </div>
+    <div class="tiles" id="tiles"></div>
+    <div class="card" style="margin-top:12px">
+      <div class="row" style="justify-content:space-between">
+        <b id="chart-title">Beneficio acumulado</b>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="chart" id="chart"></div>
+    </div>
+    <div id="ranking"></div>
+    <h3>Por mes</h3>
+    <div class="tablewrap"><table id="months"></table></div>
+  </section>
+
+  <!-- EXPORTAR -->
+  <section id="tab-export" hidden>
+    <h2>Exportar a Bet-Analytix</h2>
+    <div class="card">
+      <p style="margin-top:0">Descarga un ZIP con <b>un CSV por tipster y mes</b>. Importa cada archivo en Bet-Analytix.
+        Solo se exportan apuestas resueltas.</p>
+      <div class="row">
+        <button class="btn primary" data-export="new">Nuevas (sin exportar)</button>
+        <button class="btn" data-export="all">Todas</button>
+        <select id="e-month"></select>
+        <button class="btn" data-export="month">Ese mes</button>
+      </div>
+      <p class="muted small">«Nuevas» marca las apuestas como exportadas, igual que /exportar en el bot.</p>
+      <div id="export-msg"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const STATUS = {pending: "Pendiente", won: "Ganada", lost: "Perdida", void: "Nula",
+  half_won: "½ Ganada", half_lost: "½ Perdida", cashout: "Cashout"};
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const nf = new Intl.NumberFormat("es-ES", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const money = v => v == null ? "" : nf.format(v) + " €";
+const signed = v => v == null ? "" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf.format(Math.abs(v)) + " €";
+const pct = v => (v > 0 ? "+" : "") + v.toFixed(1).replace(".", ",") + " %";
+const cls = v => v > 0.004 ? "pos" : v < -0.004 ? "neg" : "";
+function fmtDate(d) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?/.exec(d || "");
+  return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? " " + m[4] : ""}` : "";
+}
+const monthName = m => { const [y, mo] = m.split("-"); return ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"][+mo - 1] + " " + y; };
+
+let tipsters = [];
+
+async function api(path, opts = {}) {
+  const o = {credentials: "same-origin", ...opts, headers: {...(opts.headers || {})}};
+  if (o.method && o.method !== "GET") o.headers["X-BT"] = "1";
+  if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers["Content-Type"] = "application/json"; delete o.json; }
+  const r = await fetch(path, o);
+  if (r.status === 401) { showLogin(); throw new Error("401"); }
+  if (!r.ok) {
+    let detail = r.statusText;
+    try { detail = (await r.json()).detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  return r;
+}
+const getJSON = async (p, o) => (await api(p, o)).json();
+
+function showLogin() {
+  $("#app").hidden = true; $("#login").hidden = false; $("#logout").hidden = true;
+  if (new URLSearchParams(location.search).get("login") === "expired")
+    $("#login-note").textContent = "Ese enlace ha caducado o ya se usó. Pide otro con /web.";
+}
+function flash(el, text, error = false) {
+  el.innerHTML = text ? `<div class="msg ${error ? "error" : ""}">${text}</div>` : "";
+}
+
+/* ── tabs ─────────────────────────────────────────────── */
+const loaders = {};
+$$("#tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+function showTab(name) {
+  $$("#tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
+  $$("main > section").forEach(s => s.hidden = s.id !== "tab-" + name);
+  try { localStorage.setItem("bt-tab", name); } catch (_) {}
+  loaders[name] && loaders[name]();
+}
+
+function tipsterOptions(selected, {allowNew = true, placeholder = null} = {}) {
+  let html = placeholder ? `<option value="0">${esc(placeholder)}</option>` : "";
+  html += tipsters.map(t => `<option value="${t.id}" ${t.id === selected ? "selected" : ""}>${esc(t.name)}</option>`).join("");
+  if (allowNew) html += `<option value="new">➕ Nuevo tipster…</option>`;
+  return html;
+}
+async function newTipster() {
+  const name = (prompt("Nombre del nuevo tipster:") || "").trim();
+  if (!name) return null;
+  const r = await getJSON("/api/tipsters", {method: "POST", json: {name}});
+  tipsters = r.tipsters;
+  refreshTipsterSelects();
+  return r.id;
+}
+function refreshTipsterSelects() {
+  $("#draft-bulk-tip").innerHTML = tipsterOptions(tipsters[0]?.id, {placeholder: "Elige tipster"});
+  const keep = (sel, ph) => { const v = sel.value; sel.innerHTML = `<option value="0">${ph}</option>` + tipsterOptions(null, {allowNew: false}); sel.value = v; };
+  keep($("#f-tip"), "Todos los tipsters");
+  keep($("#s-tip"), "Todos los tipsters");
+}
+
+/* ── editable cells ───────────────────────────────────── */
+function betCells(b) {
+  return `
+    <td data-label="Fecha"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${b.date_source === "slip" ? "Fecha del ticket" : b.date_source === "kickoff" ? "Fecha del partido (el ticket no la muestra)" : "Fecha de envío (el ticket no la muestra)"}">${b.date_source !== "slip" ? `<div class="muted small">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</div>` : ""}</td>
+    <td class="wide" data-label="Partido"><input type="text" class="w-ev" data-f="event" value="${esc(b.event)}"></td>
+    <td class="wide" data-label="Selección"><input type="text" class="w-sel" data-f="selection" value="${esc(b.selection)}">${b.review ? `<div class="warn">⚠️ ${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge">🔗 ${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
+    <td class="num" data-label="Cuota"><input type="text" class="w-odds" data-f="odds" value="${b.odds ?? ""}"></td>
+    <td class="num" data-label="Stake"><input type="text" class="w-stake" data-f="stake" value="${b.stake ?? ""}"></td>
+    <td data-label="Estado"><select data-f="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === b.status ? "selected" : ""}>${v}</option>`).join("")}</select></td>`;
+}
+async function saveCell(el, id, onSaved) {
+  const f = el.dataset.f;
+  const body = {[f]: el.value};
+  if (f === "status" && el.value === "cashout") {
+    const amount = prompt("¿Cuánto cobraste con el cashout? (importe total)");
+    if (amount === null) return onSaved && onSaved();
+    body.payout = amount;
+  }
+  try {
+    el.disabled = true;
+    const b = await getJSON(`/api/bets/${id}`, {method: "PATCH", json: body});
+    onSaved && onSaved(b);
+  } catch (e) {
+    if (e.message !== "401") alert(e.message);
+    onSaved && onSaved();
+  } finally { el.disabled = false; }
+}
+function wireRow(tr, id, onSaved) {
+  $$("input[data-f]", tr).forEach(inp => {
+    inp.dataset.orig = inp.value;
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") inp.blur(); });
+    inp.addEventListener("change", () => saveCell(inp, id, onSaved));
+  });
+  $$("select[data-f]", tr).forEach(sel => sel.addEventListener("change", () => saveCell(sel, id, onSaved)));
+  $$("[data-ungroup]", tr).forEach(btn => btn.addEventListener("click", async () => {
+    await api(`/api/groups/${btn.dataset.ungroup}`, {method: "DELETE"});
+    onSaved && onSaved();
+  }));
+}
+
+/* ── import ───────────────────────────────────────────── */
+let pickedFiles = [];
+const drop = $("#drop");
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => addFiles(e.dataTransfer.files));
+$("#files").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
+function addFiles(list) {
+  pickedFiles.push(...list);
+  $("#file-chips").innerHTML = pickedFiles.map((f, i) => `<span class="chip">${esc(f.name)} <button class="link" data-rm="${i}" aria-label="Quitar">×</button></span>`).join("");
+  $$("[data-rm]").forEach(b => b.addEventListener("click", () => { pickedFiles.splice(+b.dataset.rm, 1); addFiles([]); }));
+}
+$("#read-btn").addEventListener("click", async () => {
+  const text = $("#paste").value.trim();
+  if (!pickedFiles.length && !text) return flash($("#import-msg"), "Sube capturas o pega el historial.", true);
+  const fd = new FormData();
+  pickedFiles.forEach(f => fd.append("files", f));
+  fd.append("text", text); fd.append("note", $("#note").value);
+  const btn = $("#read-btn"); btn.disabled = true;
+  flash($("#import-msg"), `⏳ Leyendo ${pickedFiles.length ? pickedFiles.length + " archivo(s)" : "el historial"}… puede tardar un poco.`);
+  try {
+    const r = await getJSON("/api/import", {method: "POST", body: fd});
+    const parts = [`<b>${r.new}</b> nueva(s)`];
+    if (r.updated) parts.push(`${r.updated} actualizada(s)`);
+    if (r.dups) parts.push(`${r.dups} ya registrada(s)`);
+    if (r.failed) parts.push(`⚠️ ${r.failed} parte(s) sin leer: vuelve a subirlas`);
+    flash($("#import-msg"), parts.join(" · "));
+    pickedFiles = []; addFiles([]); $("#paste").value = "";
+    loadDrafts();
+  } catch (e) { if (e.message !== "401") flash($("#import-msg"), esc(e.message), true); }
+  finally { btn.disabled = false; }
+});
+
+let drafts = [];
+async function loadDrafts() {
+  drafts = (await getJSON("/api/drafts")).bets;
+  $("#draft-count").textContent = drafts.length ? `(${drafts.length})` : "";
+  const t = $("#drafts");
+  if (!drafts.length) { t.innerHTML = `<tr><td class="muted">No hay apuestas pendientes de guardar.</td></tr>`; return; }
+  const def = tipsters[0]?.id;
+  t.innerHTML = `<thead><tr><th></th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th></tr></thead><tbody>` +
+    drafts.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" checked></td>${betCells(b)}
+      <td data-label="Tipster"><select class="tip">${tipsterOptions(b.tipster_id || def, {placeholder: tipsters.length ? null : "Elige tipster"})}</select></td></tr>`).join("") + "</tbody>";
+  $$("tbody tr", t).forEach(tr => {
+    const id = +tr.dataset.id;
+    wireRow(tr, id, () => {});
+    $(".tip", tr).addEventListener("change", async e => {
+      if (e.target.value === "new") { const nid = await newTipster(); e.target.innerHTML = tipsterOptions(nid); }
+    });
+  });
+  $("#draft-all").checked = true;
+}
+$("#draft-all").addEventListener("change", e => $$("#drafts .pick").forEach(c => c.checked = e.target.checked));
+$("#draft-bulk-tip").addEventListener("change", async e => {
+  if (e.target.value === "new") { const nid = await newTipster(); if (nid) e.target.value = nid; }
+});
+$("#draft-apply").addEventListener("click", () => {
+  const v = $("#draft-bulk-tip").value;
+  if (!+v) return;
+  $$("#drafts tbody tr").forEach(tr => { if ($(".pick", tr).checked) { const s = $(".tip", tr); s.innerHTML = tipsterOptions(+v); s.value = v; } });
+});
+$("#draft-save").addEventListener("click", async () => {
+  const items = $$("#drafts tbody tr").filter(tr => $(".pick", tr).checked)
+    .map(tr => ({id: +tr.dataset.id, tipster_id: +$(".tip", tr).value || 0}));
+  if (!items.length) return;
+  if (items.some(i => !i.tipster_id)) return alert("Falta el tipster en alguna apuesta marcada.");
+  const r = await getJSON("/api/drafts/save", {method: "POST", json: {items}});
+  renderSuggestions(r.suggestions);
+  flash($("#import-msg"), `✅ ${r.saved} guardada(s).`);
+  loadDrafts();
+});
+$("#draft-discard").addEventListener("click", async () => {
+  const ids = $$("#drafts tbody tr").filter(tr => $(".pick", tr).checked).map(tr => +tr.dataset.id);
+  if (!ids.length || !confirm(`¿Descartar ${ids.length} apuesta(s)?`)) return;
+  await api("/api/bets/discard", {method: "POST", json: {ids}});
+  loadDrafts();
+});
+function renderSuggestions(list) {
+  $("#suggestions").innerHTML = list.map((s, i) => `<div class="msg">🔗 Las apuestas ${s.ids.map(x => "#" + x).join(", ")} (${esc(s.event)}) equivalen a <b>${esc(s.label)} @ ${s.odds.toFixed(3)}</b> · ${money(s.stake)}
+     <button class="btn" data-sg="${i}">Agrupar</button></div>`).join("");
+  $$("[data-sg]").forEach(b => b.addEventListener("click", async () => {
+    try {
+      const g = await getJSON("/api/groups", {method: "POST", json: {ids: list[+b.dataset.sg].ids, approx: false}});
+      b.parentElement.innerHTML = `✅ Agrupadas: <b>${esc(g.label)} @ ${g.odds.toFixed(3)}</b>`;
+    } catch (e) { alert(e.message); }
+  }));
+}
+
+/* ── bets ─────────────────────────────────────────────── */
+let bets = [], page = 0;
+const PAGE = 50;
+let qTimer;
+["#f-sec", "#f-month", "#f-tip"].forEach(s => $(s).addEventListener("change", () => { page = 0; loadBets(); }));
+$("#f-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(() => { page = 0; loadBets(); }, 300); });
+async function loadBets() {
+  const p = new URLSearchParams({sec: $("#f-sec").value, month: $("#f-month").value, tipster: $("#f-tip").value, q: $("#f-q").value});
+  const r = await getJSON("/api/bets?" + p);
+  bets = r.bets;
+  const fm = $("#f-month"), cur = fm.value;
+  fm.innerHTML = `<option value="">Todos los meses</option>` + r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
+  fm.value = cur;
+  $("#e-month").innerHTML = r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
+  renderBets();
+}
+function renderBets() {
+  const settled = bets.filter(b => b.status !== "pending");
+  const profit = settled.reduce((a, b) => a + (b.profit || 0), 0);
+  const staked = settled.reduce((a, b) => a + (b.is_freebet ? 0 : b.stake || 0), 0);
+  const risk = bets.filter(b => b.status === "pending").reduce((a, b) => a + (b.stake || 0), 0);
+  $("#bets-summary").innerHTML = `${bets.length} apuesta(s)` + (settled.length ? ` · <span class="${cls(profit)}">${signed(profit)}</span> · yield ${staked ? pct(profit / staked * 100) : "—"}` : "") + (risk ? ` · ${money(risk)} en juego` : "");
+  const pages = Math.max(1, Math.ceil(bets.length / PAGE));
+  page = Math.min(page, pages - 1);
+  const shown = bets.slice(page * PAGE, (page + 1) * PAGE);
+  const t = $("#bets");
+  t.innerHTML = `<thead><tr><th></th><th>#</th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th><th class="num">Beneficio</th></tr></thead><tbody>` +
+    (shown.length ? shown.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick"></td><td class="muted">#${b.id}</td>${betCells(b)}
+      <td data-label="Tipster"><select data-f="tipster_id">${tipsterOptions(b.tipster_id, {allowNew: false})}</select></td>
+      <td class="num ${cls(b.profit)}" data-label="Beneficio">${b.profit == null ? "—" : signed(b.profit)}</td></tr>`).join("")
+      : `<tr><td colspan="10" class="muted">No hay apuestas con estos filtros.</td></tr>`) + "</tbody>";
+  $$("tbody tr[data-id]", t).forEach(tr => {
+    const id = +tr.dataset.id;
+    wireRow(tr, id, () => loadBets());
+    $("[data-f=tipster_id]", tr).addEventListener("change", e => saveCell(e.target, id, () => loadBets()));
+    $(".pick", tr).addEventListener("change", e => { tr.classList.toggle("selected", e.target.checked); updateBulk(); });
+  });
+  $("#pager").innerHTML = pages > 1 ? `<button class="btn" id="pg-prev" ${page ? "" : "disabled"}>‹ Anterior</button><span class="muted">${page + 1}/${pages}</span><button class="btn" id="pg-next" ${page < pages - 1 ? "" : "disabled"}>Siguiente ›</button>` : "";
+  $("#pg-prev")?.addEventListener("click", () => { page--; renderBets(); });
+  $("#pg-next")?.addEventListener("click", () => { page++; renderBets(); });
+  updateBulk();
+}
+const pickedBets = () => $$("#bets tbody tr[data-id]").filter(tr => $(".pick", tr).checked).map(tr => +tr.dataset.id);
+function updateBulk() {
+  const n = pickedBets().length;
+  $("#join-btn").disabled = n < 2; $("#del-btn").disabled = n < 1;
+}
+$("#join-btn").addEventListener("click", async () => {
+  try {
+    const g = await getJSON("/api/groups", {method: "POST", json: {ids: pickedBets(), approx: true}});
+    $("#bets-msg").innerHTML = `✅ Grupo ${g.id}: <b>${esc(g.label)} @ ${g.odds.toFixed(3)}</b>${g.exact ? "" : " (aproximado: al exportar se usa el beneficio real)"}`;
+    loadBets();
+  } catch (e) { if (e.message !== "401") $("#bets-msg").innerHTML = `<span class="neg">${esc(e.message)}</span>`; }
+});
+$("#del-btn").addEventListener("click", async () => {
+  const ids = pickedBets();
+  if (!confirm(`¿Borrar ${ids.length} apuesta(s)?`)) return;
+  await api("/api/bets/discard", {method: "POST", json: {ids}});
+  loadBets();
+});
+
+/* ── stats ────────────────────────────────────────────── */
+$("#s-tip").addEventListener("change", loadStats);
+async function loadStats() {
+  const tid = +$("#s-tip").value;
+  const r = await getJSON("/api/stats?tipster=" + tid);
+  const s = r.total;
+  const tiles = [
+    ["Beneficio", `<span class="${cls(s.profit)}">${signed(s.profit)}</span>`],
+    ["Yield", `<span class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</span>`],
+    ["Apuestas", `${s.n} <span class="muted small">${s.wins}✅ ${s.losses}❌ ${s.pushes}↩️</span>`],
+    ["Acierto", s.n ? pct(s.hit_rate).replace("+", "") : "—"],
+    ["Apostado", money(s.staked)],
+    ["Cuota media", s.avg_odds ? s.avg_odds.toFixed(2).replace(".", ",") : "—"],
+    ["Racha", s.streak ? `${s.streak[1]} ${s.streak[0] === "W" ? "✅" : "❌"}` : "—"],
+    ["Máx. caída", s.max_drawdown ? "−" + money(s.max_drawdown) : "—"],
+    ["Últimos 30 días", `<span class="${cls(r.last30.profit)}">${signed(r.last30.profit)}</span>`],
+    ["En juego", r.pending ? `${money(r.at_risk)} <span class="muted small">${r.pending}⏳</span>` : "—"],
+  ];
+  $("#tiles").innerHTML = tiles.map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+  const slot = id => { const i = r.color_order.indexOf(id); return i >= 0 && i < 8 ? `var(--s${i + 1})` : "var(--muted)"; };
+  let series;
+  if (tid) series = [{name: r.name, color: slot(tid), points: r.curve}];
+  else series = r.tipsters.filter(t => t.curve.length).sort((a, b) => b.n - a.n).slice(0, 8)
+    .sort((a, b) => r.color_order.indexOf(a.tipster_id) - r.color_order.indexOf(b.tipster_id))
+    .map(t => ({name: t.name, color: slot(t.tipster_id), points: t.curve}));
+  $("#chart-title").textContent = tid ? `${r.name} · beneficio acumulado` : "Beneficio acumulado por tipster";
+  $("#legend").innerHTML = series.length > 1 ? series.map(x => `<span><i style="background:${x.color}"></i>${esc(x.name)}</span>`).join("") : "";
+  drawChart($("#chart"), series);
+
+  $("#ranking").innerHTML = !tid && r.tipsters.length > 1 ? `<h3>Ranking</h3><div class="tablewrap"><table>
+    <thead><tr><th>Tipster</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
+    r.tipsters.map(t => `<tr><td><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${slot(t.tipster_id)};margin-right:6px"></i>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
+
+  const maxAbs = Math.max(1, ...r.months.map(m => Math.abs(m.profit)));
+  $("#months").innerHTML = `<thead><tr><th>Mes</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="hide-sm"></th><th class="num">Yield</th></tr></thead><tbody>` +
+    (r.months.length ? r.months.slice().reverse().map(m => `<tr><td>${m.month === "sin fecha" ? m.month : monthName(m.month)}</td><td class="num">${m.n}</td><td class="num hide-sm">${m.hit_rate.toFixed(1).replace(".", ",")} %</td><td class="num hide-sm">${money(m.staked)}</td>
+      <td class="num ${cls(m.profit)}">${signed(m.profit)}</td>
+      <td class="hide-sm" style="width:120px"><span class="mbar" style="width:${Math.round(Math.abs(m.profit) / maxAbs * 110)}px;background:${m.profit >= 0 ? "var(--bar-pos)" : "var(--bar-neg)"}"></span></td>
+      <td class="num ${cls(m.yield)}">${pct(m.yield)}</td></tr>`).join("") : `<tr><td colspan="7" class="muted">Sin apuestas resueltas.</td></tr>`) + "</tbody>";
+}
+
+let lastChart = null;
+window.addEventListener("resize", () => { if (lastChart && !$("#tab-stats").hidden) drawChart(...lastChart); });
+function drawChart(box, series) {
+  lastChart = [box, series];
+  const pts = series.map(s => ({...s, pts: s.points.map(([d, v]) => [Date.parse(d.replace(" ", "T")), v]).filter(p => !isNaN(p[0]))}));
+  const all = pts.flatMap(s => s.pts);
+  if (!all.length) { box.innerHTML = `<p class="muted">Sin apuestas resueltas todavía.</p>`; return; }
+  // drawn at the box's real width so text stays 11px on a phone
+  const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
+  const H = narrow ? 240 : 320, L = 56, T = 12, B = 28;
+  const labels = series.length <= 4 && !narrow, R = labels ? 120 : 12;
+  let x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]));
+  if (x1 === x0) { x0 -= 864e5; x1 += 864e5; }
+  let y0 = Math.min(0, ...all.map(p => p[1])), y1 = Math.max(0, ...all.map(p => p[1]));
+  if (y1 === y0) y1 = y0 + 10;
+  const step = niceStep((y1 - y0) / 4);
+  y0 = Math.floor(y0 / step) * step; y1 = Math.ceil(y1 / step) * step;
+  const sx = t => L + (t - x0) / (x1 - x0) * (W - L - R);
+  const sy = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
+  let g = "";
+  for (let v = y0; v <= y1 + 1e-9; v += step) {
+    g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${Math.abs(v) < 1e-9 ? "baseline" : "grid"})" stroke-width="1"/>`;
+    g += `<text x="${L - 8}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v > 0 ? "+" : ""}${Math.round(v)} €</text>`;
+  }
+  const ticks = narrow ? 3 : 5;
+  for (let i = 0; i <= ticks; i++) {
+    const t = x0 + (x1 - x0) * i / ticks, d = new Date(t);
+    g += `<text x="${sx(t)}" y="${H - 8}" text-anchor="${i === 0 ? "start" : i === ticks ? "end" : "middle"}" font-size="11" fill="var(--muted)">${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}</text>`;
+  }
+  const ends = [];
+  for (const s of pts) {
+    if (!s.pts.length) continue;
+    const d = s.pts.map((p, i) => (i ? "L" : "M") + sx(p[0]).toFixed(1) + " " + sy(p[1]).toFixed(1)).join(" ");
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const last = s.pts[s.pts.length - 1];
+    ends.push({x: sx(last[0]) + 6, y: sy(last[1]) + 4, text: (series.length > 1 ? esc(s.name) + " " : "") + signed(last[1])});
+  }
+  if (labels) {
+    // nudge end labels apart so lines finishing close together stay readable
+    ends.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 14);
+    for (let i = ends.length - 2; i >= 0; i--) ends[i].y = Math.min(ends[i].y, ends[i + 1].y - 14);
+    for (const e of ends) g += `<text x="${e.x}" y="${e.y}" font-size="11" fill="var(--ink-2)">${e.text}</text>`;
+  }
+  g += `<line id="xh" y1="${T}" y2="${H - B}" stroke="var(--baseline)" stroke-width="1" visibility="hidden"/>`;
+  g += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado">${g}</svg><div class="tip" hidden></div>`;
+  const svg = $("svg", box), tip = $(".tip", box), xh = $("#xh", box);
+  const valueAt = (s, t) => { let v = null; for (const p of s.pts) { if (p[0] <= t) v = p[1]; else break; } return v; };
+  $("#hit", box).addEventListener("pointermove", e => {
+    const rect = svg.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width * W;
+    const t = x0 + (px - L) / (W - L - R) * (x1 - x0);
+    let near = all.reduce((a, p) => Math.abs(p[0] - t) < Math.abs(a[0] - t) ? p : a, all[0])[0];
+    xh.setAttribute("x1", sx(near)); xh.setAttribute("x2", sx(near)); xh.setAttribute("visibility", "visible");
+    const d = new Date(near);
+    tip.innerHTML = `<b>${d.toLocaleDateString("es-ES")}</b><br>` + pts.map(s => { const v = valueAt(s, near); return v == null ? "" : `<span style="color:${s.color}">●</span> ${esc(s.name)}: ${signed(v)}`; }).filter(Boolean).join("<br>");
+    tip.hidden = false;
+    const left = sx(near) / W * rect.width;
+    tip.style.left = Math.min(left + 12, rect.width - tip.offsetWidth - 4) + "px";
+    tip.style.top = "8px";
+  });
+  $("#hit", box).addEventListener("pointerleave", () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); });
+}
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  const f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+
+/* ── export ───────────────────────────────────────────── */
+$$("[data-export]").forEach(b => b.addEventListener("click", async () => {
+  const mode = b.dataset.export;
+  const body = {mode, month: mode === "month" ? $("#e-month").value : null};
+  if (mode === "month" && !body.month) return;
+  try {
+    const r = await api("/api/export", {method: "POST", json: body});
+    const blob = await r.blob();
+    const name = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "betanalytix.zip";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const pend = +r.headers.get("X-Pending");
+    flash($("#export-msg"), `✅ ${r.headers.get("X-Files")} archivo(s) en el ZIP.` + (pend ? ` ${pend} pendiente(s) quedan fuera.` : ""));
+  } catch (e) { if (e.message !== "401") flash($("#export-msg"), esc(e.message), true); }
+}));
+
+/* ── boot ─────────────────────────────────────────────── */
+loaders.import = loadDrafts;
+loaders.bets = loadBets;
+loaders.stats = loadStats;
+loaders.export = loadBets;
+$("#logout").addEventListener("click", async () => { await api("/api/logout", {method: "POST"}); showLogin(); });
+(async () => {
+  try {
+    const me = await getJSON("/api/me");
+    tipsters = me.tipsters;
+    $("#app").hidden = false;
+    if (location.search) history.replaceState(null, "", "/web");
+    refreshTipsterSelects();
+    let tab = "import";
+    try { tab = localStorage.getItem("bt-tab") || tab; } catch (_) {}
+    showTab(tab);
+  } catch (_) { showLogin(); }
+})();
+</script>
+</body>
+</html>

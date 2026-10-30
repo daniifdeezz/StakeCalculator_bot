@@ -1,0 +1,116 @@
+"""/estadisticas: per-tipster stats as text + a PNG chart."""
+
+import logging
+from datetime import datetime
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
+from telegram.ext import ContextTypes
+
+from . import charts, db, stats
+from .ui import esc, money
+
+log = logging.getLogger(__name__)
+
+
+def signed(v):
+    return ("+" if v >= 0 else "−") + money(abs(v))
+
+
+def month_name(m):
+    try:
+        return datetime.strptime(m, "%Y-%m").strftime("%m/%Y")
+    except ValueError:
+        return m
+
+
+def summary_lines(s):
+    if not s["n"]:
+        return ["Sin apuestas resueltas."]
+    lines = [
+        "%d apuesta%s · %d✅ %d❌ %d↩️ · acierto %.1f%%" % (
+            s["n"], "" if s["n"] == 1 else "s", s["wins"], s["losses"], s["pushes"], s["hit_rate"]),
+        "Apostado %s · Beneficio <b>%s</b> · Yield <b>%+.1f%%</b>" % (
+            money(s["staked"]), signed(s["profit"]), s["yield"]),
+    ]
+    extra = ["Cuota media %.2f" % s["avg_odds"]]
+    if s["streak"]:
+        extra.append("Racha %d%s" % (s["streak"][1], "✅" if s["streak"][0] == "W" else "❌"))
+    if s["max_drawdown"]:
+        extra.append("Máx. caída −%s" % money(s["max_drawdown"]))
+    lines.append(" · ".join(extra))
+    return lines
+
+
+def format_report(rep):
+    out = ["📊 <b>%s</b>" % esc(rep["name"])]
+    out += summary_lines(rep["total"])
+    l30 = rep["last30"]
+    if l30["n"] and l30["n"] != rep["total"]["n"]:
+        out.append("Últimos 30 días: %s (%d apuestas, yield %+.1f%%)" % (
+            signed(l30["profit"]), l30["n"], l30["yield"]))
+    if rep["pending"]:
+        out.append("⏳ %d pendiente%s · %s en juego" % (
+            rep["pending"], "" if rep["pending"] == 1 else "s", money(rep["at_risk"])))
+    if rep["tipster_id"] is None and len(rep["tipsters"]) > 1:
+        out.append("\n<b>Ranking</b>")
+        for i, t in enumerate(rep["tipsters"], 1):
+            out.append("%d. %s · %d · %s · %+.1f%%%s" % (
+                i, esc(t["name"]), t["n"], signed(t["profit"]), t["yield"],
+                " · %d⏳" % t["pending"] if t["pending"] else ""))
+    months = [(m, s) for m, s in rep["months"].items()][-6:]
+    if months:
+        out.append("\n<b>Por mes</b>")
+        for m, s in reversed(months):
+            out.append("%s · %d · %s · %+.1f%%" % (month_name(m), s["n"], signed(s["profit"]), s["yield"]))
+    return "\n".join(out)
+
+
+def keyboard(user_id, current):
+    rows, row = [], []
+    for t in db.tipsters(user_id):
+        mark = "• " if t["id"] == current else ""
+        row.append(InlineKeyboardButton(mark + t["name"], callback_data="es:%d" % t["id"]))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton(("• " if current is None else "") + "📊 Todos", callback_data="es:0")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def send_stats(bot, chat_id, user_id, tipster_id):
+    rep = stats.report(user_id, tipster_id)
+    await bot.send_message(chat_id, format_report(rep), parse_mode=ParseMode.HTML,
+                           reply_markup=keyboard(user_id, tipster_id))
+    if not rep["total"]["n"]:
+        return
+    try:
+        if tipster_id:
+            png = charts.tipster_chart(rep, rep["color_order"])
+        else:
+            png = charts.compare_chart(rep, rep["color_order"])
+        await bot.send_photo(chat_id, photo=png)
+    except Exception:
+        log.exception("chart failed")
+
+
+async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    arg = " ".join(context.args or []).strip().lower()
+    tid = None
+    if arg:
+        match = [t for t in db.tipsters(msg.from_user.id) if t["name"].lower().startswith(arg)]
+        if not match:
+            await msg.reply_text("No encuentro ese tipster. Usa /estadisticas y elige con los botones.")
+            return
+        tid = match[0]["id"]
+    await send_stats(context.bot, msg.chat_id, msg.from_user.id, tid)
+
+
+async def on_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    tid = int(q.data.split(":")[1]) or None
+    await send_stats(context.bot, q.message.chat_id, q.from_user.id, tid)

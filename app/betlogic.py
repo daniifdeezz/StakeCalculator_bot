@@ -21,6 +21,10 @@ TEAM_SIDES = (
     "over", "under", "yes", "no", "other",
 )
 LOW_CONFIDENCE = 0.7
+# Profits within this many euros of a boundary (zero, full win, full loss) are
+# that boundary: synthetic lines built from stakes rounded to the cent miss by
+# a cent or two. Shared by the export and the stats so both read a bet alike.
+MONEY_EPS = 0.015
 
 
 def _num(v):

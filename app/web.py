@@ -1,0 +1,307 @@
+"""Web panel: one HTML page (app/static/index.html) plus a JSON API.
+
+Login: /web in the bot sends a one-time link valid 15 minutes; opening it sets
+a signed session cookie for 30 days. No passwords, nothing to configure: the
+signing key is derived from BOT_TOKEN unless WEB_SECRET is set."""
+
+import base64
+import hashlib
+import hmac
+import io
+import os
+import secrets
+import time
+import zipfile
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, RedirectResponse, Response
+
+from . import browse, db, service, stats
+from .betlogic import STATUSES, dedup_key, parse_date, realized_profit
+from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
+from .equivalence import fit_label
+from .extract import ExtractError
+
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+COOKIE = "bt_session"
+LOGIN_TTL = 15 * 60
+SESSION_TTL = 30 * 24 * 3600
+MAX_FILES = 40
+MAX_FILE_BYTES = 12 * 1024 * 1024
+
+_KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_TOKEN)).encode()).digest()
+_used_logins = set()
+
+router = APIRouter()
+
+
+# ── signing / auth ──────────────────────────────────────────────────────
+
+def _sign(payload):
+    mac = hmac.new(_KEY, payload.encode(), hashlib.sha256).digest()
+    return payload + "." + base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+
+def _verify(token, kind):
+    """user_id if `token` is a valid, unexpired token of `kind`, else None."""
+    try:
+        payload, _ = token.rsplit(".", 1)
+        k, uid, exp = payload.split(":")[:3]
+    except (ValueError, AttributeError):
+        return None
+    if k != kind or not hmac.compare_digest(_sign(payload), token) or int(exp) < time.time():
+        return None
+    return int(uid)
+
+
+def login_link(user_id):
+    token = _sign("login:%d:%d:%s" % (user_id, time.time() + LOGIN_TTL, secrets.token_hex(4)))
+    return PUBLIC_URL.rstrip("/") + "/web/login?t=" + token
+
+
+def current_user(request: Request):
+    uid = _verify(request.cookies.get(COOKIE, ""), "session")
+    if uid is None or uid not in ALLOWED_USERS:
+        raise HTTPException(status_code=401, detail="Sesión caducada: pide un enlace nuevo con /web en el bot.")
+    # Mutations must come from the page's own fetch() (custom header), never
+    # from a cross-site form.
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-bt") != "1":
+        raise HTTPException(status_code=403)
+    return uid
+
+
+@router.get("/web")
+async def page():
+    return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/web/login")
+async def login(t: str = ""):
+    uid = _verify(t, "login")
+    if uid is None or uid not in ALLOWED_USERS or t in _used_logins:
+        return RedirectResponse("/web?login=expired", status_code=303)
+    _used_logins.add(t)
+    resp = RedirectResponse("/web", status_code=303)
+    resp.set_cookie(COOKIE, _sign("session:%d:%d" % (uid, time.time() + SESSION_TTL)),
+                    max_age=SESSION_TTL, httponly=True, secure=PUBLIC_URL.startswith("https"),
+                    samesite="lax")
+    return resp
+
+
+@router.post("/api/logout")
+async def logout(uid: int = Depends(current_user)):
+    resp = Response(status_code=204)
+    resp.delete_cookie(COOKIE)
+    return resp
+
+
+# ── serialisation ───────────────────────────────────────────────────────
+
+def bet_json(b, tips, groups):
+    g = groups.get(b.get("group_id")) if b.get("group_id") else None
+    return {
+        "id": b["id"], "state": b["state"], "date": browse.bet_date(b),
+        "date_source": "slip" if b.get("placed_at") else ("kickoff" if b.get("kickoff") else "received"),
+        "event": b.get("event") or "", "selection": b.get("selection") or "",
+        "market_raw": b.get("market_raw") or "", "competition": b.get("competition") or "",
+        "odds": b.get("odds"), "stake": b.get("stake"), "status": b["status"],
+        "payout": b.get("payout"), "profit": realized_profit(b),
+        "is_freebet": bool(b.get("is_freebet")), "is_live": bool(b.get("is_live")),
+        "tipster_id": b.get("tipster_id"), "tipster": tips.get(b.get("tipster_id"), ""),
+        "group": {"id": g["id"], "label": g["label"], "odds": g["odds"], "exact": bool(g["exact"])} if g else None,
+        "review": b.get("review_reasons") if b.get("needs_review") else "",
+        "exported": bool(b.get("exported_at")), "batch_id": b.get("batch_id"),
+    }
+
+
+def _lookup(uid):
+    tips = {t["id"]: t["name"] for t in db.tipsters(uid)}
+    with db.conn() as c:
+        groups = {r["id"]: dict(r) for r in c.execute("SELECT * FROM groups WHERE user_id=?", (uid,))}
+    return tips, groups
+
+
+# ── API ─────────────────────────────────────────────────────────────────
+
+@router.get("/api/me")
+async def me(uid: int = Depends(current_user)):
+    return {"user_id": uid, "tipsters": db.tipsters(uid), "today": now_local().strftime("%Y-%m-%d")}
+
+
+@router.get("/api/bets")
+async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = "",
+                    uid: int = Depends(current_user)):
+    st = {"sec": sec if sec in ("a", "p", "f") else "a", "month": month or None,
+          "tip": tipster or None, "q": q or None, "page": 0}
+    tips, groups = _lookup(uid)
+    bets = browse.filtered(uid, st)
+    months = sorted({browse.bet_date(b)[:7] for b in db.bets_where(uid, "state='saved'")
+                     if len(browse.bet_date(b)) >= 7}, reverse=True)
+    return {"bets": [bet_json(b, tips, groups) for b in bets], "months": months}
+
+
+@router.get("/api/drafts")
+async def drafts(uid: int = Depends(current_user)):
+    tips, groups = _lookup(uid)
+    return {"bets": [bet_json(b, tips, groups)
+                     for b in db.bets_where(uid, "state='draft'", order="id DESC")]}
+
+
+@router.post("/api/import")
+async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Form(default=""),
+                      note: str = Form(default=""), uid: int = Depends(current_user)):
+    if len(files) > MAX_FILES:
+        raise HTTPException(400, "Máximo %d archivos por envío." % MAX_FILES)
+    images, texts = [], [text] if text.strip() else []
+    for f in files:
+        data = await f.read()
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        mime = f.content_type or ""
+        name = (f.filename or "").lower()
+        if mime.startswith("image/"):
+            images.append((data, mime))
+        elif name.endswith((".txt", ".csv")) or mime.startswith("text/"):
+            for enc in ("utf-8-sig", "latin-1"):
+                try:
+                    texts.append(data.decode(enc))
+                    break
+                except UnicodeDecodeError:
+                    continue
+        else:
+            raise HTTPException(400, "Formato no soportado: %s" % f.filename)
+    if not images and not texts:
+        raise HTTPException(400, "Sube capturas o pega el historial.")
+    try:
+        res = await service.ingest(uid, images=images, text="\n\n".join(texts), source="web", note=note)
+    except ExtractError as e:
+        raise HTTPException(502, "No he podido leerlo: %s" % e)
+    return {"new": len(res["new"]), "updated": len(res["updated"]),
+            "dups": res["dups"], "failed": res["failed"], "batch_id": res["batch_id"]}
+
+
+@router.post("/api/drafts/save")
+async def save_drafts(body: dict, uid: int = Depends(current_user)):
+    saved = []
+    tips = {t["id"] for t in db.tipsters(uid)}
+    for item in body.get("items", []):
+        b = db.get_bet(uid, int(item["id"]))
+        tid = int(item.get("tipster_id") or 0)
+        if not b or b["state"] != "draft" or tid not in tips:
+            continue
+        saved += db.save_batch(uid, b["batch_id"], tid, only_bet=b["id"])
+    sugg = [{"ids": [l["id"] for l in legs], "label": fit_label(
+                f, legs[0].get("home") or "Local", legs[0].get("away") or "Visitante"),
+             "odds": f.odds, "stake": f.stake, "event": legs[0].get("event") or ""}
+            for f, legs in service.suggest_groups(uid, saved)]
+    return {"saved": len(saved), "suggestions": sugg}
+
+
+@router.post("/api/bets/discard")
+async def discard(body: dict, uid: int = Depends(current_user)):
+    ids = [int(i) for i in body.get("ids", [])]
+    db.discard(uid, ids)
+    return {"discarded": len(ids)}
+
+
+@router.patch("/api/bets/{bet_id}")
+async def edit_bet(bet_id: int, body: dict, uid: int = Depends(current_user)):
+    b = db.get_bet(uid, bet_id)
+    if not b or b["state"] == "discarded":
+        raise HTTPException(404, "No existe.")
+    changes = {}
+    for k in ("odds", "stake", "payout"):
+        if k in body:
+            v = body[k]
+            try:
+                v = None if v in (None, "") else float(str(v).replace(",", "."))
+            except ValueError:
+                raise HTTPException(400, "Número no válido en %s." % k)
+            if k in ("odds", "stake") and (v is None or v <= (1.0 if k == "odds" else 0)):
+                raise HTTPException(400, "%s no válida." % ("Cuota" if k == "odds" else "Stake"))
+            changes[k] = v
+    for k in ("selection", "event"):
+        if k in body:
+            changes[k] = str(body[k]).strip()[:200]
+    if "date" in body:
+        value, _ = parse_date(body["date"])
+        if not value:
+            raise HTTPException(400, "Fecha no válida.")
+        changes["placed_at"] = value
+    if "tipster_id" in body:
+        tid = int(body["tipster_id"] or 0)
+        if tid not in {t["id"] for t in db.tipsters(uid)}:
+            raise HTTPException(400, "Tipster no válido.")
+        changes["tipster_id"] = tid
+    if "status" in body:
+        if body["status"] not in STATUSES:
+            raise HTTPException(400, "Estado no válido.")
+        db.settle(uid, bet_id, body["status"], changes.pop("payout", b.get("payout")))
+    if changes:
+        b.update(changes)
+        changes["dedup_key"] = dedup_key(b)
+        changes["needs_review"] = 0
+        db.update_bet(uid, bet_id, **changes)
+        if b.get("group_id") and ("odds" in changes or "stake" in changes):
+            # the group's line and odds came from the legs: rebuild it
+            legs = [l["id"] for l in db.bets_where(uid, "group_id=?", (b["group_id"],))]
+            db.ungroup(uid, b["group_id"])
+            try:
+                service.make_group(uid, legs, allow_approx=True)
+            except ValueError:
+                pass
+    tips, groups = _lookup(uid)
+    return bet_json(db.get_bet(uid, bet_id), tips, groups)
+
+
+@router.post("/api/tipsters")
+async def add_tipster(body: dict, uid: int = Depends(current_user)):
+    name = str(body.get("name", "")).strip()
+    if not name:
+        raise HTTPException(400, "Nombre vacío.")
+    tid = db.add_tipster(uid, name)
+    return {"id": tid, "tipsters": db.tipsters(uid)}
+
+
+@router.post("/api/groups")
+async def make_group(body: dict, uid: int = Depends(current_user)):
+    try:
+        gid, f, label = service.make_group(uid, [int(i) for i in body.get("ids", [])],
+                                           allow_approx=bool(body.get("approx", True)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"id": gid, "label": label, "odds": f.odds, "stake": f.stake, "exact": f.exact}
+
+
+@router.delete("/api/groups/{group_id}")
+async def delete_group(group_id: int, uid: int = Depends(current_user)):
+    return {"ungrouped": db.ungroup(uid, group_id)}
+
+
+@router.get("/api/stats")
+async def get_stats(tipster: int = 0, uid: int = Depends(current_user)):
+    rep = stats.report(uid, tipster or None)
+    rep["months"] = [dict(month=m, **s) for m, s in rep["months"].items()]
+    return rep
+
+
+@router.post("/api/export")
+async def export(body: dict, uid: int = Depends(current_user)):
+    mode = body.get("mode", "new")
+    month = body.get("month") or None
+    if mode not in ("new", "all", "month") or (mode == "month" and not month):
+        raise HTTPException(400, "Modo no válido.")
+    files, pending = service.build_exports(uid, mode, month)
+    if not files:
+        raise HTTPException(404, "No hay apuestas resueltas para exportar%s." % (
+            " (%d pendientes)" % pending if pending else ""))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data, n, ids in files:
+            z.writestr(name, data)
+    if mode == "new":
+        db.mark_exported(uid, [i for f in files for i in f[3]])
+    stamp = now_local().strftime("%Y%m%d_%H%M")
+    return Response(buf.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="betanalytix_%s.zip"' % stamp,
+        "X-Files": str(len(files)), "X-Pending": str(pending)})
