@@ -195,10 +195,9 @@ ya probado contra la plantilla oficial:
   uno de tu cuenta (lección aprendida en el otro bot). En su lugar:
   - **un archivo por tipster y mes**: `betanalytix_<Tipster>_<YYYY-MM>.csv`;
   - `Comment` vacío salvo cuando la fila difiere del ticket (½ ganada/perdida,
-    cashout, freebet, grupo), para explicar la cuota o stake ajustados. Antes:
-    `Tipster: Pepe | Real Madrid vs Getafe | Hándicap (0:1) - Real Madrid`.
+    cashout, freebet, grupo), para explicar la cuota o stake ajustados.
 - **No se registra la casa** (decisión: no compensa).
-- `Live = 1` si es en directo y `Freebet` si aplica.
+- `Live` y `Freebet` se dejan en blanco (formato no verificado).
 - Exporta **solo lo nuevo** por defecto (se marca `exported_at`). También hay
   `/exportar oct`, `/exportar todo` y `/reexportar` si un envío falla, como en el
   otro bot.
