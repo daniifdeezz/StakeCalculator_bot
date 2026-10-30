@@ -20,6 +20,9 @@ TEAM_SIDES = (
     "over", "under", "yes", "no", "other",
 )
 LOW_CONFIDENCE = 0.7
+# UI labels the model has mistaken for the bookmaker's name.
+NOT_BOOKMAKERS = {"ganada", "perdida", "pendiente", "nula", "cash out", "cashout",
+                  "reembolsada", "abierta", "cerrada", "mis apuestas", "en curso"}
 
 
 def _num(v):
@@ -58,7 +61,7 @@ def clean_extracted(raw):
     fields are blanked and the reason recorded so the card can flag them."""
     reasons = []
     b = {
-        "bookmaker": _str(raw.get("bookmaker")),
+        "bookmaker": "" if _str(raw.get("bookmaker")).lower() in NOT_BOOKMAKERS else _str(raw.get("bookmaker")),
         "ticket_id": _str(raw.get("ticket_id")),
         "placed_at": _str(raw.get("placed_at")),
         "sport": _str(raw.get("sport")) or "Football",
@@ -106,7 +109,7 @@ def clean_extracted(raw):
     if b["confidence"] is not None and b["confidence"] < LOW_CONFIDENCE:
         reasons.append("lectura dudosa")
     if b["doubts"]:
-        reasons.append(b["doubts"])
+        reasons.append(b["doubts"][:100])
     b["needs_review"] = 1 if reasons else 0
     b["review_reasons"] = "; ".join(reasons)
     b["dedup_key"] = dedup_key(b)

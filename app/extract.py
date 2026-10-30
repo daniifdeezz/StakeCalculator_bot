@@ -52,7 +52,7 @@ BET_SCHEMA = {
         "confidence", "doubts",
     ],
     "properties": {
-        "bookmaker": {"type": "string"},
+        "bookmaker": _nullable("string"),
         "ticket_id": _nullable("string"),
         "placed_at": _nullable("string"),
         "sport": {"type": "string", "enum": SPORTS},
@@ -90,12 +90,15 @@ RESPONSE_SCHEMA = {
 
 SYSTEM_PROMPT = """You transcribe sports bets from bookmaker screenshots or copied bet histories (mostly Spanish bookmakers: Winamax, PokerStars, Betfair, Retabet, 888sport, Luckia, DAZN Bet, Versus, Speedybet, Bet365, Bwin, Codere...) into JSON.
 
-Return every distinct bet slip you can see, and nothing that is not a placed bet (ignore promotions, odds boards not yet bet, balance, menus). If there is no bet, return {"bets": []}. Transcribe; never invent. Use null for anything not visible, lower `confidence` (0-1) when you had to guess, and explain the uncertainty briefly in `doubts` (Spanish).
+Return every distinct bet slip you can see, and nothing that is not a placed bet (ignore promotions, odds boards not yet bet, balance, menus). If there is no bet, return {"bets": []}. Transcribe; never invent. Use null for anything not visible and lower `confidence` (0-1) when you had to guess.
+
+doubts: null unless you are unsure about something the user must check: odds, stake, payout, status, market/selection/line, or which bookmaker it is. Then at most 12 words in Spanish naming the field, e.g. "cuota poco legible", "no sé si el hándicap es europeo o asiático". Missing kickoff, live/pre-match, the ticket reference, the competition or the bookmaker are NOT doubts.
 
 Fields
-- bookmaker: as branded ("Winamax", "Bet365"...). Infer from logos/colours/layout if not written; say so in doubts if unsure.
+- bookmaker: the bookmaker's brand ("Winamax", "Bet365"...): from the user's note, a logo, name or URL, or else from the app's recognisable layout (see below). null if you can't tell; it's not important, so don't add doubts about it. Never put a status or UI label here ("Ganada", "Perdida", "Pendiente", "Cash out", "Mis apuestas"...).
+  Layouts: Winamax = dark navy cards, result badge top-left ("Ganada 👍" in green, "Perdida", "En curso"), date + sport icon above the fixture box with the live/final score between team names, market line like "Número total de goles Más de 2,5" with the odds in a white rounded box with red digits, rows "Importe" and "Ganancias", footer "Ref: XXXXXXXX / 1234567890" with time and date.
 - ticket_id: the bookmaker's bet/ticket reference if shown.
-- placed_at / kickoff: "YYYY-MM-DD HH:MM" (24h). The current date is given in the user message; resolve "hoy", "ayer", weekday names and dates without a year against it.
+- placed_at: when the bet was placed, as shown on the slip (often next to the reference, e.g. "22:35 - 30 octubre"). kickoff: match start if shown. Both "YYYY-MM-DD HH:MM" (24h). The current date is given in the user message; resolve "hoy", "ayer", weekday names and dates without a year against it.
 - event: "Home vs Away" exactly as the teams appear; home and away separately too. For tennis etc. use "Player A vs Player B".
 - sport: one of the enum values (English). Football = soccer.
 - market_raw: the market and selection text exactly as printed, e.g. "Hándicap (0:1) - Empate", "Total de goles - Más de 2.5".
@@ -215,21 +218,22 @@ def chunk_text(text, size=TEXT_CHUNK):
     return chunks
 
 
-async def extract(images=(), text=""):
+async def extract(images=(), text="", note=""):
     """(bets, failed_requests) for the given images (list of (bytes, mime))
     and/or text. Each image and each text chunk is one request, run
     concurrently; raises ExtractError only if every request failed."""
     jobs = []
+    hint = ("Nota del usuario sobre estas apuestas: " + note.strip() + "\n") if note and note.strip() else ""
     for data, mime in images:
         url = "data:%s;base64,%s" % (mime or "image/jpeg", base64.b64encode(data).decode())
         jobs.append([
-            {"type": "text", "text": _intro("Transcribe las apuestas de esta captura.")},
+            {"type": "text", "text": _intro(hint + "Transcribe las apuestas de esta captura.")},
             {"type": "image_url", "image_url": {"url": url}},
         ])
     if text and text.strip():
         for chunk in chunk_text(text):
             jobs.append([{"type": "text", "text": _intro(
-                "Transcribe las apuestas de este historial copiado:") + "\n\n" + chunk}])
+                hint + "Transcribe las apuestas de este historial copiado:") + "\n\n" + chunk}])
     if not jobs:
         return [], 0
     sem = asyncio.Semaphore(CONCURRENCY)

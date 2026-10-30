@@ -13,11 +13,11 @@ from .extract import extract
 GROUP_WINDOW_MIN = 30
 
 
-async def ingest(user_id, images=(), text="", source="telegram"):
+async def ingest(user_id, images=(), text="", source="telegram", note=""):
     """Read bets, drop duplicates, update bets that were pending and now come
     back settled, and store the rest as drafts of a new batch (they become
     'saved' once a tipster is chosen)."""
-    raw, failed = await extract(images=images, text=text)
+    raw, failed = await extract(images=images, text=text, note=note)
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     for r in raw:

@@ -33,7 +33,7 @@ def fresh_db(tmp_path, monkeypatch):
 
 
 def fake_extract(bets):
-    async def _fake(images=(), text=""):
+    async def _fake(images=(), text="", note=""):
         return list(bets), 0
     return _fake
 

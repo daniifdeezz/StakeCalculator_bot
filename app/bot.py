@@ -35,6 +35,7 @@ HELP = (
     "<b>BetTracker</b>\n\n"
     "📸 Mándame <b>capturas</b> de tus apuestas (una o un álbum) o <b>pega el historial</b> "
     "copiado de la casa (también vale un .txt). Las leo, eliges el tipster con un botón y listo.\n"
+    "Si quieres, escribe algo en el pie de foto (p. ej. <i>Winamax</i>, <i>en directo</i>) y lo tendré en cuenta.\n"
     "Cuando se resuelvan, mándame la captura o el historial otra vez y las actualizo.\n\n"
     "<b>Comandos</b>\n"
     "/pendientes — marcar resultados a mano\n"
@@ -61,13 +62,14 @@ def money(v):
 
 
 def fmt_bet(b, with_id=True):
-    head = ("<b>#%d</b> " % b["id"] if with_id else "") + esc(b.get("bookmaker") or "¿casa?")
-    if b.get("event"):
-        head += " · " + esc(b["event"])
+    head = ("<b>#%d</b> " % b["id"] if with_id else "") + esc(
+        " · ".join(p for p in (b.get("bookmaker"), b.get("event")) if p) or "¿partido?")
     sel = esc(b.get("selection") or b.get("market_raw") or "¿selección?")
     odds = "%.2f" % b["odds"] if b.get("odds") else "¿cuota?"
     stake = money(b["stake"]) if b.get("stake") else "¿stake?"
     line = "%s\n    %s @ %s · %s · %s" % (head, sel, odds, stake, STATUS_ES.get(b["status"], b["status"]))
+    when = fmt_when(b.get("placed_at") or b.get("kickoff"))
+    line += "\n    📅 " + (when if when else "sin fecha en la apuesta: uso " + (fmt_when(b.get("created_at")) or "hoy"))
     tags = []
     if b.get("is_live"):
         tags.append("directo")
@@ -80,6 +82,13 @@ def fmt_bet(b, with_id=True):
     if b.get("needs_review") and b.get("review_reasons"):
         line += "\n    ⚠️ " + esc(b["review_reasons"])
     return line
+
+
+def fmt_when(v):
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?", v or "")
+    if not m:
+        return ""
+    return "%s/%s/%s" % (m.group(3), m.group(2), m.group(1)) + (" " + m.group(4) if m.group(4) else "")
 
 
 def tipster_keyboard(user_id, prefix, extra_rows=()):
@@ -117,10 +126,10 @@ async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ── ingest ──────────────────────────────────────────────────────────────
 
-async def _process(context, chat_id, user_id, images=(), text="", source="telegram"):
+async def _process(context, chat_id, user_id, images=(), text="", source="telegram", note=""):
     status = await context.bot.send_message(chat_id, "⏳ Leyendo…")
     try:
-        res = await service.ingest(user_id, images=images, text=text, source=source)
+        res = await service.ingest(user_id, images=images, text=text, source=source, note=note)
     except ExtractError as e:
         await status.edit_text("❌ No he podido leerlo: %s" % e)
         return
@@ -153,8 +162,8 @@ def batch_message(user_id, res):
         return {"text": "No he encontrado ninguna apuesta."}
     if not bets:
         return {"text": "\n".join(parts)}
-    parts.append("\n¿De qué tipster %s?" % ("es" if len(bets) == 1 else "son"))
     bid = res["batch_id"]
+    parts.append("\n¿De qué tipster %s?" % ("es" if len(bets) == 1 else "son"))
     extra = [[InlineKeyboardButton("➕ Nuevo tipster", callback_data="bn:%d" % bid)]]
     last = [InlineKeyboardButton("🗑 Descartar", callback_data="bx:%d" % bid)]
     if len(bets) > 1:
@@ -172,21 +181,23 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         file_id, mime = msg.document.file_id, msg.document.mime_type or "image/jpeg"
     data = bytes(await (await context.bot.get_file(file_id)).download_as_bytearray())
     user_id, chat_id = msg.from_user.id, msg.chat_id
+    caption = msg.caption or ""
 
     if not msg.media_group_id:
-        await _process(context, chat_id, user_id, images=[(data, mime)])
+        await _process(context, chat_id, user_id, images=[(data, mime)], note=caption)
         return
     albums = context.application.bot_data.setdefault("albums", {})
     album = albums.get(msg.media_group_id)
     if album:
         album["images"].append((data, mime))
+        album["note"] = album["note"] or caption      # the caption rides on one photo only
         return
-    albums[msg.media_group_id] = {"images": [(data, mime)]}
+    albums[msg.media_group_id] = {"images": [(data, mime)], "note": caption}
 
     async def flush(mgid=msg.media_group_id):
         await asyncio.sleep(ALBUM_WAIT)
-        imgs = albums.pop(mgid)["images"]
-        await _process(context, chat_id, user_id, images=imgs)
+        album = albums.pop(mgid)
+        await _process(context, chat_id, user_id, images=album["images"], note=album["note"])
     context.application.create_task(flush())
 
 
@@ -200,7 +211,7 @@ async def on_text_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except UnicodeDecodeError:
             continue
     await _process(context, update.message.chat_id, update.message.from_user.id,
-                   text=text, source="file")
+                   text=text, source="file", note=update.message.caption or "")
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):

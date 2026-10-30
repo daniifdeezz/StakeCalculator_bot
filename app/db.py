@@ -159,14 +159,15 @@ def insert_bet(user_id, batch_id, b):
 
 
 def find_existing(user_id, b):
-    """A live (draft or saved) bet that is the same bet as `b`: same bookmaker
-    ticket if both have one, otherwise the same dedup key."""
+    """A live (draft or saved) bet that is the same bet as `b`: same ticket
+    reference if it has one (references are unique enough on their own, and
+    the bookmaker may be unreadable on one of the two screenshots), otherwise
+    the same dedup key."""
     with conn() as c:
-        if b.get("ticket_id") and b.get("bookmaker"):
+        if b.get("ticket_id"):
             r = c.execute(
                 "SELECT * FROM bets WHERE user_id=? AND state!='discarded' "
-                "AND ticket_id=? AND lower(bookmaker)=lower(?) LIMIT 1",
-                (user_id, b["ticket_id"], b["bookmaker"])).fetchone()
+                "AND ticket_id=? LIMIT 1", (user_id, b["ticket_id"])).fetchone()
             if r:
                 return _bet(r)
         r = c.execute(
