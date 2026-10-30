@@ -1,0 +1,157 @@
+"""Deterministic bet handling: cleaning what the model extracted, duplicate
+keys, and settled profit. Everything numeric about a bet lives here so the
+bot, the export and the tests agree on it."""
+
+import re
+import unicodedata
+
+STATUSES = ("pending", "won", "lost", "void", "half_won", "half_lost", "cashout")
+STATUS_ES = {
+    "pending": "Pendiente", "won": "Ganada", "lost": "Perdida", "void": "Nula",
+    "half_won": "½ Ganada", "half_lost": "½ Perdida", "cashout": "Cashout",
+}
+MARKET_TYPES = (
+    "MATCH_1X2", "DOUBLE_CHANCE", "DNB", "ASIAN_HANDICAP", "EURO_HANDICAP",
+    "TOTAL", "ASIAN_TOTAL", "TEAM_TOTAL", "BTTS", "CORRECT_SCORE",
+    "PLAYER_PROP", "OUTRIGHT", "OTHER",
+)
+TEAM_SIDES = (
+    "home", "away", "draw", "home_draw", "home_away", "draw_away",
+    "over", "under", "yes", "no", "other",
+)
+LOW_CONFIDENCE = 0.7
+
+
+def _num(v):
+    if v is None or v == "":
+        return None
+    try:
+        return float(str(v).replace(",", ".").replace("€", "").strip())
+    except ValueError:
+        return None
+
+
+def _str(v):
+    return str(v).strip() if v not in (None, "") else ""
+
+
+def norm_text(s):
+    """Lowercase, accent-free, punctuation-free: the same fixture written as
+    'Atlético - Getafe' and 'Atletico vs Getafe' must compare equal."""
+    s = unicodedata.normalize("NFKD", s or "")
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    s = re.sub(r"\b(vs|v)\b", " ", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def split_event(event):
+    """('home', 'away') from 'Home vs Away' / 'Home - Away'."""
+    parts = re.split(r"\s+(?:vs\.?|v|-|–)\s+", event or "", maxsplit=1)
+    if len(parts) == 2:
+        return parts[0].strip(), parts[1].strip()
+    return "", ""
+
+
+def clean_extracted(raw):
+    """Turn one model-extracted bet into a DB-ready dict. Never raises: bad
+    fields are blanked and the reason recorded so the card can flag them."""
+    reasons = []
+    b = {
+        "bookmaker": _str(raw.get("bookmaker")),
+        "ticket_id": _str(raw.get("ticket_id")),
+        "placed_at": _str(raw.get("placed_at")),
+        "sport": _str(raw.get("sport")) or "Football",
+        "competition": _str(raw.get("competition")),
+        "event": _str(raw.get("event")),
+        "home": _str(raw.get("home")),
+        "away": _str(raw.get("away")),
+        "kickoff": _str(raw.get("kickoff")),
+        "is_live": 1 if raw.get("is_live") else 0,
+        "market_raw": _str(raw.get("market_raw")),
+        "market_type": raw.get("market_type") if raw.get("market_type") in MARKET_TYPES else "OTHER",
+        "selection": _str(raw.get("selection")),
+        "team_side": raw.get("team_side") if raw.get("team_side") in TEAM_SIDES else "other",
+        "line": _num(raw.get("line")),
+        "home_handicap": _num(raw.get("home_handicap")),
+        "odds": _num(raw.get("odds")),
+        "stake": _num(raw.get("stake")),
+        "currency": _str(raw.get("currency")) or "EUR",
+        "is_freebet": 1 if raw.get("is_freebet") else 0,
+        "status": raw.get("status") if raw.get("status") in STATUSES else "pending",
+        "payout": _num(raw.get("payout")),
+        "is_parlay": 1 if raw.get("is_parlay") else 0,
+        "legs": raw.get("legs") or [],
+        "confidence": _num(raw.get("confidence")),
+        "doubts": _str(raw.get("doubts")),
+    }
+    if b["event"] and not (b["home"] and b["away"]):
+        h, a = split_event(b["event"])
+        b["home"] = b["home"] or h
+        b["away"] = b["away"] or a
+    if not b["odds"] or b["odds"] <= 1.0:
+        reasons.append("cuota no leída")
+        b["odds"] = b["odds"] if b["odds"] and b["odds"] > 1.0 else None
+    if not b["stake"] or b["stake"] <= 0:
+        reasons.append("stake no leído")
+        b["stake"] = b["stake"] if b["stake"] and b["stake"] > 0 else None
+    if b["market_type"] == "EURO_HANDICAP" and b["home_handicap"] is None:
+        reasons.append("hándicap europeo sin línea")
+    if b["market_type"] in ("ASIAN_HANDICAP", "TOTAL", "ASIAN_TOTAL") and b["line"] is None:
+        reasons.append("línea no leída")
+    if (b["status"] == "won" and b["payout"] and b["odds"] and b["stake"]
+            and not b["is_freebet"]
+            and abs(b["payout"] - b["odds"] * b["stake"]) > 0.02 * b["payout"] + 0.05):
+        reasons.append("el pago no cuadra con cuota × stake")
+    if b["confidence"] is not None and b["confidence"] < LOW_CONFIDENCE:
+        reasons.append("lectura dudosa")
+    if b["doubts"]:
+        reasons.append(b["doubts"])
+    b["needs_review"] = 1 if reasons else 0
+    b["review_reasons"] = "; ".join(reasons)
+    b["dedup_key"] = dedup_key(b)
+    return b
+
+
+def dedup_key(b):
+    """Identity of a bet independent of its settlement state, so the 'settled'
+    screenshot of a bet already stored as pending updates it instead of adding
+    a second copy. Built from structured fields, not the free-text selection,
+    which the model may word differently on each read."""
+    def r(v):
+        return "" if v is None else "%.2f" % v
+    return "|".join([
+        norm_text(b.get("bookmaker")), norm_text(b.get("event")),
+        b.get("market_type") or "", b.get("team_side") or "",
+        r(b.get("line")), r(b.get("home_handicap")),
+        r(b.get("odds")), r(b.get("stake")),
+    ])
+
+
+def realized_profit(b):
+    """Settled profit in money, or None while pending. Freebets never risk the
+    stake: a loss is 0 and a win pays only the winnings."""
+    status = b.get("status")
+    stake = b.get("stake") or 0.0
+    odds = b.get("odds") or 0.0
+    payout = b.get("payout")
+    fb = bool(b.get("is_freebet"))
+    if status == "pending" or status is None:
+        return None
+    if status == "won":
+        if fb:
+            return stake * (odds - 1)
+        if payout and payout >= stake:
+            return payout - stake
+        return stake * (odds - 1)
+    if status == "lost":
+        return 0.0 if fb else -stake
+    if status == "void":
+        return 0.0
+    if status == "half_won":
+        return stake * (odds - 1) / 2
+    if status == "half_lost":
+        return 0.0 if fb else -stake / 2
+    if status == "cashout":
+        return (payout or 0.0) - (0.0 if fb else stake)
+    return None

@@ -1,0 +1,251 @@
+"""Reading bets out of screenshots and pasted histories through OpenRouter.
+
+The model only transcribes: it returns structured JSON (schema below) and all
+arithmetic happens afterwards in betlogic/equivalence."""
+
+import asyncio
+import base64
+import json
+import logging
+import re
+
+import httpx
+
+from .betlogic import MARKET_TYPES, STATUSES, TEAM_SIDES
+from .config import OPENROUTER_API_KEY, OPENROUTER_MODEL, now_local
+from .export_betanalytix import SPORTS
+
+log = logging.getLogger(__name__)
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+TEXT_CHUNK = 9000          # chars of pasted history per request
+CONCURRENCY = 4
+
+
+class ExtractError(Exception):
+    pass
+
+
+def _nullable(t):
+    return {"type": [t, "null"]}
+
+
+LEG_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["event", "selection", "odds"],
+    "properties": {
+        "event": _nullable("string"),
+        "selection": {"type": "string"},
+        "odds": _nullable("number"),
+    },
+}
+
+BET_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "bookmaker", "ticket_id", "placed_at", "sport", "competition", "event",
+        "home", "away", "kickoff", "is_live", "market_raw", "market_type",
+        "selection", "team_side", "line", "home_handicap", "odds", "stake",
+        "currency", "is_freebet", "status", "payout", "is_parlay", "legs",
+        "confidence", "doubts",
+    ],
+    "properties": {
+        "bookmaker": {"type": "string"},
+        "ticket_id": _nullable("string"),
+        "placed_at": _nullable("string"),
+        "sport": {"type": "string", "enum": SPORTS},
+        "competition": _nullable("string"),
+        "event": {"type": "string"},
+        "home": _nullable("string"),
+        "away": _nullable("string"),
+        "kickoff": _nullable("string"),
+        "is_live": {"type": "boolean"},
+        "market_raw": {"type": "string"},
+        "market_type": {"type": "string", "enum": list(MARKET_TYPES)},
+        "selection": {"type": "string"},
+        "team_side": {"type": "string", "enum": list(TEAM_SIDES)},
+        "line": _nullable("number"),
+        "home_handicap": _nullable("number"),
+        "odds": _nullable("number"),
+        "stake": _nullable("number"),
+        "currency": {"type": "string"},
+        "is_freebet": {"type": "boolean"},
+        "status": {"type": "string", "enum": list(STATUSES)},
+        "payout": _nullable("number"),
+        "is_parlay": {"type": "boolean"},
+        "legs": {"type": "array", "items": LEG_SCHEMA},
+        "confidence": {"type": "number"},
+        "doubts": _nullable("string"),
+    },
+}
+
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["bets"],
+    "properties": {"bets": {"type": "array", "items": BET_SCHEMA}},
+}
+
+SYSTEM_PROMPT = """You transcribe sports bets from bookmaker screenshots or copied bet histories (mostly Spanish bookmakers: Winamax, PokerStars, Betfair, Retabet, 888sport, Luckia, DAZN Bet, Versus, Speedybet, Bet365, Bwin, Codere...) into JSON.
+
+Return every distinct bet slip you can see, and nothing that is not a placed bet (ignore promotions, odds boards not yet bet, balance, menus). If there is no bet, return {"bets": []}. Transcribe; never invent. Use null for anything not visible, lower `confidence` (0-1) when you had to guess, and explain the uncertainty briefly in `doubts` (Spanish).
+
+Fields
+- bookmaker: as branded ("Winamax", "Bet365"...). Infer from logos/colours/layout if not written; say so in doubts if unsure.
+- ticket_id: the bookmaker's bet/ticket reference if shown.
+- placed_at / kickoff: "YYYY-MM-DD HH:MM" (24h). The current date is given in the user message; resolve "hoy", "ayer", weekday names and dates without a year against it.
+- event: "Home vs Away" exactly as the teams appear; home and away separately too. For tennis etc. use "Player A vs Player B".
+- sport: one of the enum values (English). Football = soccer.
+- market_raw: the market and selection text exactly as printed, e.g. "Hándicap (0:1) - Empate", "Total de goles - Más de 2.5".
+- selection: short human label in Spanish, e.g. "Real Madrid (-1) EH", "Empate (Real Madrid -1) EH", "Más de 2.5", "Getafe AH +0.25".
+- odds: decimal odds of the slip (convert "2,10" -> 2.10; fractional -> decimal). stake: amount risked. payout: amount returned/paid if settled (gross, stake included) or the cash-out amount. Numbers use a dot as decimal separator, no currency symbols.
+- status: pending (abierta/en curso/pendiente), won (ganada), lost (perdida), void (nula/reembolsada/anulada), half_won, half_lost (asian quarter lines settled half), cashout (cerrada con cash out).
+- is_live: placed in play (directo/en vivo). is_freebet: paid with a free bet / apuesta gratis / bono.
+- is_parlay: combinada/múltiple/acumulada with several selections; then fill legs (one per selection) and put the combined odds in odds. market_type of a parlay = OTHER. A "bet builder"/"crea tu apuesta" on one match is also a parlay.
+
+market_type, team_side, line, home_handicap
+- MATCH_1X2 (1X2 / resultado final / ganador del partido): team_side home|draw|away.
+- DOUBLE_CHANCE: team_side home_draw (1X) | home_away (12) | draw_away (X2).
+- DNB (apuesta sin empate / empate no válido): team_side home|away.
+- ASIAN_HANDICAP (hándicap asiático, lines like -0.25, -0.75, -1.25, or written "-1,-1.5"): team_side home|away; line = the handicap of the SELECTED team as printed (e.g. Getafe +0.25 -> away, 0.25). "-1,-1.5" -> -1.25.
+- EURO_HANDICAP (hándicap europeo / hándicap 3 vías / hándicap with a draw option, e.g. "Hándicap (0:1)"): team_side home|draw|away is the selected outcome AFTER applying the handicap; home_handicap = goals added to the HOME team's score. Examples: "Real Madrid (-1)" -> home_handicap -1; "Getafe (+1)" (Getafe away) -> home_handicap -1; "Hándicap (0:1) Empate" -> home_handicap -1, team_side draw; "Hándicap (1:0) Visitante" -> home_handicap +1, team_side away. line = null.
+- TOTAL (más/menos de X goles, x.5 or whole lines) and ASIAN_TOTAL (quarter lines such as 2.25, 2.75 or "2.5,3"): team_side over|under; line = X ("2.5,3" -> 2.75). Use these for match goals only.
+- TEAM_TOTAL (goles de un equipo), BTTS (ambos marcan: yes|no), CORRECT_SCORE, PLAYER_PROP (jugador: goleador, tiros, tarjetas...), OUTRIGHT (ganador del torneo), OTHER (corners, cards, anything else): fill line if there is one, team_side other unless obvious.
+For non-football sports use the closest type (e.g. tennis match winner -> MATCH_1X2 home/away; game handicap -> ASIAN_HANDICAP; total games -> TOTAL).
+
+Copied text histories may list many bets in a row: return each one. Bets can be split by blank lines or repeated headers; keep their own dates."""
+
+
+def _clean_json(text):
+    text = (text or "").strip()
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        raise ExtractError("respuesta sin JSON")
+    try:
+        return json.loads(text[start:end + 1])
+    except json.JSONDecodeError as e:
+        raise ExtractError("JSON inválido: %s" % e) from e
+
+
+async def _call(client, content):
+    if not OPENROUTER_API_KEY:
+        raise ExtractError("falta OPENROUTER_API_KEY")
+    payload = {
+        "model": OPENROUTER_MODEL,
+        "messages": [
+            # cache_control lets Anthropic models served through OpenRouter
+            # cache the long, unchanging instructions; others ignore it.
+            {"role": "system", "content": [
+                {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]},
+            {"role": "user", "content": content},
+        ],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "bets", "strict": True, "schema": RESPONSE_SCHEMA},
+        },
+        "max_tokens": 16000,
+    }
+    headers = {
+        "Authorization": "Bearer " + OPENROUTER_API_KEY,
+        "X-Title": "BetTracker",
+    }
+    for attempt in range(3):
+        try:
+            r = await client.post(OPENROUTER_URL, json=payload, headers=headers, timeout=180)
+        except httpx.HTTPError as e:
+            if attempt == 2:
+                raise ExtractError("sin conexión con OpenRouter: %s" % e) from e
+            await asyncio.sleep(2 ** attempt)
+            continue
+        if r.status_code == 429 or r.status_code >= 500:
+            if attempt == 2:
+                raise ExtractError("OpenRouter %d: %s" % (r.status_code, r.text[:200]))
+            await asyncio.sleep(2 ** (attempt + 1))
+            continue
+        if r.status_code != 200:
+            raise ExtractError("OpenRouter %d: %s" % (r.status_code, r.text[:300]))
+        data = r.json()
+        if data.get("error"):
+            raise ExtractError("OpenRouter: %s" % data["error"])
+        try:
+            msg = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as e:
+            raise ExtractError("respuesta inesperada de OpenRouter") from e
+        if isinstance(msg, list):
+            msg = "".join(p.get("text", "") for p in msg if isinstance(p, dict))
+        usage = data.get("usage") or {}
+        log.info("openrouter %s tokens in=%s out=%s", data.get("model"),
+                 usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        bets = _clean_json(msg).get("bets")
+        if not isinstance(bets, list):
+            raise ExtractError("respuesta sin lista de apuestas")
+        return [b for b in bets if isinstance(b, dict)]
+    raise ExtractError("OpenRouter no respondió")
+
+
+def _intro(extra=""):
+    now = now_local()
+    return ("Fecha y hora actual (Europe/Madrid): %s (%s). %s"
+            % (now.strftime("%Y-%m-%d %H:%M"), now.strftime("%A"), extra)).strip()
+
+
+def chunk_text(text, size=TEXT_CHUNK):
+    """Split a long pasted history at blank lines (bet boundaries) so no single
+    request is huge and a bet is rarely cut in half."""
+    blocks = re.split(r"\n\s*\n", text.strip())
+    chunks, cur = [], ""
+    for blk in blocks:
+        while len(blk) > size:               # no blank lines at all: hard split on lines
+            cut = blk.rfind("\n", 0, size)
+            cut = cut if cut > 0 else size
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(blk[:cut])
+            blk = blk[cut:].lstrip("\n")
+        if cur and len(cur) + len(blk) + 2 > size:
+            chunks.append(cur)
+            cur = ""
+        cur = (cur + "\n\n" + blk) if cur else blk
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+async def extract(images=(), text=""):
+    """(bets, failed_requests) for the given images (list of (bytes, mime))
+    and/or text. Each image and each text chunk is one request, run
+    concurrently; raises ExtractError only if every request failed."""
+    jobs = []
+    for data, mime in images:
+        url = "data:%s;base64,%s" % (mime or "image/jpeg", base64.b64encode(data).decode())
+        jobs.append([
+            {"type": "text", "text": _intro("Transcribe las apuestas de esta captura.")},
+            {"type": "image_url", "image_url": {"url": url}},
+        ])
+    if text and text.strip():
+        for chunk in chunk_text(text):
+            jobs.append([{"type": "text", "text": _intro(
+                "Transcribe las apuestas de este historial copiado:") + "\n\n" + chunk}])
+    if not jobs:
+        return [], 0
+    sem = asyncio.Semaphore(CONCURRENCY)
+    async with httpx.AsyncClient() as client:
+        async def run(content):
+            async with sem:
+                return await _call(client, content)
+        results = await asyncio.gather(*(run(c) for c in jobs), return_exceptions=True)
+    bets, errors = [], []
+    for r in results:
+        if isinstance(r, Exception):
+            errors.append(r)
+        else:
+            bets.extend(r)
+    if errors and not bets:
+        raise errors[0] if isinstance(errors[0], ExtractError) else ExtractError(str(errors[0]))
+    for e in errors:
+        log.warning("partial extraction failure: %s", e)
+    return bets, len(errors)

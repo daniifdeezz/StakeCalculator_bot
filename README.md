@@ -1,0 +1,59 @@
+# BetTracker
+
+Bot de Telegram que lee tus apuestas a partir de **capturas de pantalla** o del
+**historial copiado** de la casa (con IA vía OpenRouter). Te deja asignar cada
+apuesta a un tipster con un botón y exporta un **CSV por tipster y mes**
+listo para importar en Bet-Analytix. Detecta cuándo varias apuestas forman una
+línea asiática (EH −1 + EH empate = AH −1; Más 2,5 + Más 3 = Más 2,75).
+
+El diseño completo y las fases están en [PLAN.md](PLAN.md).
+
+## Despliegue en Railway
+
+1. **Bot nuevo:** en Telegram, @BotFather → `/newbot` → copia el token.
+2. **OpenRouter:** crea una API key en openrouter.ai (Keys) y añade saldo.
+3. **Railway:** New Project → *Deploy from GitHub repo* → `daniifdeezz/bet_tracker`.
+4. En el servicio:
+   - **Volume** → *Add volume* montado en `/data`.
+   - **Settings → Networking → Generate Domain** (el bot usará ese dominio
+     para el webhook; Railway lo expone como `RAILWAY_PUBLIC_DOMAIN`).
+   - **Variables:**
+
+     | Variable | Valor |
+     |---|---|
+     | `BOT_TOKEN` | token de @BotFather |
+     | `OPENROUTER_API_KEY` | tu clave de OpenRouter |
+     | `ALLOWED_USERS` | tu ID de Telegram (si no lo sabes, despliega sin él y escríbele al bot: te lo dice) |
+     | `WEBHOOK_SECRET` | una cadena aleatoria de letras/números/`_`/`-` |
+     | `DATA_DIR` | `/data` |
+     | `OPENROUTER_MODEL` | opcional; por defecto `anthropic/claude-sonnet-5.5` |
+     | `BOT_TIMEZONE` | opcional; por defecto `Europe/Madrid` |
+
+5. Railway arranca `uvicorn app.main:app` (ver `railway.json`) y comprueba
+   `/health`. Escríbele `/start` al bot.
+
+## Uso
+
+- Manda capturas (una o un álbum), pega el historial o manda un `.txt`.
+- Elige el tipster con los botones (o "➕ Nuevo tipster").
+- Cuando se resuelvan, vuelve a mandar la captura/historial: se actualizan
+  solas. O usa `/pendientes`.
+- `/exportar` → un CSV por tipster y mes. `/exportar todo`, `/exportar oct`.
+- `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
+  `/resumen`, `/backup`, `/ayuda`.
+
+## Desarrollo local
+
+```bash
+pip install -r requirements.txt
+```
+
+```bash
+python -m pytest -q
+```
+
+```bash
+BOT_TOKEN=... OPENROUTER_API_KEY=... ALLOWED_USERS=... uvicorn app.main:app --port 8000
+```
+
+Sin `PUBLIC_URL`/`RAILWAY_PUBLIC_DOMAIN` el bot usa polling en vez de webhook.

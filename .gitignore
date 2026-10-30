@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+# local runtime data when DATA_DIR isn't a mounted volume
+data/
+*.db

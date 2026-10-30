@@ -1,0 +1,163 @@
+import asyncio
+import csv
+import io
+
+import pytest
+
+from app import db, service
+from app.betlogic import clean_extracted, realized_profit
+from app.export_betanalytix import export_state
+from app.extract import _clean_json, chunk_text
+
+
+def raw_bet(**kw):
+    base = {
+        "bookmaker": "Winamax", "ticket_id": None, "placed_at": "2026-10-30 20:30",
+        "sport": "Football", "competition": "LaLiga", "event": "Real Madrid vs Getafe",
+        "home": "Real Madrid", "away": "Getafe", "kickoff": "2026-10-30 21:00",
+        "is_live": False, "market_raw": "Hándicap (0:1) - Real Madrid",
+        "market_type": "EURO_HANDICAP", "selection": "Real Madrid (-1) EH",
+        "team_side": "home", "line": None, "home_handicap": -1, "odds": 2.10,
+        "stake": 10, "currency": "EUR", "is_freebet": False, "status": "pending",
+        "payout": None, "is_parlay": False, "legs": [], "confidence": 0.95, "doubts": None,
+    }
+    base.update(kw)
+    return base
+
+
+@pytest.fixture
+def fresh_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "t.db"))
+    db.init()
+    return db
+
+
+def fake_extract(bets):
+    async def _fake(images=(), text=""):
+        return list(bets), 0
+    return _fake
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def parse_csv(data):
+    return list(csv.DictReader(io.StringIO(data.decode("utf-8")), delimiter=";"))
+
+
+def test_clean_flags_missing_fields():
+    b = clean_extracted(raw_bet(odds=None, home_handicap=None))
+    assert b["needs_review"] and "cuota" in b["review_reasons"]
+    assert "hándicap europeo" in b["review_reasons"]
+
+
+def test_profit_rules():
+    assert realized_profit({"status": "won", "stake": 10, "odds": 2.1}) == pytest.approx(11)
+    assert realized_profit({"status": "lost", "stake": 10, "odds": 2.1, "is_freebet": 1}) == 0
+    assert realized_profit({"status": "won", "stake": 10, "odds": 2.1, "is_freebet": 1}) == pytest.approx(11)
+    assert realized_profit({"status": "half_lost", "stake": 10, "odds": 2.1}) == -5
+    assert realized_profit({"status": "cashout", "stake": 10, "odds": 2.1, "payout": 14}) == 4
+
+
+def test_export_state_keeps_profit_exact():
+    assert export_state(10, 2.0, 10)[0] == "W"
+    assert export_state(10, 2.0, -10)[0] == "L"
+    assert export_state(10, 2.0, 0)[0] == "C"
+    state, odds, stake, note = export_state(10, 2.0, 5)          # half won
+    assert state == "W" and stake * (odds - 1) == pytest.approx(5) and note
+    state, odds, stake, note = export_state(10, 2.0, -5)         # half lost
+    assert state == "L" and stake == 5 and note
+
+
+def test_full_flow(fresh_db, monkeypatch):
+    uid = 1
+    legs = [raw_bet(),
+            raw_bet(market_raw="Hándicap (0:1) - Empate", selection="Empate (Real Madrid -1) EH",
+                    team_side="draw", odds=4.0, stake=3.33),
+            raw_bet(event="Betis vs Sevilla", home="Betis", away="Sevilla",
+                    market_type="TOTAL", market_raw="Más de 2.5", selection="Más de 2.5",
+                    team_side="over", line=2.5, home_handicap=None, odds=1.9, stake=10)]
+    monkeypatch.setattr(service, "extract", fake_extract(legs))
+    res = run(service.ingest(uid, text="x"))
+    assert len(res["new"]) == 3 and not res["updated"]
+
+    tid = db.add_tipster(uid, "Pepe Picks")
+    saved = db.save_batch(uid, res["batch_id"], tid)
+    assert len(saved) == 3
+
+    sugg = service.suggest_groups(uid, saved)
+    assert len(sugg) == 1
+    f, group_legs = sugg[0]
+    assert (f.side, f.line) == ("home", -1.0) and len(group_legs) == 2
+
+    # same screenshot again -> duplicates, nothing new
+    res2 = run(service.ingest(uid, text="x"))
+    assert res2["new"] == [] and res2["dups"] == 3
+
+    gid, f, label = service.make_group(uid, [b["id"] for b in group_legs], allow_approx=False)
+    assert label == "Real Madrid AH -1"
+
+    # settled screenshot: Madrid won by exactly 1 -> EH home lost, EH draw won
+    settled = [dict(legs[0], status="lost"), dict(legs[1], status="won", payout=13.32),
+               dict(legs[2], status="won", payout=19.0)]
+    monkeypatch.setattr(service, "extract", fake_extract(settled))
+    res3 = run(service.ingest(uid, text="x"))
+    assert len(res3["updated"]) == 3 and res3["new"] == []
+
+    files, pending = service.build_exports(uid)
+    assert pending == 0 and len(files) == 1
+    name, data, n, ids = files[0]
+    assert name == "betanalytix_Pepe_Picks_2026-10.csv" and n == 2
+    rows = parse_csv(data)
+    ah = next(r for r in rows if "AH -1" in r["Label"])
+    assert ah["State"] == "C"                    # push: got the stake back (13.32 vs 13.33)
+    assert ah["Stake"] == "13.33" and "Tipster: Pepe Picks" in ah["Comment"]
+    over = next(r for r in rows if "Más de 2.5" in r["Label"])
+    assert over["State"] == "W" and over["Odds"] == "1.900" and over["Date"] == "30/10/2026 20:30"
+
+    db.mark_exported(uid, [i for f_ in files for i in f_[3]])
+    assert service.build_exports(uid)[0] == []
+
+
+def test_manual_join_over_2_75(fresh_db, monkeypatch):
+    uid = 2
+    legs = [raw_bet(market_type="TOTAL", market_raw="Más de 2.5", selection="Más de 2.5",
+                    team_side="over", line=2.5, home_handicap=None, odds=1.80, stake=10),
+            raw_bet(market_type="TOTAL", market_raw="Más de 3", selection="Más de 3",
+                    team_side="over", line=3.0, home_handicap=None, odds=2.20, stake=10)]
+    monkeypatch.setattr(service, "extract", fake_extract(legs))
+    res = run(service.ingest(uid, text="x"))
+    tid = db.add_tipster(uid, "Propias")
+    saved = db.save_batch(uid, res["batch_id"], tid)
+    assert service.suggest_groups(uid, saved) == []          # odds differ: not automatic
+    gid, f, label = service.make_group(uid, saved, allow_approx=True)
+    assert label == "Más de 2.75" and not f.exact and f.odds == pytest.approx(2.0)
+
+
+def test_join_refuses_other_match(fresh_db, monkeypatch):
+    uid = 3
+    legs = [raw_bet(), raw_bet(event="Betis vs Sevilla", home="Betis", away="Sevilla",
+                               team_side="draw", odds=4.0, stake=3.33)]
+    monkeypatch.setattr(service, "extract", fake_extract(legs))
+    res = run(service.ingest(uid, text="x"))
+    saved = db.save_batch(uid, res["batch_id"], db.add_tipster(uid, "X"))
+    with pytest.raises(ValueError, match="mismo partido"):
+        service.make_group(uid, saved)
+
+
+def test_clean_json_tolerates_fences():
+    assert _clean_json('```json\n{"bets": []}\n```') == {"bets": []}
+
+
+def test_chunk_text_splits_on_blank_lines():
+    text = "\n\n".join("apuesta %d\ncuota 2.0" % i for i in range(500))
+    chunks = chunk_text(text, size=500)
+    assert all(len(c) <= 500 for c in chunks)
+    assert "".join(chunks).count("apuesta") == 500
+
+
+def test_bot_builds():
+    from app.bot import build_application
+    app = build_application("123456:TESTTOKEN", updater=False)
+    assert app.handlers

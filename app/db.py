@@ -1,0 +1,261 @@
+"""SQLite storage. One file in DATA_DIR (a Railway volume in production)."""
+
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+
+from .config import DATA_DIR, now_str
+
+DB_PATH = os.path.join(DATA_DIR, "bettracker.db")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tipsters (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    last_used TEXT,
+    UNIQUE (user_id, name)
+);
+CREATE TABLE IF NOT EXISTS batches (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    source TEXT
+);
+CREATE TABLE IF NOT EXISTS groups (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    label TEXT NOT NULL,
+    axis TEXT, side TEXT, line REAL,
+    odds REAL NOT NULL,
+    stake REAL NOT NULL,
+    exact INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS bets (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    batch_id INTEGER,
+    state TEXT NOT NULL DEFAULT 'draft',      -- draft | saved | discarded
+    created_at TEXT NOT NULL,
+    placed_at TEXT, bookmaker TEXT, ticket_id TEXT, sport TEXT,
+    competition TEXT, event TEXT, home TEXT, away TEXT, kickoff TEXT,
+    is_live INTEGER DEFAULT 0,
+    market_raw TEXT, market_type TEXT, selection TEXT, team_side TEXT,
+    line REAL, home_handicap REAL,
+    odds REAL, stake REAL, currency TEXT,
+    is_freebet INTEGER DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    payout REAL,
+    is_parlay INTEGER DEFAULT 0,
+    legs TEXT,
+    confidence REAL, doubts TEXT,
+    needs_review INTEGER DEFAULT 0, review_reasons TEXT,
+    tipster_id INTEGER REFERENCES tipsters(id),
+    group_id INTEGER REFERENCES groups(id),
+    dedup_key TEXT,
+    settled_at TEXT,
+    exported_at TEXT
+);
+CREATE INDEX IF NOT EXISTS bets_user_state ON bets (user_id, state);
+CREATE INDEX IF NOT EXISTS bets_dedup ON bets (user_id, dedup_key);
+"""
+
+BET_FIELDS = (
+    "placed_at", "bookmaker", "ticket_id", "sport", "competition", "event",
+    "home", "away", "kickoff", "is_live", "market_raw", "market_type",
+    "selection", "team_side", "line", "home_handicap", "odds", "stake",
+    "currency", "is_freebet", "status", "payout", "is_parlay", "legs",
+    "confidence", "doubts", "needs_review", "review_reasons", "dedup_key",
+)
+
+
+def init():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with conn() as c:
+        c.executescript(SCHEMA)
+
+
+@contextmanager
+def conn():
+    c = sqlite3.connect(DB_PATH)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield c
+        c.commit()
+    finally:
+        c.close()
+
+
+def _bet(row):
+    if row is None:
+        return None
+    b = dict(row)
+    b["legs"] = json.loads(b["legs"]) if b.get("legs") else []
+    return b
+
+
+# ── tipsters ────────────────────────────────────────────────────────────
+
+def tipsters(user_id):
+    """Active tipsters, most recently used first."""
+    with conn() as c:
+        rows = c.execute(
+            "SELECT * FROM tipsters WHERE user_id=? AND archived=0 "
+            "ORDER BY COALESCE(last_used,'') DESC, name", (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def tipster(tipster_id):
+    with conn() as c:
+        r = c.execute("SELECT * FROM tipsters WHERE id=?", (tipster_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def add_tipster(user_id, name):
+    """Create (or un-archive) a tipster; returns its id."""
+    name = " ".join(name.split())[:40]
+    with conn() as c:
+        r = c.execute("SELECT id FROM tipsters WHERE user_id=? AND name=?",
+                      (user_id, name)).fetchone()
+        if r:
+            c.execute("UPDATE tipsters SET archived=0 WHERE id=?", (r["id"],))
+            return r["id"]
+        return c.execute("INSERT INTO tipsters (user_id, name) VALUES (?, ?)",
+                         (user_id, name)).lastrowid
+
+
+def archive_tipster(user_id, name):
+    with conn() as c:
+        return c.execute("UPDATE tipsters SET archived=1 WHERE user_id=? AND name=?",
+                         (user_id, name)).rowcount
+
+
+def touch_tipster(tipster_id):
+    with conn() as c:
+        c.execute("UPDATE tipsters SET last_used=? WHERE id=?", (now_str(), tipster_id))
+
+
+# ── bets ────────────────────────────────────────────────────────────────
+
+def new_batch(user_id, source):
+    with conn() as c:
+        return c.execute("INSERT INTO batches (user_id, created_at, source) VALUES (?, ?, ?)",
+                         (user_id, now_str(), source)).lastrowid
+
+
+def insert_bet(user_id, batch_id, b):
+    vals = [json.dumps(b[f], ensure_ascii=False) if f == "legs" else b.get(f) for f in BET_FIELDS]
+    with conn() as c:
+        return c.execute(
+            "INSERT INTO bets (user_id, batch_id, state, created_at, settled_at, "
+            + ", ".join(BET_FIELDS) + ") VALUES (?, ?, 'draft', ?, ?, "
+            + ", ".join("?" * len(BET_FIELDS)) + ")",
+            [user_id, batch_id, now_str(),
+             now_str() if b.get("status") != "pending" else None] + vals).lastrowid
+
+
+def find_existing(user_id, b):
+    """A live (draft or saved) bet that is the same bet as `b`: same bookmaker
+    ticket if both have one, otherwise the same dedup key."""
+    with conn() as c:
+        if b.get("ticket_id") and b.get("bookmaker"):
+            r = c.execute(
+                "SELECT * FROM bets WHERE user_id=? AND state!='discarded' "
+                "AND ticket_id=? AND lower(bookmaker)=lower(?) LIMIT 1",
+                (user_id, b["ticket_id"], b["bookmaker"])).fetchone()
+            if r:
+                return _bet(r)
+        r = c.execute(
+            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND dedup_key=? "
+            "ORDER BY id LIMIT 1", (user_id, b["dedup_key"])).fetchone()
+    return _bet(r)
+
+
+def get_bet(user_id, bet_id):
+    with conn() as c:
+        return _bet(c.execute("SELECT * FROM bets WHERE id=? AND user_id=?",
+                              (bet_id, user_id)).fetchone())
+
+
+def bets_where(user_id, where="1=1", params=(), order="id"):
+    with conn() as c:
+        rows = c.execute("SELECT * FROM bets WHERE user_id=? AND (" + where + ") ORDER BY " + order,
+                         (user_id,) + tuple(params)).fetchall()
+    return [_bet(r) for r in rows]
+
+
+def update_bet(user_id, bet_id, **fields):
+    if not fields:
+        return
+    if "legs" in fields:
+        fields["legs"] = json.dumps(fields["legs"], ensure_ascii=False)
+    cols = ", ".join(k + "=?" for k in fields)
+    with conn() as c:
+        c.execute("UPDATE bets SET " + cols + " WHERE id=? AND user_id=?",
+                  list(fields.values()) + [bet_id, user_id])
+
+
+def settle(user_id, bet_id, status, payout=None):
+    update_bet(user_id, bet_id, status=status, payout=payout,
+               settled_at=None if status == "pending" else now_str())
+
+
+def save_batch(user_id, batch_id, tipster_id, only_bet=None):
+    """Assign a tipster to the batch's drafts (or one draft) and save them.
+    Returns the ids saved."""
+    q = "SELECT id FROM bets WHERE user_id=? AND batch_id=? AND state='draft'"
+    args = [user_id, batch_id]
+    if only_bet:
+        q += " AND id=?"
+        args.append(only_bet)
+    with conn() as c:
+        ids = [r["id"] for r in c.execute(q, args).fetchall()]
+        c.executemany("UPDATE bets SET state='saved', tipster_id=? WHERE id=?",
+                      [(tipster_id, i) for i in ids])
+    touch_tipster(tipster_id)
+    return ids
+
+
+def discard(user_id, bet_ids):
+    with conn() as c:
+        c.executemany("UPDATE bets SET state='discarded', group_id=NULL WHERE id=? AND user_id=?",
+                      [(i, user_id) for i in bet_ids])
+
+
+# ── groups ──────────────────────────────────────────────────────────────
+
+def create_group(user_id, label, fit, bet_ids):
+    with conn() as c:
+        gid = c.execute(
+            "INSERT INTO groups (user_id, created_at, label, axis, side, line, odds, stake, exact) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, now_str(), label, fit.axis, fit.side, fit.line,
+             fit.odds, fit.stake, 1 if fit.exact else 0)).lastrowid
+        c.executemany("UPDATE bets SET group_id=? WHERE id=? AND user_id=?",
+                      [(gid, i, user_id) for i in bet_ids])
+    return gid
+
+
+def get_group(user_id, group_id):
+    with conn() as c:
+        r = c.execute("SELECT * FROM groups WHERE id=? AND user_id=?",
+                      (group_id, user_id)).fetchone()
+    return dict(r) if r else None
+
+
+def ungroup(user_id, group_id):
+    with conn() as c:
+        n = c.execute("UPDATE bets SET group_id=NULL WHERE group_id=? AND user_id=?",
+                      (group_id, user_id)).rowcount
+        c.execute("DELETE FROM groups WHERE id=? AND user_id=?", (group_id, user_id))
+    return n
+
+
+def mark_exported(user_id, bet_ids):
+    with conn() as c:
+        c.executemany("UPDATE bets SET exported_at=? WHERE id=? AND user_id=?",
+                      [(now_str(), i, user_id) for i in bet_ids])

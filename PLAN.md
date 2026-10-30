@@ -34,7 +34,8 @@ confirmación, y nunca es un cálculo silenciosamente malo.
 
 ### Día a día (Telegram)
 1. Mandas 1 o varias capturas (un álbum vale), o pegas texto.
-2. El bot responde en ~5–10 s con una tarjeta por apuesta:
+2. El bot responde en ~5–10 s con la lista de lo que ha leído (aquí, una
+   apuesta) y botones de tipster para todo el lote, o "📝 Uno a uno":
    ```
    🧾 Winamax · Real Madrid vs Getafe · 30/10 21:00
    Hándicap europeo Real Madrid (-1) @ 2.10 · 10,00 €
@@ -67,23 +68,21 @@ confirmación, y nunca es un cálculo silenciosamente malo.
 
 ## 3. Lectura con IA
 
-- **API de Claude** (SDK oficial `anthropic`, Python), con visión para las
-  capturas y texto para los historiales.
-- **Salida estructurada** con un esquema Pydantic (`client.messages.parse` /
-  `output_config.format`): la respuesta siempre es JSON válido con el esquema,
-  sin tener que parsear texto.
-- Modelo configurable con la variable `CLAUDE_MODEL`. Por defecto
-  `claude-opus-5-5` (el que mejor lee capturas difíciles), con esfuerzo
-  `low`/`medium`. `claude-sonnet-5-5` cuesta la mitad, por si se quiere abaratar
-  tras medir la precisión.
-- **Coste orientativo** con Opus 5.5 ($4 / $20 por millón de tokens): ~2.500
-  tokens de entrada y ~800 de salida por captura ≈ **0,03 $ por captura**.
-  Para 300 apuestas al mes son unos **5–10 $/mes**. El prompt del sistema
-  (glosario largo) se cachea, así que sale más barato.
-- La importación masiva desde la web puede usar la **Batch API** (−50 %) cuando
-  no corra prisa. Por defecto, llamadas en paralelo para que sea rápido.
+- **OpenRouter** (`/api/v1/chat/completions`), con visión para las capturas y
+  texto para los historiales. Una llamada por captura o por trozo de historial,
+  4 en paralelo.
+- **Salida estructurada** (`response_format: json_schema`, `strict`) y,
+  además, un parseo tolerante del JSON por si el modelo elegido no la soporta.
+- Modelo configurable con `OPENROUTER_MODEL`. Por defecto
+  `anthropic/claude-sonnet-5.5` (≈ $2 / $10 por millón de tokens, más la
+  comisión de OpenRouter). Cualquier modelo con entrada de imagen vale;
+  comprueba el id exacto en openrouter.ai/models antes de cambiarlo.
+- **Coste orientativo** con Sonnet 5.5: ~2.500 tokens de entrada y ~800 de
+  salida por captura ≈ **0,015 $ por captura**, unos **3–5 $/mes** para 300
+  apuestas. El prompt largo se marca con `cache_control`, que OpenRouter
+  aplica en los modelos de Anthropic.
 
-### Esquema de extracción (por apuesta)
+### Esquema de extracción (por apuesta) — `app/extract.py`
 ```
 bookmaker, ticket_id?, placed_at?, sport, competition?, event, home?, away?,
 kickoff?, is_live, market_raw (texto literal), market_type, selection,
@@ -113,7 +112,7 @@ cada casa se añaden ejemplos breves según vayan saliendo fallos.
 
 ---
 
-## 4. Motor de equivalencias (EH + EH ⇒ AH)
+## 4. Motor de equivalencias (EH + EH ⇒ AH, totales) — `app/equivalence.py`
 
 Es la parte que pediste explícitamente. Se resuelve con **matemática, no con IA**.
 
@@ -152,21 +151,31 @@ para cada `d` entre −6 y +6, y se compara con todos los AH posibles (líneas d
 | 1 | 13,33 | = stake | Nula |
 | ≤ 0 | 0 | | Pierde |
 
-⇒ **Real Madrid AH −1 @ 1.575, 13,33 €.** Si el empate se hubiera cubierto con
-la mitad, saldría AH −0.75. El mismo motor reconoce también DNB sintético (1X2 +
-Empate), doble oportunidad (dos resultados) y, más adelante, totales asiáticos
-(mismo método con `goles_totales` en lugar de `d`).
+⇒ **Real Madrid AH −1 @ 1.575, 13,33 €.**
+
+Mismo método para las líneas de cuarto, según cuánto devuelva el empate cuando
+se gana por 1:
+- devuelve todo lo invertido → **AH −1**;
+- devuelve la mitad → **AH −1,25**;
+- devuelve la mitad más la mitad de la ganancia → **AH −0,75**.
+
+También reconoce DNB sintético (1X2 + Empate) y una sola EH −1 (= AH −1,5).
+
+**Totales** (eje = goles totales): Más de 2,5 + Más de 3 con el mismo stake →
+**Más de 2,75**. Si las dos cuotas son iguales, es exacto. Si son distintas (p. ej.
+1,80 y 2,20), no es un 2,75 puro: `/unir` lo acepta como **aproximado**, con
+la cuota de cuando ganan las dos (2,00), y al exportar se usa el beneficio real.
 
 ### Cuándo propone agrupar
-- Si están en la misma captura o el mismo historial, o en el mismo partido con
-  el mismo tipster y colocadas con menos de 30 min de diferencia.
-- Siempre con confirmación (botón). Nunca agrupa sin que lo confirmes.
+- **Automático (solo exactos):** al guardar, si hay apuestas del mismo partido
+  y el mismo tipster, colocadas con menos de 30 min de diferencia, que forman
+  una línea exacta → botón "✅ Agrupar". Nunca agrupa sin que lo confirmes.
+- **Manual:** `/unir 12 13` (exactos o aproximados) y `/separar <grupo>`.
 
 ### Cómo se exporta un grupo
-- Una sola fila: `Label = "Real Madrid AH -1 (EH -1 + EH X)"`, `Odds = 1.575`,
-  `Stake = 13.33` y el estado del AH (W / L / C, o ½ si es una línea de cuarto).
-- Si no es un AH exacto, se exportan las piernas por separado con
-  `[GRUPO #id]` en el comentario.
+- Una sola fila: `Label = "Real Madrid AH -1 (Real Madrid vs Getafe)"`,
+  `Odds = 1.575`, `Stake = 13.33`, y el estado que sale del beneficio real de
+  las patas. Las patas van en el comentario: `[GRUPO #4: ... ]`.
 
 ---
 
@@ -188,16 +197,18 @@ ya probado contra la plantilla oficial:
   - el tipster, la casa y el partido van en `Comment`:
     `Tipster: Pepe | Winamax | Real Madrid vs Getafe | KO 2026-10-30 21:00`.
 - `Live = 1` si es en directo y `Freebet` si aplica.
-- **Combinadas (parlays):** `Type` de combinada, con la cuota total y las
-  selecciones en el `Label`.
 - Exporta **solo lo nuevo** por defecto (se marca `exported_at`). También hay
   `/exportar oct`, `/exportar todo` y `/reexportar` si un envío falla, como en el
   otro bot.
 
-**A verificar con la plantilla oficial de Bet-Analytix** (antes de dar la Fase 2
-por terminada): los códigos de ½ ganada / ½ perdida y el `Type` exacto de las
-combinadas. Si no existen, se usa el plan B: estado W/L con la cuota ajustada
-para que el beneficio coincida exactamente.
+**Estados:** solo se usan `W / L / C`, los que sabemos que se importan bien.
+Los casos ½ ganada, ½ perdida, cashout y grupos aproximados se expresan para que
+Bet-Analytix calcule **exactamente el beneficio real**:
+- ganancia parcial → `W` con la cuota efectiva;
+- pérdida parcial → `L` con el importe perdido como stake.
+
+El detalle va en el comentario. **Combinadas:** `Type = Simple`, con la cuota
+total y `Combinada: A / B / C` en el `Label`.
 
 ---
 
@@ -209,22 +220,18 @@ bet_tracker/
 │   ├── main.py           # arranca FastAPI + bot de Telegram en el mismo proceso
 │   ├── config.py         # variables de entorno
 │   ├── db.py             # SQLite (archivo en el volumen /data de Railway)
-│   ├── models.py         # Pydantic: Bet, Leg, Tipster, Group
-│   ├── extract/
-│   │   ├── schema.py     # esquema de salida estructurada
-│   │   ├── prompt.py     # prompt + glosario (cacheado)
-│   │   └── claude.py     # llamadas a la API (imagen/texto, paralelo, batch)
-│   ├── validate.py       # comprobaciones deterministas
-│   ├── dedup.py          # ticket_id o hash; actualiza pendientes → resueltas
-│   ├── equivalence.py    # motor EH/1X2 → AH
-│   ├── export/betanalytix.py
-│   ├── bot/              # handlers de Telegram (fotos, álbumes, texto, botones)
-│   └── web/              # FastAPI + 1 página HTML (sin build), login por enlace
-└── tests/                # equivalence, export, dedup, fixtures de capturas
+│   ├── extract.py        # OpenRouter: prompt + glosario, esquema JSON, troceado
+│   ├── betlogic.py       # limpieza/validación, clave de duplicados, beneficio
+│   ├── equivalence.py    # motor EH/1X2/AH/totales → línea asiática
+│   ├── export_betanalytix.py
+│   ├── service.py        # casos de uso (leer, agrupar, exportar), reutilizables por la web
+│   ├── bot.py            # handlers de Telegram (fotos, álbumes, texto, botones)
+│   └── web/              # (Fase 3) FastAPI + 1 página HTML, login por enlace
+└── tests/                # equivalencias, flujo completo con la IA simulada
 ```
 
-- **Python 3.12**, `python-telegram-bot` 21, `fastapi` + `uvicorn`, `anthropic`
-  y `pydantic`.
+- **Python 3.12+**, `python-telegram-bot` 21, `fastapi` + `uvicorn` y `httpx`
+  (para OpenRouter).
 - **SQLite** en lugar de JSON (bot y web comparten datos y es fácil de
   consultar). Tablas: `tipsters`, `bets`, `legs`, `groups`, `exports`.
 - **Deduplicado:** `ticket_id` de la casa si aparece; si no, el hash de
@@ -233,8 +240,9 @@ bet_tracker/
   **actualiza** el estado en lugar de duplicarla.
 - **Acceso:** lista blanca de usuarios de Telegram (como `access_gate` del otro
   bot). La web entra con un enlace firmado y de un solo uso que genera `/web`.
-- **Privacidad:** las capturas se envían a la API de Anthropic para leerlas y
-  no se guardan en disco (solo el JSON extraído y un hash).
+- **Privacidad:** las capturas se envían a OpenRouter (y de ahí al proveedor
+  del modelo) para leerlas, y no se guardan en disco: solo se guardan los datos
+  extraídos.
 
 ---
 
@@ -243,24 +251,25 @@ bet_tracker/
 - **Servicio nuevo** en Railway (proyecto propio o el mismo que
   StakeCalculator_bot), conectado a `daniifdeezz/bet_tracker`, rama `main`, con
   deploy automático en cada push.
-- **Un solo proceso:** `web: uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
-  FastAPI sirve la web y recibe el **webhook de Telegram** en `/telegram/<secret>`
-  (más eficiente que polling con un dominio público de Railway).
-- **Volumen** montado en `/data` → `bettracker.db`, con backups diarios
-  rotativos dentro del volumen y un `/backup` que te manda el `.db` por Telegram.
+- **Un solo proceso:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+  FastAPI recibe el **webhook de Telegram** en `/telegram` (verificado con un
+  token secreto) y sirve `/health`. Si no hay dominio público, el bot cae a
+  polling (útil en local).
+- **Volumen** montado en `/data` → `bettracker.db`. `/backup` te manda el `.db`
+  por Telegram.
 - **Variables de entorno:**
   | Variable | Para qué |
   |---|---|
   | `BOT_TOKEN` | Token de un bot **nuevo** de @BotFather (no reutilizar el de StakeCalculator) |
-  | `ANTHROPIC_API_KEY` | API de Claude |
-  | `CLAUDE_MODEL` | Opcional, por defecto `claude-opus-5-5` |
+  | `OPENROUTER_API_KEY` | Clave de OpenRouter |
+  | `OPENROUTER_MODEL` | Opcional, por defecto `anthropic/claude-sonnet-5.5` |
   | `ALLOWED_USERS` | Tu ID de Telegram (y los de quien invites) |
-  | `PUBLIC_URL` | Dominio de Railway, para registrar el webhook |
-  | `WEBHOOK_SECRET` | Ruta y cabecera secretas del webhook |
+  | `WEBHOOK_SECRET` | Token secreto del webhook (`[A-Za-z0-9_-]`) |
+  | `PUBLIC_URL` | Opcional: Railway ya da `RAILWAY_PUBLIC_DOMAIN` al generar el dominio |
   | `DATA_DIR` | `/data` |
   | `BOT_TIMEZONE` | `Europe/Madrid` |
-- Archivos: `Procfile` (o `railway.json`), `requirements.txt`, `runtime.txt`.
-  Healthcheck en `/health`.
+- Archivos: `railway.json` (arranque + healthcheck en `/health`),
+  `Procfile`, `requirements.txt`. Los pasos están en el README.
 
 ---
 
@@ -268,11 +277,11 @@ bet_tracker/
 
 | Fase | Contenido | Resultado |
 |---|---|---|
-| **0. Base** | Esqueleto, configuración, SQLite, modelos, exportador portado con tests, deploy en Railway con `/health` | El bot responde en Railway |
-| **1. MVP Telegram** | Captura/álbum → IA → tarjeta → botones de tipster → guardar; `/tipsters`; `/pendientes` con botones de resultado; `/exportar` por tipster y mes; deduplicado y actualización | **Ya sustituye la entrada manual** |
-| **2. Equivalencias** | `equivalence.py` con tabla de casos y tests (AH 0, ±0.25…±2, DNB, DC); propuesta de agrupar; exportación del grupo; verificar códigos ½ en Bet-Analytix | EH + EH se exporta como AH |
+| **0. Base** ✅ | Esqueleto, configuración, SQLite, exportador portado con tests, config de Railway con `/health` | Listo para desplegar |
+| **1. MVP Telegram** ✅ | Captura/álbum/texto/.txt → IA → lista → botones de tipster → guardar; `/tipsters`; `/pendientes` con botones de resultado; `/exportar` por tipster y mes; deduplicado y actualización; `/editar`, `/borrar`, `/resumen`, `/backup` | **Ya sustituye la entrada manual** |
+| **2. Equivalencias** ✅ | Motor con tests (AH −1, −1,25, −0,75, DNB, Más 2,75…); propuesta automática; `/unir` y `/separar`; exportación del grupo | EH + EH se exporta como AH |
 | **3. Masivo + Web** | Historial pegado o `.txt`/`.csv` (troceado de ~40 apuestas por llamada); panel web: subida múltiple, tabla editable, tipster en bloque, ZIP de CSVs | Importar meses de golpe |
-| **4. Extras** | Estadísticas por tipster (yield, unidades, racha) en `/stats`; mapeo opcional de nombres exactos de Bet-Analytix (si algún día creas los tipsters allí); stake en unidades del tipster; totales asiáticos sintéticos | Comodidades |
+| **4. Extras** | Estadísticas más completas; mapeo opcional de nombres exactos de Bet-Analytix (si algún día creas los tipsters allí); stake en unidades del tipster; banco de capturas para medir la precisión | Comodidades |
 
 ---
 
@@ -285,19 +294,17 @@ bet_tracker/
 - **Capturas con varias apuestas o recortadas** → el esquema admite N
   apuestas por imagen; si falta algún campo, la apuesta queda en `needs_review`
   y el bot lo pregunta.
-- **Coste de la API** → modelo configurable, prompt cacheado y Batch API para
-  la importación masiva.
+- **Coste de la API** → modelo configurable y prompt cacheado.
 
 ---
 
-## 10. Preguntas abiertas
+## 10. Decisiones tomadas
 
-1. **"Uno al empate del hándicap europeo y otro al menos o al más"**: lo
-   interpreto como EH Empate (−1) + EH equipo (−1 o +1). Si te referías a
-   Más/Menos de goles, avísame; el motor también lo puede cubrir con totales.
-2. **Combinadas (parlays)**: ¿las usas? ¿Se exportan como combinada o no te
-   importan?
-3. **Stake**: ¿en euros, o quieres guardar también las unidades del tipster
-   (p. ej. "stake 3/10")?
-4. **Banco de pruebas**: ¿puedes pasarme 20–30 capturas reales variadas (casas,
-   pendientes/cerradas, EH, combinadas)?
+1. **EH + empate EH = AH**: confirmado (−1, −1,25, −0,75… según el stake del
+   empate). También unir totales: Más 2,5 + Más 3 = Más 2,75.
+2. **Combinadas**: pocas. Se leen y se exportan como una fila con la cuota
+   total; no se agrupan.
+3. **Unidades del tipster**: de momento no; solo euros.
+4. **Banco de capturas** para medir la precisión: más adelante.
+5. **Modelo**: vía OpenRouter.
+6. **Despliegue**: Railway.

@@ -1,0 +1,66 @@
+"""Entry point: FastAPI serves /health and the Telegram webhook, and runs the
+bot in the same process. Without a public URL (local runs) the bot polls."""
+
+import logging
+import secrets
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Header, HTTPException, Request
+from telegram import Update
+
+from . import db
+from .bot import build_application, publish_commands
+from .config import BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+log = logging.getLogger("bettracker")
+
+# Telegram only accepts [A-Za-z0-9_-] in the secret token.
+SECRET = WEBHOOK_SECRET or secrets.token_urlsafe(24)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if not BOT_TOKEN:
+        raise RuntimeError("Falta la variable BOT_TOKEN")
+    db.init()
+    tg = build_application(BOT_TOKEN, updater=not PUBLIC_URL)
+    await tg.initialize()
+    await tg.start()
+    await publish_commands(tg)
+    if PUBLIC_URL:
+        url = PUBLIC_URL.rstrip("/") + "/telegram"
+        await tg.bot.set_webhook(url, secret_token=SECRET, drop_pending_updates=False,
+                                 allowed_updates=Update.ALL_TYPES)
+        log.info("webhook set: %s", url)
+    else:
+        await tg.bot.delete_webhook()
+        await tg.updater.start_polling(allowed_updates=Update.ALL_TYPES)
+        log.info("polling (no PUBLIC_URL)")
+    app.state.tg = tg
+    try:
+        yield
+    finally:
+        if tg.updater and tg.updater.running:
+            await tg.updater.stop()
+        await tg.stop()
+        await tg.shutdown()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True}
+
+
+@app.post("/telegram")
+async def telegram_webhook(request: Request,
+                           x_telegram_bot_api_secret_token: str = Header(default="")):
+    if not secrets.compare_digest(x_telegram_bot_api_secret_token, SECRET):
+        raise HTTPException(status_code=403)
+    tg = request.app.state.tg
+    await tg.update_queue.put(Update.de_json(await request.json(), tg.bot))
+    return {"ok": True}
