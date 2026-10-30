@@ -105,9 +105,10 @@ def test_full_flow(fresh_db, monkeypatch):
     rows = parse_csv(data)
     ah = next(r for r in rows if "AH -1" in r["Label"])
     assert ah["State"] == "C"                    # push: got the stake back (13.32 vs 13.33)
-    assert ah["Stake"] == "13.33" and "Tipster: Pepe Picks" in ah["Comment"]
+    assert ah["Stake"] == "13.33" and "@2.10" in ah["Comment"]       # legs listed
     over = next(r for r in rows if "Más de 2.5" in r["Label"])
     assert over["State"] == "W" and over["Odds"] == "1.900" and over["Date"] == "30/10/2026 20:30"
+    assert over["Comment"] == ""
 
     db.mark_exported(uid, [i for f_ in files for i in f_[3]])
     assert service.build_exports(uid)[0] == []

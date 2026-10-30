@@ -162,7 +162,7 @@ def build_exports(user_id, mode="new", month=None):
         if mode == "month" and m != month:
             continue
         tname = tips.get(ref["tipster_id"], "Sin tipster")
-        row = bet_row(single, tname) if single else group_row(group, legs, tname)
+        row = bet_row(single) if single else group_row(group, legs)
         key = (tname, m)
         files.setdefault(key, []).append(
             ((ref.get("placed_at") or ref["created_at"]), row, [l["id"] for l in legs]))

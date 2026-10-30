@@ -4,8 +4,9 @@ Import-Bet-Analytix-Template.csv).
 
 Bookmaker, Tipster, Category, Competition and BetType must match an entry that
 already exists in the Bet-Analytix account exactly, or the row is rejected, so
-they stay blank: the split by tipster is done with one file per tipster, and
-tipster and fixture go in Comment.
+they stay blank: the split by tipster is done with one file per tipster.
+Comment stays empty unless the row differs from the slip (half results,
+cashouts, freebets, grouped legs), so the adjusted odds/stake are explained.
 """
 
 import csv
@@ -84,7 +85,7 @@ def bet_month(*candidates):
     return ""
 
 
-def bet_row(b, tipster):
+def bet_row(b):
     """CSV row for a single (ungrouped) settled bet."""
     profit = realized_profit(b)
     label = b.get("selection") or b.get("market_raw") or "?"
@@ -94,33 +95,28 @@ def bet_row(b, tipster):
             for l in b["legs"])
     elif b.get("event") and not _names_team(label, b):
         label += " (" + b["event"] + ")"
-    tags = []
-    if b.get("is_live"):
-        tags.append("LIVE")
+    notes = []
     if b.get("is_freebet"):
-        tags.append("FREEBET")
+        notes.append("Freebet")
     if b.get("status") == "cashout":
-        tags.append("CASHOUT %.2f" % (b.get("payout") or 0))
+        notes.append("Cashout %.2f" % (b.get("payout") or 0))
     return _row(b.get("placed_at"), b.get("kickoff"), b.get("created_at"),
-                b.get("sport"), label, b["odds"], b["stake"], profit,
-                tipster, b.get("event"), b.get("market_raw"), tags)
+                b.get("sport"), label, b["odds"], b["stake"], profit, notes)
 
 
-def group_row(group, legs, tipster):
+def group_row(group, legs):
     """CSV row for a group of legs exported as the single Asian line it is."""
     profit = sum(realized_profit(l) for l in legs)
     first = min(legs, key=lambda l: l.get("placed_at") or l.get("created_at") or "")
     label = group["label"]
     if first.get("event"):
         label += " (" + first["event"] + ")"
-    tags = ["GRUPO #%d: %s" % (group["id"], " + ".join(
-        "%s @%.2f %.2f€" % (l.get("selection") or l.get("market_raw"), l["odds"], l["stake"])
-        for l in legs))]
+    notes = [" + ".join("%s @%.2f %.2f€" % (l.get("selection") or l.get("market_raw"),
+                                             l["odds"], l["stake"]) for l in legs)]
     if not group.get("exact"):
-        tags.append("línea aproximada")
+        notes.append("línea aproximada")
     return _row(first.get("placed_at"), first.get("kickoff"), first.get("created_at"),
-                first.get("sport"), label, group["odds"], group["stake"], profit,
-                tipster, first.get("event"), "", tags)
+                first.get("sport"), label, group["odds"], group["stake"], profit, notes)
 
 
 def _names_team(label, b):
@@ -128,18 +124,9 @@ def _names_team(label, b):
     return any(t and t.lower() in low for t in (b.get("home"), b.get("away")))
 
 
-def _row(placed, kickoff, created, sport, label, odds, stake, profit,
-         tipster, event, market_raw, tags):
+def _row(placed, kickoff, created, sport, label, odds, stake, profit, notes):
     state, x_odds, x_stake, note = export_state(stake, odds, profit)
-    parts = ["Tipster: " + tipster] if tipster else []
-    for p in (event, market_raw):
-        if p:
-            parts.append(p)
-    if note:
-        parts.append(note)
-    comment = " | ".join(parts)
-    if tags:
-        comment += " [" + "][".join(tags) + "]"
+    comment = " | ".join(notes + ([note] if note else []))
     return [
         _fmt_date(placed, kickoff, created), "Simple", to_betanalytix_sport(sport),
         label, "%.3f" % x_odds, "%.2f" % x_stake, state,

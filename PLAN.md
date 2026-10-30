@@ -194,7 +194,8 @@ ya probado contra la plantilla oficial:
   porque Bet-Analytix rechaza la fila si el nombre no coincide exactamente con
   uno de tu cuenta (lección aprendida en el otro bot). En su lugar:
   - **un archivo por tipster y mes**: `betanalytix_<Tipster>_<YYYY-MM>.csv`;
-  - el tipster y el partido van en `Comment`:
+  - `Comment` vacío salvo cuando la fila difiere del ticket (½ ganada/perdida,
+    cashout, freebet, grupo), para explicar la cuota o stake ajustados. Antes:
     `Tipster: Pepe | Real Madrid vs Getafe | Hándicap (0:1) - Real Madrid`.
 - **No se registra la casa** (decisión: no compensa).
 - `Live = 1` si es en directo y `Freebet` si aplica.
