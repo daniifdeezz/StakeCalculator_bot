@@ -122,7 +122,9 @@ def test_real_betfair_album(fresh_db, monkeypatch):
     shot0 = [rae(-10, 1.65, 15, confidence=0.5), rae(-10, 1.50, 8)]
     shot1 = [rae(-14.5, 1.80, 5, shown=True), rae(-14.5, 1.80, 10)]
     shot2 = [basket(160.5, 5, status="won"), basket(158.5, 15, status="won", event=None, home=None,
-                                                      away=None, placed_at=None, sport="Football")]
+                                                      away=None, placed_at=None, sport="Football",
+                                                      confidence=0.5,
+                                                      doubts="falta mercado y partido; deporte inferido")]
     bets = [dict(b, _src=i) for i, shot in enumerate([shot0, shot1, shot2]) for b in shot]
     monkeypatch.setattr(service, "extract", fake_extract(bets))
     res = asyncio.run(service.ingest(UID, text="x"))
@@ -135,6 +137,7 @@ def test_real_betfair_album(fresh_db, monkeypatch):
     over = next(g for g in got if g["line"] == 158.5)
     assert over["placed_at"] == "2026-10-30 21:48" and over["sport"] == "Basketball"
     assert "fecha deducida" in over["review_reasons"]
+    assert "lectura dudosa" not in over["review_reasons"] and "deporte" not in over["review_reasons"]
 
     ids = db.save_batch(UID, res["batch_id"], db.add_tipster(UID, "Stilian"))
     merged = {label: legs for _, label, legs, _ in service.auto_merge(UID, ids)}

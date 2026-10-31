@@ -1,5 +1,6 @@
 """Use-cases shared by the Telegram bot and (later) the web panel."""
 
+import re
 from collections import OrderedDict
 from datetime import datetime, timedelta
 from itertools import combinations
@@ -66,6 +67,19 @@ def _names_in(b, text):
     return False
 
 
+RESOLVED_DOUBT = re.compile(r"partido|evento|equipo|deporte|competici|liga|fecha|hora", re.I)
+MARKET_DOUBT = re.compile(r"mercado|tipo de apuesta|total de puntos|h[aá]ndicap", re.I)
+
+
+def _unresolved_doubts(b):
+    """The parts of the model's doubts not about fields filled in from another
+    bet. Market doubts count as resolved when the market type and line were read."""
+    market_ok = b["market_type"] != "OTHER" and (b.get("line") is not None or b.get("home_handicap") is not None)
+    keep = [p.strip() for p in re.split(r"[;,.]|\by\b", b["doubts"] or "") if p.strip()
+            and not RESOLVED_DOUBT.search(p) and not (market_ok and MARKET_DOUBT.search(p))]
+    return "; ".join(keep)
+
+
 def _drop_reasons(b, *prefixes):
     return [r for r in b["review_reasons"].split("; ") if r and not r.startswith(prefixes)]
 
@@ -101,9 +115,17 @@ def fill_missing_events(items):
                 b["team_side"] = "away"
             elif _names_in({"home": b["home"]}, sel):
                 b["team_side"] = "home"
-        # with no doubt spelled out, low confidence on a collapsed bet is about
-        # the hidden match, which is now filled in
-        reasons = _drop_reasons(b, "partido no visible", *(() if b["doubts"] else ("lectura dudosa",)))
+        reasons = _drop_reasons(b, "partido no visible")
+        # the model's doubts about what is now filled in (match, sport, market
+        # of a collapsed bet) are resolved; low confidence with no other doubt
+        # left was about that too
+        if b["doubts"]:
+            old = b["doubts"][:100]
+            kept = _unresolved_doubts(b)
+            reasons = [r for r in reasons if r != old] + ([kept] if kept else [])
+            b["doubts"] = kept
+        if not b["doubts"]:
+            reasons = [r for r in reasons if r != "lectura dudosa"]
         reasons.append("partido deducido de otra apuesta")
         b["review_reasons"] = "; ".join(reasons)
         b["needs_review"] = 1
