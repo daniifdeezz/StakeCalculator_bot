@@ -181,3 +181,29 @@ def test_user_date_input(monkeypatch):
     assert bot.parse_user_date("04/01/2026") == "2026-01-04"
     assert bot.parse_user_date("2026-01-04 10:00") == "2026-01-04 10:00"
     assert bot.parse_user_date("32/01") == ""
+
+
+def test_hidden_match_taken_from_same_screenshot(fresh_db, monkeypatch):
+    # Betfair: first bet expanded, second collapsed (no match visible)
+    shown = raw_bet(event="Sampaense Basket vs Academica/Efapel", home="Sampaense Basket",
+                    away="Academica/Efapel", sport="Basketball", market_type="TOTAL",
+                    market_raw="Total de puntos (prórroga incluida) Más de +160.5",
+                    selection="Más de 160.5", team_side="over", line=160.5, home_handicap=None,
+                    odds=1.82, stake=5, status="won", payout=9.10, placed_at="2026-10-30 21:48")
+    hidden = dict(shown, event=None, home=None, away=None, competition=None, sport="Football",
+                  market_raw="Más de +158.5", selection="Más de 158.5", line=158.5,
+                  stake=15, payout=27.30, placed_at=None)
+    monkeypatch.setattr(service, "extract", fake_extract([dict(shown, _src=0), dict(hidden, _src=0)]))
+    res = asyncio.run(service.ingest(5, text="x"))
+    b = db.get_bet(5, res["new"][1])
+    assert b["event"] == "Sampaense Basket vs Academica/Efapel" and b["sport"] == "Basketball"
+    assert "partido deducido" in b["review_reasons"] and b["needs_review"]
+
+
+def test_hidden_match_not_guessed_when_ambiguous():
+    from app.service import fill_missing_events
+    a = clean_extracted(raw_bet(event="A vs B", home="A", away="B"))
+    c = clean_extracted(raw_bet(event="C vs D", home="C", away="D"))
+    h = clean_extracted(raw_bet(event=None, home=None, away=None))
+    out = fill_missing_events([(0, a), (0, c), (0, h)])
+    assert out[2]["event"] == "" and "partido no visible" in out[2]["review_reasons"]

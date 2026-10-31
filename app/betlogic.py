@@ -124,6 +124,8 @@ def clean_extracted(raw, now=None):
             reasons.append("fecha en el futuro: he puesto el año anterior, revísala")
     if not b["placed_at"]:
         reasons.append("sin fecha de apuesta" + (": uso la del partido" if b["kickoff"] else ""))
+    if not b["event"]:
+        reasons.append("partido no visible")
     if b["event"] and not (b["home"] and b["away"]):
         h, a = split_event(b["event"])
         b["home"] = b["home"] or h

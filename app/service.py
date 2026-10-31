@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db
-from .betlogic import clean_extracted, norm_text, realized_profit
+from .betlogic import clean_extracted, dedup_key, norm_text, realized_profit
 from .config import now_local
 from .equivalence import axis_of, fit, fit_label
 from .export_betanalytix import bet_month, bet_row, build_csv, group_row, safe_filename
@@ -21,8 +21,8 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     raw, failed = await extract(images=images, text=text, note=note)
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
-    for r in raw:
-        b = clean_extracted(r, now=now_local())
+    cleaned = fill_missing_events([(r.get("_src"), clean_extracted(r, now=now_local())) for r in raw])
+    for b in cleaned:
         old = db.find_existing(user_id, b)
         if old:
             if b["status"] != "pending" and b["status"] != old["status"]:
@@ -34,6 +34,33 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         new_ids.append(db.insert_bet(user_id, batch_id, b))
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
             "dups": dups, "failed": failed}
+
+
+def fill_missing_events(items):
+    """[(source, bet)] -> [bet]. A bet whose match was hidden on the slip
+    (Betfair collapses it) takes the match of the other bets from the same
+    screenshot when they all share one match, or else from the whole upload
+    when that has a single match. It stays flagged so the user checks it."""
+    def only_event(bets):
+        events = {norm_text(b["event"]): b for b in bets if b["event"]}
+        return next(iter(events.values())) if len(events) == 1 else None
+
+    everything = [b for _, b in items]
+    out = []
+    for src, b in items:
+        if not b["event"]:
+            donor = only_event([o for s, o in items if s == src]) or only_event(everything)
+            if donor:
+                for k in ("event", "home", "away", "competition", "kickoff", "sport"):
+                    if not b.get(k) or k == "sport":
+                        b[k] = donor.get(k) or b.get(k)
+                reasons = [r for r in b["review_reasons"].split("; ") if r and r != "partido no visible"]
+                reasons.append("partido deducido de otra apuesta de la captura")
+                b["review_reasons"] = "; ".join(reasons)
+                b["needs_review"] = 1
+                b["dedup_key"] = dedup_key(b)
+        out.append(b)
+    return out
 
 
 def _dt(b):

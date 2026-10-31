@@ -56,7 +56,7 @@ BET_SCHEMA = {
         "placed_at": _nullable("string"),
         "sport": {"type": "string", "enum": SPORTS},
         "competition": _nullable("string"),
-        "event": {"type": "string"},
+        "event": _nullable("string"),
         "home": _nullable("string"),
         "away": _nullable("string"),
         "kickoff": _nullable("string"),
@@ -95,8 +95,8 @@ doubts: null unless you are unsure about something the user must check: odds, st
 
 Fields
 - ticket_id: the bet/ticket reference if shown (e.g. "Ref: 6KRPIBA4 / 2964925619" -> "6KRPIBA4 / 2964925619").
-- placed_at (IMPORTANT): the date and time the bet was placed, as printed on the slip — usually in the footer next to the reference ("22:35 - 30 octubre 2026") or as "Fecha de la apuesta". Do not use the match date for it unless the slip shows no other date. kickoff: match start if shown (often a date/time above the teams). Both "YYYY-MM-DD HH:MM" (24h), or "YYYY-MM-DD" if no time is shown. Never guess a date: null if none is visible. Month names are Spanish (ene, feb, mar, abr, may, jun, jul, ago, sep/sept, oct, nov, dic). The current date is given in the user message; resolve "hoy", "ayer", weekday names and dates without a year against it.
-- event: "Home vs Away" exactly as the teams appear; home and away separately too. For tennis etc. use "Player A vs Player B".
+- placed_at (IMPORTANT): the date and time the bet was placed, as printed on the slip — usually in the footer next to the reference ("22:35 - 30 octubre 2026"), or labelled "Fecha de la apuesta" / "Realizada" (Betfair). "Asentada(s)" / "Liquidada" is when the bet was settled, NOT when it was placed: never use it for placed_at. Do not use the match date for it unless the slip shows no other date. kickoff: match start if shown (often a date/time above the teams). Both "YYYY-MM-DD HH:MM" (24h), or "YYYY-MM-DD" if no time is shown. Never guess a date: null if none is visible. Month names are Spanish (ene, feb, mar, abr, may, jun, jul, ago, sep/sept, oct, nov, dic). The current date is given in the user message; resolve "hoy", "ayer", weekday names and dates without a year against it.
+- event: "Home vs Away" exactly as the teams appear on THAT bet ("Sampaense Basket - Academica" -> "Sampaense Basket vs Academica"); home and away separately too. For tennis etc. use "Player A vs Player B". If a bet's match is not visible (e.g. Betfair's collapsed "Mostrar información de selección"), set event, home, away and competition to null: never copy the match from another bet, even if it looks related — unless the user's note says the bets are on the same match, in which case use that match for all of them.
 - sport: one of the enum values (English). Football = soccer.
 - market_raw: the market and selection text exactly as printed, e.g. "Hándicap (0:1) - Empate", "Total de goles - Más de 2.5".
 - selection: short human label in Spanish, e.g. "Real Madrid (-1) EH", "Empate (Real Madrid -1) EH", "Más de 2.5", "Getafe AH +0.25".
@@ -240,10 +240,12 @@ async def extract(images=(), text="", note=""):
                 return await _call(client, content)
         results = await asyncio.gather(*(run(c) for c in jobs), return_exceptions=True)
     bets, errors = [], []
-    for r in results:
+    for src, r in enumerate(results):
         if isinstance(r, Exception):
             errors.append(r)
         else:
+            for b in r:
+                b["_src"] = src          # which screenshot / text chunk it came from
             bets.extend(r)
     if errors and not bets:
         raise errors[0] if isinstance(errors[0], ExtractError) else ExtractError(str(errors[0]))
