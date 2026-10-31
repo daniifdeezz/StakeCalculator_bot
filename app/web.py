@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from . import browse, db, service, stats
-from .betlogic import STATUSES, dedup_key, parse_date, realized_profit
+from .betlogic import STATUSES, deduced_note, dedup_key, parse_date, realized_profit, split_reasons
 from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
 from .equivalence import fit_label
 from .extract import ExtractError
@@ -109,7 +109,8 @@ def bet_json(b, tips, groups):
         "is_freebet": bool(b.get("is_freebet")), "is_live": bool(b.get("is_live")),
         "tipster_id": b.get("tipster_id"), "tipster": tips.get(b.get("tipster_id"), ""),
         "group": {"id": g["id"], "label": g["label"], "odds": g["odds"], "exact": bool(g["exact"])} if g else None,
-        "review": b.get("review_reasons") if b.get("needs_review") else "",
+        "review": "; ".join(split_reasons(b)[0]),
+        "deduced": deduced_note(split_reasons(b)[1]),
         "exported": bool(b.get("exported_at")), "batch_id": b.get("batch_id"),
     }
 

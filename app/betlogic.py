@@ -154,6 +154,24 @@ def clean_extracted(raw, now=None):
     return b
 
 
+DEDUCED = ("partido deducido", "fecha deducida")
+
+
+def split_reasons(b):
+    """(warnings, deduced): what the user must check vs. what was filled in
+    from another bet on the same match (informative, not an error)."""
+    if not b.get("needs_review") or not b.get("review_reasons"):
+        return [], []
+    parts = [r for r in b["review_reasons"].split("; ") if r]
+    return ([r for r in parts if not r.startswith(DEDUCED)],
+            [r for r in parts if r.startswith(DEDUCED)])
+
+
+def deduced_note(deduced):
+    what = [w for w, p in (("partido", "partido"), ("fecha", "fecha")) if any(r.startswith(p) for r in deduced)]
+    return ("%s de otra apuesta del mismo partido" % " y ".join(what).capitalize()) if what else ""
+
+
 def dedup_key(b):
     """Identity of a bet independent of its settlement state, so the 'settled'
     screenshot of a bet already stored as pending updates it instead of adding

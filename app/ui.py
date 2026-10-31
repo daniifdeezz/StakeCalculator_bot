@@ -7,7 +7,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 
 from . import db
-from .betlogic import STATUS_ES
+from .betlogic import STATUS_ES, deduced_note, split_reasons
 
 RESULT_CODES = {"w": "won", "l": "lost", "v": "void", "hw": "half_won",
                 "hl": "half_lost", "co": "cashout"}
@@ -43,8 +43,11 @@ def fmt_bet(b, with_id=True):
         tags.append("grupo %d" % b["group_id"])
     if tags:
         line += " · " + ", ".join(tags)
-    if b.get("needs_review") and b.get("review_reasons"):
-        line += "\n    ⚠️ " + esc(b["review_reasons"])
+    warnings, deduced = split_reasons(b)
+    if deduced:
+        line += "\n    ℹ️ " + esc(deduced_note(deduced))
+    if warnings:
+        line += "\n    ⚠️ " + esc("; ".join(warnings))
     return line
 
 

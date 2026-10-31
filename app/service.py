@@ -101,7 +101,9 @@ def fill_missing_events(items):
                 b["team_side"] = "away"
             elif _names_in({"home": b["home"]}, sel):
                 b["team_side"] = "home"
-        reasons = _drop_reasons(b, "partido no visible")
+        # with no doubt spelled out, low confidence on a collapsed bet is about
+        # the hidden match, which is now filled in
+        reasons = _drop_reasons(b, "partido no visible", *(() if b["doubts"] else ("lectura dudosa",)))
         reasons.append("partido deducido de otra apuesta")
         b["review_reasons"] = "; ".join(reasons)
         b["needs_review"] = 1
