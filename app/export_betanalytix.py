@@ -104,16 +104,30 @@ def bet_row(b):
                 b.get("sport"), label, b["odds"], b["stake"], profit, notes)
 
 
+LEG_RESULT = {"won": "ganada", "lost": "perdida", "void": "nula", "half_won": "½ ganada",
+              "half_lost": "½ perdida", "cashout": "cashout", "pending": "pendiente"}
+
+
+def leg_note(l):
+    """'Más de 158.5 @1.82 15.00€ ganada (+12.30)'"""
+    p = realized_profit(l)
+    return "%s @%.2f %.2f€ %s%s" % (
+        l.get("selection") or l.get("market_raw") or "?", l["odds"], l["stake"],
+        LEG_RESULT.get(l["status"], l["status"]), "" if p is None else " (%+.2f)" % p)
+
+
 def group_row(group, legs):
-    """CSV row for a group of legs exported as the single Asian line it is."""
+    """CSV row for a group of legs exported as one bet: the Asian line they
+    form, or a position of several lines on one match. The comment lists every
+    leg with its stake and result."""
     profit = sum(realized_profit(l) for l in legs)
+    legs = sorted(legs, key=lambda l: (l.get("line") is None, l.get("line") or 0, l["id"]))
     first = min(legs, key=lambda l: l.get("placed_at") or l.get("created_at") or "")
     label = group["label"]
     if first.get("event"):
         label += " (" + first["event"] + ")"
-    notes = [" + ".join("%s @%.2f %.2f€" % (l.get("selection") or l.get("market_raw"),
-                                             l["odds"], l["stake"]) for l in legs)]
-    if not group.get("exact"):
+    notes = ["%d apuestas: %s" % (len(legs), " | ".join(leg_note(l) for l in legs))]
+    if group.get("kind", "asian") == "asian" and not group.get("exact"):
         notes.append("línea aproximada")
     return _row(first.get("placed_at"), first.get("kickoff"), first.get("created_at"),
                 first.get("sport"), label, group["odds"], group["stake"], profit, notes)

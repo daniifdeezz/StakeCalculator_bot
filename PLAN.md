@@ -311,6 +311,12 @@ bet_tracker/
 4. **Banco de capturas** para medir la precisión: más adelante.
 5. **Modelo**: vía OpenRouter.
 7. **Casa de apuestas**: no se registra.
+9. **Varias líneas al mismo partido** (escalonar): se **unen solas** en una
+   apuesta cuando coinciden partido, tipster, mercado y lado (colocadas en
+   menos de 72 h). Una línea nueva se añade al grupo existente. En Bet-Analytix
+   es una fila (stake sumado, beneficio exacto) y el comentario detalla cada
+   línea con su cuota, stake y resultado. "✂️ Separar" las deja sueltas para
+   siempre. La matemática de líneas asiáticas solo se aplica a fútbol/futsal.
 8. **Fecha (clave)**: la de la apuesta tal como sale en el ticket; si no
    aparece, la del partido; si tampoco, el momento del envío. Todo lo que no
    sea la fecha del ticket se marca con ⚠️ y se corrige con

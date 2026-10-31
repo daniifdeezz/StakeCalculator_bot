@@ -190,11 +190,14 @@ async def save_drafts(body: dict, uid: int = Depends(current_user)):
         if not b or b["state"] != "draft" or tid not in tips:
             continue
         saved += db.save_batch(uid, b["batch_id"], tid, only_bet=b["id"])
+    merged = [{"id": gid, "label": label, "stake": round(sum(l["stake"] for l in legs), 2),
+               "event": legs[0].get("event") or "", "n": len(legs)}
+              for gid, label, legs, kind in service.auto_merge(uid, saved)]
     sugg = [{"ids": [l["id"] for l in legs], "label": fit_label(
                 f, legs[0].get("home") or "Local", legs[0].get("away") or "Visitante"),
              "odds": f.odds, "stake": f.stake, "event": legs[0].get("event") or ""}
             for f, legs in service.suggest_groups(uid, saved)]
-    return {"saved": len(saved), "suggestions": sugg}
+    return {"saved": len(saved), "merged": merged, "suggestions": sugg}
 
 
 @router.post("/api/bets/discard")
@@ -243,13 +246,7 @@ async def edit_bet(bet_id: int, body: dict, uid: int = Depends(current_user)):
         changes["needs_review"] = 0
         db.update_bet(uid, bet_id, **changes)
         if b.get("group_id") and ("odds" in changes or "stake" in changes):
-            # the group's line and odds came from the legs: rebuild it
-            legs = [l["id"] for l in db.bets_where(uid, "group_id=?", (b["group_id"],))]
-            db.ungroup(uid, b["group_id"])
-            try:
-                service.make_group(uid, legs, allow_approx=True)
-            except ValueError:
-                pass
+            service.rebuild_group(uid, b["group_id"])    # its line and odds came from the legs
     tips, groups = _lookup(uid)
     return bet_json(db.get_bet(uid, bet_id), tips, groups)
 

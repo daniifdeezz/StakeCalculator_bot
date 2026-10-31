@@ -408,7 +408,7 @@ $("#draft-save").addEventListener("click", async () => {
   if (!items.length) return;
   if (items.some(i => !i.tipster_id)) return alert("Falta el tipster en alguna apuesta marcada.");
   const r = await getJSON("/api/drafts/save", {method: "POST", json: {items}});
-  renderSuggestions(r.suggestions);
+  renderSuggestions(r.suggestions, r.merged);
   flash($("#import-msg"), `✅ ${r.saved} guardada(s).`);
   loadDrafts();
 });
@@ -418,9 +418,14 @@ $("#draft-discard").addEventListener("click", async () => {
   await api("/api/bets/discard", {method: "POST", json: {ids}});
   loadDrafts();
 });
-function renderSuggestions(list) {
-  $("#suggestions").innerHTML = list.map((s, i) => `<div class="msg">🔗 Las apuestas ${s.ids.map(x => "#" + x).join(", ")} (${esc(s.event)}) equivalen a <b>${esc(s.label)} @ ${s.odds.toFixed(3)}</b> · ${money(s.stake)}
+function renderSuggestions(list, merged = []) {
+  $("#suggestions").innerHTML = merged.map(m => `<div class="msg">🔗 Unidas en una apuesta: <b>${esc(m.label)}</b> (${esc(m.event)}) · ${money(m.stake)} · ${m.n} apuestas
+     <button class="btn" data-split="${m.id}">✂️ Separar</button></div>`).join("") + list.map((s, i) => `<div class="msg">🔗 Las apuestas ${s.ids.map(x => "#" + x).join(", ")} (${esc(s.event)}) equivalen a <b>${esc(s.label)} @ ${s.odds.toFixed(3)}</b> · ${money(s.stake)}
      <button class="btn" data-sg="${i}">Agrupar</button></div>`).join("");
+  $$("[data-split]").forEach(b => b.addEventListener("click", async () => {
+    await api(`/api/groups/${b.dataset.split}`, {method: "DELETE"});
+    b.parentElement.innerHTML = "✂️ Separadas: no se volverán a unir solas.";
+  }));
   $$("[data-sg]").forEach(b => b.addEventListener("click", async () => {
     try {
       const g = await getJSON("/api/groups", {method: "POST", json: {ids: list[+b.dataset.sg].ids, approx: false}});

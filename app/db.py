@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS groups (
     axis TEXT, side TEXT, line REAL,
     odds REAL NOT NULL,
     stake REAL NOT NULL,
-    exact INTEGER NOT NULL DEFAULT 1
+    exact INTEGER NOT NULL DEFAULT 1,
+    kind TEXT NOT NULL DEFAULT 'asian'        -- asian (exact/approx line) | position (several lines)
 );
 CREATE TABLE IF NOT EXISTS bets (
     id INTEGER PRIMARY KEY,
@@ -57,7 +58,8 @@ CREATE TABLE IF NOT EXISTS bets (
     group_id INTEGER REFERENCES groups(id),
     dedup_key TEXT,
     settled_at TEXT,
-    exported_at TEXT
+    exported_at TEXT,
+    no_group INTEGER NOT NULL DEFAULT 0      -- user split it: never auto-merge again
 );
 CREATE INDEX IF NOT EXISTS bets_user_state ON bets (user_id, state);
 CREATE INDEX IF NOT EXISTS bets_dedup ON bets (user_id, dedup_key);
@@ -72,10 +74,19 @@ BET_FIELDS = (
 )
 
 
+MIGRATIONS = [
+    ("groups", "kind", "ALTER TABLE groups ADD COLUMN kind TEXT NOT NULL DEFAULT 'asian'"),
+    ("bets", "no_group", "ALTER TABLE bets ADD COLUMN no_group INTEGER NOT NULL DEFAULT 0"),
+]
+
+
 def init():
     os.makedirs(DATA_DIR, exist_ok=True)
     with conn() as c:
         c.executescript(SCHEMA)
+        for table, column, sql in MIGRATIONS:          # databases created before the column
+            if column not in {r["name"] for r in c.execute("PRAGMA table_info(%s)" % table)}:
+                c.execute(sql)
 
 
 @contextmanager
@@ -236,16 +247,29 @@ def discard(user_id, bet_ids):
 
 # ── groups ──────────────────────────────────────────────────────────────
 
-def create_group(user_id, label, fit, bet_ids):
+def create_group(user_id, label, fit, bet_ids, kind="asian"):
     with conn() as c:
         gid = c.execute(
-            "INSERT INTO groups (user_id, created_at, label, axis, side, line, odds, stake, exact) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO groups (user_id, created_at, label, axis, side, line, odds, stake, exact, kind) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (user_id, now_str(), label, fit.axis, fit.side, fit.line,
-             fit.odds, fit.stake, 1 if fit.exact else 0)).lastrowid
+             fit.odds, fit.stake, 1 if fit.exact else 0, kind)).lastrowid
         c.executemany("UPDATE bets SET group_id=? WHERE id=? AND user_id=?",
                       [(gid, i, user_id) for i in bet_ids])
     return gid
+
+
+def update_group(user_id, group_id, label, fit, bet_ids, kind):
+    """Re-point an existing group at a new set of legs, keeping its id (so a
+    'Separar' button sent earlier still refers to the same bet)."""
+    with conn() as c:
+        c.execute("UPDATE groups SET label=?, axis=?, side=?, line=?, odds=?, stake=?, exact=?, kind=? "
+                  "WHERE id=? AND user_id=?",
+                  (label, fit.axis, fit.side, fit.line, fit.odds, fit.stake,
+                   1 if fit.exact else 0, kind, group_id, user_id))
+        c.execute("UPDATE bets SET group_id=NULL WHERE group_id=? AND user_id=?", (group_id, user_id))
+        c.executemany("UPDATE bets SET group_id=? WHERE id=? AND user_id=?",
+                      [(group_id, i, user_id) for i in bet_ids])
 
 
 def get_group(user_id, group_id):
@@ -255,10 +279,13 @@ def get_group(user_id, group_id):
     return dict(r) if r else None
 
 
-def ungroup(user_id, group_id):
+def ungroup(user_id, group_id, by_user=True):
+    """Dissolve a group. by_user marks the legs so they are never merged
+    automatically again (the user chose to keep them apart)."""
     with conn() as c:
-        n = c.execute("UPDATE bets SET group_id=NULL WHERE group_id=? AND user_id=?",
-                      (group_id, user_id)).rowcount
+        n = c.execute("UPDATE bets SET group_id=NULL, no_group=MAX(no_group, ?) "
+                      "WHERE group_id=? AND user_id=?",
+                      (1 if by_user else 0, group_id, user_id)).rowcount
         c.execute("DELETE FROM groups WHERE id=? AND user_id=?", (group_id, user_id))
     return n
 

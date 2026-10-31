@@ -7,11 +7,19 @@ from itertools import combinations
 from . import db
 from .betlogic import clean_extracted, dedup_key, norm_text, realized_profit
 from .config import now_local
-from .equivalence import axis_of, fit, fit_label
+from .equivalence import Fit, axis_of, fit, fit_label, fmt_line
 from .export_betanalytix import bet_month, bet_row, build_csv, group_row, safe_filename
 from .extract import extract
 
-GROUP_WINDOW_MIN = 30
+GROUP_WINDOW_MIN = 30          # exact Asian-line suggestions (EH + EH = AH)
+LADDER_WINDOW_H = 72           # several lines on one match merged automatically
+# Goal-based sports, where the Asian-line maths applies. A basketball spread
+# ladder must never be mistaken for a football handicap combination.
+GOAL_SPORTS = ("Football", "Futsal")
+# Markets where several bets on the same side are the same idea at different
+# lines/prices. Player props, correct scores and "other" can be unrelated bets.
+LADDER_MARKETS = ("MATCH_1X2", "DOUBLE_CHANCE", "DNB", "ASIAN_HANDICAP", "EURO_HANDICAP",
+                  "TOTAL", "ASIAN_TOTAL", "BTTS")
 
 
 async def ingest(user_id, images=(), text="", source="telegram", note=""):
@@ -77,7 +85,114 @@ def _dt(b):
 def _groupable(b):
     return (b["state"] == "saved" and not b.get("group_id") and not b.get("is_freebet")
             and not b.get("is_parlay") and b.get("odds") and b.get("stake")
-            and axis_of(b) is not None)
+            and not b.get("no_group") and axis_of(b) is not None
+            and (b.get("sport") or "Football") in GOAL_SPORTS)
+
+
+def _asian_fit(legs, allow_approx=False):
+    if any(axis_of(l) is None or (l.get("sport") or "Football") not in GOAL_SPORTS for l in legs):
+        return None
+    return fit(legs, allow_approx=allow_approx)
+
+
+def position_fit(legs):
+    """Several bets kept as one: total stake, and the odds that make a full
+    win of every leg pay what it really pays (stake-weighted)."""
+    stake = sum(l["stake"] for l in legs)
+    odds = sum(l["stake"] * l["odds"] for l in legs) / stake
+    return Fit(axis=None, side=None, line=None, odds=round(odds, 4), stake=round(stake, 2),
+               exact=True, max_error=0.0)
+
+
+def position_label(legs):
+    """'Más de 158.5 / 160.5', 'Real Madrid AH -1 / -1.5', or the distinct
+    selections joined."""
+    first = legs[0]
+    types = {l["market_type"] for l in legs}
+    sides = {l["team_side"] for l in legs}
+    lines = sorted({l["line"] for l in legs if l.get("line") is not None})
+    if len(sides) == 1 and len(lines) == len({l["line"] for l in legs}) and lines:
+        joined = " / ".join(fmt_line(x).lstrip("+") for x in lines)
+        if types <= {"TOTAL", "ASIAN_TOTAL"} and first["team_side"] in ("over", "under"):
+            return ("Más de " if first["team_side"] == "over" else "Menos de ") + joined
+        if types == {"ASIAN_HANDICAP"} and first["team_side"] in ("home", "away"):
+            team = first.get("home") if first["team_side"] == "home" else first.get("away")
+            return "%s AH %s" % (team or "", " / ".join(fmt_line(x) for x in lines))
+    sels = list(OrderedDict.fromkeys(l.get("selection") or l.get("market_raw") or "?" for l in legs))
+    label = " / ".join(sels)
+    return label + (" ×%d" % len(legs) if len(sels) == 1 and len(legs) > 1 else "")
+
+
+def _ladder_key(b):
+    return (b["tipster_id"], norm_text(b["event"]), b["market_type"], b["team_side"])
+
+
+def _ladderable(b):
+    return (b["state"] == "saved" and b.get("event") and not b.get("is_freebet")
+            and not b.get("is_parlay") and b.get("odds") and b.get("stake")
+            and not b.get("no_group") and b["market_type"] in LADDER_MARKETS
+            and b["team_side"] != "other")
+
+
+def auto_merge(user_id, bet_ids):
+    """Merge the just-saved bets with the user's other bets on the same match,
+    tipster, market and side (placed within LADDER_WINDOW_H) into one bet.
+    A new line joins an existing merged bet. Bets the user split apart, or
+    that already form an Asian combination with other markets, are left
+    alone. Returns [(group_id, label, legs, kind)]."""
+    groups = {}
+    with db.conn() as c:
+        for r in c.execute("SELECT id, kind FROM groups WHERE user_id=?", (user_id,)):
+            groups[r["id"]] = r["kind"]
+    out, done = [], set()
+    for b in (db.get_bet(user_id, i) for i in bet_ids):
+        if not b or not _ladderable(b) or _ladder_key(b) in done:
+            continue
+        if b.get("group_id") and groups.get(b["group_id"]) != "position":
+            continue
+        key = _ladder_key(b)
+        done.add(key)
+        t0 = _dt(b)
+        pool = [o for o in db.bets_where(user_id, "state='saved' AND tipster_id IS ?", (b["tipster_id"],))
+                if _ladderable(o) and _ladder_key(o) == key
+                and (not o.get("group_id") or groups.get(o["group_id"]) == "position")
+                and (t0 is None or _dt(o) is None
+                     or abs(_dt(o) - t0) <= timedelta(hours=LADDER_WINDOW_H))]
+        if len(pool) < 2:
+            continue
+        old = sorted({o["group_id"] for o in pool if o.get("group_id")})
+        if len(old) == 1 and all(o.get("group_id") for o in pool):
+            continue                                   # nothing new to add
+        for gid in old[1:]:                            # several merged bets -> keep the first
+            db.ungroup(user_id, gid, by_user=False)
+        gid, f, label, kind = _create(user_id, pool, allow_approx=False,
+                                      into=old[0] if old else None)
+        out.append((gid, label, pool, kind))
+    return out
+
+
+def _create(user_id, legs, allow_approx, into=None):
+    """Group legs as an Asian line when they are one, else as a position.
+    With `into`, that existing group is updated in place."""
+    f = _asian_fit(legs, allow_approx=allow_approx)
+    if f:
+        first = legs[0]
+        label = fit_label(f, first.get("home") or "Local", first.get("away") or "Visitante")
+        kind = "asian"
+    else:
+        f, label, kind = position_fit(legs), position_label(legs), "position"
+    ids = [l["id"] for l in legs]
+    if into:
+        db.update_group(user_id, into, label, f, ids, kind)
+        return into, f, label, kind
+    return db.create_group(user_id, label, f, ids, kind=kind), f, label, kind
+
+
+def rebuild_group(user_id, group_id):
+    """Recompute a group after one of its legs changed (odds, stake...)."""
+    legs = db.bets_where(user_id, "group_id=?", (group_id,))
+    if len(legs) >= 2:
+        _create(user_id, legs, allow_approx=True, into=group_id)
 
 
 def suggest_groups(user_id, bet_ids):
@@ -135,15 +250,9 @@ def make_group(user_id, bet_ids, allow_approx=True):
         raise ValueError("Las apuestas no son del mismo partido.")
     if any(l.get("is_freebet") or l.get("is_parlay") for l in legs):
         raise ValueError("No se pueden unir freebets ni combinadas.")
-    if any(axis_of(l) is None for l in legs):
-        raise ValueError("Solo se pueden unir 1X2, hándicaps (europeo/asiático), DNB, "
-                         "doble oportunidad o más/menos de goles.")
-    f = fit(legs, allow_approx=allow_approx)
-    if not f:
-        raise ValueError("Estas apuestas no equivalen a ninguna línea asiática.")
-    first = legs[0]
-    label = fit_label(f, first.get("home") or "Local", first.get("away") or "Visitante")
-    gid = db.create_group(user_id, label, f, bet_ids)
+    if any(not l.get("odds") or not l.get("stake") for l in legs):
+        raise ValueError("A alguna apuesta le falta la cuota o el stake.")
+    gid, f, label, kind = _create(user_id, legs, allow_approx=allow_approx)
     return gid, f, label
 
 

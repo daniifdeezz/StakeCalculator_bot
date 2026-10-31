@@ -44,8 +44,8 @@ HELP = (
     "/buscar madrid — buscar por equipo, selección o competición\n"
     "/exportar — CSV para Bet-Analytix (uno por tipster y mes). "
     "<code>/exportar todo</code>, <code>/exportar oct</code>, <code>/exportar 2026-10</code>\n"
-    "/unir 12 13 — juntar apuestas en una (p. ej. EH -1 + EH empate = AH -1; "
-    "Más 2.5 + Más 3 = Más 2.75)\n"
+    "/unir 12 13 — juntar apuestas en una (EH -1 + EH empate = AH -1; Más 2.5 + Más 3 = Más 2.75; "
+    "o varias líneas del mismo partido). Las líneas del mismo partido, tipster y mercado se unen solas\n"
     "/separar 4 — deshacer un grupo\n"
     "/editar 12 cuota 2.10 — corregir (fecha, cuota, stake, estado, pago, seleccion, partido, tipster)\n"
     "/borrar 12 — eliminar una apuesta\n"
@@ -191,7 +191,7 @@ async def _answer_prompt(update, context, pending):
             ids = db.save_batch(user_id, pending[2], tid, only_bet=pending[1])
         await reply(msg, "✅ %d guardada%s para <b>%s</b>." % (
             len(ids), "" if len(ids) == 1 else "s", esc(value)))
-        await _send_suggestions(context, msg.chat_id, user_id, ids)
+        await _after_save(context, msg.chat_id, user_id, ids)
     elif kind == "search":
         await browse.search_answer(msg, context, value)
     elif kind == "cashout":
@@ -233,6 +233,24 @@ def _num(s):
 
 # ── tipster assignment & grouping ───────────────────────────────────────
 
+def merged_text(gid, label, legs):
+    stake = sum(l["stake"] for l in legs)
+    return ("🔗 <b>Unidas en una apuesta</b> (grupo %d): %s · %s · %d apuestas\n%s" % (
+        gid, esc(label), money(stake), len(legs),
+        "\n".join("    • %s @ %.2f · %s" % (esc(l.get("selection") or "?"), l["odds"], money(l["stake"]))
+                  for l in sorted(legs, key=lambda l: (l.get("line") or 0, l["id"])))))
+
+
+async def _after_save(context, chat_id, user_id, saved_ids):
+    """Merge several lines on one match into one bet (with a button to undo),
+    then offer any exact Asian-line combination left."""
+    for gid, label, legs, kind in service.auto_merge(user_id, saved_ids):
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("✂️ Separar", callback_data="gs:%d" % gid)]])
+        await context.bot.send_message(chat_id, merged_text(gid, label, legs),
+                                       parse_mode=ParseMode.HTML, reply_markup=kb)
+    await _send_suggestions(context, chat_id, user_id, saved_ids)
+
+
 async def _send_suggestions(context, chat_id, user_id, saved_ids):
     for f, legs in service.suggest_groups(user_id, saved_ids):
         label = fit_label(f, legs[0].get("home") or "Local", legs[0].get("away") or "Visitante")
@@ -266,7 +284,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 len(ids), "" if len(ids) == 1 else "s", esc(t["name"]),
                 "\n".join(fmt_bet(db.get_bet(user_id, i)) for i in ids[:LIST_MAX])),
             parse_mode=ParseMode.HTML)
-        await _send_suggestions(context, q.message.chat_id, user_id, ids)
+        await _after_save(context, q.message.chat_id, user_id, ids)
     elif op == "bn":
         context.user_data["await"] = ("tipster_batch", int(parts[1]))
         await q.message.reply_text("Escribe el nombre del nuevo tipster:")
@@ -289,7 +307,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         b = db.get_bet(user_id, bet_id)
         await q.edit_message_text(fmt_bet(b) + "\n✅ " + esc(db.tipster(tid)["name"]),
                                   parse_mode=ParseMode.HTML)
-        await _send_suggestions(context, q.message.chat_id, user_id, ids)
+        await _after_save(context, q.message.chat_id, user_id, ids)
     elif op == "tn":
         context.user_data["await"] = ("tipster_bet", int(parts[1]), int(parts[2]))
         await q.message.reply_text("Escribe el nombre del nuevo tipster:")
@@ -305,6 +323,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         await q.edit_message_text("✅ Grupo %d: <b>%s @ %.3f</b> · %s" % (
             gid, esc(label), f.odds, money(f.stake)), parse_mode=ParseMode.HTML)
+    elif op == "gs":                     # undo an automatic merge
+        n = db.ungroup(user_id, int(parts[1]))
+        await q.edit_message_text("✂️ Separadas (%d apuestas sueltas). No se volverán a unir solas." % n
+                                  if n else "Ese grupo ya no existe.")
     elif op == "gx":
         await q.edit_message_reply_markup(None)
 
