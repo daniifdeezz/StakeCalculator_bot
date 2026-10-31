@@ -91,7 +91,9 @@ SYSTEM_PROMPT = """You transcribe sports bets from bookmaker screenshots or copi
 
 Return every distinct bet slip you can see, and nothing that is not a placed bet (ignore promotions, odds boards not yet bet, balance, menus). If there is no bet, return {"bets": []}. Transcribe; never invent. Use null for anything not visible and lower `confidence` (0-1) when you had to guess.
 
-doubts: null unless you are unsure about something the user must check: odds, stake, payout, status, market/selection/line, or the bet date. Then at most 12 words in Spanish naming the field, e.g. "cuota poco legible", "no sé si el hándicap es europeo o asiático". Missing kickoff, live/pre-match, the ticket reference or the competition are NOT doubts.
+doubts: null unless you are unsure about something the user must check: odds, stake, payout, status, market/selection/line, or the bet date. Then at most 12 words in Spanish naming the field, e.g. "cuota poco legible", "no sé si el hándicap es europeo o asiático". Missing kickoff, live/pre-match, the ticket reference or the competition are NOT doubts, and neither is a match or date hidden because the bet's details are collapsed: the app fills those in, so don't mention them and don't lower confidence for them.
+
+Collapsed bets (Betfair "Mostrar información de selección") show only the result, "Simple @ odds", the selection, stake and returns. Read them fully anyway: "Más de +158.5" / "Menos de +158.5" -> TOTAL, over/under, line 158.5 (sport and match from the other bets on that match); "Rae Koss -10" -> ASIAN_HANDICAP on Rae Koss, line -10 (team_side home unless you can see that team plays away); "Rae Koss" alone -> MATCH_1X2 for that team.
 
 Fields
 - ticket_id: the bet/ticket reference if shown (e.g. "Ref: 6KRPIBA4 / 2964925619" -> "6KRPIBA4 / 2964925619").

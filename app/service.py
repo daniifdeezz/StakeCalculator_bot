@@ -46,31 +46,81 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
             "dups": dups, "failed": failed}
 
 
+GENERIC_NAME_TOKENS = {"basket", "basketball", "club", "futbol", "football", "real", "sport",
+                       "sporting", "united", "city", "deportivo", "atletico", "athletic", "korvpall"}
+DATE_REASONS = ("sin fecha de apuesta",)
+
+
+def _names_in(b, text):
+    """True when the home or away team of `b` is named in `text` (already
+    normalized): the whole name, or its most distinctive word."""
+    for name in (b.get("home"), b.get("away")):
+        n = norm_text(name)
+        if not n:
+            continue
+        if n in text:
+            return True
+        words = [w for w in n.split() if len(w) >= 4 and w not in GENERIC_NAME_TOKENS]
+        if words and max(words, key=len) in text.split():
+            return True
+    return False
+
+
+def _drop_reasons(b, *prefixes):
+    return [r for r in b["review_reasons"].split("; ") if r and not r.startswith(prefixes)]
+
+
 def fill_missing_events(items):
-    """[(source, bet)] -> [bet]. A bet whose match was hidden on the slip
-    (Betfair collapses it) takes the match of the other bets from the same
-    screenshot when they all share one match, or else from the whole upload
-    when that has a single match. It stays flagged so the user checks it."""
+    """[(source, bet)] -> [bet]. Betfair collapses a bet's details, so a bet
+    may show only "Rae Koss -10" or "Más de +158.5" with no match and no date.
+
+    Its match is taken, in order, from: the bet in the upload whose team is
+    named in its selection; the single match of its own screenshot; the single
+    match of the whole upload. A bet still without a bet date then takes the
+    bet date of another bet on the same match (preferred over the kickoff, as
+    the bet date is what the user tracks). Everything deduced stays flagged."""
     def only_event(bets):
         events = {norm_text(b["event"]): b for b in bets if b["event"]}
         return next(iter(events.values())) if len(events) == 1 else None
 
     everything = [b for _, b in items]
-    out = []
     for src, b in items:
-        if not b["event"]:
-            donor = only_event([o for s, o in items if s == src]) or only_event(everything)
-            if donor:
-                for k in ("event", "home", "away", "competition", "kickoff", "sport"):
-                    if not b.get(k) or k == "sport":
-                        b[k] = donor.get(k) or b.get(k)
-                reasons = [r for r in b["review_reasons"].split("; ") if r and r != "partido no visible"]
-                reasons.append("partido deducido de otra apuesta de la captura")
-                b["review_reasons"] = "; ".join(reasons)
-                b["needs_review"] = 1
-                b["dedup_key"] = dedup_key(b)
-        out.append(b)
-    return out
+        if b["event"]:
+            continue
+        sel = norm_text("%s %s" % (b.get("selection") or "", b.get("market_raw") or ""))
+        named = {norm_text(o["event"]): o for o in everything if o["event"] and _names_in(o, sel)}
+        donor = (next(iter(named.values())) if len(named) == 1 else None) \
+            or only_event([o for s, o in items if s == src]) or only_event(everything)
+        if not donor:
+            continue
+        for k in ("event", "home", "away", "competition", "kickoff", "sport"):
+            if not b.get(k) or k == "sport":
+                b[k] = donor.get(k) or b.get(k)
+        if b["market_type"] in ("ASIAN_HANDICAP", "DNB", "MATCH_1X2", "EURO_HANDICAP") and named:
+            if _names_in({"home": b["away"]}, sel):        # the selection names the away team
+                b["team_side"] = "away"
+            elif _names_in({"home": b["home"]}, sel):
+                b["team_side"] = "home"
+        reasons = _drop_reasons(b, "partido no visible")
+        reasons.append("partido deducido de otra apuesta")
+        b["review_reasons"] = "; ".join(reasons)
+        b["needs_review"] = 1
+
+    for src, b in items:
+        if b["placed_at"] or not b["event"]:
+            continue                                   # (a sibling's bet date beats the kickoff)
+        same = sorted((s != src, i) for i, (s, o) in enumerate(items)
+                      if o is not b and o["placed_at"] and norm_text(o["event"]) == norm_text(b["event"]))
+        same = [items[i][1] for _, i in same]          # same screenshot first
+        if same:
+            b["placed_at"] = same[0]["placed_at"]
+            reasons = _drop_reasons(b, *DATE_REASONS)
+            reasons.append("fecha deducida de otra apuesta del mismo partido")
+            b["review_reasons"] = "; ".join(reasons)
+            b["needs_review"] = 1
+    for _, b in items:
+        b["dedup_key"] = dedup_key(b)
+    return everything
 
 
 def _dt(b):
@@ -111,7 +161,7 @@ def position_label(legs):
     types = {l["market_type"] for l in legs}
     sides = {l["team_side"] for l in legs}
     lines = sorted({l["line"] for l in legs if l.get("line") is not None})
-    if len(sides) == 1 and len(lines) == len({l["line"] for l in legs}) and lines:
+    if len(sides) == 1 and lines and all(l.get("line") is not None for l in legs):
         joined = " / ".join(fmt_line(x).lstrip("+") for x in lines)
         if types <= {"TOTAL", "ASIAN_TOTAL"} and first["team_side"] in ("over", "under"):
             return ("Más de " if first["team_side"] == "over" else "Menos de ") + joined

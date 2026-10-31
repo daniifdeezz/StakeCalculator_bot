@@ -105,3 +105,37 @@ def test_migration_adds_columns(tmp_path, monkeypatch):
     c = sqlite3.connect(path)
     assert "kind" in [r[1] for r in c.execute("PRAGMA table_info(groups)")]
     assert "no_group" in [r[1] for r in c.execute("PRAGMA table_info(bets)")]
+
+
+def test_real_betfair_album(fresh_db, monkeypatch):
+    """The three Betfair screenshots: most bets collapsed (no match, no date)."""
+    def rae(line, odds, stake, shown=False, **kw):
+        b = raw_bet(event="Rae Koss vs Reinar Halliku Korvpallikool" if shown else None,
+                    home="Rae Koss" if shown else None,
+                    away="Reinar Halliku Korvpallikool" if shown else None,
+                    sport="Basketball" if shown else "Football", market_type="ASIAN_HANDICAP",
+                    market_raw="Rae Koss %s" % line, selection="Rae Koss %s" % line,
+                    team_side="home", line=line, home_handicap=None, odds=odds, stake=stake,
+                    status="won", placed_at="2026-10-30 18:55" if shown else None, competition=None)
+        b.update(kw)
+        return b
+    shot0 = [rae(-10, 1.65, 15), rae(-10, 1.50, 8)]
+    shot1 = [rae(-14.5, 1.80, 5, shown=True), rae(-14.5, 1.80, 10)]
+    shot2 = [basket(160.5, 5, status="won"), basket(158.5, 15, status="won", event=None, home=None,
+                                                      away=None, placed_at=None, sport="Football")]
+    bets = [dict(b, _src=i) for i, shot in enumerate([shot0, shot1, shot2]) for b in shot]
+    monkeypatch.setattr(service, "extract", fake_extract(bets))
+    res = asyncio.run(service.ingest(UID, text="x"))
+    got = [db.get_bet(UID, i) for i in res["new"]]
+    assert all(g["event"] for g in got)
+    rae_bets = [g for g in got if "Rae Koss" in g["selection"]]
+    assert {g["event"] for g in rae_bets} == {"Rae Koss vs Reinar Halliku Korvpallikool"}
+    assert all(g["sport"] == "Basketball" and g["placed_at"] == "2026-10-30 18:55" for g in rae_bets)
+    over = next(g for g in got if g["line"] == 158.5)
+    assert over["placed_at"] == "2026-10-30 21:48" and over["sport"] == "Basketball"
+    assert "fecha deducida" in over["review_reasons"]
+
+    ids = db.save_batch(UID, res["batch_id"], db.add_tipster(UID, "Stilian"))
+    merged = {label: legs for _, label, legs, _ in service.auto_merge(UID, ids)}
+    assert set(merged) == {"Más de 158.5 / 160.5", "Rae Koss AH -14.5 / -10"}
+    assert len(merged["Rae Koss AH -14.5 / -10"]) == 4
