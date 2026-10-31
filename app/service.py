@@ -30,10 +30,19 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     raw, failed = await extract(images=images, text=text, note=note)
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
-    cleaned = fill_missing_events([(r.get("_src"), clean_extracted(r, now=now_local())) for r in raw])
-    matched = set()
-    for b in cleaned:
-        old = db.find_existing(user_id, b, exclude=matched)
+    srcs = [r.get("_src") for r in raw]
+    cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
+    # Bets with a ticket reference are matched first, so a collapsed twin
+    # without one can't take the stored bet that the reference identifies.
+    order = sorted(range(len(cleaned)), key=lambda i: (not cleaned[i]["ticket_id"], i))
+    matched, inserted_from = set(), {}
+    for i in order:
+        b = cleaned[i]
+        # Two identical slips in the SAME screenshot are two bets (the same
+        # line taken twice). Across screenshots of one album they may be the
+        # same slip seen twice (scrolled captures overlap), so those still match.
+        same_shot = {bid for bid, s in inserted_from.items() if s == srcs[i]}
+        old = db.find_existing(user_id, b, exclude=matched | same_shot)
         if old:
             matched.add(old["id"])
             if b["status"] != "pending" and b["status"] != old["status"]:
@@ -42,7 +51,10 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
             else:
                 dups += 1
             continue
-        new_ids.append(db.insert_bet(user_id, batch_id, b))
+        bid = db.insert_bet(user_id, batch_id, b)
+        inserted_from[bid] = srcs[i]
+        new_ids.append(bid)
+    new_ids.sort()                                     # reading order, whatever the matching order
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
             "dups": dups, "failed": failed}
 

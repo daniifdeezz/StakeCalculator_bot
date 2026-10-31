@@ -220,3 +220,42 @@ def test_same_line_twice_with_different_tickets_is_two_bets(fresh_db, monkeypatc
         [dict(a, ticket_id=None, status="won"), dict(b, ticket_id=None, status="won")]))
     res2 = asyncio.run(service.ingest(6, text="x"))
     assert len(res2["updated"]) == 2 and res2["new"] == []
+
+
+def kmc(**kw):
+    b = raw_bet(event="KMC vs Stand United", home="KMC", away="Stand United",
+                market_type="MATCH_1X2", market_raw="Resultado - 2 Goles de Ventaja",
+                selection="KMC", team_side="home", home_handicap=None, odds=1.40, stake=15,
+                status="won", payout=21.0, placed_at="2026-10-30 13:00")
+    b.update(kw)
+    return b
+
+
+def test_identical_twins_in_one_screenshot_are_two_bets(fresh_db, monkeypatch):
+    # Betfair: the first KMC slip collapsed (no ref, no match), the second expanded
+    collapsed = kmc(event=None, home=None, away=None, placed_at=None, ticket_id=None, _src=0)
+    expanded = kmc(ticket_id="O/14203801/0002410", _src=0)
+    monkeypatch.setattr(service, "extract", fake_extract([collapsed, expanded]))
+    res = asyncio.run(service.ingest(8, text="x"))
+    assert len(res["new"]) == 2 and res["dups"] == 0
+    # the same screenshot sent again: both recognised, nothing new
+    res = asyncio.run(service.ingest(8, text="x"))
+    assert res["new"] == [] and res["dups"] == 2
+
+
+def test_overlapping_album_screenshots_are_not_double_counted(fresh_db, monkeypatch):
+    seen_twice = [kmc(ticket_id=None, _src=0), kmc(ticket_id=None, _src=1)]   # bottom of shot 0 = top of shot 1
+    monkeypatch.setattr(service, "extract", fake_extract(seen_twice))
+    res = asyncio.run(service.ingest(9, text="x"))
+    assert len(res["new"]) == 1 and res["dups"] == 1
+
+
+def test_resend_after_only_one_twin_was_stored(fresh_db, monkeypatch):
+    # what the user has now: only the expanded twin was stored
+    expanded = kmc(ticket_id="O/14203801/0002410", _src=0)
+    monkeypatch.setattr(service, "extract", fake_extract([expanded]))
+    asyncio.run(service.ingest(10, text="x"))
+    collapsed = kmc(event=None, home=None, away=None, placed_at=None, ticket_id=None, _src=0)
+    monkeypatch.setattr(service, "extract", fake_extract([collapsed, expanded]))
+    res = asyncio.run(service.ingest(10, text="x"))
+    assert len(res["new"]) == 1 and res["dups"] == 1      # the missing twin is added

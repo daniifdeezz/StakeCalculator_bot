@@ -89,7 +89,7 @@ RESPONSE_SCHEMA = {
 
 SYSTEM_PROMPT = """You transcribe sports bets from bookmaker screenshots or copied bet histories (mostly Spanish bookmakers) into JSON.
 
-Return every distinct bet slip you can see, and nothing that is not a placed bet (ignore promotions, odds boards not yet bet, balance, menus). If there is no bet, return {"bets": []}. Transcribe; never invent. Use null for anything not visible and lower `confidence` (0-1) when you had to guess.
+Return every bet slip you can see — two slips with identical content are two bets (the same bet placed twice): return both — and nothing that is not a placed bet (ignore promotions, odds boards not yet bet, balance, menus). If there is no bet, return {"bets": []}. Transcribe; never invent. Use null for anything not visible and lower `confidence` (0-1) when you had to guess.
 
 doubts: null unless you are unsure about something the user must check: odds, stake, payout, status, market/selection/line, or the bet date. Then at most 12 words in Spanish naming the field, e.g. "cuota poco legible", "no sé si el hándicap es europeo o asiático". Missing kickoff, live/pre-match, the ticket reference or the competition are NOT doubts, and neither is a match or date hidden because the bet's details are collapsed: the app fills those in, so don't mention them and don't lower confidence for them.
 
