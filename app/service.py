@@ -120,9 +120,9 @@ def fill_missing_events(items):
         # of a collapsed bet) are resolved; low confidence with no other doubt
         # left was about that too
         if b["doubts"]:
-            old = b["doubts"][:100]
+            old = set(b["doubts"][:100].split("; "))   # stored split on the same separator
             kept = _unresolved_doubts(b)
-            reasons = [r for r in reasons if r != old] + ([kept] if kept else [])
+            reasons = [r for r in reasons if r not in old] + ([kept] if kept else [])
             b["doubts"] = kept
         if not b["doubts"]:
             reasons = [r for r in reasons if r != "lectura dudosa"]
