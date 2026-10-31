@@ -158,19 +158,28 @@ def insert_bet(user_id, batch_id, b):
              now_str() if b.get("status") != "pending" else None] + vals).lastrowid
 
 
-def find_existing(user_id, b):
-    """A live (draft or saved) bet that is the same bet as `b`: same ticket
-    reference if it has one, otherwise the same dedup key."""
+def find_existing(user_id, b, exclude=()):
+    """A live (draft or saved) bet that is the same bet as `b`, skipping ids in
+    `exclude` (already matched in this upload, so two identical bets settle
+    two stored bets, not the same one twice).
+
+    Same ticket reference if `b` has one. Otherwise, or if no bet has that
+    reference, the same dedup key — but a stored bet with a DIFFERENT ticket
+    reference is a different bet: placing the same line twice at the same
+    odds and stake is common when laddering a match."""
+    skip = " AND id NOT IN (%s)" % ",".join("%d" % i for i in exclude) if exclude else ""
     with conn() as c:
         if b.get("ticket_id"):
             r = c.execute(
-                "SELECT * FROM bets WHERE user_id=? AND state!='discarded' "
-                "AND ticket_id=? LIMIT 1", (user_id, b["ticket_id"])).fetchone()
+                "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND ticket_id=?" + skip
+                + " LIMIT 1", (user_id, b["ticket_id"])).fetchone()
             if r:
                 return _bet(r)
-        r = c.execute(
-            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND dedup_key=? "
-            "ORDER BY id LIMIT 1", (user_id, b["dedup_key"])).fetchone()
+        q = ("SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND dedup_key=?" + skip
+             + (" AND COALESCE(ticket_id,'')=''" if b.get("ticket_id") else "")
+             # a stored pending bet is the likeliest match for a settled screenshot
+             + " ORDER BY (status='pending') DESC, id LIMIT 1")
+        r = c.execute(q, (user_id, b["dedup_key"])).fetchone()
     return _bet(r)
 
 

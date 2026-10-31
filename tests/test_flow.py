@@ -207,3 +207,16 @@ def test_hidden_match_not_guessed_when_ambiguous():
     h = clean_extracted(raw_bet(event=None, home=None, away=None))
     out = fill_missing_events([(0, a), (0, c), (0, h)])
     assert out[2]["event"] == "" and "partido no visible" in out[2]["review_reasons"]
+
+
+def test_same_line_twice_with_different_tickets_is_two_bets(fresh_db, monkeypatch):
+    a = raw_bet(ticket_id="O/1/0001")
+    b = raw_bet(ticket_id="O/1/0002")                  # identical bet, second ticket
+    monkeypatch.setattr(service, "extract", fake_extract([a, b]))
+    res = asyncio.run(service.ingest(6, text="x"))
+    assert len(res["new"]) == 2 and res["dups"] == 0
+    # both settle from a screenshot that doesn't show the references
+    monkeypatch.setattr(service, "extract", fake_extract(
+        [dict(a, ticket_id=None, status="won"), dict(b, ticket_id=None, status="won")]))
+    res2 = asyncio.run(service.ingest(6, text="x"))
+    assert len(res2["updated"]) == 2 and res2["new"] == []

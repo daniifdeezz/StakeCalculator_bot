@@ -22,9 +22,11 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     cleaned = fill_missing_events([(r.get("_src"), clean_extracted(r, now=now_local())) for r in raw])
+    matched = set()
     for b in cleaned:
-        old = db.find_existing(user_id, b)
+        old = db.find_existing(user_id, b, exclude=matched)
         if old:
+            matched.add(old["id"])
             if b["status"] != "pending" and b["status"] != old["status"]:
                 db.settle(user_id, old["id"], b["status"], b["payout"])
                 updated.append((old["id"], old["status"], b["status"]))
