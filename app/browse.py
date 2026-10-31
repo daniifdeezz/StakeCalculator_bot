@@ -120,6 +120,8 @@ def group_view(user_id, gid):
     text += "\n\nEn Bet-Analytix va como <b>una sola apuesta</b>. Toca una línea para cambiar su resultado."
     rows = [[InlineKeyboardButton(button_label(l), callback_data="lb:%d" % l["id"])]
             for l in sorted(legs, key=lambda l: (l.get("line") is None, l.get("line") or 0, l["id"]))]
+    if service.join_candidates(user_id, legs[0]["id"]):
+        rows.append([InlineKeyboardButton("➕ Añadir otra del mismo partido", callback_data="lj:%d" % legs[0]["id"])])
     rows.append([InlineKeyboardButton("✂️ Separar en apuestas sueltas", callback_data="lgs:%d" % gid)])
     rows.append([InlineKeyboardButton("« Volver a la lista", callback_data="lv")])
     return text, InlineKeyboardMarkup(rows)
@@ -229,8 +231,23 @@ def detail_view(user_id, b):
                  InlineKeyboardButton("🗑 Borrar", callback_data="lbd:%d" % i)])
     if b.get("group_id"):
         rows.append([InlineKeyboardButton("« Volver a la apuesta unida", callback_data="lg:%d" % b["group_id"])])
+    elif service.join_candidates(user_id, i):
+        rows.append([InlineKeyboardButton("🔗 Unir con otra del mismo partido", callback_data="lj:%d" % i)])
     rows.append([InlineKeyboardButton("« Volver a la lista", callback_data="lv")])
     return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+def join_view(user_id, bet_id):
+    b = db.get_bet(user_id, bet_id)
+    rows = [[InlineKeyboardButton(label[:64], callback_data="lJ:%d:%s%d" % (bet_id, kind, target))]
+            for kind, target, label in service.join_candidates(user_id, bet_id)]
+    back = "lg:%d" % b["group_id"] if b.get("group_id") else "lb:%d" % bet_id
+    rows.append([InlineKeyboardButton("« Volver", callback_data=back)])
+    what = ("la apuesta unida «%s»" % esc(db.get_group(user_id, b["group_id"])["label"])
+            if b.get("group_id") else "la #%d" % bet_id)
+    return ("🔗 <b>¿Con cuál unes %s?</b>\nApuestas del mismo partido (%s). Al unirlas pasan a ser una sola "
+            "apuesta en Bet-Analytix, con el tipster de la que elijas." % (what, esc(b["event"])),
+            InlineKeyboardMarkup(rows))
 
 
 def month_picker(user_id):
@@ -336,6 +353,25 @@ async def on_browse(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if view:
             await _edit(q, *view)
             return
+    elif op == "lj":
+        await _edit(q, *join_view(user_id, int(parts[1])))
+        return
+    elif op == "lJ":
+        bet_id, target = int(parts[1]), parts[2]
+        if target[0] == "g":
+            others = [l["id"] for l in db.bets_where(user_id, "group_id=?", (int(target[1:]),))]
+        else:
+            others = [int(target[1:])]
+        try:
+            # the picked target comes first: its tipster wins
+            gid, f, label = service.make_group(user_id, others + [bet_id], allow_approx=True,
+                                               align_tipster=True)
+        except ValueError as e:
+            await _edit(q, "❌ %s" % esc(str(e)), InlineKeyboardMarkup(
+                [[InlineKeyboardButton("« Volver", callback_data="lb:%d" % bet_id)]]))
+            return
+        await _edit(q, *group_view(user_id, gid))
+        return
     elif op == "lgs":
         g = db.get_group(user_id, int(parts[1]))
         n = db.ungroup(user_id, int(parts[1]))

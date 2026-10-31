@@ -208,3 +208,49 @@ def test_deleting_a_line_dissolves_two_line_group(fresh_db, monkeypatch):
     gid = db.get_bet(UID, ids[0])["group_id"]
     service.discard_bets(UID, [ids[0]])
     assert db.get_group(UID, gid) is None and db.get_bet(UID, ids[1])["group_id"] is None
+
+
+def test_handicap_labelled_european_still_joins_the_ladder(fresh_db, monkeypatch):
+    """#23: the expanded slip was read as a European handicap, its collapsed
+    siblings as Asian; they are the same handicap ladder on Rae Koss."""
+    def rae(line, odds, stake, mt="ASIAN_HANDICAP"):
+        return raw_bet(event="Rae Koss vs Reinar Halliku Korvpallikool", home="Rae Koss",
+                       away="Reinar Halliku Korvpallikool", sport="Basketball", market_type=mt,
+                       market_raw="Rae Koss %s" % line, selection="Rae Koss %s" % line, team_side="home",
+                       line=None if mt == "EURO_HANDICAP" else line,
+                       home_handicap=line if mt == "EURO_HANDICAP" else None,
+                       odds=odds, stake=stake, status="won", placed_at="2026-10-30 18:55")
+    _, merged = save(monkeypatch, [rae(-14.5, 1.80, 5, mt="EURO_HANDICAP"), rae(-14.5, 1.80, 10),
+                                   rae(-10, 1.65, 15), rae(-10, 1.50, 8)])
+    assert len(merged) == 1
+    gid, label, legs, kind = merged[0]
+    assert label == "Rae Koss AH -14.5 / -10" and len(legs) == 4
+    assert db.get_group(UID, gid)["odds"] == pytest.approx(63.75 / 38, abs=1e-3)
+
+
+def test_join_a_loose_bet_into_a_group_from_its_card(fresh_db, monkeypatch):
+    from types import SimpleNamespace
+    from tests.test_browse import callbacks, press
+    ids, merged = save(monkeypatch, [basket(158.5, 15), basket(160.5, 5)])
+    gid = merged[0][0]
+    loose, _ = save(monkeypatch, [basket(162.5, 10, side="under", selection="Menos de 162.5")],
+                    tipster="Otro")                   # other side and tipster: not auto-merged
+    ctx = SimpleNamespace(user_data={})
+    q = press(ctx, UID, "lb:%d" % loose[0])
+    assert "lj:%d" % loose[0] in callbacks(q.markup)
+    q = press(ctx, UID, "lj:%d" % loose[0])
+    assert "lJ:%d:g%d" % (loose[0], gid) in callbacks(q.markup)
+    q = press(ctx, UID, "lJ:%d:g%d" % (loose[0], gid))
+    assert "Apuesta unida" in q.text and "3 líneas" in q.text
+    legs = db.bets_where(UID, "group_id=?", (gid,))
+    assert len(legs) == 3 and len({l["tipster_id"] for l in legs}) == 1
+    assert legs[0]["tipster_id"] == db.get_bet(UID, ids[0])["tipster_id"]   # the group's tipster won
+
+
+def test_split_bets_can_be_joined_again_by_hand(fresh_db, monkeypatch):
+    _, merged = save(monkeypatch, [basket(158.5, 15), basket(160.5, 5)])
+    legs = [l["id"] for l in merged[0][2]]
+    db.ungroup(UID, merged[0][0])
+    gid, f, label = service.make_group(UID, legs)
+    assert label == "Más de 158.5 / 160.5"
+    assert all(not db.get_bet(UID, i)["no_group"] for i in legs)

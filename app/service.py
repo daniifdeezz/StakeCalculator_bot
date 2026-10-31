@@ -189,16 +189,43 @@ def position_label(legs):
         joined = " / ".join(fmt_line(x).lstrip("+") for x in lines)
         if types <= {"TOTAL", "ASIAN_TOTAL"} and first["team_side"] in ("over", "under"):
             return ("Más de " if first["team_side"] == "over" else "Menos de ") + joined
-        if types == {"ASIAN_HANDICAP"} and first["team_side"] in ("home", "away"):
+    if types <= set(HANDICAP_TYPES) and len(sides) == 1 and first["team_side"] in ("home", "away"):
+        hcaps = [_team_handicap(l) for l in legs]
+        if all(h is not None for h in hcaps):
             team = first.get("home") if first["team_side"] == "home" else first.get("away")
-            return "%s AH %s" % (team or "", " / ".join(fmt_line(x) for x in lines))
+            return "%s AH %s" % (team or "", " / ".join(fmt_line(x) for x in sorted(set(hcaps))))
     sels = list(OrderedDict.fromkeys(l.get("selection") or l.get("market_raw") or "?" for l in legs))
     label = " / ".join(sels)
     return label + (" ×%d" % len(legs) if len(sels) == 1 and len(legs) > 1 else "")
 
 
+HANDICAP_TYPES = ("ASIAN_HANDICAP", "EURO_HANDICAP", "DNB")
+
+
+def _market_family(b):
+    """Markets that are the same idea at another line. The model may label one
+    handicap slip 'European' and its collapsed sibling 'Asian' (Betfair just
+    says 'Apuestas con hándicap'), so handicaps on a team are one family, as
+    are match totals."""
+    mt, side = b["market_type"], b["team_side"]
+    if mt in ("TOTAL", "ASIAN_TOTAL"):
+        return "total", side
+    if mt in HANDICAP_TYPES and side in ("home", "away"):
+        return "handicap", side
+    return mt, side
+
+
 def _ladder_key(b):
-    return (b["tipster_id"], norm_text(b["event"]), b["market_type"], b["team_side"])
+    return (b["tipster_id"], norm_text(b["event"])) + _market_family(b)
+
+
+def _team_handicap(l):
+    """Handicap of the selected team, whatever the market type says."""
+    if l["market_type"] == "DNB":
+        return 0.0
+    if l["market_type"] == "EURO_HANDICAP" and l.get("home_handicap") is not None:
+        return l["home_handicap"] if l["team_side"] == "home" else -l["home_handicap"]
+    return l.get("line")
 
 
 def _ladderable(b, state="saved"):
@@ -349,28 +376,62 @@ def suggest_groups(user_id, bet_ids):
     return out
 
 
-def make_group(user_id, bet_ids, allow_approx=True):
-    """Join bets into one synthetic bet. Returns (group_id, fit, label) or
-    raises ValueError with a message for the user."""
-    legs = [db.get_bet(user_id, i) for i in bet_ids]
-    if any(l is None for l in legs):
+def make_group(user_id, bet_ids, allow_approx=True, align_tipster=False):
+    """Join bets (and the groups they already belong to) into one bet.
+    align_tipster: give every line the tipster of the first bet instead of
+    refusing when they differ (the user explicitly picked what to join).
+    Returns (group_id, fit, label) or raises ValueError for the user."""
+    picked = [db.get_bet(user_id, i) for i in bet_ids]
+    if any(l is None for l in picked):
         raise ValueError("Alguna apuesta no existe.")
+    legs, seen = [], set()
+    for b in picked:
+        for l in (db.bets_where(user_id, "group_id=?", (b["group_id"],)) if b.get("group_id") else [b]):
+            if l["id"] not in seen:
+                seen.add(l["id"])
+                legs.append(l)
     if len(legs) < 2:
         raise ValueError("Hacen falta al menos 2 apuestas.")
     if any(l["state"] != "saved" for l in legs):
         raise ValueError("Primero asigna un tipster a todas las apuestas.")
-    if any(l.get("group_id") for l in legs):
-        raise ValueError("Alguna ya está en un grupo (usa /separar).")
     if len({l["tipster_id"] for l in legs}) != 1:
-        raise ValueError("Las apuestas son de tipsters distintos.")
+        if not align_tipster:
+            raise ValueError("Las apuestas son de tipsters distintos.")
+        for l in legs:
+            l["tipster_id"] = picked[0]["tipster_id"]
     if len({norm_text(l["event"]) for l in legs}) != 1:
         raise ValueError("Las apuestas no son del mismo partido.")
     if any(l.get("is_freebet") or l.get("is_parlay") for l in legs):
         raise ValueError("No se pueden unir freebets ni combinadas.")
     if any(not l.get("odds") or not l.get("stake") for l in legs):
         raise ValueError("A alguna apuesta le falta la cuota o el stake.")
-    gid, f, label, kind = _create(user_id, legs, allow_approx=allow_approx)
+    for l in legs:                                     # an explicit join overrides an earlier split
+        db.update_bet(user_id, l["id"], tipster_id=l["tipster_id"], no_group=0)
+    old = sorted({l["group_id"] for l in legs if l.get("group_id")})
+    for gid in old[1:]:
+        db.ungroup(user_id, gid, by_user=False)
+    gid, f, label, kind = _create(user_id, legs, allow_approx=allow_approx, into=old[0] if old else None)
     return gid, f, label
+
+
+def join_candidates(user_id, bet_id):
+    """Other saved bets on the same match as `bet_id`, one entry per bet as
+    it goes to Bet-Analytix: [(kind 'g'|'b', id, label)]."""
+    b = db.get_bet(user_id, bet_id)
+    if not b or not b.get("event"):
+        return []
+    ev, out, groups = norm_text(b["event"]), [], set()
+    for o in db.bets_where(user_id, "state='saved' AND id!=?", (bet_id,)):
+        if norm_text(o.get("event")) != ev or (o.get("group_id") and o["group_id"] == b.get("group_id")):
+            continue
+        if o.get("group_id"):
+            if o["group_id"] not in groups:
+                groups.add(o["group_id"])
+                g = db.get_group(user_id, o["group_id"])
+                out.append(("g", o["group_id"], "🔗 %s @%.2f" % (g["label"], g["odds"])))
+        else:
+            out.append(("b", o["id"], "#%d %s @%.2f" % (o["id"], o.get("selection") or "?", o["odds"] or 0)))
+    return out
 
 
 def group_status(legs):
