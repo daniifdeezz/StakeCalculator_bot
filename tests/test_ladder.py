@@ -143,3 +143,68 @@ def test_real_betfair_album(fresh_db, monkeypatch):
     merged = {label: legs for _, label, legs, _ in service.auto_merge(UID, ids)}
     assert set(merged) == {"Más de 158.5 / 160.5", "Rae Koss AH -14.5 / -10"}
     assert len(merged["Rae Koss AH -14.5 / -10"]) == 4
+
+
+def _album(monkeypatch):
+    bets = [basket(160.5, 5, status="won"), basket(158.5, 15, status="won"),
+            basket(-14.5, 5, market_type="ASIAN_HANDICAP", side="home", selection="Sampaense -14.5"),
+            raw_bet(event="Betis vs Sevilla", home="Betis", away="Sevilla")]
+    monkeypatch.setattr(service, "extract", fake_extract(bets))
+    return asyncio.run(service.ingest(UID, text="x"))
+
+
+def test_batch_message_shows_what_will_be_merged(fresh_db, monkeypatch):
+    from app import bot
+    res = _album(monkeypatch)
+    msg = bot.batch_message(UID, res)["text"]
+    assert "4 apuestas nuevas</b> → <b>3 apuestas en Bet-Analytix" in msg
+    assert "🔗 <b>Se unirán en una</b>: <b>Más de 158.5 / 160.5</b> · 20,00 € · +16,40 € · 2 líneas" in msg
+    assert msg.count("🔗") == 1
+
+
+def test_saved_view_and_split_button(fresh_db, monkeypatch):
+    from app import bot
+    res = _album(monkeypatch)
+    ids = db.save_batch(UID, res["batch_id"], db.add_tipster(UID, "Stilian"))
+    text, kb = bot.saved_view(UID, ids, "Stilian")
+    assert "4 guardadas para Stilian</b> → <b>3 apuestas en Bet-Analytix" in text
+    assert "🔗 <b>Unidas</b> (grupo" in text
+    assert [b.text for r in kb.inline_keyboard for b in r] == ["✂️ Separar «Más de 158.5 / 160.5»"]
+
+
+def test_browser_lists_group_once(fresh_db, monkeypatch):
+    from types import SimpleNamespace
+    from app import browse
+    from tests.test_browse import callbacks, press
+    res = _album(monkeypatch)
+    ids = db.save_batch(UID, res["batch_id"], db.add_tipster(UID, "Stilian"))
+    service.auto_merge(UID, ids)
+    ctx = SimpleNamespace(user_data={})
+    text, kb = browse.list_view(UID, browse.state(ctx))
+    labels = [b.text for r in kb.inline_keyboard for b in r]
+    assert "3 apuestas (🔗 1 unida)" in text
+    group_btn = [l for l in labels if l.startswith("🔗")]
+    assert len(group_btn) == 1 and "Más de 158.5 / 160.5 @1.82 +16.40 (2)" in group_btn[0]
+    gid = db.get_bet(UID, ids[0])["group_id"]
+    q = press(ctx, UID, "lg:%d" % gid)
+    assert "Apuesta unida" in q.text and "una sola apuesta" in q.text
+    legs = [c for c in callbacks(q.markup) if c.startswith("lb:")]
+    assert len(legs) == 2
+    q = press(ctx, UID, legs[0])                           # open a line
+    assert "lg:%d" % gid in callbacks(q.markup)            # back to its group
+
+    other = db.add_tipster(UID, "Otro")                    # tipster change applies to the group
+    press(ctx, UID, "lbs:%s:%d" % (legs[0][3:], other))
+    assert {l["tipster_id"] for l in db.bets_where(UID, "group_id=?", (gid,))} == {other}
+
+    q = press(ctx, UID, "lgs:%d" % gid)                    # split from the group card
+    assert "separada en 2 apuestas sueltas" in q.text and "4 apuestas" in q.text
+
+
+def test_deleting_a_line_dissolves_two_line_group(fresh_db, monkeypatch):
+    res = _album(monkeypatch)
+    ids = db.save_batch(UID, res["batch_id"], db.add_tipster(UID, "Stilian"))
+    service.auto_merge(UID, ids)
+    gid = db.get_bet(UID, ids[0])["group_id"]
+    service.discard_bets(UID, [ids[0]])
+    assert db.get_group(UID, gid) is None and db.get_bet(UID, ids[1])["group_id"] is None

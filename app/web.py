@@ -204,7 +204,7 @@ async def save_drafts(body: dict, uid: int = Depends(current_user)):
 @router.post("/api/bets/discard")
 async def discard(body: dict, uid: int = Depends(current_user)):
     ids = [int(i) for i in body.get("ids", [])]
-    db.discard(uid, ids)
+    service.discard_bets(uid, ids)
     return {"discarded": len(ids)}
 
 
@@ -236,7 +236,7 @@ async def edit_bet(bet_id: int, body: dict, uid: int = Depends(current_user)):
         tid = int(body["tipster_id"] or 0)
         if tid not in {t["id"] for t in db.tipsters(uid)}:
             raise HTTPException(400, "Tipster no válido.")
-        changes["tipster_id"] = tid
+        service.set_tipster(uid, bet_id, tid)       # whole merged bet if it is one
     if "status" in body:
         if body["status"] not in STATUSES:
             raise HTTPException(400, "Estado no válido.")

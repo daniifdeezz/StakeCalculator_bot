@@ -18,7 +18,7 @@ from .config import ALLOWED_USERS, PUBLIC_URL, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
 from .extract import ExtractError
-from .ui import esc, fmt_bet, money, reply, tipster_keyboard
+from .ui import esc, fmt_bet, fmt_cluster, money, reply, tipster_keyboard
 
 log = logging.getLogger(__name__)
 
@@ -87,15 +87,37 @@ async def _process(context, chat_id, user_id, images=(), text="", source="telegr
     await status.edit_text(**batch_message(user_id, res), parse_mode=ParseMode.HTML)
 
 
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def render_clusters(clusters, title, limit=LIST_MAX):
+    """Blocks for a list of clusters: a lone bet as its card, several bets
+    as the one bet they are/will be. Stops after `limit` bets."""
+    out, shown = [], 0
+    for cl in clusters:
+        if shown >= limit:
+            out.append("… y %d más" % (sum(len(c) for c in clusters) - shown))
+            break
+        if len(cl) == 1:
+            out.append(fmt_bet(cl[0]))
+        else:
+            out.append(fmt_cluster(cl, service.group_shape(cl)[1], title))
+        shown += len(cl)
+    return out
+
+
 def batch_message(user_id, res):
     bets = [db.get_bet(user_id, i) for i in res["new"]]
     parts = []
     if bets:
-        parts.append("🧾 <b>%d apuesta%s nueva%s</b>\n" % (
-            len(bets), "" if len(bets) == 1 else "s", "" if len(bets) == 1 else "s"))
-        parts.extend(fmt_bet(b) for b in bets[:LIST_MAX])
-        if len(bets) > LIST_MAX:
-            parts.append("… y %d más" % (len(bets) - LIST_MAX))
+        clusters = service.preview_clusters(user_id, res["new"])
+        head = "🧾 <b>%s</b>" % ("1 apuesta nueva" if len(bets) == 1 else "%d apuestas nuevas" % len(bets))
+        if len(clusters) < len(bets):
+            head += " → <b>%s en Bet-Analytix</b>\n<i>Las del mismo partido, mercado y lado se unen en una.</i>" % (
+                plural(len(clusters), "apuesta"))
+        parts.append(head + "\n")
+        parts.extend(render_clusters(clusters, "🔗 <b>Se unirán en una</b>"))
     if res["updated"]:
         parts.append("\n🔄 <b>Actualizadas</b>: " + ", ".join(
             "#%d %s → %s" % (i, STATUS_ES[o], STATUS_ES[n]) for i, o, n in res["updated"]))
@@ -180,18 +202,21 @@ async def _answer_prompt(update, context, pending):
     user_id = msg.from_user.id
     kind = pending[0]
     value = (msg.text or "").strip()
-    if kind in ("tipster_batch", "tipster_bet"):
+    if kind in ("tipster_batch", "tipster_bet", "tipster_cluster"):
         if not value:
             await reply(msg, "Nombre vacío; cancelado.")
             return
         tid = db.add_tipster(user_id, value)
         if kind == "tipster_batch":
             ids = db.save_batch(user_id, pending[1], tid)
+        elif kind == "tipster_cluster":
+            ids = _save_cluster(user_id, pending[2], pending[1], tid)
         else:
             ids = db.save_batch(user_id, pending[2], tid, only_bet=pending[1])
-        await reply(msg, "✅ %d guardada%s para <b>%s</b>." % (
-            len(ids), "" if len(ids) == 1 else "s", esc(value)))
-        await _after_save(context, msg.chat_id, user_id, ids)
+        if not ids:
+            await reply(msg, "Ya estaban guardadas o descartadas.")
+            return
+        await _after_save(context, msg.chat_id, user_id, ids, value)
     elif kind == "search":
         await browse.search_answer(msg, context, value)
     elif kind == "cashout":
@@ -233,22 +258,60 @@ def _num(s):
 
 # ── tipster assignment & grouping ───────────────────────────────────────
 
-def merged_text(gid, label, legs):
-    stake = sum(l["stake"] for l in legs)
-    return ("🔗 <b>Unidas en una apuesta</b> (grupo %d): %s · %s · %d apuestas\n%s" % (
-        gid, esc(label), money(stake), len(legs),
-        "\n".join("    • %s @ %.2f · %s" % (esc(l.get("selection") or "?"), l["odds"], money(l["stake"]))
-                  for l in sorted(legs, key=lambda l: (l.get("line") or 0, l["id"])))))
+def saved_view(user_id, saved_ids, tipster_name):
+    """Merge the saved bets with their other lines on the same match, then
+    describe the result grouped exactly as it goes to Bet-Analytix, with a
+    'Separar' button per merged bet."""
+    merged = service.auto_merge(user_id, saved_ids)
+    clusters, seen = [], set()
+    for b in (db.get_bet(user_id, i) for i in saved_ids):
+        if b["group_id"]:
+            if b["group_id"] in seen:
+                continue
+            seen.add(b["group_id"])
+            clusters.append(db.bets_where(user_id, "group_id=?", (b["group_id"],)))
+        else:
+            clusters.append([b])
+    head = "✅ <b>%s para %s</b>" % (plural(len(saved_ids), "guardada"), esc(tipster_name))
+    if len(clusters) < len(saved_ids):
+        head += " → <b>%s en Bet-Analytix</b>" % plural(len(clusters), "apuesta")
+    body = []
+    for cl in clusters:
+        if len(cl) == 1:
+            body.append(fmt_bet(cl[0]))
+        else:
+            g = db.get_group(user_id, cl[0]["group_id"])
+            body.append(fmt_cluster(cl, g["label"], "🔗 <b>Unidas</b> (grupo %d)" % g["id"]))
+    rows = [[InlineKeyboardButton("✂️ Separar «%s»" % label[:40], callback_data="gs:%d" % gid)]
+            for gid, label, legs, kind in merged]
+    return "\n\n".join([head] + body), (InlineKeyboardMarkup(rows) if rows else None)
 
 
-async def _after_save(context, chat_id, user_id, saved_ids):
-    """Merge several lines on one match into one bet (with a button to undo),
-    then offer any exact Asian-line combination left."""
-    for gid, label, legs, kind in service.auto_merge(user_id, saved_ids):
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("✂️ Separar", callback_data="gs:%d" % gid)]])
-        await context.bot.send_message(chat_id, merged_text(gid, label, legs),
-                                       parse_mode=ParseMode.HTML, reply_markup=kb)
+async def _after_save(context, chat_id, user_id, saved_ids, tipster_name, query=None):
+    """Show what was saved, grouped (editing the tipster message when there
+    is one), then offer any exact Asian-line combination left."""
+    text, kb = saved_view(user_id, saved_ids, tipster_name)
+    if query:
+        await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+    else:
+        await context.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb)
     await _send_suggestions(context, chat_id, user_id, saved_ids)
+
+
+def _cluster_of(user_id, batch_id, anchor):
+    """The drafts of `batch_id` that will be merged with bet `anchor`."""
+    drafts = [b["id"] for b in db.bets_where(user_id, "batch_id=? AND state='draft'", (batch_id,))]
+    for cl in service.preview_clusters(user_id, drafts):
+        if any(b["id"] == anchor for b in cl):
+            return cl
+    return []
+
+
+def _save_cluster(user_id, batch_id, anchor, tid):
+    ids = []
+    for b in _cluster_of(user_id, batch_id, anchor):
+        ids += db.save_batch(user_id, batch_id, tid, only_bet=b["id"])
+    return ids
 
 
 async def _send_suggestions(context, chat_id, user_id, saved_ids):
@@ -275,16 +338,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if op == "bt":                       # whole batch -> tipster
         batch_id, tid = int(parts[1]), int(parts[2])
         ids = db.save_batch(user_id, batch_id, tid)
-        t = db.tipster(tid)
         if not ids:
             await q.edit_message_text("Ya estaban guardadas o descartadas.")
             return
-        await q.edit_message_text(
-            "✅ <b>%d guardada%s para %s</b>\n\n%s" % (
-                len(ids), "" if len(ids) == 1 else "s", esc(t["name"]),
-                "\n".join(fmt_bet(db.get_bet(user_id, i)) for i in ids[:LIST_MAX])),
-            parse_mode=ParseMode.HTML)
-        await _after_save(context, q.message.chat_id, user_id, ids)
+        await _after_save(context, q.message.chat_id, user_id, ids, db.tipster(tid)["name"], query=q)
     elif op == "bn":
         context.user_data["await"] = ("tipster_batch", int(parts[1]))
         await q.message.reply_text("Escribe el nombre del nuevo tipster:")
@@ -295,19 +352,38 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "b1":
         batch_id = int(parts[1])
         await q.edit_message_reply_markup(None)
-        for b in db.bets_where(user_id, "batch_id=? AND state='draft'", (batch_id,)):
-            extra = [[InlineKeyboardButton("➕ Nuevo", callback_data="tn:%d:%d" % (b["id"], batch_id)),
-                      InlineKeyboardButton("🗑", callback_data="td:%d" % b["id"])]]
+        drafts = [b["id"] for b in db.bets_where(user_id, "batch_id=? AND state='draft'", (batch_id,))]
+        for cl in service.preview_clusters(user_id, drafts):
+            anchor = cl[0]["id"]
+            extra = [[InlineKeyboardButton("➕ Nuevo", callback_data="tcn:%d:%d" % (anchor, batch_id)),
+                      InlineKeyboardButton("🗑", callback_data="tcd:%d:%d" % (anchor, batch_id))]]
+            text = render_clusters([cl], "🔗 <b>Se unirán en una</b>")[0]
+            if len(cl) > 1:
+                text += "\n\n¿De qué tipster es esta apuesta? (vale para sus %d líneas)" % len(cl)
             await context.bot.send_message(
-                q.message.chat_id, fmt_bet(b), parse_mode=ParseMode.HTML,
-                reply_markup=tipster_keyboard(user_id, "tt:%d:%d" % (b["id"], batch_id), extra))
+                q.message.chat_id, text, parse_mode=ParseMode.HTML,
+                reply_markup=tipster_keyboard(user_id, "tc:%d:%d" % (anchor, batch_id), extra))
+    elif op == "tc":                     # one card (a bet, or the lines merged with it) -> tipster
+        anchor, batch_id, tid = int(parts[1]), int(parts[2]), int(parts[3])
+        ids = _save_cluster(user_id, batch_id, anchor, tid)
+        if not ids:
+            await q.edit_message_text("Ya estaban guardadas o descartadas.")
+            return
+        await _after_save(context, q.message.chat_id, user_id, ids, db.tipster(tid)["name"], query=q)
+    elif op == "tcn":
+        context.user_data["await"] = ("tipster_cluster", int(parts[1]), int(parts[2]))
+        await q.message.reply_text("Escribe el nombre del nuevo tipster:")
+    elif op == "tcd":
+        legs = _cluster_of(user_id, int(parts[2]), int(parts[1]))
+        db.discard(user_id, [b["id"] for b in legs])
+        await q.edit_message_text("🗑 Descartada%s." % (" (%d líneas)" % len(legs) if len(legs) > 1 else ""))
     elif op == "tt":                     # one bet -> tipster
         bet_id, batch_id, tid = int(parts[1]), int(parts[2]), int(parts[3])
         ids = db.save_batch(user_id, batch_id, tid, only_bet=bet_id)
-        b = db.get_bet(user_id, bet_id)
-        await q.edit_message_text(fmt_bet(b) + "\n✅ " + esc(db.tipster(tid)["name"]),
-                                  parse_mode=ParseMode.HTML)
-        await _after_save(context, q.message.chat_id, user_id, ids)
+        if not ids:
+            await q.edit_message_text("Ya estaba guardada o descartada.")
+            return
+        await _after_save(context, q.message.chat_id, user_id, ids, db.tipster(tid)["name"], query=q)
     elif op == "tn":
         context.user_data["await"] = ("tipster_bet", int(parts[1]), int(parts[2]))
         await q.message.reply_text("Escribe el nombre del nuevo tipster:")
@@ -324,9 +400,16 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("✅ Grupo %d: <b>%s @ %.3f</b> · %s" % (
             gid, esc(label), f.odds, money(f.stake)), parse_mode=ParseMode.HTML)
     elif op == "gs":                     # undo an automatic merge
-        n = db.ungroup(user_id, int(parts[1]))
-        await q.edit_message_text("✂️ Separadas (%d apuestas sueltas). No se volverán a unir solas." % n
-                                  if n else "Ese grupo ya no existe.")
+        gid = int(parts[1])
+        g = db.get_group(user_id, gid)
+        n = db.ungroup(user_id, gid)
+        if q.message.reply_markup:
+            rows = [r for r in q.message.reply_markup.inline_keyboard
+                    if not any(b.callback_data == q.data for b in r)]
+            await q.edit_message_reply_markup(InlineKeyboardMarkup(rows) if rows else None)
+        await q.message.reply_text(
+            "✂️ «%s» separada en %d apuestas sueltas. No se volverán a unir solas." % (g["label"], n)
+            if n and g else "Ese grupo ya no existe.")
     elif op == "gx":
         await q.edit_message_reply_markup(None)
 
@@ -432,8 +515,12 @@ async def cmd_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     b[field] = value
     if field == "status":
         db.settle(user_id, bet_id, value, b.get("payout"))
+    elif field == "tipster_id":
+        service.set_tipster(user_id, bet_id, value)          # whole merged bet if it is one
     else:
         db.update_bet(user_id, bet_id, **{field: value, "dedup_key": dedup_key(b), "needs_review": 0})
+        if b.get("group_id") and field in ("odds", "stake"):
+            service.rebuild_group(user_id, b["group_id"])
     await reply(update.message, "✏️ " + fmt_bet(db.get_bet(user_id, bet_id)))
 
 
@@ -442,7 +529,7 @@ async def cmd_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not ids:
         await reply(update.message, "Uso: <code>/borrar 12</code>")
         return
-    db.discard(update.message.from_user.id, ids)
+    service.discard_bets(update.message.from_user.id, ids)
     await reply(update.message, "🗑 Eliminada%s: %s" % ("" if len(ids) == 1 else "s",
                                                        ", ".join("#%d" % i for i in ids)))
 

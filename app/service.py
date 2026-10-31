@@ -201,8 +201,8 @@ def _ladder_key(b):
     return (b["tipster_id"], norm_text(b["event"]), b["market_type"], b["team_side"])
 
 
-def _ladderable(b):
-    return (b["state"] == "saved" and b.get("event") and not b.get("is_freebet")
+def _ladderable(b, state="saved"):
+    return (b["state"] == state and b.get("event") and not b.get("is_freebet")
             and not b.get("is_parlay") and b.get("odds") and b.get("stake")
             and not b.get("no_group") and b["market_type"] in LADDER_MARKETS
             and b["team_side"] != "other")
@@ -245,16 +245,38 @@ def auto_merge(user_id, bet_ids):
     return out
 
 
-def _create(user_id, legs, allow_approx, into=None):
-    """Group legs as an Asian line when they are one, else as a position.
-    With `into`, that existing group is updated in place."""
+def group_shape(legs, allow_approx=False):
+    """(fit, label, kind) for legs grouped as one bet, without saving it."""
     f = _asian_fit(legs, allow_approx=allow_approx)
     if f:
         first = legs[0]
-        label = fit_label(f, first.get("home") or "Local", first.get("away") or "Visitante")
-        kind = "asian"
-    else:
-        f, label, kind = position_fit(legs), position_label(legs), "position"
+        return f, fit_label(f, first.get("home") or "Local", first.get("away") or "Visitante"), "asian"
+    return position_fit(legs), position_label(legs), "position"
+
+
+def preview_clusters(user_id, bet_ids):
+    """How the given drafts will be merged once they get a tipster (they all
+    get the same one when assigned in bulk): [[legs], ...] in input order,
+    singles as one-element lists."""
+    bets = [b for b in (db.get_bet(user_id, i) for i in bet_ids) if b]
+    clusters, by_key = [], {}
+    for b in bets:
+        if _ladderable(b, state=b["state"]):
+            key = _ladder_key(dict(b, tipster_id=None))
+            if key in by_key:
+                by_key[key].append(b)
+                continue
+            by_key[key] = [b]
+            clusters.append(by_key[key])
+        else:
+            clusters.append([b])
+    return clusters
+
+
+def _create(user_id, legs, allow_approx, into=None):
+    """Group legs as an Asian line when they are one, else as a position.
+    With `into`, that existing group is updated in place."""
+    f, label, kind = group_shape(legs, allow_approx=allow_approx)
     ids = [l["id"] for l in legs]
     if into:
         db.update_group(user_id, into, label, f, ids, kind)
@@ -262,11 +284,32 @@ def _create(user_id, legs, allow_approx, into=None):
     return db.create_group(user_id, label, f, ids, kind=kind), f, label, kind
 
 
+def discard_bets(user_id, bet_ids):
+    """Delete bets; a group that loses a line is recomputed, or dissolved when
+    a single line is left."""
+    gids = {b["group_id"] for b in (db.get_bet(user_id, i) for i in bet_ids) if b and b.get("group_id")}
+    db.discard(user_id, bet_ids)
+    for gid in gids:
+        rebuild_group(user_id, gid)
+
+
+def set_tipster(user_id, bet_id, tipster_id):
+    """A merged bet has one tipster: changing it on a line changes all lines."""
+    b = db.get_bet(user_id, bet_id)
+    ids = [l["id"] for l in db.bets_where(user_id, "group_id=?", (b["group_id"],))] if b.get("group_id") else [bet_id]
+    for i in ids:
+        db.update_bet(user_id, i, tipster_id=tipster_id)
+    db.touch_tipster(tipster_id)
+    return ids
+
+
 def rebuild_group(user_id, group_id):
     """Recompute a group after one of its legs changed (odds, stake...)."""
-    legs = db.bets_where(user_id, "group_id=?", (group_id,))
+    legs = db.bets_where(user_id, "group_id=? AND state='saved'", (group_id,))
     if len(legs) >= 2:
         _create(user_id, legs, allow_approx=True, into=group_id)
+    else:
+        db.ungroup(user_id, group_id, by_user=False)
 
 
 def suggest_groups(user_id, bet_ids):
