@@ -259,3 +259,86 @@ def test_resend_after_only_one_twin_was_stored(fresh_db, monkeypatch):
     monkeypatch.setattr(service, "extract", fake_extract([collapsed, expanded]))
     res = asyncio.run(service.ingest(10, text="x"))
     assert len(res["new"]) == 1 and res["dups"] == 1      # the missing twin is added
+
+
+def test_pasted_history_dedups_against_stored_and_keeps_twins(fresh_db, monkeypatch):
+    uid = 11
+    # already stored: one bet, pending, with its Betfair reference
+    stored = kmc(ticket_id="O/1/0001", status="pending", payout=None)
+    monkeypatch.setattr(service, "extract", fake_extract([stored]))
+    asyncio.run(service.ingest(uid, text="x"))
+    # the whole history: that bet now settled, plus two identical rows without
+    # references in different pieces of the paste, plus a new one
+    history = [dict(kmc(ticket_id="O/1/0001"), _src=("txt", 0)),
+               dict(kmc(ticket_id=None, odds=2.0), _src=("txt", 0)),
+               dict(kmc(ticket_id=None, odds=2.0), _src=("txt", 1)),
+               dict(raw_bet(), _src=("txt", 1))]
+    monkeypatch.setattr(service, "extract", fake_extract(history))
+    res = asyncio.run(service.ingest(uid, text="x"))
+    assert len(res["updated"]) == 1 and res["updated"][0][2] == "won"
+    assert len(res["new"]) == 3 and res["dups"] == 0
+    # pasting the same history again adds nothing
+    res = asyncio.run(service.ingest(uid, text="x"))
+    assert res["new"] == [] and res["dups"] == 4
+
+
+def test_chunks_cut_between_bets():
+    from app.extract import chunk_text, split_half
+    rows = []
+    for i in range(60):
+        rows.append("%02d/10/2026 21:%02d\tO/14203801/%07d" % (1 + i % 28, i, i))
+        rows.append("KMC vs Stand United\tKMC\tResultado")
+        rows.append("1,40\t15,00 €\tGanada\t+6,00 €")
+    text = "\n".join(rows)                                # a table: no blank lines at all
+    chunks = chunk_text(text, size=500)
+    assert len(chunks) > 5
+    for c in chunks:                                      # every piece starts at a bet
+        assert c.splitlines()[0][2:9] == "/10/202"
+    assert sum(c.count("O/14203801") for c in chunks) == 60
+    a, b = split_half(chunks[0])
+    assert b.splitlines()[0][2:9] == "/10/202"
+
+
+def test_history_piece_too_long_is_split_and_retried(monkeypatch):
+    from app import extract as ex
+    calls = []
+
+    async def fake_call(client, content, max_tokens=16000):
+        text = content[0]["text"]
+        calls.append(len(text))
+        rows = [l for l in text.splitlines() if l.startswith("BET")]
+        if len(rows) > 3:                                 # the model can't finish long pieces
+            raise ex.TooLongError("respuesta cortada")
+        return [{"selection": r} for r in rows]
+
+    monkeypatch.setattr(ex, "_call", fake_call)
+    text = "\n\n".join("BET %d\nReal Madrid vs Getafe · Hándicap europeo (0:1) Real Madrid\n1,50\t10,00 €\tGanada"
+                       % i for i in range(8))
+    bets, failed = asyncio.run(ex.extract(text=text))
+    assert failed == 0 and sorted(b["selection"] for b in bets) == sorted("BET %d" % i for i in range(8))
+    assert all(b["_src"][0] == "txt" for b in bets) and len(calls) > 1
+
+
+def test_long_paste_split_by_telegram_is_read_once(monkeypatch):
+    from types import SimpleNamespace
+    from app import bot
+    seen = []
+
+    async def fake_process(context, chat_id, user_id, images=(), text="", source="", note=""):
+        seen.append(text)
+
+    monkeypatch.setattr(bot, "_process", fake_process)
+    monkeypatch.setattr(bot, "PASTE_WAIT", 0.05)
+
+    async def scenario():
+        tasks = []
+        app = SimpleNamespace(create_task=lambda coro: tasks.append(asyncio.ensure_future(coro)))
+        ctx = SimpleNamespace(user_data={}, chat_data={}, application=app)
+        pieces = ["A" * 4096, "B" * 4096, "C" * 900]          # how Telegram delivers a long paste
+        for p in pieces:
+            msg = SimpleNamespace(text=p, chat_id=1, from_user=SimpleNamespace(id=1))
+            await bot.on_text(SimpleNamespace(message=msg), ctx)
+        await asyncio.gather(*tasks)
+
+    asyncio.run(scenario())
+    assert len(seen) == 1 and seen[0] == "A" * 4096 + "\n" + "B" * 4096 + "\n" + "C" * 900

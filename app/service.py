@@ -40,8 +40,12 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         b = cleaned[i]
         # Two identical slips in the SAME screenshot are two bets (the same
         # line taken twice). Across screenshots of one album they may be the
-        # same slip seen twice (scrolled captures overlap), so those still match.
-        same_shot = {bid for bid, s in inserted_from.items() if s == srcs[i]}
+        # same slip seen twice (scrolled captures overlap), so those still
+        # match. A pasted history is cut into pieces that never overlap, so
+        # identical rows anywhere in it are distinct bets.
+        is_text = isinstance(srcs[i], tuple) and srcs[i][0] == "txt"
+        same_shot = {bid for bid, s in inserted_from.items()
+                     if s == srcs[i] or (is_text and isinstance(s, tuple) and s[0] == "txt")}
         old = db.find_existing(user_id, b, exclude=matched | same_shot)
         if old:
             matched.add(old["id"])

@@ -17,7 +17,7 @@ from .betlogic import STATUS_ES, dedup_key, parse_date
 from .config import ALLOWED_USERS, PUBLIC_URL, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
-from .extract import ExtractError
+from .extract import ExtractError, chunk_text
 from .ui import esc, fmt_bet, fmt_cluster, money, reply, tipster_keyboard
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,10 @@ log = logging.getLogger(__name__)
 ALBUM_WAIT = 2.5            # seconds to collect every photo of an album
 LIST_MAX = 25               # bets listed in one message
 MIN_TEXT_FOR_BETS = 15
+# Telegram splits a long paste into several messages of up to 4096 chars that
+# arrive one after another; they are joined back before reading.
+PASTE_WAIT = 4.0            # seconds of silence that end a paste
+PASTE_SPLIT_LEN = 3000      # a message this long may be the first piece of a paste
 
 MONTHS_ES = {m: i + 1 for i, m in enumerate(
     ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"])}
@@ -36,7 +40,10 @@ HELP = (
     "Si quieres, escribe algo en el pie de foto (p. ej. <i>mismo partido</i>, <i>en directo</i>) y lo tendré en cuenta.\n"
     "Varias apuestas al mismo partido: si alguna no muestra el partido (Betfair lo pliega), uso el de las demás "
     "de la captura y te lo marco con ⚠️. Mejor aún: despliega «Mostrar información de selección» antes de la captura.\n"
-    "Cuando se resuelvan, mándame la captura o el historial otra vez y las actualizo.\n\n"
+    "Cuando se resuelvan, mándame la captura o el historial otra vez y las actualizo.\n"
+    "📋 <b>Historial completo</b>: copia toda la página de Mis apuestas (p. ej. Betfair en la web) y pégala aquí "
+    "aunque sea muy larga. Las que ya tengas se reconocen y no se duplican; las pendientes que ya estén "
+    "resueltas se actualizan.\n\n"
     "<b>Comandos</b>\n"
     "/apuestas — buscador por páginas: toca una apuesta para verla, cambiar el resultado, "
     "el tipster o borrarla. Filtros por mes, tipster y texto\n"
@@ -74,7 +81,10 @@ async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ── ingest ──────────────────────────────────────────────────────────────
 
 async def _process(context, chat_id, user_id, images=(), text="", source="telegram", note=""):
-    status = await context.bot.send_message(chat_id, "⏳ Leyendo…")
+    pieces = len(chunk_text(text)) if text else 0
+    status = await context.bot.send_message(
+        chat_id, "⏳ Leyendo el historial (%d partes, puede tardar un poco)…" % pieces
+        if pieces > 1 else "⏳ Leyendo…")
     try:
         res = await service.ingest(user_id, images=images, text=text, source=source, note=note)
     except ExtractError as e:
@@ -133,6 +143,8 @@ def batch_message(user_id, res):
         return {"text": "\n".join(parts)}
     bid = res["batch_id"]
     parts.append("\n¿De qué tipster %s?" % ("es" if len(bets) == 1 else "son"))
+    if len(clusters) > 8:
+        parts.append("<i>Si son de tipsters distintos, es más cómodo asignarlos en la tabla de /web.</i>")
     extra = [[InlineKeyboardButton("➕ Nuevo tipster", callback_data="bn:%d" % bid)]]
     last = [InlineKeyboardButton("🗑 Descartar", callback_data="bx:%d" % bid)]
     if len(bets) > 1:
@@ -191,10 +203,26 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _answer_prompt(update, context, pending)
         return
     text = msg.text or ""
-    if len(text) < MIN_TEXT_FOR_BETS or not re.search(r"\d", text):
-        await reply(msg, HELP)
+    paste = context.chat_data.setdefault("paste", {"parts": [], "ver": 0})
+    if not paste["parts"] and len(text) < PASTE_SPLIT_LEN:
+        if len(text) < MIN_TEXT_FOR_BETS or not re.search(r"\d", text):
+            await reply(msg, HELP)
+            return
+        await _process(context, msg.chat_id, user_id, text=text, source="text")
         return
-    await _process(context, msg.chat_id, user_id, text=text, source="text")
+    # a long paste (or the rest of one): wait for the remaining pieces
+    paste["parts"].append(text)
+    paste["ver"] += 1
+    ver, chat_id = paste["ver"], msg.chat_id
+
+    async def flush():
+        await asyncio.sleep(PASTE_WAIT)
+        if paste["ver"] != ver:
+            return                                     # another piece arrived meanwhile
+        full = "\n".join(paste["parts"])
+        paste["parts"] = []
+        await _process(context, chat_id, user_id, text=full, source="text")
+    context.application.create_task(flush())
 
 
 async def _answer_prompt(update, context, pending):

@@ -18,12 +18,17 @@ from .export_betanalytix import SPORTS
 log = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-TEXT_CHUNK = 9000          # chars of pasted history per request
+TEXT_CHUNK = 3500          # chars of pasted history per request (~10-15 bets)
+SPLIT_DEPTH = 3            # a piece the model can't finish is halved up to this many times
 CONCURRENCY = 4
 
 
 class ExtractError(Exception):
     pass
+
+
+class TooLongError(ExtractError):
+    """The answer was cut off or unreadable: retry with less input."""
 
 
 def _nullable(t):
@@ -117,7 +122,7 @@ market_type, team_side, line, home_handicap
 - TEAM_TOTAL (goles de un equipo), BTTS (ambos marcan: yes|no), CORRECT_SCORE, PLAYER_PROP (jugador: goleador, tiros, tarjetas...), OUTRIGHT (ganador del torneo), OTHER (corners, cards, anything else): fill line if there is one, team_side other unless obvious.
 For non-football sports use the closest type (e.g. tennis match winner -> MATCH_1X2 home/away; game handicap -> ASIAN_HANDICAP; total games -> TOTAL).
 
-Copied text histories may list many bets in a row: return each one with its own date. A date written once as a heading (e.g. "30 de octubre") applies to every bet under it until the next heading."""
+Copied text histories (often a whole "Mis apuestas" page pasted from a bookmaker's website, table columns separated by tabs or line breaks) list many bets in a row: return each one with its own date. "ID de la apuesta" / "Ref." is ticket_id. Ignore headers, filters, totals and summary rows ("Total", "Beneficio neto", "Mostrar más"...). The text you get may be one piece of a longer history. A date written once as a heading (e.g. "30 de octubre") applies to every bet under it until the next heading."""
 
 
 def _clean_json(text):
@@ -132,7 +137,7 @@ def _clean_json(text):
         raise ExtractError("JSON inválido: %s" % e) from e
 
 
-async def _call(client, content):
+async def _call(client, content, max_tokens=16000):
     if not OPENROUTER_API_KEY:
         raise ExtractError("falta OPENROUTER_API_KEY")
     payload = {
@@ -148,7 +153,7 @@ async def _call(client, content):
             "type": "json_schema",
             "json_schema": {"name": "bets", "strict": True, "schema": RESPONSE_SCHEMA},
         },
-        "max_tokens": 16000,
+        "max_tokens": max_tokens,
     }
     headers = {
         "Authorization": "Bearer " + OPENROUTER_API_KEY,
@@ -156,7 +161,7 @@ async def _call(client, content):
     }
     for attempt in range(3):
         try:
-            r = await client.post(OPENROUTER_URL, json=payload, headers=headers, timeout=180)
+            r = await client.post(OPENROUTER_URL, json=payload, headers=headers, timeout=300)
         except httpx.HTTPError as e:
             if attempt == 2:
                 raise ExtractError("sin conexión con OpenRouter: %s" % e) from e
@@ -181,7 +186,12 @@ async def _call(client, content):
         usage = data.get("usage") or {}
         log.info("openrouter %s tokens in=%s out=%s", data.get("model"),
                  usage.get("prompt_tokens"), usage.get("completion_tokens"))
-        bets = _clean_json(msg).get("bets")
+        if (data["choices"][0].get("finish_reason") or "") == "length":
+            raise TooLongError("respuesta cortada")
+        try:
+            bets = _clean_json(msg).get("bets")
+        except ExtractError as e:
+            raise TooLongError(str(e)) from e
         if not isinstance(bets, list):
             raise ExtractError("respuesta sin lista de apuestas")
         return [b for b in bets if isinstance(b, dict)]
@@ -194,60 +204,102 @@ def _intro(extra=""):
             % (now.strftime("%Y-%m-%d %H:%M"), now.strftime("%A"), extra)).strip()
 
 
+MONTHS_RE = r"(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?"
+# A line that starts a new bet in a copied history: a date at the start of the
+# line (30/10/2026, 30-oct, 30 de octubre, vie 30 oct...) or a bet reference.
+BET_START = re.compile(
+    r"^\s*(\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?\b|\d{1,2}\s+(de\s+)?" + MONTHS_RE
+    + r"|(lun|mar|mi[eé]|jue|vie|s[aá]b|dom)[a-z]*\.?,?\s+\d{1,2}\b|\d{4}-\d{2}-\d{2}\b)"
+    r"|\b[A-Z]/\d{6,}/\d+\b|ID de (la )?apuesta", re.I)
+
+
+def _boundaries(lines):
+    """Indexes of lines a chunk may start at without cutting a bet: after a
+    blank line, or at a line that looks like the start of a bet."""
+    return {i for i, l in enumerate(lines)
+            if i == 0 or not lines[i - 1].strip() or BET_START.search(l)}
+
+
 def chunk_text(text, size=TEXT_CHUNK):
-    """Split a long pasted history at blank lines (bet boundaries) so no single
-    request is huge and a bet is rarely cut in half."""
-    blocks = re.split(r"\n\s*\n", text.strip())
-    chunks, cur = [], ""
-    for blk in blocks:
-        while len(blk) > size:               # no blank lines at all: hard split on lines
-            cut = blk.rfind("\n", 0, size)
-            cut = cut if cut > 0 else size
-            if cur:
-                chunks.append(cur)
-                cur = ""
-            chunks.append(blk[:cut])
-            blk = blk[cut:].lstrip("\n")
-        if cur and len(cur) + len(blk) + 2 > size:
-            chunks.append(cur)
-            cur = ""
-        cur = (cur + "\n\n" + blk) if cur else blk
-    if cur:
-        chunks.append(cur)
-    return chunks
+    """Split a long pasted history into pieces of about `size` characters,
+    cutting only between bets (blank lines or a line that starts a bet), so
+    each request stays small and a bet is rarely split in two."""
+    lines = text.strip().splitlines()
+    if not lines:
+        return []
+    starts = _boundaries(lines)
+    chunks, begin, length, last_cut = [], 0, 0, None
+    for i, line in enumerate(lines):
+        if i > begin and i in starts:
+            last_cut = i
+        length += len(line) + 1
+        if length > size and i > begin:
+            cut = last_cut if last_cut and last_cut > begin else i
+            chunks.append("\n".join(lines[begin:cut]).strip())
+            begin, last_cut = cut, None
+            length = sum(len(l) + 1 for l in lines[begin:i + 1])
+    chunks.append("\n".join(lines[begin:]).strip())
+    return [c for c in chunks if c]
+
+
+def split_half(chunk):
+    """Two halves of a chunk, cut at the bet boundary closest to the middle."""
+    lines = chunk.splitlines()
+    if len(lines) < 2:
+        mid = len(chunk) // 2
+        return chunk[:mid], chunk[mid:]
+    starts = sorted(_boundaries(lines) - {0}) or list(range(1, len(lines)))
+    cut = min(starts, key=lambda i: abs(i - len(lines) / 2))
+    return "\n".join(lines[:cut]), "\n".join(lines[cut:])
 
 
 async def extract(images=(), text="", note=""):
     """(bets, failed_requests) for the given images (list of (bytes, mime))
     and/or text. Each image and each text chunk is one request, run
-    concurrently; raises ExtractError only if every request failed."""
+    concurrently; raises ExtractError only if every request failed.
+
+    Every bet carries `_src`: ("img", n) for the n-th image, ("txt", n) for
+    the n-th piece of text. A text piece the model can't finish is halved and
+    retried rather than lost."""
     jobs = []
     hint = ("Nota del usuario sobre estas apuestas: " + note.strip() + "\n") if note and note.strip() else ""
     for data, mime in images:
         url = "data:%s;base64,%s" % (mime or "image/jpeg", base64.b64encode(data).decode())
-        jobs.append([
+        jobs.append((("img", len(jobs)), [
             {"type": "text", "text": _intro(hint + "Transcribe las apuestas de esta captura.")},
             {"type": "image_url", "image_url": {"url": url}},
-        ])
-    if text and text.strip():
-        for chunk in chunk_text(text):
-            jobs.append([{"type": "text", "text": _intro(
-                hint + "Transcribe las apuestas de este historial copiado:") + "\n\n" + chunk}])
-    if not jobs:
+        ]))
+    pieces = chunk_text(text) if text and text.strip() else []
+    if not jobs and not pieces:
         return [], 0
     sem = asyncio.Semaphore(CONCURRENCY)
     async with httpx.AsyncClient() as client:
-        async def run(content):
+        async def call(content, max_tokens=16000):
             async with sem:
-                return await _call(client, content)
-        results = await asyncio.gather(*(run(c) for c in jobs), return_exceptions=True)
+                return await _call(client, content, max_tokens=max_tokens)
+
+        async def read_text(piece, depth=0):
+            content = [{"type": "text", "text": _intro(
+                hint + "Transcribe las apuestas de este historial copiado:") + "\n\n" + piece}]
+            try:
+                return await call(content, max_tokens=32000)
+            except TooLongError:
+                if depth >= SPLIT_DEPTH or len(piece.splitlines()) < 2:
+                    raise
+                log.info("history piece too long for one answer: splitting (%d chars)", len(piece))
+                halves = await asyncio.gather(*(read_text(h, depth + 1) for h in split_half(piece)))
+                return halves[0] + halves[1]
+
+        tasks = [call(content) for _, content in jobs] + [read_text(p) for p in pieces]
+        srcs = [src for src, _ in jobs] + [("txt", n) for n in range(len(pieces))]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
     bets, errors = [], []
-    for src, r in enumerate(results):
+    for src, r in zip(srcs, results):
         if isinstance(r, Exception):
             errors.append(r)
         else:
             for b in r:
-                b["_src"] = src          # which screenshot / text chunk it came from
+                b["_src"] = src          # which screenshot / text piece it came from
             bets.extend(r)
     if errors and not bets:
         raise errors[0] if isinstance(errors[0], ExtractError) else ExtractError(str(errors[0]))

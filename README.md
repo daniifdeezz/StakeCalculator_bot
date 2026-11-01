@@ -39,6 +39,11 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - Elige el tipster con los botones (o "➕ Nuevo tipster").
 - Cuando se resuelvan, vuelve a mandar la captura/historial: se actualizan
   solas.
+- **Historial completo**: copia toda la página de "Mis apuestas" de la web de
+  la casa (Ctrl+A, Ctrl+C) y pégala en el bot o en la pestaña Importar de la
+  web. Telegram la parte en varios mensajes; el bot los junta. Se lee por
+  partes y se detectan las repetidas (por ID de apuesta, o por partido,
+  mercado, cuota y stake): no se duplican y las pendientes se actualizan.
 - `/apuestas` — buscador por páginas (como en StakeCalculator): cada apuesta
   es un botón que abre su ficha (resultado, tipster, borrar). Filtros
   Pendientes / Resueltas / Todas, por mes, por tipster y por texto.
