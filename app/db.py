@@ -19,6 +19,14 @@ CREATE TABLE IF NOT EXISTS tipsters (
     last_used TEXT,
     UNIQUE (user_id, name)
 );
+CREATE TABLE IF NOT EXISTS filters (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    tipster_id INTEGER REFERENCES tipsters(id) ON DELETE SET NULL,
+    sport TEXT,
+    stake REAL,
+    text TEXT
+);
 CREATE TABLE IF NOT EXISTS batches (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -91,6 +99,12 @@ def init():
         for table, column, sql in MIGRATIONS:          # databases created before the column
             if column not in {r["name"] for r in c.execute("PRAGMA table_info(%s)" % table)}:
                 c.execute(sql)
+        # filters used to live on the tipster row (one per tipster): move them out
+        for r in c.execute("SELECT id, user_id, f_sport, f_stake FROM tipsters "
+                           "WHERE f_sport IS NOT NULL OR f_stake IS NOT NULL").fetchall():
+            c.execute("INSERT INTO filters (user_id, tipster_id, sport, stake) VALUES (?,?,?,?)",
+                      (r["user_id"], r["id"], r["f_sport"], r["f_stake"]))
+            c.execute("UPDATE tipsters SET f_sport=NULL, f_stake=NULL WHERE id=?", (r["id"],))
 
 
 @contextmanager
@@ -149,11 +163,31 @@ def archive_tipster(user_id, name):
                          (user_id, name)).rowcount
 
 
-def set_tipster_filter(user_id, tipster_id, sport, stake):
-    """Store the tipster's view filter (None clears each part)."""
+# ── view filters (web): "basketball", "15 €", "NBA"… optionally tied to a tipster
+
+def filters(user_id):
     with conn() as c:
-        return c.execute("UPDATE tipsters SET f_sport=?, f_stake=? WHERE id=? AND user_id=?",
-                         (sport, stake, tipster_id, user_id)).rowcount
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM filters WHERE user_id=? ORDER BY id", (user_id,))]
+
+
+def add_filter(user_id, tipster_id=None, sport=None, stake=None, text=None):
+    with conn() as c:
+        return c.execute("INSERT INTO filters (user_id, tipster_id, sport, stake, text) "
+                         "VALUES (?,?,?,?,?)", (user_id, tipster_id, sport, stake, text)).lastrowid
+
+
+def update_filter(user_id, filter_id, tipster_id, sport, stake, text):
+    with conn() as c:
+        return c.execute("UPDATE filters SET tipster_id=?, sport=?, stake=?, text=? "
+                         "WHERE id=? AND user_id=?",
+                         (tipster_id, sport, stake, text, filter_id, user_id)).rowcount
+
+
+def delete_filter(user_id, filter_id):
+    with conn() as c:
+        return c.execute("DELETE FROM filters WHERE id=? AND user_id=?",
+                         (filter_id, user_id)).rowcount
 
 
 def touch_tipster(tipster_id):

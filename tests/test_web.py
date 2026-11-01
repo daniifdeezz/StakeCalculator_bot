@@ -117,14 +117,30 @@ def test_stats_and_charts(fresh_db, monkeypatch):
     assert "Ranking" in format_report(rep) and "Por mes" in format_report(one)
 
 
-def test_tipster_view_filter(client):
+def test_view_filters(client):
     tid = client.post("/api/tipsters", json={"name": "Basket"}, headers=H).json()["id"]
-    r = client.patch("/api/tipsters/%d" % tid, json={"sport": "Basketball", "stake": "15,00 €"}, headers=H)
-    t = next(x for x in r.json()["tipsters"] if x["id"] == tid)
-    assert t["f_sport"] == "Basketball" and t["f_stake"] == 15.0
-    assert client.patch("/api/tipsters/%d" % tid, json={"sport": "Curling"}, headers=H).status_code == 400
-    assert client.patch("/api/tipsters/%d" % tid, json={"stake": "x"}, headers=H).status_code == 400
-    assert client.patch("/api/tipsters/999", json={}, headers=H).status_code == 404
-    r = client.patch("/api/tipsters/%d" % tid, json={"sport": "", "stake": ""}, headers=H)
-    t = next(x for x in r.json()["tipsters"] if x["id"] == tid)
-    assert t["f_sport"] is None and t["f_stake"] is None
+    r = client.post("/api/filters", json={"tipster_id": tid, "sport": "Basketball", "stake": "15,00 €",
+                                          "text": "  NBA "}, headers=H).json()["filters"]
+    assert len(r) == 1 and r[0]["tipster_id"] == tid and r[0]["stake"] == 15.0 and r[0]["text"] == "NBA"
+    client.post("/api/filters", json={}, headers=H)                  # empty filter, no tipster yet
+    fid = r[0]["id"]
+    assert client.post("/api/filters", json={"sport": "Curling"}, headers=H).status_code == 400
+    assert client.post("/api/filters", json={"stake": "x"}, headers=H).status_code == 400
+    assert client.post("/api/filters", json={"tipster_id": 999}, headers=H).status_code == 400
+    assert client.patch("/api/filters/999", json={}, headers=H).status_code == 404
+    r = client.patch("/api/filters/%d" % fid, json={"tipster_id": "", "sport": "", "stake": ""},
+                     headers=H).json()["filters"]
+    assert r[0]["tipster_id"] is None and r[0]["sport"] is None and r[0]["stake"] is None
+    assert len(client.get("/api/me").json()["filters"]) == 2
+    assert len(client.delete("/api/filters/%d" % fid, headers=H).json()["filters"]) == 1
+
+
+def test_old_tipster_filters_migrate(fresh_db):
+    from app import db
+    tid = db.add_tipster(1, "Quince")
+    with db.conn() as c:
+        c.execute("UPDATE tipsters SET f_stake=15 WHERE id=?", (tid,))
+    db.init()
+    db.init()                                                        # idempotent
+    f = db.filters(1)
+    assert len(f) == 1 and f[0]["tipster_id"] == tid and f[0]["stake"] == 15

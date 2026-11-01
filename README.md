@@ -66,12 +66,16 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   importar en bloque (arrastrar capturas o pegar historial), revisar y
   corregir en tabla, asignar tipster en bloque, unir apuestas, estadísticas
   con gráfica y exportar un ZIP con los CSV. La sesión dura 30 días.
-  **Filtros por tipster** (⚙️ en «Por guardar»): a cada tipster le puedes
-  poner un deporte y/o un importe («todo baloncesto», «siempre 15 €»). Solo
-  crean vistas para encontrar sus apuestas; nunca asignan nada solas. Una
-  apuesta que encaja con dos (15 € de baloncesto) sale en las dos vistas y
-  lleva la marca «🎯 Basket o Quince» para que elijas tú. Al abrir la vista de
-  un tipster se marcan solo las visibles y el tipster en bloque pasa a ser él.
+  **Filtros** (⚙️ en «Por guardar»): crea los que quieras con deporte,
+  importe y/o un texto («NBA», «Betis»), y elige de qué tipster es cada uno
+  (un tipster puede tener varios). También «💾 Guardar como filtro» con lo
+  que tengas puesto en los desplegables. Cada filtro es una vista; nunca
+  asignan nada solos. Una apuesta que encaja con filtros de dos tipsters
+  (15 € de baloncesto) sale en las dos vistas con la marca «🎯 Basket o
+  Quince» para que elijas tú. Al abrir una vista se marcan solo las visibles
+  y el tipster en bloque pasa a ser el del filtro.
+  Entra siempre con el enlace de `/web`; la dirección de Railway a secas te
+  lleva al panel, pero sin sesión.
 - `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
   `/resumen`, `/backup`, `/ayuda`.
 

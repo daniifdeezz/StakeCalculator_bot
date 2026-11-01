@@ -70,6 +70,12 @@ def current_user(request: Request):
     return uid
 
 
+@router.get("/")
+async def root():
+    # the bare Railway domain: send people to the panel, which explains how to log in
+    return RedirectResponse("/web", status_code=307)
+
+
 @router.get("/web")
 async def page():
     return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-store"})
@@ -128,7 +134,8 @@ def _lookup(uid):
 
 @router.get("/api/me")
 async def me(uid: int = Depends(current_user)):
-    return {"user_id": uid, "tipsters": db.tipsters(uid), "today": now_local().strftime("%Y-%m-%d")}
+    return {"user_id": uid, "tipsters": db.tipsters(uid), "filters": db.filters(uid),
+            "today": now_local().strftime("%Y-%m-%d")}
 
 
 @router.get("/api/bets")
@@ -263,22 +270,48 @@ async def add_tipster(body: dict, uid: int = Depends(current_user)):
     return {"id": tid, "tipsters": db.tipsters(uid)}
 
 
-@router.patch("/api/tipsters/{tipster_id}")
-async def tipster_filter(tipster_id: int, body: dict, uid: int = Depends(current_user)):
-    """View filter of a tipster: {"sport": "Basketball"|"", "stake": "15"|""}."""
+def _filter_fields(uid, body):
+    """Validate {"tipster_id", "sport", "stake", "text"}; empty values mean "any"."""
+    tid = int(body.get("tipster_id") or 0) or None
+    if tid and tid not in {t["id"] for t in db.tipsters(uid)}:
+        raise HTTPException(400, "Tipster desconocido.")
     sport = str(body.get("sport") or "").strip() or None
     if sport and sport not in SPORTS:
         raise HTTPException(400, "Deporte desconocido.")
-    raw = str(body.get("stake") or "").strip().replace(",", ".").replace("€", "")
+    raw = str(body.get("stake") or "").strip().replace("€", "").strip().replace(",", ".")
     try:
         stake = round(float(raw), 2) if raw else None
     except ValueError:
         raise HTTPException(400, "Importe no válido.")
     if stake is not None and stake <= 0:
         raise HTTPException(400, "Importe no válido.")
-    if not db.set_tipster_filter(uid, tipster_id, sport, stake):
-        raise HTTPException(404, "Tipster no encontrado.")
-    return {"tipsters": db.tipsters(uid)}
+    text = " ".join(str(body.get("text") or "").split())[:60] or None
+    return tid, sport, stake, text
+
+
+@router.get("/api/filters")
+async def list_filters(uid: int = Depends(current_user)):
+    return {"filters": db.filters(uid)}
+
+
+@router.post("/api/filters")
+async def add_filter(body: dict, uid: int = Depends(current_user)):
+    db.add_filter(uid, *_filter_fields(uid, body))
+    return {"filters": db.filters(uid)}
+
+
+@router.patch("/api/filters/{filter_id}")
+async def edit_filter(filter_id: int, body: dict, uid: int = Depends(current_user)):
+    if not db.update_filter(uid, filter_id, *_filter_fields(uid, body)):
+        raise HTTPException(404, "Filtro no encontrado.")
+    return {"filters": db.filters(uid)}
+
+
+@router.delete("/api/filters/{filter_id}")
+async def delete_filter(filter_id: int, uid: int = Depends(current_user)):
+    if not db.delete_filter(uid, filter_id):
+        raise HTTPException(404, "Filtro no encontrado.")
+    return {"filters": db.filters(uid)}
 
 
 @router.post("/api/groups")

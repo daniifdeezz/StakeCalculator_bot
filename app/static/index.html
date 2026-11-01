@@ -169,11 +169,13 @@ tr.selected td { background: var(--surface-2); }
     <div class="row" style="margin-bottom:8px">
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
       <select id="dv-stake" aria-label="Importe"><option value="">Todos los importes</option></select>
-      <button class="link small" id="tip-filters-btn">⚙️ Filtros por tipster</button>
+      <button class="link small" id="dv-save" title="Crea un filtro con el deporte y el importe elegidos, para el tipster de «Aplicar tipster»">💾 Guardar como filtro</button>
+      <button class="link small" id="tip-filters-btn">⚙️ Filtros</button>
     </div>
     <div class="card" id="tip-filters" hidden style="margin-bottom:10px">
-      <p class="muted small" style="margin-top:0">Solo sirven para <b>ver</b> las apuestas que pueden ser de cada tipster; nunca asignan nada solas. Una apuesta de 15 € de baloncesto saldrá en la vista del de 15 € y en la del de baloncesto, y tú eliges.</p>
-      <div class="tablewrap"><table></table></div>
+      <p class="muted small" style="margin-top:0">Cada filtro es una vista para encontrar las apuestas que pueden ser de un tipster. Nunca asignan nada solos: una apuesta de 15 € de baloncesto saldrá en la vista del de 15 € y en la del de baloncesto, y tú eliges. Un tipster puede tener varios filtros. Se guarda al cambiar cada campo.</p>
+      <div class="tablewrap"><table class="cards"></table></div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="tf-new">➕ Nuevo filtro</button></div>
     </div>
     <div class="row" style="margin-bottom:8px">
       <label class="small"><input type="checkbox" id="draft-all"> Todas las visibles</label>
@@ -402,14 +404,19 @@ $("#read-btn").addEventListener("click", async () => {
 });
 
 let drafts = [];
-let draftView = "all";                 // "all" | "none" | tipster id
-/* tipster view filters: never assign anything, only decide what is shown */
-const hasFilter = t => !!(t.f_sport || t.f_stake);
-const profiled = () => tipsters.filter(hasFilter);
-const fits = (t, b) => hasFilter(t) && (!t.f_sport || t.f_sport === b.sport)
-  && (!t.f_stake || (b.stake != null && Math.abs(b.stake - t.f_stake) < 0.005));
-const fitsOf = b => profiled().filter(t => fits(t, b));
-const filterText = t => [t.f_sport && sportName(t.f_sport), t.f_stake && money(t.f_stake)].filter(Boolean).join(" · ");
+let draftView = "all";                 // "all" | "none" | filter id
+let filters = [];
+/* view filters: never assign anything, only decide what is shown */
+const norm = v => String(v || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const hasCrit = f => !!(f.sport || f.stake || f.text);
+const active = () => filters.filter(hasCrit);
+const fits = (f, b) => hasCrit(f) && (!f.sport || f.sport === b.sport)
+  && (!f.stake || (b.stake != null && Math.abs(b.stake - f.stake) < 0.005))
+  && (!f.text || norm([b.event, b.competition, b.selection, b.market_raw].join(" ")).includes(norm(f.text)));
+const fitsOf = b => active().filter(f => fits(f, b));
+const tipName = id => tipsters.find(t => t.id === id)?.name;
+const critText = f => [f.sport && sportName(f.sport), f.stake && money(f.stake), f.text && `«${f.text}»`].filter(Boolean).join(" · ");
+const filterName = f => tipName(f.tipster_id) || "Sin tipster";
 const amount = v => nf.format(v) + " €";
 
 async function loadDrafts() {
@@ -418,7 +425,7 @@ async function loadDrafts() {
   const t = $("#drafts");
   if (!drafts.length) { t.innerHTML = `<tr><td class="muted">No hay apuestas pendientes de guardar.</td></tr>`; renderViews(); return; }
   // with view filters in use nothing is preselected: each bet's tipster is a conscious choice
-  const def = profiled().length ? null : tipsters[0]?.id;
+  const def = active().length ? null : tipsters[0]?.id;
   t.innerHTML = `<thead><tr><th></th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th></tr></thead><tbody>` +
     drafts.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" checked></td>${betCells(b)}
       <td data-label="Tipster"><select class="tip">${tipsterOptions(b.tipster_id || def, {placeholder: b.tipster_id || def ? null : "Elige tipster"})}</select><div class="fitbox"></div></td></tr>`).join("") + "</tbody>";
@@ -442,18 +449,19 @@ function renderViews() {
   fill($("#dv-sport"), [...new Set(drafts.map(b => b.sport))].sort((a, b) => sportName(a).localeCompare(sportName(b))), sportName, "Todos los deportes");
   fill($("#dv-stake"), [...new Set(drafts.filter(b => b.stake != null).map(b => b.stake))].sort((a, b) => a - b), amount, "Todos los importes");
 
-  const prof = profiled();
-  if (draftView !== "all" && draftView !== "none" && !prof.some(t => t.id === draftView)) draftView = "all";
-  if (draftView === "none" && !prof.length) draftView = "all";
-  const n = f => drafts.filter(f).length;
+  const act = active();
+  if (typeof draftView === "number" && !act.some(f => f.id === draftView)) draftView = "all";
+  if (draftView === "none" && !act.length) draftView = "all";
+  const n = fn => drafts.filter(fn).length;
   const chip = (key, label, count) => `<button class="view" data-view="${key}" aria-pressed="${String(draftView) === String(key)}">${label}<span class="n">${count}</span></button>`;
   $("#draft-views").innerHTML = !drafts.length ? "" : chip("all", "Todas", drafts.length) +
-    prof.map(t => chip(t.id, `${esc(t.name)} <span class="small">(${esc(filterText(t))})</span>`, n(b => fits(t, b)))).join("") +
-    (prof.length ? chip("none", "No encajan con ninguno", n(b => !fitsOf(b).length)) : "");
+    act.map(f => chip(f.id, `${esc(filterName(f))} <span class="small">(${esc(critText(f))})</span>`, n(b => fits(f, b)))).join("") +
+    (act.length ? chip("none", "No encajan con ninguno", n(b => !fitsOf(b).length)) : "");
   $$("#draft-views .view").forEach(btn => btn.addEventListener("click", () => {
     const v = btn.dataset.view;
     draftView = v === "all" || v === "none" ? v : +v;
-    if (typeof draftView === "number") $("#draft-bulk-tip").value = draftView;
+    const f = filters.find(x => x.id === draftView);
+    if (f?.tipster_id) $("#draft-bulk-tip").value = f.tipster_id;
     renderViews();
   }));
   applyDraftView();
@@ -461,20 +469,21 @@ function renderViews() {
 
 function applyDraftView() {
   const sport = $("#dv-sport").value, stake = $("#dv-stake").value;
-  const t = typeof draftView === "number" ? tipsters.find(x => x.id === draftView) : null;
+  const view = typeof draftView === "number" ? filters.find(x => x.id === draftView) : null;
   let shown = 0;
   $$("#drafts tbody tr").forEach(tr => {
     const b = drafts.find(x => x.id === +tr.dataset.id);
     if (!b) return;
     const f = fitsOf(b);
     const ok = (!sport || b.sport === sport) && (!stake || b.stake === +stake)
-      && (draftView === "all" || (draftView === "none" ? !f.length : t && fits(t, b)));
+      && (draftView === "all" || (draftView === "none" ? !f.length : view && fits(view, b)));
     tr.hidden = !ok;
     $(".pick", tr).checked = ok;          // actions only touch what is on screen
     if (ok) shown++;
-    $(".fitbox", tr).innerHTML = !f.length ? "" : f.length > 1
-      ? `<span class="fit many" title="Encaja con varios filtros: elige tú">🎯 ${f.map(x => esc(x.name)).join(" o ")}</span>`
-      : `<span class="fit" title="Encaja con su filtro (no se asigna sola)">🎯 ${esc(f[0].name)}</span>`;
+    const who = [...new Set(f.map(filterName))];
+    $(".fitbox", tr).innerHTML = !who.length ? "" : who.length > 1
+      ? `<span class="fit many" title="Encaja con filtros de varios tipsters: elige tú">🎯 ${who.map(esc).join(" o ")}</span>`
+      : `<span class="fit" title="Encaja con su filtro (no se asigna sola)">🎯 ${esc(who[0])}</span>`;
   });
   $("#draft-all").checked = shown > 0;
   const tb = $("#drafts tbody");
@@ -484,6 +493,20 @@ function applyDraftView() {
 }
 $("#dv-sport").addEventListener("change", applyDraftView);
 $("#dv-stake").addEventListener("change", applyDraftView);
+$("#dv-save").addEventListener("click", async () => {
+  const sport = $("#dv-sport").value, stake = $("#dv-stake").value;
+  if (!sport && !stake) return alert("Elige primero un deporte y/o un importe en los desplegables.");
+  const tid = +$("#draft-bulk-tip").value || 0;
+  await saveFilters(getJSON("/api/filters", {method: "POST", json: {sport, stake, tipster_id: tid}}));
+  draftView = filters[filters.length - 1].id;
+  $("#dv-sport").value = ""; $("#dv-stake").value = "";
+  $("#tip-filters").hidden = false;
+  renderTipFilters(); renderViews();
+});
+async function saveFilters(req) {
+  try { filters = (await req).filters; }
+  catch (e) { if (e.message !== "401") alert(e.message); }
+}
 
 $("#tip-filters-btn").addEventListener("click", () => {
   const box = $("#tip-filters");
@@ -492,26 +515,43 @@ $("#tip-filters-btn").addEventListener("click", () => {
 });
 function renderTipFilters() {
   const tbl = $("#tip-filters table");
-  if (!tipsters.length) { tbl.innerHTML = `<tr><td class="muted">Aún no tienes tipsters.</td></tr>`; return; }
-  tbl.innerHTML = `<thead><tr><th>Tipster</th><th>Deporte</th><th>Importe</th></tr></thead><tbody>` + tipsters.map(t => `
-    <tr data-tid="${t.id}"><td>${esc(t.name)}</td>
-      <td><select class="tf-sport"><option value="">Cualquiera</option>${SPORT_LIST.map(s => `<option value="${s}" ${s === t.f_sport ? "selected" : ""}>${esc(sportName(s))}</option>`).join("")}</select></td>
-      <td><input type="text" class="tf-stake" inputmode="decimal" placeholder="Cualquiera" style="width:7em" value="${t.f_stake ? String(t.f_stake).replace(".", ",") : ""}"></td></tr>`).join("") + "</tbody>";
+  const tipOpts = sel => `<option value="0">— Sin tipster —</option>` + tipsters.map(t => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(t.name)}</option>`).join("") + `<option value="new">➕ Nuevo tipster…</option>`;
+  tbl.innerHTML = !filters.length ? `<tr><td class="muted">Aún no hay filtros. Crea uno con «➕ Nuevo filtro».</td></tr>` :
+    `<thead><tr><th>Tipster</th><th>Deporte</th><th>Importe</th><th>Contiene</th><th></th></tr></thead><tbody>` + filters.map(f => `
+    <tr data-fid="${f.id}">
+      <td data-label="Tipster"><select class="tf-tip">${tipOpts(f.tipster_id)}</select></td>
+      <td data-label="Deporte"><select class="tf-sport"><option value="">Cualquiera</option>${SPORT_LIST.map(s => `<option value="${s}" ${s === f.sport ? "selected" : ""}>${esc(sportName(s))}</option>`).join("")}</select></td>
+      <td data-label="Importe"><input type="text" class="tf-stake" inputmode="decimal" placeholder="Cualquiera" style="width:7em" value="${f.stake ? String(f.stake).replace(".", ",") : ""}"></td>
+      <td data-label="Contiene"><input type="text" class="tf-text" placeholder="NBA, Premier, Lakers…" style="width:12em" value="${esc(f.text || "")}">${hasCrit(f) ? "" : `<div class="muted small">vacío: aún no filtra nada</div>`}</td>
+      <td><button class="link small danger-link" title="Borrar filtro">🗑</button></td></tr>`).join("") + "</tbody>";
   $$("tbody tr", tbl).forEach(tr => {
     const save = async () => {
-      try {
-        const r = await getJSON(`/api/tipsters/${tr.dataset.tid}`, {method: "PATCH",
-          json: {sport: $(".tf-sport", tr).value, stake: $(".tf-stake", tr).value}});
-        tipsters = r.tipsters;
-        refreshTipsterSelects();
-        loadDrafts();
-      } catch (e) { if (e.message !== "401") alert(e.message); }
+      await saveFilters(getJSON(`/api/filters/${tr.dataset.fid}`, {method: "PATCH", json: {
+        tipster_id: +$(".tf-tip", tr).value || 0, sport: $(".tf-sport", tr).value,
+        stake: $(".tf-stake", tr).value, text: $(".tf-text", tr).value}}));
+      renderTipFilters(); renderViews();
     };
-    $(".tf-sport", tr).addEventListener("change", save);
-    $(".tf-stake", tr).addEventListener("change", save);
-    $(".tf-stake", tr).addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
+    $(".tf-tip", tr).addEventListener("change", async e => {
+      if (e.target.value === "new") {
+        const nid = await newTipster();
+        e.target.innerHTML = tipOpts(nid);
+        if (!nid) return;
+      }
+      save();
+    });
+    $$(".tf-sport, .tf-stake, .tf-text", tr).forEach(el => el.addEventListener("change", save));
+    $$("input", tr).forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); }));
+    $("button", tr).addEventListener("click", async () => {
+      await saveFilters(getJSON(`/api/filters/${tr.dataset.fid}`, {method: "DELETE"}));
+      renderTipFilters(); renderViews();
+    });
   });
 }
+$("#tf-new").addEventListener("click", async () => {
+  await saveFilters(getJSON("/api/filters", {method: "POST", json: {}}));
+  renderTipFilters();
+  $("#tip-filters tbody tr:last-child .tf-tip")?.focus();
+});
 $("#draft-all").addEventListener("change", e => $$("#drafts tbody tr").forEach(tr => { const c = $(".pick", tr); if (c && !tr.hidden) c.checked = e.target.checked; }));
 $("#draft-bulk-tip").addEventListener("change", async e => {
   if (e.target.value === "new") { const nid = await newTipster(); if (nid) e.target.value = nid; }
@@ -755,6 +795,7 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", {m
   try {
     const me = await getJSON("/api/me");
     tipsters = me.tipsters;
+    filters = me.filters || [];
     $("#app").hidden = false;
     if (location.search) history.replaceState(null, "", "/web");
     refreshTipsterSelects();
