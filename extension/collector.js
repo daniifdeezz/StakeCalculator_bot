@@ -92,10 +92,11 @@
       aria: t.hasAttribute("aria-expanded"),
     };
   }
-  function bySignature(sig) {
+  function bySignature(sig, includeOpen = false) {
     const sel = sig.tag + sig.classes.map((c) => "." + CSS.escape(c)).join("");
     let found = [...document.querySelectorAll(sel)].filter((el) => visible(el) && !navigates(el));
     if (!sig.classes.length && sig.text) found = found.filter((el) => (el.innerText || "").trim() === sig.text);
+    if (includeOpen) return found;
     return found.filter((el) => {
       if (el.getAttribute("aria-expanded") === "true") return false;          // already open
       return !COLLAPSE.test((el.innerText || "").trim());
@@ -125,18 +126,6 @@
     const all = datesIn(text);
     return all.length >= 3 ? new Date(Math.min(...all)) : null;
   }
-  // Date of the bet a toggle belongs to: the first date in the smallest
-  // surrounding block that has one.
-  function dateNear(el) {
-    let node = el;
-    for (let up = 0; up < 8 && node && node !== document.body; up++, node = node.parentElement) {
-      const text = node.innerText || "";
-      if (text.length > 3000) break;                      // reached the whole list
-      const found = datesIn(text);
-      if (found.length) return found[0];
-    }
-    return null;
-  }
   const ymd = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 
   function scrollables() {
@@ -161,92 +150,165 @@
     t.click();
   }
 
+  // Wait until an element stops moving (smooth scrolling, cards still opening).
+  async function settle(el) {
+    let last = null;
+    for (let k = 0; k < 15; k++) {
+      const top = el.getBoundingClientRect().top;
+      if (last !== null && Math.abs(top - last) < 1) return;
+      last = top;
+      await sleep(60);
+    }
+  }
+
   // A real mouse click, through the browser's debugger (the extension's
-  // background page). For sites that ignore clicks made by scripts.
+  // background page), for sites that ignore clicks made by scripts. It only
+  // clicks once the target itself is under the pointer.
   async function trustedClick(t) {
-    t.scrollIntoView({ block: "center" });
-    await sleep(250);
-    const r = t.getBoundingClientRect();
-    const res = await chrome.runtime.sendMessage({ trustedClick: { x: r.left + r.width / 2, y: r.top + r.height / 2 } });
-    if (!res || !res.ok) throw new Error((res && res.error) || "sin respuesta");
-  }
-
-  const isOpen = (t, before) => !t.isConnected || t.getAttribute("aria-expanded") === "true"
-    || COLLAPSE.test((t.innerText || "").trim()) || document.body.innerText.length > before + 20;
-
-  function findTargets(sig, since, done) {
-    let targets = byText(EXPAND);
-    if (!targets.length && sig) targets = bySignature(sig);       // the toggle the user taught
-    return targets.filter((t) => {
-      if (done.has(t)) return false;
-      const d = since && dateNear(t);
-      return !(d && d < since);                         // older than "Desde": leave it closed
-    });
-  }
-
-  // Load and expand in rounds: open every visible bet, look at the oldest
-  // date now on the page, and only if it hasn't reached "Desde" load more.
-  // (Opening bets with real clicks scrolls the page, which makes the site
-  // load older bets by itself, so loading and opening can't be two phases.)
-  async function harvest(sig, opts, t0, since) {
-    const delay = opts.delay || 300;
-    const res = { found: 0, opened: 0, trusted: false, error: "", reached: false };
-    const done = new WeakSet();
-    let probes = 0;                     // first clicks: do script clicks work on this site?
-    const missed = [];                  // probe clicks that opened nothing, retried for real
-    let idle = 0, rounds = 0, lastLen = document.body.innerText.length;
-
-    async function open(t) {
-      done.add(t);
-      res.found++;
-      const before = document.body.innerText.length;
-      if (res.trusted) await trustedClick(t);
-      else synthClick(t);               // no scrolling: it would make the site load more by itself
-      await sleep(probes < 3 && !res.trusted ? Math.max(delay, 700) : delay);
-      if (isOpen(t, before)) { res.opened++; return; }
-      if (res.trusted) return;
-      missed.push(t);
-      if (++probes >= 2 && !res.opened) {
-        res.trusted = true;                             // the site ignores script clicks
-        msg("Esta web no hace caso a los clics simulados: paso a clics reales (Brave avisará de la depuración)…");
-        for (const m of missed.splice(0)) {
-          const b = document.body.innerText.length;
-          await trustedClick(m);
-          await sleep(delay);
-          if (isOpen(m, b)) res.opened++;
-        }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!t.isConnected) return false;
+      t.scrollIntoView({ block: "center", behavior: "instant" });
+      await settle(t);
+      const r = t.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (hit && (hit === t || t.contains(hit) || hit.contains(t))) {
+        const res = await chrome.runtime.sendMessage({ trustedClick: { x, y } });
+        if (!res || !res.ok) throw new Error((res && res.error) || "sin respuesta");
+        return true;
       }
+      window.scrollBy(0, -120);                       // something covers it (a sticky header...)
+      await sleep(150);
+    }
+    return false;
+  }
+
+  // ── each bet is known by its content, not by its HTML element: sites
+  //    re-render cards (new elements) while details load, and a toggle that
+  //    looks new must not be clicked again (it would close the bet). ────────
+  const OPENED = /^\s*(ocultar|hide|cerrar)\s+(la\s+)?(m[aá]s\s+)?(informaci[oó]n|detalles?|info|selecci[oó]n)/i;
+  const TOGGLE_WORDS = /(mostrar|ocultar|ver|hide|show|cerrar)\s+(la\s+)?(m[aá]s\s+)?(informaci|detall|info|selecci)/i;
+
+  function cardOf(t) {
+    let n = t;
+    for (let up = 0; up < 8 && n.parentElement && n.parentElement !== document.body; up++) {
+      n = n.parentElement;
+      const text = n.innerText || "";
+      if (text.length > 2500) break;
+      if (/@\s*\d|\d+[.,]\d{2}\s*€/.test(text)) return n;          // a block with odds or money: the bet
+    }
+    return t.parentElement || t;
+  }
+  // The bet's own text BEFORE its toggle (status, odds, selection, stake):
+  // it doesn't change when the details open below it.
+  function headOf(card, toggle) {
+    let text = "";
+    try {
+      const r = document.createRange();
+      r.setStart(card, 0);
+      r.setEndBefore(toggle);
+      text = r.toString();
+    } catch (_) {}
+    if (!text.trim()) {
+      const all = card.innerText || "";
+      const cut = all.search(TOGGLE_WORDS);
+      text = cut > 0 ? all.slice(0, cut) : all;
+    }
+    return text.replace(/\s+/g, " ").trim().slice(0, 160);
+  }
+
+  // Every toggle on the page with its bet's key and whether it's open.
+  function scan(sig) {
+    let items = byText(EXPAND).map((el) => ({ el, open: false }));
+    if (!items.length && sig) {
+      items = bySignature(sig, true).map((el) => ({ el, open: el.getAttribute("aria-expanded") === "true" }));
+    } else {
+      items = items.concat(byText(OPENED).map((el) => ({ el, open: true })));
+    }
+    items.sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    const seen = {};
+    for (const it of items) {
+      it.card = cardOf(it.el);
+      const h = headOf(it.card, it.el);
+      seen[h] = (seen[h] || 0) + 1;
+      it.key = h + "#" + seen[h];                      // two identical bets: #1 and #2
+    }
+    return items;
+  }
+
+  function olderThan(card, since) {
+    const d = since && datesIn(card.innerText || "")[0];
+    return !!(d && d < since);
+  }
+
+  // Load and open in rounds, one bet at a time: open the first bet not tried
+  // yet, wait until it's really open, check the oldest date now visible, and
+  // only when nothing is left to open load more — until "Desde".
+  async function harvest(sig, opts, t0, since) {
+    const res = { found: 0, opened: 0, trusted: false, error: "", reached: false };
+    const tried = new Map();           // key -> { tries, opened, len }
+    let probes = 0, idle = 0, lastLen = document.body.innerText.length;
+
+    const isOpenNow = (items, key) => items.some((it) => it.key === key && (it.open
+      || (sig && tried.get(key) && (it.card.innerText || "").length > tried.get(key).len + 20)));
+
+    async function waitOpen(key, ms) {
+      for (let waited = 0; waited < ms; waited += 150) {
+        await sleep(150);
+        if (isOpenNow(scan(sig), key)) return true;
+      }
+      return false;
     }
 
     try {
       while (!state.stop && Date.now() - t0 < MAX_MS) {
-        const targets = findTargets(sig, since, done);
-        if (targets.length) {
-          for (const t of targets) {
-            if (state.stop || Date.now() - t0 > MAX_MS) break;
-            await open(t);
-            if (res.found % 5 === 0) msg("Desplegando apuestas… " + res.opened + " de " + res.found);
-            // Newest first: once an opened bet is older than "Desde", the rest
-            // are too (and opening more would keep loading older ones).
-            const o = since && oldestDate(document.body.innerText);
-            if (o && o < since) { res.reached = true; break; }
-          }
-          if (res.reached) break;
-          await sleep(500);
-          continue;                                     // the list may have grown meanwhile
+        const items = scan(sig);
+        for (const it of items) {                      // opened meanwhile (slow details)
+          const s = tried.get(it.key);
+          if (s && !s.opened && isOpenNow([it], it.key)) { s.opened = true; res.opened++; }
         }
+        const next = items.find((it) => !it.open && !olderThan(it.card, since) && (() => {
+          const s = tried.get(it.key);
+          return !s || (!s.opened && s.tries < 2);
+        })());
+
+        if (next) {
+          let s = tried.get(next.key);
+          if (!s) { s = { tries: 0, opened: false, len: 0 }; tried.set(next.key, s); res.found++; }
+          s.tries++;
+          s.len = (next.card.innerText || "").length;
+          let clicked = true;
+          if (res.trusted) clicked = await trustedClick(next.el);
+          else synthClick(next.el);                    // no scrolling: it would make the site load more
+          if (clicked && await waitOpen(next.key, res.trusted ? 4000 : 1500)) {
+            if (!s.opened) { s.opened = true; res.opened++; }
+          } else if (!res.trusted && ++probes >= 2 && !res.opened) {
+            res.trusted = true;                        // the site ignores script clicks
+            for (const v of tried.values()) v.tries = 0;   // try those again, for real
+            msg("Esta web no hace caso a los clics simulados: paso a clics reales (Brave avisará de la depuración)…");
+          }
+          msg("Desplegando apuestas… " + res.opened + " de " + res.found);
+          // Newest first: once the bet just opened is older than "Desde", the
+          // rest are too. (Its own date: other, older rows may already show
+          // theirs while bets in range are still closed.)
+          if (since) {
+            const now = scan(sig).find((it) => it.key === next.key);
+            if (now && olderThan(now.card, since)) { res.reached = true; break; }
+          }
+          continue;
+        }
+
         const oldest = oldestDate(document.body.innerText);
-        if (since && oldest && oldest < since) { res.reached = true; break; }    // reached "Desde"
+        if (since && oldest && oldest < since) { res.reached = true; break; }      // reached "Desde"
         if (opts.loadMore === false) break;
-        rounds++;
         const more = byText(LOAD_MORE);
         for (const b of more) b.click();
-        for (const s of scrollables()) s.scrollTop = s.scrollHeight;     // lists that load on scroll
+        for (const sc of scrollables()) sc.scrollTop = sc.scrollHeight;            // lists that load on scroll
         await sleep(more.length ? 1500 : 1000);
         const len = document.body.innerText.length;
         idle = len === lastLen && !more.length ? idle + 1 : 0;
         lastLen = len;
-        if (idle >= 3) break;                           // nothing more to load
+        if (idle >= 3) break;                          // nothing more to load
         msg("Cargando más apuestas… (" + res.opened + " desplegadas"
             + (oldest ? ", llegando al " + oldest.toLocaleDateString("es-ES") : "") + ")");
       }
