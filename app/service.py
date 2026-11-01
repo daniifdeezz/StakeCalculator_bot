@@ -411,6 +411,27 @@ def discard_bets(user_id, bet_ids):
         rebuild_group(user_id, gid)
 
 
+def drop_ticket_copies():
+    """Copies of one bet (the same bookmaker reference) stored before uploads
+    were de-duplicated by reference, e.g. Betfair texts with every card x4.
+    Keeps one (an exported one if any; else a saved one; else the oldest),
+    discards the other copies that were never exported, and recomputes the
+    merged bets they were part of. Returns how many were discarded."""
+    with db.conn() as c:
+        dup = c.execute(
+            "SELECT user_id, ticket_id FROM bets WHERE state IN ('draft','saved') "
+            "AND COALESCE(ticket_id,'')!='' GROUP BY user_id, ticket_id HAVING COUNT(*) > 1").fetchall()
+    dropped = 0
+    for r in dup:
+        rows = db.bets_where(r["user_id"], "state IN ('draft','saved') AND ticket_id=?", (r["ticket_id"],),
+                             order="(exported_at IS NULL), (state!='saved'), id")
+        extra = [b["id"] for b in rows[1:] if not b.get("exported_at")]
+        if extra:
+            discard_bets(r["user_id"], extra)
+            dropped += len(extra)
+    return dropped
+
+
 def set_tipster(user_id, bet_id, tipster_id):
     """A merged bet has one tipster: changing it on a line changes all lines."""
     b = db.get_bet(user_id, bet_id)

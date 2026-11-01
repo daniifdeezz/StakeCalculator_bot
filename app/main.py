@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, Request
 from telegram import Update
 
-from . import db, web
+from . import db, service, web
 from .bot import build_application, publish_commands
 from .config import BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
 
@@ -25,6 +25,9 @@ async def lifespan(app: FastAPI):
     if not BOT_TOKEN:
         raise RuntimeError("Falta la variable BOT_TOKEN")
     db.init()
+    dropped = service.drop_ticket_copies()
+    if dropped:
+        log.info("discarded %d copies of bets already stored (same reference)", dropped)
     tg = build_application(BOT_TOKEN, updater=not PUBLIC_URL)
     await tg.initialize()
     await tg.start()

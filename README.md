@@ -141,6 +141,10 @@ Recuerda qué tipo de clic funciona en cada web, así que la segunda vez empieza
 directamente. Abre las apuestas de 8 en 8 (de abajo arriba, para que al
 desplegarse no muevan las siguientes) y espera a que carguen juntas: en
 pruebas, 40 apuestas pasan de ~30 s a ~6-8 s.
+Cuenta una apuesta por tarjeta aunque la casa repita el botón dentro (Betfair
+lo dibuja varias veces), y una tarjeta que ya muestra su ID se da por abierta.
+Al final repasa una a una las que sigan cerradas; si alguna no se deja, el
+panel dice cuál y por qué (p. ej. «tapada por div.betslip»).
 
 Busca los botones por su texto, no por el código de la página: si la casa
 cambia el diseño suele seguir funcionando. Nunca pulsa enlaces que lleven a

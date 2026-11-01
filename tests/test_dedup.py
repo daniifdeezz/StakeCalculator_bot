@@ -150,3 +150,28 @@ def test_same_reference_twice_in_one_paste_is_one_bet(fresh_db, monkeypatch):
 def test_identical_rows_without_reference_are_still_twins(fresh_db, monkeypatch):
     r = ingest(monkeypatch, [raw_bet(**BASE)] * 2, text="historial")
     assert len(r["new"]) == 2
+
+
+def test_stored_copies_of_one_reference_are_cleaned(fresh_db, monkeypatch):
+    from app import db
+    # what the old code stored from a Betfair text with every card x4
+    tid = db.add_tipster(UID, "Pepe")
+    batch = db.new_batch(UID, "test")
+    from app.betlogic import clean_extracted
+    from app.config import now_local
+    ids = []
+    for k in range(4):
+        ids.append(db.insert_bet(UID, batch, clean_extracted(
+            raw_bet(**dict(BASE, ticket_id="O/14203801/0002427", status="cashout", payout=5.25)), now=now_local())))
+    other = db.insert_bet(UID, batch, clean_extracted(raw_bet(**dict(BASE, ticket_id="O/14203801/0002428", event="Getafe vs Osasuna",
+                                                                 home="Getafe", away="Osasuna")),
+                                                    now=now_local()))
+    for i in ids[:3] + [other]:
+        db.save_batch(UID, batch, tid, only_bet=i)
+    service.auto_merge(UID, ids[:3])                   # the copies got merged into one bet
+    assert db.get_bet(UID, ids[0])["group_id"]
+    assert service.drop_ticket_copies() == 3
+    live = db.bets_where(UID, "state!='discarded'")
+    assert sorted(b["id"] for b in live) == sorted([ids[0], other])
+    assert db.get_bet(UID, ids[0])["group_id"] is None and db.get_bet(UID, ids[0])["state"] == "saved"
+    assert service.drop_ticket_copies() == 0
