@@ -155,7 +155,7 @@ def _album(monkeypatch):
 
 def test_batch_message_shows_what_will_be_merged(fresh_db, monkeypatch):
     from app import bot
-    res = _album(monkeypatch)
+    res = dict(_album(monkeypatch), history=False)       # screenshots, not a pasted history
     msg = bot.batch_message(UID, res)["text"]
     assert "4 apuestas nuevas</b> → <b>3 apuestas en Bet-Analytix" in msg
     assert "🔗 <b>Se unirán en una</b>: <b>Más de 158.5 / 160.5</b> · 20,00 € · +16,40 € · 2 líneas" in msg

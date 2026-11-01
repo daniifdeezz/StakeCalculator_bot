@@ -49,6 +49,7 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         old = db.find_existing(user_id, b, exclude=matched | same_shot)
         if old:
             matched.add(old["id"])
+            fill_gaps(user_id, old, b)
             if b["status"] != "pending" and b["status"] != old["status"]:
                 db.settle(user_id, old["id"], b["status"], b["payout"])
                 updated.append((old["id"], old["status"], b["status"]))
@@ -59,8 +60,34 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         inserted_from[bid] = srcs[i]
         new_ids.append(bid)
     new_ids.sort()                                     # reading order, whatever the matching order
+    # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
-            "dups": dups, "failed": failed}
+            "dups": dups, "failed": failed, "history": bool(text and text.strip()) and not images}
+
+
+# Fields one read may have and another lack (a Winamax history has no odds, a
+# collapsed screenshot no match): a re-read of the same bet completes them.
+GAP_FIELDS = ("odds", "stake", "payout", "event", "home", "away", "competition", "kickoff",
+              "placed_at", "ticket_id", "market_type", "team_side", "line", "home_handicap")
+
+
+def fill_gaps(user_id, old, new):
+    changes = {k: new[k] for k in GAP_FIELDS
+               if new.get(k) not in (None, "") and old.get(k) in (None, "")
+               and not (k in ("market_type", "team_side") and old.get(k) not in (None, "", "OTHER", "other"))}
+    if old.get("sport") in (None, "", "Football") and new.get("sport") not in (None, "", "Football"):
+        changes["sport"] = new["sport"]
+    if not changes:
+        return
+    merged = dict(old, **changes)
+    changes["dedup_key"] = dedup_key(merged)
+    if "odds" in changes and "falta la cuota" in (old.get("review_reasons") or ""):
+        rest = [r for r in old["review_reasons"].split("; ") if r and r != "falta la cuota"]
+        changes["review_reasons"] = "; ".join(rest)
+        changes["needs_review"] = 1 if rest else 0
+    db.update_bet(user_id, old["id"], **changes)
+    if old.get("group_id") and ("odds" in changes or "stake" in changes):
+        rebuild_group(user_id, old["group_id"])
 
 
 GENERIC_NAME_TOKENS = {"basket", "basketball", "club", "futbol", "football", "real", "sport",
@@ -327,6 +354,20 @@ def _create(user_id, legs, allow_approx, into=None):
     return db.create_group(user_id, label, f, ids, kind=kind), f, label, kind
 
 
+def set_odds(user_id, bet_id, odds):
+    """Give a bet its odds (typed by the user when the history had none)."""
+    b = db.get_bet(user_id, bet_id)
+    rest = [r for r in (b.get("review_reasons") or "").split("; ") if r and r != "falta la cuota"]
+    b["odds"] = odds
+    db.update_bet(user_id, bet_id, odds=odds, dedup_key=dedup_key(b),
+                  review_reasons="; ".join(rest), needs_review=1 if rest else 0)
+    if b.get("group_id"):
+        rebuild_group(user_id, b["group_id"])
+    else:
+        auto_merge(user_id, [bet_id])                  # now it can join its match's other lines
+    return db.get_bet(user_id, bet_id)
+
+
 def discard_bets(user_id, bet_ids):
     """Delete bets; a group that loses a line is recomputed, or dissolved when
     a single line is left."""
@@ -457,6 +498,13 @@ def group_status(legs):
     return sum(realized_profit(l) for l in legs)
 
 
+def missing_odds(user_id):
+    """Settled, not yet exported bets that can't be exported because the odds
+    (or stake) are unknown — e.g. losing bets from a Winamax history."""
+    return [b for b in db.bets_where(user_id, "state='saved' AND status!='pending' AND exported_at IS NULL")
+            if not b.get("odds") or not b.get("stake")]
+
+
 def build_exports(user_id, mode="new", month=None):
     """CSV files for Bet-Analytix, one per tipster and month.
     mode: 'new' (settled, not yet exported) | 'all' | 'month' (needs month
@@ -487,6 +535,8 @@ def build_exports(user_id, mode="new", month=None):
 
     files = OrderedDict()
     for single, group, legs in items:
+        if any(not l.get("odds") or not l.get("stake") for l in legs):
+            continue                                   # see missing_odds(): never export a made-up price
         ref = single or min(legs, key=lambda l: l.get("placed_at") or l["created_at"])
         m = bet_month(ref.get("placed_at"), ref.get("kickoff"), ref["created_at"])
         if mode == "new" and all(l.get("exported_at") for l in legs):

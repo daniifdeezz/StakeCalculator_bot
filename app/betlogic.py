@@ -130,9 +130,16 @@ def clean_extracted(raw, now=None):
         h, a = split_event(b["event"])
         b["home"] = b["home"] or h
         b["away"] = b["away"] or a
+    if (not b["odds"] or b["odds"] <= 1.0) and b["stake"] and b["payout"] and not b["is_freebet"]:
+        # Histories like Winamax's show no odds, only the stake and the gross
+        # return: a winning bet's odds follow exactly from them.
+        if b["status"] == "won" and b["payout"] > b["stake"]:
+            b["odds"] = round(b["payout"] / b["stake"], 3)
+        elif b["status"] == "half_won" and b["payout"] > b["stake"]:
+            b["odds"] = round((2 * b["payout"] - b["stake"]) / b["stake"], 3)
     if not b["odds"] or b["odds"] <= 1.0:
-        reasons.append("cuota no leída")
-        b["odds"] = b["odds"] if b["odds"] and b["odds"] > 1.0 else None
+        reasons.append("falta la cuota")
+        b["odds"] = None
     if not b["stake"] or b["stake"] <= 0:
         reasons.append("stake no leído")
         b["stake"] = b["stake"] if b["stake"] and b["stake"] > 0 else None
@@ -192,7 +199,7 @@ def realized_profit(b):
     stake: a loss is 0 and a win pays only the winnings."""
     status = b.get("status")
     stake = b.get("stake") or 0.0
-    odds = b.get("odds") or 0.0
+    odds = b.get("odds") or 1.0          # unknown odds never invent a profit
     payout = b.get("payout")
     fb = bool(b.get("is_freebet"))
     if status == "pending" or status is None:

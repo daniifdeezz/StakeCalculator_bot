@@ -108,7 +108,7 @@ Fields
 - market_raw: the market and selection text exactly as printed, e.g. "Hándicap (0:1) - Empate", "Total de goles - Más de 2.5".
 - selection: short human label in Spanish, e.g. "Real Madrid (-1) EH", "Empate (Real Madrid -1) EH", "Más de 2.5", "Getafe AH +0.25".
 - odds: decimal odds of the slip (convert "2,10" -> 2.10; fractional -> decimal). stake: amount risked. payout: amount returned/paid if settled (gross, stake included) or the cash-out amount. Numbers use a dot as decimal separator, no currency symbols.
-- status: pending (abierta/en curso/pendiente), won (ganada), lost (perdida), void (nula/reembolsada/anulada), half_won, half_lost (asian quarter lines settled half), cashout (cerrada con cash out).
+- status: pending (abierta/en curso/pendiente), won (ganada/ganado), lost (perdida/perdido), void (nula/reembolsada/anulada/anulado), half_won, half_lost (asian quarter lines settled half), cashout (cerrada con cash out).
 - is_live: placed in play (directo/en vivo). is_freebet: paid with a free bet / apuesta gratis / bono.
 - is_parlay: combinada/múltiple/acumulada with several selections; then fill legs (one per selection) and put the combined odds in odds. market_type of a parlay = OTHER. A "bet builder"/"crea tu apuesta" on one match is also a parlay.
 
@@ -122,7 +122,9 @@ market_type, team_side, line, home_handicap
 - TEAM_TOTAL (goles de un equipo), BTTS (ambos marcan: yes|no), CORRECT_SCORE, PLAYER_PROP (jugador: goleador, tiros, tarjetas...), OUTRIGHT (ganador del torneo), OTHER (corners, cards, anything else): fill line if there is one, team_side other unless obvious.
 For non-football sports use the closest type (e.g. tennis match winner -> MATCH_1X2 home/away; game handicap -> ASIAN_HANDICAP; total games -> TOTAL).
 
-Copied text histories (often a whole "Mis apuestas" page pasted from a bookmaker's website, table columns separated by tabs or line breaks) list many bets in a row: return each one with its own date. "ID de la apuesta" / "Ref." is ticket_id. Ignore headers, filters, totals and summary rows ("Total", "Beneficio neto", "Mostrar más"...). The text you get may be one piece of a longer history. A date written once as a heading (e.g. "30 de octubre") applies to every bet under it until the next heading."""
+Copied text histories (often a whole "Mis apuestas" page pasted from a bookmaker's website, table columns separated by tabs or line breaks) list many bets in a row: return each one with its own date. "ID de la apuesta" / "Ref." is ticket_id. Ignore headers, filters, totals and summary rows ("Total", "Beneficio neto", "Mostrar más"...). The text you get may be one piece of a longer history.
+Never guess odds: if the history doesn't show them (Winamax's doesn't), odds = null — the app works them out from the return when it can.
+Winamax web history: a row "6KTB7WAW / 2967746184<TAB>01/11/2026 01:30:59<TAB>Simple<TAB>Ganado<TAB>5,00<TAB>12,25" is ticket_id, placed_at, type, status, stake, payout (gross return; empty if lost, void or open); the next line is "Sport - Country - Competition - Home / Away" (sport in Spanish: Fútbol, Baloncesto, Tenis...; competition = "Country - Competition"; event "Home vs Away"); then one "Market : Selection" line, e.g. "Número total de puntos : Más de 222,5" -> TOTAL over 222.5, "Resultado : Flora Tallinn" -> MATCH_1X2, "Ganador : Villars Basket" -> MATCH_1X2 for that team, "Hándicap de puntos (handicap) : Villars Basket -3.5" -> ASIAN_HANDICAP. Several "Market : Selection" lines under one reference (a bet builder, sometimes in French: "Effectue 2 tirs ou plus", "Plus de 5,5") -> is_parlay with one leg per line, market_type OTHER. "Supercuotas ... La Gran Supercuota: Racing de Santander - Real Madrid" is a boosted special on that match: event "Racing de Santander vs Real Madrid", market_type OTHER. A date written once as a heading (e.g. "30 de octubre") applies to every bet under it until the next heading."""
 
 
 def _clean_json(text):
@@ -210,7 +212,8 @@ MONTHS_RE = r"(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?"
 BET_START = re.compile(
     r"^\s*(\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?\b|\d{1,2}\s+(de\s+)?" + MONTHS_RE
     + r"|(lun|mar|mi[eé]|jue|vie|s[aá]b|dom)[a-z]*\.?,?\s+\d{1,2}\b|\d{4}-\d{2}-\d{2}\b)"
-    r"|\b[A-Z]/\d{6,}/\d+\b|ID de (la )?apuesta", re.I)
+    r"|\b[A-Z]/\d{6,}/\d+\b|ID de (la )?apuesta"
+    r"|^\s*[A-Z0-9]{6,10}\s*/\s*\d{8,}", re.I)    # Winamax reference "6KTB7WAW / 2967746184"
 
 
 def _boundaries(lines):

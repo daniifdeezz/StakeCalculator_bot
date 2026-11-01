@@ -620,7 +620,9 @@ $$("[data-export]").forEach(b => b.addEventListener("click", async () => {
     a.href = URL.createObjectURL(blob); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     const pend = +r.headers.get("X-Pending");
-    flash($("#export-msg"), `✅ ${r.headers.get("X-Files")} archivo(s) en el ZIP.` + (pend ? ` ${pend} pendiente(s) quedan fuera.` : ""));
+    const unpriced = +r.headers.get("X-Unpriced");
+    flash($("#export-msg"), `✅ ${r.headers.get("X-Files")} archivo(s) en el ZIP.` + (pend ? ` ${pend} pendiente(s) quedan fuera.` : "")
+      + (unpriced ? ` ⚠️ ${unpriced} sin cuota no se exportan: añádela en la pestaña Apuestas (columna Cuota).` : ""));
   } catch (e) { if (e.message !== "401") flash($("#export-msg"), esc(e.message), true); }
 }));
 

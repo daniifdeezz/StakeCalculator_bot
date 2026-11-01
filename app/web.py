@@ -290,9 +290,11 @@ async def export(body: dict, uid: int = Depends(current_user)):
     if mode not in ("new", "all", "month") or (mode == "month" and not month):
         raise HTTPException(400, "Modo no válido.")
     files, pending = service.build_exports(uid, mode, month)
+    unpriced = service.missing_odds(uid)
     if not files:
-        raise HTTPException(404, "No hay apuestas resueltas para exportar%s." % (
-            " (%d pendientes)" % pending if pending else ""))
+        raise HTTPException(404, "No hay apuestas resueltas para exportar%s.%s" % (
+            " (%d pendientes)" % pending if pending else "",
+            " %d sin cuota: añádela en la pestaña Apuestas." % len(unpriced) if unpriced else ""))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data, n, ids in files:
@@ -302,4 +304,4 @@ async def export(body: dict, uid: int = Depends(current_user)):
     stamp = now_local().strftime("%Y%m%d_%H%M")
     return Response(buf.getvalue(), media_type="application/zip", headers={
         "Content-Disposition": 'attachment; filename="betanalytix_%s.zip"' % stamp,
-        "X-Files": str(len(files)), "X-Pending": str(pending)})
+        "X-Files": str(len(files)), "X-Pending": str(pending), "X-Unpriced": str(len(unpriced))})

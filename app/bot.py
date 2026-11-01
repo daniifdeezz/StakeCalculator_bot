@@ -120,9 +120,29 @@ def render_clusters(clusters, title, limit=LIST_MAX):
 def batch_message(user_id, res):
     bets = [db.get_bet(user_id, i) for i in res["new"]]
     parts = []
+    if res.get("history"):
+        # a pasted history checks what's missing from what came in by screenshot
+        known = res["dups"] + len(res["updated"])
+        parts.append("📋 <b>Historial comprobado</b>: %s\n✅ %d ya la%s tenías%s · ➕ <b>%d faltaba%s</b>" % (
+            plural(known + len(bets), "apuesta"), known, "" if known == 1 else "s",
+            " (%d con resultado actualizado)" % len(res["updated"]) if res["updated"] else "",
+            len(bets), "" if len(bets) == 1 else "n"))
+        if not bets:
+            if res["failed"]:
+                parts.append("⚠️ %d parte%s no se pudo leer: vuelve a pegarla." % (
+                    res["failed"], "" if res["failed"] == 1 else "s"))
+            else:
+                parts.append("\nNo falta ninguna. 👍")
+            return {"text": "\n".join(parts)}
+        res = dict(res, updated=[], dups=0)            # already summarised above
+        unpriced = sum(1 for b in bets if not b.get("odds"))
+        if unpriced:
+            parts.append("<i>%s la cuota (el historial no la muestra): tras elegir el tipster te la pido.</i>"
+                         % ("%d no traen" % unpriced if unpriced > 1 else "1 no trae"))
     if bets:
         clusters = service.preview_clusters(user_id, res["new"])
-        head = "🧾 <b>%s</b>" % ("1 apuesta nueva" if len(bets) == 1 else "%d apuestas nuevas" % len(bets))
+        head = ("🧾 <b>%s</b>" % ("1 apuesta nueva" if len(bets) == 1 else "%d apuestas nuevas" % len(bets))
+                if not res.get("history") else "\n<b>Las que faltaban</b>")
         if len(clusters) < len(bets):
             head += " → <b>%s en Bet-Analytix</b>\n<i>Las del mismo partido, mercado y lado se unen en una.</i>" % (
                 plural(len(clusters), "apuesta"))
@@ -247,6 +267,18 @@ async def _answer_prompt(update, context, pending):
         await _after_save(context, msg.chat_id, user_id, ids, value)
     elif kind == "search":
         await browse.search_answer(msg, context, value)
+    elif kind == "odds":
+        odds = _num(value)
+        if odds is None or odds <= 1:
+            await reply(msg, "Cuota no válida (debe ser mayor que 1); cancelado.")
+            return
+        b = service.set_odds(user_id, pending[1], odds)
+        left = db.bets_where(user_id, "state='saved' AND odds IS NULL", order="id")
+        if left:
+            await reply(msg, "✏️ " + fmt_bet(b) + "\n\n⚠️ Quedan %d sin cuota." % len(left),
+                        reply_markup=InlineKeyboardMarkup([[odds_button(left[0])]]))
+        else:
+            await reply(msg, "✏️ " + fmt_bet(b) + "\n\n✅ Ya no queda ninguna sin cuota.")
     elif kind == "cashout":
         amount = _num(value)
         if amount is None:
@@ -286,6 +318,11 @@ def _num(s):
 
 # ── tipster assignment & grouping ───────────────────────────────────────
 
+def odds_button(b):
+    return InlineKeyboardButton(("✏️ Cuota #%d %s" % (b["id"], b.get("selection") or "?"))[:64],
+                                callback_data="lbo:%d" % b["id"])
+
+
 def saved_view(user_id, saved_ids, tipster_name):
     """Merge the saved bets with their other lines on the same match, then
     describe the result grouped exactly as it goes to Bet-Analytix, with a
@@ -312,6 +349,11 @@ def saved_view(user_id, saved_ids, tipster_name):
             body.append(fmt_cluster(cl, g["label"], "🔗 <b>Unidas</b> (grupo %d)" % g["id"]))
     rows = [[InlineKeyboardButton("✂️ Separar «%s»" % label[:40], callback_data="gs:%d" % gid)]
             for gid, label, legs, kind in merged]
+    unpriced = [b for b in (db.get_bet(user_id, i) for i in saved_ids) if not b.get("odds")]
+    if unpriced:
+        head += "\n⚠️ %s sin cuota: tócala%s para ponerla." % (
+            plural(len(unpriced), "apuesta"), "" if len(unpriced) == 1 else "s")
+        rows += [[odds_button(b)] for b in unpriced[:10]]
     return "\n\n".join([head] + body), (InlineKeyboardMarkup(rows) if rows else None)
 
 
@@ -475,10 +517,19 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         mode = "month"
     files, pending = service.build_exports(user_id, mode, month)
+    unpriced = service.missing_odds(user_id)
+    note = ""
+    if unpriced:
+        note = ("\n\n⚠️ <b>%s sin cuota</b> no se exporta%s (el historial no la trae): %s.\n"
+                "Añádela con <code>/editar %d cuota 1.85</code>, desde /apuestas o en /web; "
+                "o manda su captura y se completa sola." % (
+                    plural(len(unpriced), "apuesta"), "" if len(unpriced) == 1 else "n",
+                    ", ".join("#%d" % b["id"] for b in unpriced[:20]) + ("…" if len(unpriced) > 20 else ""),
+                    unpriced[0]["id"]))
     if not files:
-        await reply(update.message, "No hay apuestas resueltas %s para exportar.%s" % (
+        await reply(update.message, "No hay apuestas resueltas %s para exportar.%s%s" % (
             "nuevas" if mode == "new" else "en ese periodo",
-            " (%d pendiente%s)" % (pending, "" if pending == 1 else "s") if pending else ""))
+            " (%d pendiente%s)" % (pending, "" if pending == 1 else "s") if pending else "", note))
         return
     sent = []
     for name, data, n, ids in files:
@@ -496,7 +547,7 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tail = "Importa cada archivo en Bet-Analytix (uno por tipster y mes)."
     if pending:
         tail += " %d pendiente%s quedan para la próxima." % (pending, "" if pending == 1 else "s")
-    await reply(update.message, tail)
+    await reply(update.message, tail + note)
 
 
 EDIT_FIELDS = {"cuota": "odds", "stake": "stake", "estado": "status", "pago": "payout",

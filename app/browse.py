@@ -32,7 +32,8 @@ def month_label(ym):
 
 def state(context, **changes):
     st = context.user_data.setdefault(
-        "bl", {"sec": "a", "month": None, "tip": None, "q": None, "page": 0})
+        "bl", {"sec": "a", "month": None, "tip": None, "q": None, "page": 0, "noodds": False})
+    st.setdefault("noodds", False)
     st.update(changes)
     return st
 
@@ -78,6 +79,9 @@ def units(user_id, st):
         u["date"] = min(bet_date(l) for l in u["legs"])
         u["pending"] = any(l["status"] == "pending" for l in u["legs"])
         u["profit"] = None if u["pending"] else sum(realized_profit(l) for l in u["legs"])
+        u["noodds"] = any(not l.get("odds") for l in u["legs"])
+    if st.get("noodds"):
+        out = [u for u in out if u["noodds"]]
     if st["sec"] == "p":
         out = [u for u in out if u["pending"]]
     elif st["sec"] == "f":
@@ -155,6 +159,8 @@ def list_view(user_id, st):
         title.append("👤 " + (t["name"] if t else "?"))
     if st["q"]:
         title.append("🔍 «%s»" % st["q"])
+    if st.get("noodds"):
+        title.append("⚠️ sin cuota")
     lines = ["<b>%s</b>" % esc(" · ".join(title))]
 
     settled = [l for u in us if not u["pending"] for l in u["legs"]]
@@ -194,7 +200,10 @@ def list_view(user_id, st):
     rows.append([InlineKeyboardButton("📅 Mes", callback_data="lM"),
                  InlineKeyboardButton("👤 Tipster", callback_data="lT"),
                  InlineKeyboardButton("🔍 Buscar", callback_data="lS")])
-    if st["month"] or st["tip"] or st["q"]:
+    unpriced = sum(1 for b in db.bets_where(user_id, "state='saved' AND odds IS NULL"))
+    if unpriced and not st.get("noodds"):
+        rows.append([InlineKeyboardButton("⚠️ Sin cuota (%d) — completar" % unpriced, callback_data="lnq")])
+    if st["month"] or st["tip"] or st["q"] or st.get("noodds"):
         rows.append([InlineKeyboardButton("✖️ Quitar filtros", callback_data="lc")])
     return "\n".join(lines), InlineKeyboardMarkup(rows)
 
@@ -227,6 +236,8 @@ def detail_view(user_id, b):
     ]
     if b["status"] != "pending":
         rows.append([InlineKeyboardButton("⏳ Volver a pendiente", callback_data="lr:%d:p" % i)])
+    rows.append([InlineKeyboardButton("✏️ %s cuota" % ("Poner" if not b.get("odds") else "Cambiar"),
+                                      callback_data="lbo:%d" % i)])
     rows.append([InlineKeyboardButton("👤 Cambiar tipster", callback_data="lbt:%d" % i),
                  InlineKeyboardButton("🗑 Borrar", callback_data="lbd:%d" % i)])
     if b.get("group_id"):
@@ -331,7 +342,15 @@ async def on_browse(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "ls":
         state(context, sec=parts[1], page=0)
     elif op == "lc":
-        state(context, month=None, tip=None, q=None, page=0)
+        state(context, month=None, tip=None, q=None, page=0, noodds=False)
+    elif op == "lnq":
+        state(context, noodds=True, sec="a", page=0)
+    elif op == "lbo":
+        context.user_data["await"] = ("odds", int(parts[1]))
+        b = db.get_bet(user_id, int(parts[1]))
+        await q.message.reply_text("Escribe la cuota de la #%d (%s), p. ej. 1.85:" % (
+            b["id"], b.get("selection") or "?"))
+        return
     elif op == "lmo":
         state(context, month=None if parts[1] == "0" else parts[1], page=0)
     elif op == "lti":
