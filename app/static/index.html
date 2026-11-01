@@ -103,6 +103,10 @@ tr.selected td { background: var(--surface-2); }
 .tile .v { font-size: 22px; font-weight: 650; margin-top: 2px; }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; height: auto; }
+.chart svg.anim .ln { stroke-dasharray: 1; stroke-dashoffset: 1; animation: bt-draw 1.1s cubic-bezier(.3,.7,.2,1) forwards; }
+.chart svg.anim .area, .chart svg.anim .end { opacity: 0; animation: bt-fade .5s ease-out .8s forwards; }
+@keyframes bt-draw { to { stroke-dashoffset: 0; } }
+@keyframes bt-fade { to { opacity: 1; } }
 .chart .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; }
 .legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0 8px; font-size: 12px; color: var(--ink-2); }
 .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
@@ -261,6 +265,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const nf = new Intl.NumberFormat("es-ES", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const nf0 = new Intl.NumberFormat("es-ES", {maximumFractionDigits: 0});
 const money = v => v == null ? "" : nf.format(v) + " €";
 const signed = v => v == null ? "" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf.format(Math.abs(v)) + " €";
 const pct = v => (v > 0 ? "+" : "") + v.toFixed(1).replace(".", ",") + " %";
@@ -736,69 +741,104 @@ async function loadStats() {
 }
 
 let lastChart = null;
-window.addEventListener("resize", () => { if (lastChart && !$("#tab-stats").hidden) drawChart(...lastChart); });
-function drawChart(box, series) {
+window.addEventListener("resize", () => { if (lastChart && !$("#tab-stats").hidden) drawChart(...lastChart, false); });
+/* monotone cubic (Fritsch–Carlson): a smooth line that still passes through
+   every bet and never overshoots between two of them */
+function smoothPath(P) {
+  const n = P.length;
+  if (n < 3) return P.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+  const d = [], m = new Array(n);
+  for (let i = 0; i < n - 1; i++) d.push((P[i + 1][1] - P[i][1]) / ((P[i + 1][0] - P[i][0]) || 1e-9));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+    if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  let out = `M${P[0][0].toFixed(1)} ${P[0][1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = (P[i + 1][0] - P[i][0]) / 3;
+    out += ` C${(P[i][0] + h).toFixed(1)} ${(P[i][1] + m[i] * h).toFixed(1)} ${(P[i + 1][0] - h).toFixed(1)} ${(P[i + 1][1] - m[i + 1] * h).toFixed(1)} ${P[i + 1][0].toFixed(1)} ${P[i + 1][1].toFixed(1)}`;
+  }
+  return out;
+}
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function drawChart(box, series, animate = true) {
   lastChart = [box, series];
   // x = number of bets settled so far (0 = start), not the date
   const pts = series.map(s => ({...s, pts: s.points.map(([d, v], i) => [i, v, d])}));
   const all = pts.flatMap(s => s.pts);
-  if (!all.length) { box.innerHTML = `<p class="muted">Sin apuestas resueltas todavía.</p>`; return; }
+  if (all.length < 2) { box.innerHTML = `<p class="muted">Sin apuestas resueltas todavía.</p>`; return; }
   // drawn at the box's real width so text stays 11px on a phone
   const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
-  const H = narrow ? 240 : 320, L = 56, T = 12, B = 28;
-  const labels = series.length <= 4 && !narrow, R = labels ? 120 : 12;
-  let x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]));
-  x0 = 0; if (x1 < 1) x1 = 1;
+  const H = narrow ? 250 : 340, L = 58, T = 16, B = 30;
+  const labels = series.length <= 4 && !narrow, R = labels ? 124 : 16;
+  const x1 = Math.max(1, ...all.map(p => p[0]));
   let y0 = Math.min(0, ...all.map(p => p[1])), y1 = Math.max(0, ...all.map(p => p[1]));
   if (y1 === y0) y1 = y0 + 10;
   const step = niceStep((y1 - y0) / 4);
   y0 = Math.floor(y0 / step) * step; y1 = Math.ceil(y1 / step) * step;
-  const sx = t => L + (t - x0) / (x1 - x0) * (W - L - R);
+  const sx = t => L + t / x1 * (W - L - R);
   const sy = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
-  let g = "";
+  const zero = sy(0);
+  let defs = "", g = "";
   for (let v = y0; v <= y1 + 1e-9; v += step) {
-    g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${Math.abs(v) < 1e-9 ? "baseline" : "grid"})" stroke-width="1"/>`;
-    g += `<text x="${L - 8}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v > 0 ? "+" : ""}${Math.round(v)} €</text>`;
+    const z = Math.abs(v) < 1e-9;
+    g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${z ? "baseline" : "grid"})" stroke-width="1"/>`;
+    g += `<text x="${L - 10}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v > 0 ? "+" : v < 0 ? "−" : ""}${nf0.format(Math.abs(v))} €</text>`;
   }
   const xstep = Math.max(1, niceStep(x1 / (narrow ? 3 : 6)));
-  for (let t = 0; t <= x1 + 1e-9; t += xstep) {
-    g += `<text x="${sx(t)}" y="${H - 8}" text-anchor="${t === 0 ? "start" : "middle"}" font-size="11" fill="var(--muted)">${Math.round(t)}</text>`;
-  }
-  const ends = [];
-  for (const s of pts) {
-    if (!s.pts.length) continue;
-    const d = s.pts.map((p, i) => (i ? "L" : "M") + sx(p[0]).toFixed(1) + " " + sy(p[1]).toFixed(1)).join(" ");
-    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-    const last = s.pts[s.pts.length - 1];
-    ends.push({x: sx(last[0]) + 6, y: sy(last[1]) + 4, text: (series.length > 1 ? esc(s.name) + " " : "") + signed(last[1])});
-  }
+  for (let t = 0; t <= x1 + 1e-9; t += xstep)
+    g += `<text x="${sx(t)}" y="${H - 9}" text-anchor="${t === 0 ? "start" : "middle"}" font-size="11" fill="var(--muted)">${Math.round(t)}</text>`;
+
+  const single = pts.length === 1, ends = [];
+  pts.forEach((s, k) => {
+    if (s.pts.length < 2) return;
+    const P = s.pts.map(p => [sx(p[0]), sy(p[1])]);
+    const line = smoothPath(P);
+    if (single) {
+      // a soft wash under the line, strongest at the curve and fading to the zero line
+      const top = Math.min(zero, ...P.map(p => p[1])), bot = Math.max(zero, ...P.map(p => p[1]));
+      defs += `<linearGradient id="ga${k}" gradientUnits="userSpaceOnUse" x1="0" y1="${top}" x2="0" y2="${bot}">
+        <stop offset="0" stop-color="${s.color}" stop-opacity="${top < zero ? .22 : .04}"/>
+        <stop offset="${((zero - top) / ((bot - top) || 1)).toFixed(3)}" stop-color="${s.color}" stop-opacity=".03"/>
+        <stop offset="1" stop-color="${s.color}" stop-opacity="${bot > zero ? .22 : .04}"/></linearGradient>`;
+      g += `<path class="area" d="${line} L${P[P.length - 1][0].toFixed(1)} ${zero} L${P[0][0].toFixed(1)} ${zero} Z" fill="url(#ga${k})"/>`;
+    }
+    g += `<path class="ln" pathLength="1" d="${line}" fill="none" stroke="${s.color}" stroke-width="${single ? 2.5 : 2}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const last = P[P.length - 1];
+    g += `<circle class="end" cx="${last[0]}" cy="${last[1]}" r="4.5" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`;
+    ends.push({x: last[0] + 9, y: last[1] + 4, text: (series.length > 1 ? esc(s.name) + " " : "") + signed(s.pts[s.pts.length - 1][1])});
+  });
   if (labels) {
     // nudge end labels apart so lines finishing close together stay readable
     ends.sort((a, b) => a.y - b.y);
-    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 14);
-    for (let i = ends.length - 2; i >= 0; i--) ends[i].y = Math.min(ends[i].y, ends[i + 1].y - 14);
-    for (const e of ends) g += `<text x="${e.x}" y="${e.y}" font-size="11" fill="var(--ink-2)">${e.text}</text>`;
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
+    for (let i = ends.length - 2; i >= 0; i--) ends[i].y = Math.min(ends[i].y, ends[i + 1].y - 15);
+    for (const e of ends) g += `<text class="end" x="${e.x}" y="${e.y}" font-size="12" font-weight="600" fill="var(--ink-2)">${e.text}</text>`;
   }
-  g += `<line id="xh" y1="${T}" y2="${H - B}" stroke="var(--baseline)" stroke-width="1" visibility="hidden"/>`;
-  g += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/>`;
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado">${g}</svg><div class="tip" hidden></div>`;
-  const svg = $("svg", box), tip = $(".tip", box), xh = $("#xh", box);
-
+  g += `<line id="xh" y1="${T}" y2="${H - B}" stroke="var(--baseline)" stroke-width="1" visibility="hidden"/><g id="hdots"></g>`;
+  g += `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="hit"/>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado por número de apuestas"><defs>${defs}</defs>${g}</svg><div class="tip" hidden></div>`;
+  const svg = $("svg", box), tip = $(".tip", box), xh = $("#xh", box), hd = $("#hdots", box);
+  if (animate && !calm()) svg.classList.add("anim");
   $("#hit", box).addEventListener("pointermove", e => {
     const rect = svg.getBoundingClientRect();
     const px = (e.clientX - rect.left) / rect.width * W;
-    const t = x0 + (px - L) / (W - L - R) * (x1 - x0);
-    const near = Math.max(0, Math.min(Math.round(x1), Math.round(t)));
+    const near = Math.max(0, Math.min(Math.round(x1), Math.round((px - L) / (W - L - R) * x1)));
     xh.setAttribute("x1", sx(near)); xh.setAttribute("x2", sx(near)); xh.setAttribute("visibility", "visible");
-    const one = pts.length === 1 ? pts[0].pts[near] : null;
+    hd.innerHTML = pts.map(s => { const p = s.pts[near]; return p ? `<circle cx="${sx(near)}" cy="${sy(p[1])}" r="5" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>` : ""; }).join("");
+    const one = single ? pts[0].pts[near] : null;
     tip.innerHTML = `<b>${near ? "Apuesta nº " + near : "Inicio"}</b>${one && near ? ` <span class="muted">${esc(fmtDate(one[2]).slice(0, 10))}</span>` : ""}<br>` +
-      pts.map(s => { const p = s.pts[near]; return p ? `<span style="color:${s.color}">●</span> ${esc(s.name)}: ${signed(p[1])}` : ""; }).filter(Boolean).join("<br>");
+      pts.map(s => { const p = s.pts[near]; return p ? `<span style="color:${s.color}">●</span> ${esc(s.name)}: <b>${signed(p[1])}</b>` : ""; }).filter(Boolean).join("<br>");
     tip.hidden = false;
     const left = sx(near) / W * rect.width;
-    tip.style.left = Math.min(left + 12, rect.width - tip.offsetWidth - 4) + "px";
+    tip.style.left = (left + 14 + tip.offsetWidth > rect.width ? left - tip.offsetWidth - 14 : left + 14) + "px";
     tip.style.top = "8px";
   });
-  $("#hit", box).addEventListener("pointerleave", () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); });
+  $("#hit", box).addEventListener("pointerleave", () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); hd.innerHTML = ""; });
 }
 function niceStep(raw) {
   const p = Math.pow(10, Math.floor(Math.log10(raw || 1)));
