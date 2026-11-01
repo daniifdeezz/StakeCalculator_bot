@@ -84,3 +84,27 @@ BOT_TOKEN=... OPENROUTER_API_KEY=... ALLOWED_USERS=... uvicorn app.main:app --po
 ```
 
 Sin `PUBLIC_URL`/`RAILWAY_PUBLIC_DOMAIN` el bot usa polling en vez de webhook.
+
+## Extensión para Brave/Chrome: copiar el historial completo
+
+En la web de Betfair (y otras casas) cada apuesta hay que desplegarla a mano
+con «Mostrar información de selección». La extensión de `extension/` lo hace
+por ti: carga todas las apuestas («Mostrar más» / scroll), las despliega una a
+una y copia todo el texto (o lo descarga como `.txt`).
+
+**Instalar (una vez):**
+1. Descarga el repo desde GitHub (Code → Download ZIP) y descomprímelo.
+2. En Brave abre `brave://extensions`, activa **Modo de desarrollador**
+   (arriba a la derecha) y pulsa **Cargar descomprimida**.
+3. Elige la carpeta `extension`. Fíjala en la barra (icono del puzle → chincheta).
+
+**Usar:**
+1. Entra en la web de la casa y abre **Mis apuestas** (elige el periodo o
+   filtro que quieras ver).
+2. Pulsa el icono de BetTracker → **Desplegar todo y copiar** (o **descargar
+   .txt**). No cierres la ventanita mientras trabaja.
+3. Pega el texto en el bot o en `/web`, o manda el `.txt` al bot como archivo.
+
+Busca los botones por su texto, no por el código de la página: si la casa
+cambia el diseño suele seguir funcionando. Nunca pulsa enlaces que lleven a
+otra página.

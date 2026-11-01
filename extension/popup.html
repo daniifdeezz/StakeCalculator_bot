@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; --bg: #fcfcfb; --ink: #0b0b0b; --muted: #6b6a66; --accent: #2a78d6; --border: rgba(11,11,11,.12); }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1a1a19; --ink: #f0efec; --muted: #a3a29b; --accent: #3987e5; --border: rgba(255,255,255,.12); } }
+  body { margin: 0; width: 300px; padding: 14px; background: var(--bg); color: var(--ink);
+         font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 14px; margin: 0 0 4px; }
+  p { margin: 0 0 10px; color: var(--muted); }
+  button { width: 100%; padding: 9px 10px; margin-top: 6px; border-radius: 8px; border: 1px solid var(--border);
+           background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  label { display: flex; gap: 6px; align-items: center; margin-top: 8px; color: var(--muted); }
+  #status { margin-top: 10px; min-height: 18px; }
+  .ok { color: #0ca30c; } .err { color: #e66767; }
+</style>
+</head>
+<body>
+  <h1>BetTracker</h1>
+  <p>Abre <b>Mis apuestas</b> en la web de la casa (Betfair, Winamax…) y pulsa:</p>
+  <button class="primary" id="copy">Desplegar todo y copiar</button>
+  <button id="download">Desplegar todo y descargar .txt</button>
+  <label><input type="checkbox" id="more" checked> Cargar también las antiguas («Mostrar más»)</label>
+  <div id="status"></div>
+  <p style="margin-top:10px">Después pega el texto en el bot o en /web, o manda el .txt al bot como archivo.</p>
+  <script src="popup.js"></script>
+</body>
+</html>
