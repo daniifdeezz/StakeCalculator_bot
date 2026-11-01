@@ -264,7 +264,7 @@ const getJSON = async (p, o) => (await api(p, o)).json();
 function showLogin() {
   $("#app").hidden = true; $("#login").hidden = false; $("#logout").hidden = true;
   if (new URLSearchParams(location.search).get("login") === "expired")
-    $("#login-note").textContent = "Ese enlace ha caducado o ya se usó. Pide otro con /web.";
+    $("#login-note").textContent = "Ese enlace ha caducado (duran 15 minutos). Pide otro con /web.";
 }
 function flash(el, text, error = false) {
   el.innerHTML = text ? `<div class="msg ${error ? "error" : ""}">${text}</div>` : "";

@@ -30,7 +30,6 @@ MAX_FILES = 40
 MAX_FILE_BYTES = 12 * 1024 * 1024
 
 _KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_TOKEN)).encode()).digest()
-_used_logins = set()
 
 router = APIRouter()
 
@@ -78,9 +77,10 @@ async def page():
 @router.get("/web/login")
 async def login(t: str = ""):
     uid = _verify(t, "login")
-    if uid is None or uid not in ALLOWED_USERS or t in _used_logins:
+    # Reusable until it expires (15 min): Telegram and in-app browsers may open
+    # the link once on their own (previews, prefetch), which used it up.
+    if uid is None or uid not in ALLOWED_USERS:
         return RedirectResponse("/web?login=expired", status_code=303)
-    _used_logins.add(t)
     resp = RedirectResponse("/web", status_code=303)
     resp.set_cookie(COOKIE, _sign("session:%d:%d" % (uid, time.time() + SESSION_TTL)),
                     max_age=SESSION_TTL, httponly=True, secure=PUBLIC_URL.startswith("https"),

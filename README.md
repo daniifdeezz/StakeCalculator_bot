@@ -100,25 +100,23 @@ una y copia todo el texto (o lo descarga como `.txt`).
 
 **Usar:**
 1. Entra en la web de la casa y abre **Mis apuestas**.
-2. Pulsa el icono de BetTracker, elige **Desde** (por defecto, hace 30 días)
-   y pulsa **Empezar**. Puedes cerrar la ventanita: el progreso, el botón
-   **Parar** y al final **Copiar / Descargar .txt** salen en un panel dentro
-   de la página.
-3. Pega el texto en el bot o en `/web`, o manda el `.txt` al bot como archivo.
-   Las apuestas anteriores a «Desde» se ignoran.
+2. Pulsa el icono de BetTracker, pon **Desde la nº** (1 = la más reciente,
+   arriba del todo) y **Cuántas**, y pulsa **Empezar**. Con «🔢 Numerar las
+   apuestas» ves en la página el número de cada una para elegir desde cuál.
+3. Puedes cerrar la ventanita: el progreso, **Parar** y al final **Copiar /
+   Descargar .txt** salen en un panel dentro de la página. El texto contiene
+   solo esas apuestas, desplegadas.
+4. Pégalo en el bot o en `/web`, o manda el `.txt` al bot como archivo.
 
 **Si no despliega nada** (el botón de la casa es solo una flecha o tiene otro
-texto): en la extensión pulsa **🎯 Enseñar el botón de desplegar** y haz clic
-en el desplegable de UNA apuesta. Lo recuerda para esa web; luego **Empezar**.
+texto): pulsa **🎯 Enseñar el botón de desplegar** y haz clic en el desplegable
+de UNA apuesta. Lo recuerda para esa web.
 
 Si la web no hace caso a los clics simulados (Betfair), la extensión pasa sola
 a **clics reales** mediante la depuración del navegador: Brave muestra una barra
 «BetTracker ha empezado a depurar este navegador» mientras trabaja; es normal y
-se quita al acabar. El panel dice cuántas apuestas se desplegaron de las que
-encontró.
+se quita al acabar.
 
-Deja de cargar apuestas antiguas al llegar a la fecha «Desde», se puede parar
-en cualquier momento y como mucho trabaja 10 minutos.
 Busca los botones por su texto, no por el código de la página: si la casa
 cambia el diseño suele seguir funcionando. Nunca pulsa enlaces que lleven a
 otra página.

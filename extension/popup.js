@@ -1,10 +1,4 @@
-const status = document.getElementById("status");
-const since = document.getElementById("since");
-
-function show(text, cls = "") {
-  status.className = cls;
-  status.textContent = text;
-}
+const $ = (id) => document.getElementById(id);
 
 async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -12,31 +6,48 @@ async function activeTab() {
   return tab;
 }
 
-async function inject(tab, call, args = []) {
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["collector.js"] });
-  await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    func: (name, a) => { window.__betTracker[name](...a); },   // don't wait: the page panel takes over
-    args: [call, args],
-  });
+// Inject the page script and call one of its actions, without waiting:
+// the panel in the page takes over, so this window can close.
+async function call(name, args = []) {
+  try {
+    const tab = await activeTab();
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["collector.js"] });
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (n, a) => { window.__betTracker[n](...a); },
+      args: [name, args],
+    });
+    window.close();
+  } catch (e) {
+    $("status").textContent = "❌ " + (e.message || e);
+  }
 }
 
-// "Desde": last value used, else 30 days ago.
-chrome.storage.local.get("since", ({ since: saved }) => {
-  const d = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
-  since.value = saved || d;
+// Remember the last numbers used.
+chrome.storage.local.get(["start", "count"], (v) => {
+  if (v.start) $("start").value = v.start;
+  if (v.count) $("count").value = v.count;
 });
-since.addEventListener("change", () => chrome.storage.local.set({ since: since.value }));
+for (const id of ["start", "count"]) {
+  $(id).addEventListener("change", () => chrome.storage.local.set({ [id]: $(id).value }));
+}
 
-// Is there a learned toggle for this site?
+$("run").addEventListener("click", () => {
+  chrome.storage.local.set({ start: $("start").value, count: $("count").value });
+  call("run", [{ start: $("start").value, count: $("count").value }]);
+});
+$("number").addEventListener("click", () => call("number"));
+$("learn").addEventListener("click", () => call("learn"));
+
+// Is there a taught toggle for this site?
 (async () => {
   try {
     const tab = await activeTab();
     const host = new URL(tab.url).hostname.replace(/^www\./, "");
     const key = "sig:" + host;
     chrome.storage.local.get(key, (v) => {
-      const box = document.getElementById("learned");
       if (!v[key]) return;
+      const box = $("learned");
       box.textContent = "Desplegable aprendido para " + host + " ✓ ";
       const forget = document.createElement("button");
       forget.className = "link";
@@ -46,19 +57,3 @@ since.addEventListener("change", () => chrome.storage.local.set({ since: since.v
     });
   } catch (_) {}
 })();
-
-document.getElementById("run").addEventListener("click", async () => {
-  try {
-    const tab = await activeTab();
-    await inject(tab, "run", [{ since: since.value || null }]);
-    window.close();
-  } catch (e) { show("❌ " + (e.message || e), "err"); }
-});
-
-document.getElementById("learn").addEventListener("click", async () => {
-  try {
-    const tab = await activeTab();
-    await inject(tab, "learn");
-    window.close();
-  } catch (e) { show("❌ " + (e.message || e), "err"); }
-});

@@ -684,7 +684,7 @@ async def cmd_web(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     link = web.login_link(update.message.from_user.id)
     await reply(update.message, "🌐 <a href=\"%s\">Abrir el panel web</a>\n"
-                "<i>Enlace de un solo uso, caduca en 15 minutos. La sesión dura 30 días.</i>" % esc(link))
+                "<i>El enlace caduca en 15 minutos. La sesión dura 30 días.</i>" % esc(link))
 
 
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):

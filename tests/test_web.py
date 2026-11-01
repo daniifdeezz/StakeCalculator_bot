@@ -34,8 +34,8 @@ def test_login_is_one_time_and_required(fresh_db, monkeypatch):
     assert c.get("/api/me").status_code == 401
     path = web.login_link(UID).split("://", 1)[1].split("/", 1)[1]
     assert c.get("/" + path, follow_redirects=False).headers["location"] == "/web"
-    c2 = TestClient(app, base_url="https://testserver")
-    assert c2.get("/" + path, follow_redirects=False).headers["location"].endswith("expired")
+    c2 = TestClient(app, base_url="https://testserver")                  # reusable while valid
+    assert c2.get("/" + path, follow_redirects=False).headers["location"] == "/web"
     assert c.get("/web/login?t=forged.token", follow_redirects=False).headers["location"].endswith("expired")
 
 
