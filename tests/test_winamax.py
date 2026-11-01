@@ -149,3 +149,17 @@ def test_pasted_history_is_a_check(fresh_db, monkeypatch):
     # nothing missing the next time
     res = asyncio.run(service.ingest(UID, text=WINAMAX))
     assert "No falta ninguna" in bot.batch_message(UID, res)["text"]
+
+
+def test_extension_since_header_ignores_older_bets(fresh_db, monkeypatch):
+    from app import bot
+    seen = {}
+
+    async def fake(images=(), text="", note=""):
+        seen["text"] = text
+        return [nba(), nba(ticket_id="OLD / 1", placed_at="2026-09-15 20:00")], 0
+    monkeypatch.setattr(service, "extract", fake)
+    res = asyncio.run(service.ingest(UID, text="BETTRACKER_DESDE: 2026-10-01\n" + WINAMAX))
+    assert "BETTRACKER_DESDE" not in seen["text"]
+    assert len(res["new"]) == 1 and res["older"] == 1
+    assert "1 apuesta anterior al 01/10/2026 ignorada" in bot.batch_message(UID, res)["text"]

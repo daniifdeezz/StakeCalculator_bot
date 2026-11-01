@@ -127,6 +127,11 @@ def batch_message(user_id, res):
             plural(known + len(bets), "apuesta"), known, "" if known == 1 else "s",
             " (%d con resultado actualizado)" % len(res["updated"]) if res["updated"] else "",
             len(bets), "" if len(bets) == 1 else "n"))
+        if res.get("older"):
+            one = res["older"] == 1
+            parts.append("<i>%d apuesta%s anterior%s al %s ignorada%s (fuera del rango «Desde»).</i>" % (
+                res["older"], "" if one else "s", "" if one else "es",
+                "/".join(reversed(res["since"].split("-"))), "" if one else "s"))
         if not bets:
             if res["failed"]:
                 parts.append("⚠️ %d parte%s no se pudo leer: vuelve a pegarla." % (

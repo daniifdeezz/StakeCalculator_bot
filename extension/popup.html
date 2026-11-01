@@ -12,20 +12,23 @@
   button { width: 100%; padding: 9px 10px; margin-top: 6px; border-radius: 8px; border: 1px solid var(--border);
            background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
   button.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
-  button:disabled { opacity: .5; cursor: default; }
-  label { display: flex; gap: 6px; align-items: center; margin-top: 8px; color: var(--muted); }
+  label { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 0 2px; }
+  input[type=date] { font: inherit; padding: 5px 6px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--ink); }
+  .small { font-size: 12px; color: var(--muted); }
+  .link { background: none; border: 0; padding: 0; margin: 0; width: auto; color: var(--accent); cursor: pointer; font-size: 12px; }
   #status { margin-top: 10px; min-height: 18px; }
-  .ok { color: #0ca30c; } .err { color: #e66767; }
+  .err { color: #e66767; }
 </style>
 </head>
 <body>
   <h1>BetTracker</h1>
-  <p>Abre <b>Mis apuestas</b> en la web de la casa (Betfair, Winamax…) y pulsa:</p>
-  <button class="primary" id="copy">Desplegar todo y copiar</button>
-  <button id="download">Desplegar todo y descargar .txt</button>
-  <label><input type="checkbox" id="more" checked> Cargar también las antiguas («Mostrar más»)</label>
+  <p>Abre <b>Mis apuestas</b> en la web de la casa y pulsa Empezar. El progreso y los botones de copiar salen en la propia página: puedes cerrar esta ventana.</p>
+  <label>Desde <input type="date" id="since"></label>
+  <div class="small">Deja de cargar apuestas antiguas al llegar a esta fecha.</div>
+  <button class="primary" id="run">Empezar</button>
+  <button id="learn">🎯 Enseñar el botón de desplegar</button>
+  <div class="small" id="learned"></div>
   <div id="status"></div>
-  <p style="margin-top:10px">Después pega el texto en el bot o en /web, o manda el .txt al bot como archivo.</p>
   <script src="popup.js"></script>
 </body>
 </html>

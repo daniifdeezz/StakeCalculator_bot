@@ -27,11 +27,23 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     """Read bets, drop duplicates, update bets that were pending and now come
     back settled, and store the rest as drafts of a new batch (they become
     'saved' once a tipster is chosen)."""
+    # The browser extension marks the date the user asked to start from: the
+    # last page it loaded also shows a few older bets, which must not count
+    # as "missing".
+    since = re.search(r"^BETTRACKER_DESDE:\s*(\d{4}-\d{2}-\d{2})\s*$", text or "", re.M)
+    since = since.group(1) if since else None
+    if since:
+        text = re.sub(r"^BETTRACKER_DESDE:.*$", "", text, count=1, flags=re.M)
     raw, failed = await extract(images=images, text=text, note=note)
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     srcs = [r.get("_src") for r in raw]
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
+    older = 0
+    if since:
+        keep = [i for i, b in enumerate(cleaned) if not (b["placed_at"] and b["placed_at"][:10] < since)]
+        older = len(cleaned) - len(keep)
+        cleaned, srcs = [cleaned[i] for i in keep], [srcs[i] for i in keep]
     # Bets with a ticket reference are matched first, so a collapsed twin
     # without one can't take the stored bet that the reference identifies.
     order = sorted(range(len(cleaned)), key=lambda i: (not cleaned[i]["ticket_id"], i))
@@ -62,7 +74,8 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     new_ids.sort()                                     # reading order, whatever the matching order
     # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
-            "dups": dups, "failed": failed, "history": bool(text and text.strip()) and not images}
+            "dups": dups, "failed": failed, "history": bool(text and text.strip()) and not images,
+            "since": since, "older": older}
 
 
 # Fields one read may have and another lack (a Winamax history has no odds, a

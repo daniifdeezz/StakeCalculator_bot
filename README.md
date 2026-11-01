@@ -99,12 +99,20 @@ una y copia todo el texto (o lo descarga como `.txt`).
 3. Elige la carpeta `extension`. Fíjala en la barra (icono del puzle → chincheta).
 
 **Usar:**
-1. Entra en la web de la casa y abre **Mis apuestas** (elige el periodo o
-   filtro que quieras ver).
-2. Pulsa el icono de BetTracker → **Desplegar todo y copiar** (o **descargar
-   .txt**). No cierres la ventanita mientras trabaja.
+1. Entra en la web de la casa y abre **Mis apuestas**.
+2. Pulsa el icono de BetTracker, elige **Desde** (por defecto, hace 30 días)
+   y pulsa **Empezar**. Puedes cerrar la ventanita: el progreso, el botón
+   **Parar** y al final **Copiar / Descargar .txt** salen en un panel dentro
+   de la página.
 3. Pega el texto en el bot o en `/web`, o manda el `.txt` al bot como archivo.
+   Las apuestas anteriores a «Desde» se ignoran.
 
+**Si no despliega nada** (el botón de la casa es solo una flecha o tiene otro
+texto): en la extensión pulsa **🎯 Enseñar el botón de desplegar** y haz clic
+en el desplegable de UNA apuesta. Lo recuerda para esa web; luego **Empezar**.
+
+Deja de cargar apuestas antiguas al llegar a la fecha «Desde», se puede parar
+en cualquier momento y como mucho trabaja 10 minutos.
 Busca los botones por su texto, no por el código de la página: si la casa
 cambia el diseño suele seguir funcionando. Nunca pulsa enlaces que lleven a
 otra página.
