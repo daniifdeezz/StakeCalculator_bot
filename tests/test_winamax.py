@@ -163,3 +163,39 @@ def test_extension_since_header_ignores_older_bets(fresh_db, monkeypatch):
     assert "BETTRACKER_DESDE" not in seen["text"]
     assert len(res["new"]) == 1 and res["older"] == 1
     assert "1 apuesta anterior al 01/10/2026 ignorada" in bot.batch_message(UID, res)["text"]
+
+
+def test_betfair_history_with_collapsed_bets(fresh_db, monkeypatch):
+    """The user's Betfair file: one bet expanded (BK Opava), the rest collapsed."""
+    from app import bot
+    # already in the tracker from screenshots
+    stored = raw_bet(event="Sampaense Basket vs Academica/Efapel", home="Sampaense Basket",
+                     away="Academica/Efapel", sport="Basketball", market_type="TOTAL",
+                     market_raw="Total de puntos Más de +158.5", selection="Más de 158.5",
+                     team_side="over", line=158.5, home_handicap=None, odds=1.82, stake=15,
+                     status="won", payout=27.30, placed_at="2026-10-30 21:48")
+    monkeypatch.setattr(service, "extract", fake_extract([stored]))
+    asyncio.run(service.ingest(UID, images=[(b"x", "image/png")]))
+
+    src = ("txt", 0)
+    opava = raw_bet(event="BK Opava II vs Basket Brno U23", home="BK Opava II", away="Basket Brno U23",
+                    sport="Basketball", market_type="ASIAN_HANDICAP", selection="BK Opava II +4.5",
+                    team_side="home", line=4.5, home_handicap=None, odds=1.85, stake=15, status="won",
+                    payout=27.75, ticket_id="O/14203801/0002428", placed_at="2026-11-01 12:54")
+    hidden = dict(event=None, home=None, away=None, placed_at=None, kickoff=None, ticket_id=None,
+                  competition=None)
+    rows = [dict(opava, _src=src),
+            dict(raw_bet(**hidden, market_type="MATCH_1X2", selection="BK Opava II", team_side="home",
+                         odds=2.55, stake=5, status="won", payout=12.75), _src=src),
+            dict(raw_bet(**hidden, market_type="MATCH_1X2", selection="Empate", team_side="draw",
+                         odds=2.40, stake=10, status="won", payout=24.0), _src=src),
+            dict(raw_bet(**hidden, market_type="TOTAL", selection="Más de +158.5", team_side="over",
+                         line=158.5, home_handicap=None, odds=1.82, stake=15, status="won", payout=27.30),
+                 _src=src)]
+    monkeypatch.setattr(service, "extract", fake_extract(rows))
+    res = asyncio.run(service.ingest(UID, text="BETTRACKER_DESDE: 2026-10-01\nhistorial"))
+    assert res["dups"] == 1                                        # the 158.5 one, matched without its match
+    new = {db.get_bet(UID, i)["selection"]: db.get_bet(UID, i) for i in res["new"]}
+    assert new["BK Opava II"]["event"] == "BK Opava II vs Basket Brno U23"   # names the team
+    assert new["Empate"]["event"] == ""                            # not given BK Opava's match
+    assert "1 sin partido" in bot.batch_message(UID, res)["text"]

@@ -5,6 +5,7 @@ import os
 import sqlite3
 from contextlib import contextmanager
 
+from .betlogic import norm_text
 from .config import DATA_DIR, now_str
 
 DB_PATH = os.path.join(DATA_DIR, "bettracker.db")
@@ -191,7 +192,31 @@ def find_existing(user_id, b, exclude=()):
              # a stored pending bet is the likeliest match for a settled screenshot
              + " ORDER BY (status='pending') DESC, id LIMIT 1")
         r = c.execute(q, (user_id, b["dedup_key"])).fetchone()
-    return _bet(r)
+        if r or b.get("event") or not b.get("odds") or not b.get("stake"):
+            return _bet(r)
+        # No match visible (a collapsed bet in a pasted history): same
+        # selection wording, odds and stake.
+        rows = c.execute(
+            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND ROUND(odds, 2)=ROUND(?, 2) "
+            "AND ROUND(stake, 2)=ROUND(?, 2)" + skip
+            + (" AND COALESCE(ticket_id,'')=''" if b.get("ticket_id") else "")
+            + " ORDER BY (status='pending') DESC, id", (user_id, b["odds"], b["stake"])).fetchall()
+    want = selection_tokens(b.get("selection") or b.get("market_raw"))
+    for row in rows:
+        if want and selection_tokens(row["selection"] or row["market_raw"]) == want:
+            return _bet(row)
+    return None
+
+
+# Filler words that differ between how a slip and a history word the same pick.
+SELECTION_FILLER = {"de", "del", "la", "el", "los", "las", "ah", "eh", "handicap", "hcp", "goles", "gol",
+                    "puntos", "total", "resultado", "apuesta", "apuestas", "con", "incl", "incluida",
+                    "prorroga", "numero"}
+
+
+def selection_tokens(sel):
+    """'Más 1,5 Goles' and 'Más de 1.5' -> {'mas', '1', '5'}."""
+    return frozenset(t for t in norm_text(sel).split() if t not in SELECTION_FILLER)
 
 
 def get_bet(user_id, bet_id):

@@ -159,8 +159,13 @@ def fill_missing_events(items):
             continue
         sel = norm_text("%s %s" % (b.get("selection") or "", b.get("market_raw") or ""))
         named = {norm_text(o["event"]): o for o in everything if o["event"] and _names_in(o, sel)}
-        donor = (next(iter(named.values())) if len(named) == 1 else None) \
-            or only_event([o for s, o in items if s == src]) or only_event(everything)
+        donor = next(iter(named.values())) if len(named) == 1 else None
+        # "the only match visible" only holds for screenshots: a pasted history
+        # with one expanded bet among many collapsed ones would give its match
+        # to all of them
+        is_text = isinstance(src, tuple) and src[0] == "txt"
+        if not donor and not is_text:
+            donor = only_event([o for s, o in items if s == src]) or only_event(everything)
         if not donor:
             continue
         for k in ("event", "home", "away", "competition", "kickoff", "sport"):

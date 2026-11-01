@@ -56,7 +56,18 @@
     const href = a.getAttribute("href") || "";
     return !(href === "" || href.startsWith("#") || href.startsWith("javascript:"));
   }
-  const clickable = (el) => el.closest("button, a, [role=button], [aria-expanded], [onclick]") || el;
+  // What to click for a target: if it's an icon (svg/path), the element
+  // holding it; then the nearest real control, or the nearest element the
+  // site styles as clickable.
+  function clickable(el) {
+    let n = el.closest("svg") ? (el.closest("svg").parentElement || el) : el;
+    const explicit = n.closest("button, a, [role=button], [aria-expanded], [onclick]");
+    if (explicit) return explicit;
+    for (let up = 0, x = n; up < 4 && x && x !== document.body; up++, x = x.parentElement) {
+      if (getComputedStyle(x).cursor === "pointer") return x;
+    }
+    return n;
+  }
 
   function byText(pattern) {
     const hits = [];
@@ -153,29 +164,86 @@
     }
   }
 
+  // A click the way a mouse does it (some sites listen to pointer/mouse
+  // down/up rather than "click").
+  function synthClick(t) {
+    const r = t.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, composed: true, view: window, button: 0,
+                clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    const p = Object.assign({ pointerType: "mouse", isPrimary: true }, o);
+    t.dispatchEvent(new PointerEvent("pointerdown", p));
+    t.dispatchEvent(new MouseEvent("mousedown", o));
+    t.dispatchEvent(new PointerEvent("pointerup", p));
+    t.dispatchEvent(new MouseEvent("mouseup", o));
+    t.click();
+  }
+
+  // A real mouse click, through the browser's debugger (the extension's
+  // background page). For sites that ignore clicks made by scripts.
+  async function trustedClick(t) {
+    t.scrollIntoView({ block: "center" });
+    await sleep(250);
+    const r = t.getBoundingClientRect();
+    const res = await chrome.runtime.sendMessage({ trustedClick: { x: r.left + r.width / 2, y: r.top + r.height / 2 } });
+    if (!res || !res.ok) throw new Error((res && res.error) || "sin respuesta");
+  }
+
+  const isOpen = (t, before) => !t.isConnected || t.getAttribute("aria-expanded") === "true"
+    || COLLAPSE.test((t.innerText || "").trim()) || document.body.innerText.length > before + 20;
+
+  function findTargets(sig, since, done) {
+    let targets = byText(EXPAND);
+    if (!targets.length && sig) targets = bySignature(sig);       // the toggle the user taught
+    return targets.filter((t) => {
+      if (done.has(t)) return false;
+      const d = since && dateNear(t);
+      return !(d && d < since);                         // older than "Desde": leave it closed
+    });
+  }
+
   async function expandAll(sig, delay, t0, since) {
-    let clicked = 0;
+    const res = { found: 0, opened: 0, trusted: false, error: "" };
     const done = new WeakSet();
+    let probes = 0;                     // first clicks: do script clicks work on this site?
+    const missed = [];                  // probe clicks that opened nothing, retried for real
     for (let pass = 0; pass < 4 && !state.stop; pass++) {     // the list may re-render while expanding
-      const targets = (sig ? bySignature(sig) : byText(EXPAND)).filter((t) => {
-        if (done.has(t)) return false;
-        const d = since && dateNear(t);
-        return !(d && d < since);                         // older than "Desde": leave it closed
-      });
+      const targets = findTargets(sig, since, done);
       if (!targets.length) break;
+      res.found += targets.length;
       for (const t of targets) {
         if (state.stop || Date.now() - t0 > MAX_MS) break;
         done.add(t);
-        // No scrolling here: reaching the bottom would make the site load
-        // even older bets, and expanding those would never end.
-        t.click();
-        clicked++;
-        if (clicked % 5 === 0) msg("Desplegando apuestas… " + clicked);
-        await sleep(delay);
+        const before = document.body.innerText.length;
+        if (res.trusted) {
+          try { await trustedClick(t); } catch (e) { res.error = String(e.message || e); state.stop = true; break; }
+        } else {
+          // No scrolling here: reaching the bottom would make the site load
+          // even older bets.
+          synthClick(t);
+        }
+        await sleep(probes < 3 && !res.trusted ? Math.max(delay, 700) : delay);
+        if (isOpen(t, before)) res.opened++;
+        else if (!res.trusted) {
+          missed.push(t);
+          if (++probes >= 2 && !res.opened) {
+            res.trusted = true;                         // the site ignores script clicks
+            msg("Esta web no hace caso a los clics simulados: paso a clics reales (Brave avisará de la depuración)…");
+            try {
+              for (const m of missed.splice(0)) {
+                const b = document.body.innerText.length;
+                await trustedClick(m);
+                await sleep(delay);
+                if (isOpen(m, b)) res.opened++;
+              }
+            } catch (e) { res.error = String(e.message || e); state.stop = true; break; }
+          }
+        }
+        if ((res.opened + 1) % 5 === 0) msg("Desplegando apuestas… " + res.opened + " de " + res.found);
       }
       await sleep(700);
     }
-    return clicked;
+    if (res.trusted) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
+    return res;
   }
 
   function collectText(since) {
@@ -187,11 +255,15 @@
     return head + text;
   }
 
-  function finish(text, expanded, stopped) {
+  function finish(text, r, stopped) {
     window.__betTracker.lastText = text;
     window.scrollTo(0, 0);
-    msg((stopped ? "Parado. " : "✅ Listo. ") + expanded + " apuestas desplegadas · "
-        + Math.round(text.length / 1000) + " mil caracteres. Pégalo en el bot o en /web, o manda el .txt al bot.");
+    const how = r.found ? "Desplegadas " + r.opened + " de " + r.found : "Sin desplegables";
+    const warn = r.found && r.opened < r.found
+      ? " ⚠️ Algunas no se abrieron" + (r.error ? " (" + r.error + ")" : "") + ": revisa o vuelve a intentarlo." : "";
+    msg((stopped && !r.error ? "Parado. " : r.opened ? "✅ Listo. " : "⚠️ ") + how + " · "
+        + Math.round(text.length / 1000) + " mil caracteres." + warn
+        + " Pégalo en el bot o en /web, o manda el .txt al bot.");
     buttons([
       ["Copiar", async () => {
         try { await navigator.clipboard.writeText(text); msg("✅ Copiado. Ya puedes pegarlo en el bot o en /web."); }
@@ -217,15 +289,15 @@
       if (opts.loadMore !== false) await loadUntil(since, t0);
       const sig = await storageGet("sig:" + host);
       msg(sig ? "Desplegando con el botón que me enseñaste…" : "Desplegando apuestas…");
-      const expanded = await expandAll(sig, opts.delay || 300, t0, since);
-      if (!expanded && !state.stop) {
+      const r = await expandAll(sig, opts.delay || 300, t0, since);
+      if (!r.found && !state.stop) {
         msg("No he encontrado ningún desplegable. Abre la extensión y usa «🎯 Enseñar el botón de desplegar», "
             + "luego vuelve a empezar.");
-        buttons([["Copiar igualmente", () => finish(collectText(since), 0, false)], ["Cerrar", closePanel]]);
+        buttons([["Copiar igualmente", () => finish(collectText(since), r, false)], ["Cerrar", closePanel]]);
         return;
       }
       await sleep(1000);
-      finish(collectText(since), expanded, state.stop);
+      finish(collectText(since), r, state.stop);
     },
 
     learn() {

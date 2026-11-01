@@ -140,6 +140,11 @@ def batch_message(user_id, res):
                 parts.append("\nNo falta ninguna. 👍")
             return {"text": "\n".join(parts)}
         res = dict(res, updated=[], dups=0)            # already summarised above
+        blind = sum(1 for b in bets if not b.get("event"))
+        if blind:
+            parts.append("⚠️ <b>%d sin partido</b>: estaban plegadas en la página. Si ya las tenías por captura, "
+                         "despliégalas (o usa la extensión) y vuelve a pegar; si no, descártalas o "
+                         "complétalas después." % blind)
         unpriced = sum(1 for b in bets if not b.get("odds"))
         if unpriced:
             parts.append("<i>%s la cuota (el historial no la muestra): tras elegir el tipster te la pido.</i>"

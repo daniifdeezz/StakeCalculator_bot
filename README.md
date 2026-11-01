@@ -111,6 +111,12 @@ una y copia todo el texto (o lo descarga como `.txt`).
 texto): en la extensión pulsa **🎯 Enseñar el botón de desplegar** y haz clic
 en el desplegable de UNA apuesta. Lo recuerda para esa web; luego **Empezar**.
 
+Si la web no hace caso a los clics simulados (Betfair), la extensión pasa sola
+a **clics reales** mediante la depuración del navegador: Brave muestra una barra
+«BetTracker ha empezado a depurar este navegador» mientras trabaja; es normal y
+se quita al acabar. El panel dice cuántas apuestas se desplegaron de las que
+encontró.
+
 Deja de cargar apuestas antiguas al llegar a la fecha «Desde», se puede parar
 en cualquier momento y como mucho trabaja 10 minutos.
 Busca los botones por su texto, no por el código de la página: si la casa
