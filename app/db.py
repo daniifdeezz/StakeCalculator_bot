@@ -78,6 +78,9 @@ BET_FIELDS = (
 MIGRATIONS = [
     ("groups", "kind", "ALTER TABLE groups ADD COLUMN kind TEXT NOT NULL DEFAULT 'asian'"),
     ("bets", "no_group", "ALTER TABLE bets ADD COLUMN no_group INTEGER NOT NULL DEFAULT 0"),
+    # view filters for the web: "this tipster is all basketball" / "always 15 €"
+    ("tipsters", "f_sport", "ALTER TABLE tipsters ADD COLUMN f_sport TEXT"),
+    ("tipsters", "f_stake", "ALTER TABLE tipsters ADD COLUMN f_stake REAL"),
 ]
 
 
@@ -144,6 +147,13 @@ def archive_tipster(user_id, name):
     with conn() as c:
         return c.execute("UPDATE tipsters SET archived=1 WHERE user_id=? AND name=?",
                          (user_id, name)).rowcount
+
+
+def set_tipster_filter(user_id, tipster_id, sport, stake):
+    """Store the tipster's view filter (None clears each part)."""
+    with conn() as c:
+        return c.execute("UPDATE tipsters SET f_sport=?, f_stake=? WHERE id=? AND user_id=?",
+                         (sport, stake, tipster_id, user_id)).rowcount
 
 
 def touch_tipster(tipster_id):

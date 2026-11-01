@@ -21,6 +21,7 @@ from .betlogic import STATUSES, deduced_note, dedup_key, parse_date, realized_pr
 from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
 from .equivalence import fit_label
 from .extract import ExtractError
+from .export_betanalytix import SPORTS
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 COOKIE = "bt_session"
@@ -104,6 +105,7 @@ def bet_json(b, tips, groups):
         "date_source": "slip" if b.get("placed_at") else ("kickoff" if b.get("kickoff") else "received"),
         "event": b.get("event") or "", "selection": b.get("selection") or "",
         "market_raw": b.get("market_raw") or "", "competition": b.get("competition") or "",
+        "sport": b.get("sport") or "Football",
         "odds": b.get("odds"), "stake": b.get("stake"), "status": b["status"],
         "payout": b.get("payout"), "profit": realized_profit(b),
         "is_freebet": bool(b.get("is_freebet")), "is_live": bool(b.get("is_live")),
@@ -259,6 +261,24 @@ async def add_tipster(body: dict, uid: int = Depends(current_user)):
         raise HTTPException(400, "Nombre vacío.")
     tid = db.add_tipster(uid, name)
     return {"id": tid, "tipsters": db.tipsters(uid)}
+
+
+@router.patch("/api/tipsters/{tipster_id}")
+async def tipster_filter(tipster_id: int, body: dict, uid: int = Depends(current_user)):
+    """View filter of a tipster: {"sport": "Basketball"|"", "stake": "15"|""}."""
+    sport = str(body.get("sport") or "").strip() or None
+    if sport and sport not in SPORTS:
+        raise HTTPException(400, "Deporte desconocido.")
+    raw = str(body.get("stake") or "").strip().replace(",", ".").replace("€", "")
+    try:
+        stake = round(float(raw), 2) if raw else None
+    except ValueError:
+        raise HTTPException(400, "Importe no válido.")
+    if stake is not None and stake <= 0:
+        raise HTTPException(400, "Importe no válido.")
+    if not db.set_tipster_filter(uid, tipster_id, sport, stake):
+        raise HTTPException(404, "Tipster no encontrado.")
+    return {"tipsters": db.tipsters(uid)}
 
 
 @router.post("/api/groups")

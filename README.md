@@ -62,10 +62,16 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - `/estadisticas` — por tipster: beneficio, yield, acierto, cuota media,
   racha, máxima caída, últimos 30 días, por mes y gráfica (o
   `/estadisticas pepe` para uno). Con "Todos" compara a los tipsters.
-- `/web` — te manda un enlace (un solo uso, 15 min) al **panel web**:
+- `/web` — te manda un enlace (válido 15 min) al **panel web**:
   importar en bloque (arrastrar capturas o pegar historial), revisar y
   corregir en tabla, asignar tipster en bloque, unir apuestas, estadísticas
   con gráfica y exportar un ZIP con los CSV. La sesión dura 30 días.
+  **Filtros por tipster** (⚙️ en «Por guardar»): a cada tipster le puedes
+  poner un deporte y/o un importe («todo baloncesto», «siempre 15 €»). Solo
+  crean vistas para encontrar sus apuestas; nunca asignan nada solas. Una
+  apuesta que encaja con dos (15 € de baloncesto) sale en las dos vistas y
+  lleva la marca «🎯 Basket o Quince» para que elijas tú. Al abrir la vista de
+  un tipster se marcan solo las visibles y el tipster en bloque pasa a ser él.
 - `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
   `/resumen`, `/backup`, `/ayuda`.
 

@@ -115,3 +115,16 @@ def test_stats_and_charts(fresh_db, monkeypatch):
     assert charts.tipster_chart(one, one["color_order"]).getvalue()[:4] == b"\x89PNG"
     from app.stats_view import format_report
     assert "Ranking" in format_report(rep) and "Por mes" in format_report(one)
+
+
+def test_tipster_view_filter(client):
+    tid = client.post("/api/tipsters", json={"name": "Basket"}, headers=H).json()["id"]
+    r = client.patch("/api/tipsters/%d" % tid, json={"sport": "Basketball", "stake": "15,00 €"}, headers=H)
+    t = next(x for x in r.json()["tipsters"] if x["id"] == tid)
+    assert t["f_sport"] == "Basketball" and t["f_stake"] == 15.0
+    assert client.patch("/api/tipsters/%d" % tid, json={"sport": "Curling"}, headers=H).status_code == 400
+    assert client.patch("/api/tipsters/%d" % tid, json={"stake": "x"}, headers=H).status_code == 400
+    assert client.patch("/api/tipsters/999", json={}, headers=H).status_code == 404
+    r = client.patch("/api/tipsters/%d" % tid, json={"sport": "", "stake": ""}, headers=H)
+    t = next(x for x in r.json()["tipsters"] if x["id"] == tid)
+    assert t["f_sport"] is None and t["f_stake"] is None
