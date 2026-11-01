@@ -124,7 +124,8 @@ For non-football sports use the closest type (e.g. tennis match winner -> MATCH_
 
 Copied text histories (often a whole "Mis apuestas" page pasted from a bookmaker's website, table columns separated by tabs or line breaks) list many bets in a row: return each one with its own date. "ID de la apuesta" / "Ref." is ticket_id. Ignore headers, filters, totals and summary rows ("Total", "Beneficio neto", "Mostrar más"...). The text you get may be one piece of a longer history.
 Never guess odds: if the history doesn't show them (Winamax's doesn't), odds = null — the app works them out from the return when it can.
-Winamax web history: a row "6KTB7WAW / 2967746184<TAB>01/11/2026 01:30:59<TAB>Simple<TAB>Ganado<TAB>5,00<TAB>12,25" is ticket_id, placed_at, type, status, stake, payout (gross return; empty if lost, void or open); the next line is "Sport - Country - Competition - Home / Away" (sport in Spanish: Fútbol, Baloncesto, Tenis...; competition = "Country - Competition"; event "Home vs Away"); then one "Market : Selection" line, e.g. "Número total de puntos : Más de 222,5" -> TOTAL over 222.5, "Resultado : Flora Tallinn" -> MATCH_1X2, "Ganador : Villars Basket" -> MATCH_1X2 for that team, "Hándicap de puntos (handicap) : Villars Basket -3.5" -> ASIAN_HANDICAP. Several "Market : Selection" lines under one reference (a bet builder, sometimes in French: "Effectue 2 tirs ou plus", "Plus de 5,5") -> is_parlay with one leg per line, market_type OTHER. "Supercuotas ... La Gran Supercuota: Racing de Santander - Real Madrid" is a boosted special on that match: event "Racing de Santander vs Real Madrid", market_type OTHER. A date written once as a heading (e.g. "30 de octubre") applies to every bet under it until the next heading."""
+Winamax web history: a row "6KTB7WAW / 2967746184<TAB>01/11/2026 01:30:59<TAB>Simple<TAB>Ganado<TAB>5,00<TAB>12,25" is ticket_id, placed_at, type, status, stake, payout (gross return; empty if lost, void or open); the next line is "Sport - Country - Competition - Home / Away" (sport in Spanish: Fútbol, Baloncesto, Tenis...; competition = "Country - Competition"; event "Home vs Away"); then one "Market : Selection" line, e.g. "Número total de puntos : Más de 222,5" -> TOTAL over 222.5, "Resultado : Flora Tallinn" -> MATCH_1X2, "Ganador : Villars Basket" -> MATCH_1X2 for that team, "Hándicap de puntos (handicap) : Villars Basket -3.5" -> ASIAN_HANDICAP. Several "Market : Selection" lines under one reference (a bet builder, sometimes in French: "Effectue 2 tirs ou plus", "Plus de 5,5") -> is_parlay with one leg per line, market_type OTHER. "Supercuotas ... La Gran Supercuota: Racing de Santander - Real Madrid" is a boosted special on that match: event "Racing de Santander vs Real Madrid", market_type OTHER.
+Winamax "Finalizadas" page (one card per bet): "Simple" | result ("Ganada", "Perdida", "Reembolsada"...) | short date "01/11" | home team | home score | away score | away team | market ("Número total de puntos", "Hándicap de puntos (handicap)", "Ganador", "Resultado") | selection ("Más de 191,5", "BK Rapid Wien +28.5") | ODDS ("1,52") | sometimes live numbers like "189" / "191.5" (ignore) | "Importe" stake | "Ganancias" return | "Ref: 6KUBLCMI / 2969427285" (ticket_id) | "18:29 - 1 noviembre 2026" (placed_at). The two numbers between the teams are the final score, never the odds. A date written once as a heading (e.g. "30 de octubre") applies to every bet under it until the next heading."""
 
 
 def _clean_json(text):
@@ -210,17 +211,22 @@ MONTHS_RE = r"(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?"
 # A line that starts a new bet in a copied history: a date at the start of the
 # line (30/10/2026, 30-oct, 30 de octubre, vie 30 oct...) or a bet reference.
 BET_START = re.compile(
-    r"^\s*(\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?\b|\d{1,2}\s+(de\s+)?" + MONTHS_RE
+    r"^\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b|\d{1,2}\s+(de\s+)?" + MONTHS_RE
     + r"|(lun|mar|mi[eé]|jue|vie|s[aá]b|dom)[a-z]*\.?,?\s+\d{1,2}\b|\d{4}-\d{2}-\d{2}\b)"
     r"|\b[A-Z]/\d{6,}/\d+\b|ID de (la )?apuesta"
-    r"|^\s*[A-Z0-9]{6,10}\s*/\s*\d{8,}", re.I)    # Winamax reference "6KTB7WAW / 2967746184"
+    r"|^\s*[A-Z0-9]{6,10}\s*/\s*\d{8,}"           # Winamax reference "6KTB7WAW / 2967746184"
+    r"|^\s*(simple|combinada|m[uú]ltiple|sistema)\s*$", re.I)   # Winamax card: "Simple" alone on a line
+# (A date without year — "01/11" — is not a start: on Winamax cards it sits in
+# the middle of the bet, after "Simple" and the result.)
 
 
 def _boundaries(lines):
-    """Indexes of lines a chunk may start at without cutting a bet: after a
-    blank line, or at a line that looks like the start of a bet."""
-    return {i for i, l in enumerate(lines)
-            if i == 0 or not lines[i - 1].strip() or BET_START.search(l)}
+    """(strong, weak): indexes of lines a chunk may start at. Strong: a line
+    that starts a bet. Weak: a line after a blank one (some sites also leave
+    blank lines inside a bet), used only when no strong one is near."""
+    strong = {i for i, l in enumerate(lines) if i == 0 or BET_START.search(l)}
+    weak = {i for i in range(1, len(lines)) if not lines[i - 1].strip()}
+    return strong, weak
 
 
 def chunk_text(text, size=TEXT_CHUNK):
@@ -230,16 +236,18 @@ def chunk_text(text, size=TEXT_CHUNK):
     lines = text.strip().splitlines()
     if not lines:
         return []
-    starts = _boundaries(lines)
-    chunks, begin, length, last_cut = [], 0, 0, None
+    strong, weak = _boundaries(lines)
+    chunks, begin, length, last_strong, last_weak = [], 0, 0, None, None
     for i, line in enumerate(lines):
-        if i > begin and i in starts:
-            last_cut = i
+        if i > begin and i in strong:
+            last_strong = i
+        if i > begin and i in weak:
+            last_weak = i
         length += len(line) + 1
         if length > size and i > begin:
-            cut = last_cut if last_cut and last_cut > begin else i
+            cut = last_strong or last_weak or i
             chunks.append("\n".join(lines[begin:cut]).strip())
-            begin, last_cut = cut, None
+            begin, last_strong, last_weak = cut, None, None
             length = sum(len(l) + 1 for l in lines[begin:i + 1])
     chunks.append("\n".join(lines[begin:]).strip())
     return [c for c in chunks if c]
@@ -251,7 +259,8 @@ def split_half(chunk):
     if len(lines) < 2:
         mid = len(chunk) // 2
         return chunk[:mid], chunk[mid:]
-    starts = sorted(_boundaries(lines) - {0}) or list(range(1, len(lines)))
+    strong, weak = _boundaries(lines)
+    starts = sorted(strong - {0}) or sorted(weak) or list(range(1, len(lines)))
     cut = min(starts, key=lambda i: abs(i - len(lines) / 2))
     return "\n".join(lines[:cut]), "\n".join(lines[cut:])
 

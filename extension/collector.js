@@ -350,10 +350,26 @@
     }
     return null;
   }
+  // The part of the page holding the bets: going down from <body>, the child
+  // that still contains most of the amounts in euros. (Winamax repeats a
+  // sidebar of ~1,000 competitions on every page; the balance in the header
+  // is one amount, the bets are many.)
+  const MONEY = /\d+[.,]\d{2}\s*€|€\s*\d+[.,]\d{2}/g;
+  function listRoot() {
+    const count = (el) => ((el.innerText || "").match(MONEY) || []).length;
+    let node = document.body;
+    const total = count(node);
+    if (total < 4) return document.querySelector("main") || document.body;
+    for (;;) {
+      const best = [...node.children].find((c) => c !== panelHost && count(c) >= total * 0.8);
+      if (!best) return node;
+      node = best;
+    }
+  }
   function pageText() {
     panelHost.style.display = "none";
     clearBadges();
-    const text = (document.querySelector("main") || document.body).innerText;
+    const text = listRoot().innerText;
     panelHost.style.display = "";
     return text.replace(/\n{3,}/g, "\n\n").trim();
   }

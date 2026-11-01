@@ -199,3 +199,15 @@ def test_betfair_history_with_collapsed_bets(fresh_db, monkeypatch):
     assert new["BK Opava II"]["event"] == "BK Opava II vs Basket Brno U23"   # names the team
     assert "Empate" not in new and res["unreadable"] == 1          # not given BK Opava's match, not added
     assert "1 plegada sin fecha ni partido" in bot.batch_message(UID, res)["text"]
+
+
+def test_finished_cards_are_cut_at_simple_not_at_short_dates():
+    card = ("\nSimple\n\n{st}\n01/11\nEquipo{i}\n106\n83\nRival{i}\nNúmero total de puntos\n\nMás de 19{i},5\n\n"
+            "1,5{i}\nImporte\n10,00 €\nGanancias\n0,00 €\nRef: 6KUB{i:04d} / 29694{i:05d}\n18:29 - 1 noviembre 2026")
+    text = "".join(card.format(i=i, st="Perdida" if i % 2 else "Ganada") for i in range(40))
+    chunks = chunk_text(text, size=1200)
+    assert len(chunks) > 4
+    for c in chunks:
+        assert c.splitlines()[0] == "Simple"                       # starts at a card
+        assert c.count("Simple") == c.count("Ref:")                # no card split in two
+    assert sum(c.count("Ref:") for c in chunks) == 40
