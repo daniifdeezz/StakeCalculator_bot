@@ -137,6 +137,18 @@
     || OPENED.test((el.innerText || "").trim())
     || (!!sig && closedLen > 0 && (card.innerText || "").length > closedLen + 20));
 
+  // card + head per toggle, computed once: reading innerText of every card on
+  // every check was most of the time on long pages
+  const cardCache = new WeakMap();
+  function cardAndHead(el) {
+    const c = cardCache.get(el);
+    if (c && c.card.isConnected && c.card.contains(el)) return c;
+    const card = cardOf(el);
+    const v = { card, head: headOf(card, el) };
+    cardCache.set(el, v);
+    return v;
+  }
+
   // Every bet on the page, top to bottom: { el, card, key, open }.
   function scan(sig, lens) {
     let els = byText(CLOSED).concat(byText(OPENED));
@@ -144,8 +156,7 @@
     els = [...new Set(els)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
     const seen = {};
     return els.map((el) => {
-      const card = cardOf(el);
-      const h = headOf(card, el);
+      const { card, head: h } = cardAndHead(el);
       seen[h] = (seen[h] || 0) + 1;
       const key = h + "#" + seen[h];                   // two identical bets: #1 and #2
       return { el, card, key, open: isOpen(el, sig, card, (lens && lens.get(key)) || 0) };
@@ -181,21 +192,24 @@
     t.dispatchEvent(new MouseEvent("mouseup", o));
     t.click();
   }
+  const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
   async function settle(el) {                      // until it stops moving (smooth scroll, cards opening)
     let last = null;
-    for (let k = 0; k < 15; k++) {
+    for (let k = 0; k < 30; k++) {
       const top = el.getBoundingClientRect().top;
       if (last !== null && Math.abs(top - last) < 1) return;
       last = top;
-      await sleep(60);
+      await frame();
     }
   }
+  const inView = (el) => { const r = el.getBoundingClientRect();
+    return r.top > 70 && r.bottom < innerHeight - 30 && r.width > 0; };
   // A real mouse click through the browser's debugger (background page),
   // only once the target itself is under the pointer.
   async function trustedClick(t) {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (!t.isConnected) return false;
-      t.scrollIntoView({ block: "center", behavior: "instant" });
+      if (attempt || !inView(t)) t.scrollIntoView({ block: "center", behavior: "instant" });
       await settle(t);
       const r = t.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
@@ -219,38 +233,59 @@
   }
 
   // ── the run: bets start..start+count-1, one at a time ───────────────────
+  // Several bets are clicked in a row and then awaited together (the site
+  // loads each one's details over the network: waiting one by one was the
+  // slow part). Clicked bottom-up, so a card opening never moves the ones
+  // still to click.
+  const BATCH = 8;
   async function harvest(sig, start, count, t0) {
     const last = start + count - 1;
-    const res = { done: 0, opened: 0, trusted: false, error: "" };
+    const mode = await storageGet("click:" + host);           // what worked here last time
+    const res = { done: 0, opened: 0, trusted: mode === "trusted", error: "" };
     const tried = new Map();            // key -> tries
     const lens = new Map();             // key -> card text length while closed (taught toggles)
     let probes = 0, idle = 0, lastLen = document.body.innerText.length;
 
-    async function waitOpen(item, ms) {
-      for (let waited = 0; waited < ms; waited += 150) {
-        await sleep(150);
-        if (isOpen(item.el, sig, item.card, lens.get(item.key) || 0)) return true;
-        const again = scan(sig, lens).find((it) => it.key === item.key);   // the card was re-rendered
-        if (again && again.open) return true;
+    // Open = the toggle says so AND the card has grown (some sites flip the
+    // label at once and fetch the details afterwards). If a card never grows
+    // (details shown elsewhere) the label alone counts once time is up.
+    async function waitOpen(batch, ms) {
+      const deadline = Date.now() + ms;
+      const opened = (it) => it.el.isConnected && isOpen(it.el, sig, it.card, lens.get(it.key) || 0);
+      const grown = (it) => (it.card.innerText || "").length > (lens.get(it.key) || 0) + 20;
+      let pending = batch.slice();
+      while (pending.length && Date.now() < deadline && !state.stop) {
+        await sleep(100);
+        if (pending.some((it) => !it.el.isConnected)) {          // re-rendered: find them again
+          const now = new Map(scan(sig, lens).map((it) => [it.key, it]));
+          pending = pending.map((it) => now.get(it.key) || it);
+        }
+        pending = pending.filter((it) => !(opened(it) && grown(it)));
       }
-      return false;
+      return batch.length - pending.filter((it) => !opened(it)).length;
     }
 
     try {
       while (!state.stop && Date.now() - t0 < MAX_MS) {
         const items = scan(sig, lens);
         const range = items.slice(start - 1, last);
-        const next = range.find((it) => !it.open && (tried.get(it.key) || 0) < 2);
+        const batch = range.filter((it) => !it.open && (tried.get(it.key) || 0) < 2).slice(0, BATCH);
         res.opened = range.filter((it) => it.open).length;
-        if (next) {
-          tried.set(next.key, (tried.get(next.key) || 0) + 1);
-          lens.set(next.key, (next.card.innerText || "").length);
-          const n = items.indexOf(next) + 1;
-          msg("Abriendo la nº " + n + " · " + res.opened + " de " + count + " abiertas");
-          let clicked = true;
-          if (res.trusted) clicked = await trustedClick(next.el);
-          else synthClick(next.el);                    // no scrolling for script clicks
-          const ok = clicked && await waitOpen(next, res.trusted ? 4000 : 1500);
+        if (batch.length) {
+          const n = items.indexOf(batch[0]) + 1;
+          msg("Abriendo nº " + n + "–" + (n + batch.length - 1) + " · " + res.opened + " de " + count + " abiertas");
+          for (const it of batch) {
+            tried.set(it.key, (tried.get(it.key) || 0) + 1);
+            lens.set(it.key, (it.card.innerText || "").length);
+          }
+          let clicked = [];
+          for (const it of batch.slice().reverse()) {
+            if (state.stop) break;
+            if (res.trusted) { if (await trustedClick(it.el)) clicked.push(it); }
+            else { synthClick(it.el); clicked.push(it); }    // no scrolling for script clicks
+          }
+          const ok = clicked.length ? await waitOpen(clicked, res.trusted ? 4000 : 1500) : 0;
+          if (ok && !mode) storageSet("click:" + host, res.trusted ? "trusted" : "script");
           if (!ok && !res.trusted && ++probes >= 2 && !range.some((it) => it.open)) {
             res.trusted = true;                        // the site ignores script clicks
             tried.clear();
@@ -263,17 +298,23 @@
         const more = byText(LOAD_MORE);
         for (const b of more) b.click();
         for (const sc of scrollables()) sc.scrollTop = sc.scrollHeight;
-        await sleep(more.length ? 1500 : 1000);
+        await sleep(more.length ? 1200 : 700);
         const len = document.body.innerText.length;
         idle = len === lastLen && !more.length ? idle + 1 : 0;
         lastLen = len;
-        if (idle >= 3) break;                          // the list has no more bets
+        if (idle >= 4) break;                          // the list has no more bets
         msg("Cargando más apuestas… (hay " + items.length + ", necesito hasta la nº " + last + ")");
       }
     } catch (e) {
       res.error = String(e.message || e);
     }
     if (res.trusted) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
+    for (let k = 0, prev = -1; k < 20; k++) {                // let the last details finish loading
+      const len = document.body.innerText.length;
+      if (len === prev) break;
+      prev = len;
+      await sleep(150);
+    }
     const range = scan(sig, lens).slice(start - 1, last);
     res.done = range.length;
     res.opened = range.filter((it) => it.open).length;
