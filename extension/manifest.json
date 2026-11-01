@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BetTracker – copiar historial",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Despliega todas las apuestas de Mis apuestas (Betfair, Winamax...) y copia el historial completo para pegarlo en BetTracker.",
   "action": {
     "default_title": "BetTracker: copiar historial",

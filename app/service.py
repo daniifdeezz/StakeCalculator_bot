@@ -47,7 +47,7 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     # Bets with a ticket reference are matched first, so a collapsed twin
     # without one can't take the stored bet that the reference identifies.
     order = sorted(range(len(cleaned)), key=lambda i: (not cleaned[i]["ticket_id"], i))
-    matched, inserted_from = set(), {}
+    matched, inserted_from, unreadable = set(), {}, 0
     for i in order:
         b = cleaned[i]
         # Two identical slips in the SAME screenshot are two bets (the same
@@ -68,6 +68,12 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
             else:
                 dups += 1
             continue
+        if since and not (b["placed_at"] or b["event"] or b["ticket_id"]):
+            # still collapsed on the page: nothing to tell when or what it was,
+            # so it can't be checked against the tracker (often older than
+            # "Desde", loaded at the bottom while the extension finished)
+            unreadable += 1
+            continue
         bid = db.insert_bet(user_id, batch_id, b)
         inserted_from[bid] = srcs[i]
         new_ids.append(bid)
@@ -75,7 +81,7 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
             "dups": dups, "failed": failed, "history": bool(text and text.strip()) and not images,
-            "since": since, "older": older}
+            "since": since, "older": older, "unreadable": unreadable}
 
 
 # Fields one read may have and another lack (a Winamax history has no odds, a

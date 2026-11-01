@@ -147,23 +147,6 @@
     return out;
   }
 
-  async function loadUntil(since, t0) {
-    let rounds = 0, stable = 0, lastLen = -1;
-    while (!state.stop && stable < 3 && Date.now() - t0 < MAX_MS) {
-      const oldest = oldestDate(document.body.innerText);
-      if (since && oldest && oldest < since) break;                     // reached the "Desde" date
-      rounds++;
-      const more = byText(LOAD_MORE);
-      for (const b of more) b.click();
-      for (const s of scrollables()) s.scrollTop = s.scrollHeight;     // lists that load on scroll
-      await sleep(more.length ? 1500 : 1000);
-      const len = document.body.innerText.length;
-      stable = len === lastLen && !more.length ? stable + 1 : 0;
-      lastLen = len;
-      msg("Cargando apuestas… vuelta " + rounds + (oldest ? " · llegando al " + oldest.toLocaleDateString("es-ES") : ""));
-    }
-  }
-
   // A click the way a mouse does it (some sites listen to pointer/mouse
   // down/up rather than "click").
   function synthClick(t) {
@@ -201,46 +184,74 @@
     });
   }
 
-  async function expandAll(sig, delay, t0, since) {
-    const res = { found: 0, opened: 0, trusted: false, error: "" };
+  // Load and expand in rounds: open every visible bet, look at the oldest
+  // date now on the page, and only if it hasn't reached "Desde" load more.
+  // (Opening bets with real clicks scrolls the page, which makes the site
+  // load older bets by itself, so loading and opening can't be two phases.)
+  async function harvest(sig, opts, t0, since) {
+    const delay = opts.delay || 300;
+    const res = { found: 0, opened: 0, trusted: false, error: "", reached: false };
     const done = new WeakSet();
     let probes = 0;                     // first clicks: do script clicks work on this site?
     const missed = [];                  // probe clicks that opened nothing, retried for real
-    for (let pass = 0; pass < 4 && !state.stop; pass++) {     // the list may re-render while expanding
-      const targets = findTargets(sig, since, done);
-      if (!targets.length) break;
-      res.found += targets.length;
-      for (const t of targets) {
-        if (state.stop || Date.now() - t0 > MAX_MS) break;
-        done.add(t);
-        const before = document.body.innerText.length;
-        if (res.trusted) {
-          try { await trustedClick(t); } catch (e) { res.error = String(e.message || e); state.stop = true; break; }
-        } else {
-          // No scrolling here: reaching the bottom would make the site load
-          // even older bets.
-          synthClick(t);
+    let idle = 0, rounds = 0, lastLen = document.body.innerText.length;
+
+    async function open(t) {
+      done.add(t);
+      res.found++;
+      const before = document.body.innerText.length;
+      if (res.trusted) await trustedClick(t);
+      else synthClick(t);               // no scrolling: it would make the site load more by itself
+      await sleep(probes < 3 && !res.trusted ? Math.max(delay, 700) : delay);
+      if (isOpen(t, before)) { res.opened++; return; }
+      if (res.trusted) return;
+      missed.push(t);
+      if (++probes >= 2 && !res.opened) {
+        res.trusted = true;                             // the site ignores script clicks
+        msg("Esta web no hace caso a los clics simulados: paso a clics reales (Brave avisará de la depuración)…");
+        for (const m of missed.splice(0)) {
+          const b = document.body.innerText.length;
+          await trustedClick(m);
+          await sleep(delay);
+          if (isOpen(m, b)) res.opened++;
         }
-        await sleep(probes < 3 && !res.trusted ? Math.max(delay, 700) : delay);
-        if (isOpen(t, before)) res.opened++;
-        else if (!res.trusted) {
-          missed.push(t);
-          if (++probes >= 2 && !res.opened) {
-            res.trusted = true;                         // the site ignores script clicks
-            msg("Esta web no hace caso a los clics simulados: paso a clics reales (Brave avisará de la depuración)…");
-            try {
-              for (const m of missed.splice(0)) {
-                const b = document.body.innerText.length;
-                await trustedClick(m);
-                await sleep(delay);
-                if (isOpen(m, b)) res.opened++;
-              }
-            } catch (e) { res.error = String(e.message || e); state.stop = true; break; }
-          }
-        }
-        if ((res.opened + 1) % 5 === 0) msg("Desplegando apuestas… " + res.opened + " de " + res.found);
       }
-      await sleep(700);
+    }
+
+    try {
+      while (!state.stop && Date.now() - t0 < MAX_MS) {
+        const targets = findTargets(sig, since, done);
+        if (targets.length) {
+          for (const t of targets) {
+            if (state.stop || Date.now() - t0 > MAX_MS) break;
+            await open(t);
+            if (res.found % 5 === 0) msg("Desplegando apuestas… " + res.opened + " de " + res.found);
+            // Newest first: once an opened bet is older than "Desde", the rest
+            // are too (and opening more would keep loading older ones).
+            const o = since && oldestDate(document.body.innerText);
+            if (o && o < since) { res.reached = true; break; }
+          }
+          if (res.reached) break;
+          await sleep(500);
+          continue;                                     // the list may have grown meanwhile
+        }
+        const oldest = oldestDate(document.body.innerText);
+        if (since && oldest && oldest < since) { res.reached = true; break; }    // reached "Desde"
+        if (opts.loadMore === false) break;
+        rounds++;
+        const more = byText(LOAD_MORE);
+        for (const b of more) b.click();
+        for (const s of scrollables()) s.scrollTop = s.scrollHeight;     // lists that load on scroll
+        await sleep(more.length ? 1500 : 1000);
+        const len = document.body.innerText.length;
+        idle = len === lastLen && !more.length ? idle + 1 : 0;
+        lastLen = len;
+        if (idle >= 3) break;                           // nothing more to load
+        msg("Cargando más apuestas… (" + res.opened + " desplegadas"
+            + (oldest ? ", llegando al " + oldest.toLocaleDateString("es-ES") : "") + ")");
+      }
+    } catch (e) {
+      res.error = String(e.message || e);
     }
     if (res.trusted) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
     return res;
@@ -286,10 +297,9 @@
       buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
       const t0 = Date.now();
       const since = opts.since ? new Date(opts.since + "T00:00:00") : null;
-      if (opts.loadMore !== false) await loadUntil(since, t0);
       const sig = await storageGet("sig:" + host);
       msg(sig ? "Desplegando con el botón que me enseñaste…" : "Desplegando apuestas…");
-      const r = await expandAll(sig, opts.delay || 300, t0, since);
+      const r = await harvest(sig, opts, t0, since);
       if (!r.found && !state.stop) {
         msg("No he encontrado ningún desplegable. Abre la extensión y usa «🎯 Enseñar el botón de desplegar», "
             + "luego vuelve a empezar.");

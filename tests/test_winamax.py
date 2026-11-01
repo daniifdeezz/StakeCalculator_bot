@@ -197,5 +197,5 @@ def test_betfair_history_with_collapsed_bets(fresh_db, monkeypatch):
     assert res["dups"] == 1                                        # the 158.5 one, matched without its match
     new = {db.get_bet(UID, i)["selection"]: db.get_bet(UID, i) for i in res["new"]}
     assert new["BK Opava II"]["event"] == "BK Opava II vs Basket Brno U23"   # names the team
-    assert new["Empate"]["event"] == ""                            # not given BK Opava's match
-    assert "1 sin partido" in bot.batch_message(UID, res)["text"]
+    assert "Empate" not in new and res["unreadable"] == 1          # not given BK Opava's match, not added
+    assert "1 plegada sin fecha ni partido" in bot.batch_message(UID, res)["text"]
