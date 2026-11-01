@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 
@@ -219,10 +220,13 @@ def find_existing(user_id, b, exclude=()):
     `exclude` (already matched in this upload, so two identical bets settle
     two stored bets, not the same one twice).
 
-    Same ticket reference if `b` has one. Otherwise, or if no bet has that
-    reference, the same dedup key — but a stored bet with a DIFFERENT ticket
-    reference is a different bet: placing the same line twice at the same
-    odds and stake is common when laddering a match."""
+    1. Same ticket reference (also "6KUBLCMI" vs "6KUBLCMI / 2969427285").
+    2. Same dedup key (exact structured fields).
+    3. A looser look (see _similar): the same fixture written differently,
+       odds read 1.80 vs 1.81, a history row without odds, a market the model
+       classified differently...
+    A stored bet with a DIFFERENT ticket reference is always a different bet:
+    placing the same line twice at the same odds and stake is common."""
     skip = " AND id NOT IN (%s)" % ",".join("%d" % i for i in exclude) if exclude else ""
     with conn() as c:
         if b.get("ticket_id"):
@@ -231,25 +235,155 @@ def find_existing(user_id, b, exclude=()):
                 + " LIMIT 1", (user_id, b["ticket_id"])).fetchone()
             if r:
                 return _bet(r)
+            hit = _ticket_match(c, user_id, b["ticket_id"], set(exclude))
+            if hit:
+                return hit
         q = ("SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND dedup_key=?" + skip
              + (" AND COALESCE(ticket_id,'')=''" if b.get("ticket_id") else "")
              # a stored pending bet is the likeliest match for a settled screenshot
-             + " ORDER BY (status='pending') DESC, id LIMIT 1")
-        r = c.execute(q, (user_id, b["dedup_key"])).fetchone()
-        if r or b.get("event") or not b.get("odds") or not b.get("stake"):
-            return _bet(r)
-        # No match visible (a collapsed bet in a pasted history): same
-        # selection wording, odds and stake.
-        rows = c.execute(
-            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND ROUND(odds, 2)=ROUND(?, 2) "
-            "AND ROUND(stake, 2)=ROUND(?, 2)" + skip
-            + (" AND COALESCE(ticket_id,'')=''" if b.get("ticket_id") else "")
-            + " ORDER BY (status='pending') DESC, id", (user_id, b["odds"], b["stake"])).fetchall()
-    want = selection_tokens(b.get("selection") or b.get("market_raw"))
+             + " ORDER BY (status='pending') DESC, id")
+        for r in c.execute(q, (user_id, b["dedup_key"])).fetchall():
+            if not _conflict(b, _bet(r)):
+                return _bet(r)
+        if not b.get("stake"):
+            return None
+        rows = [_bet(x) for x in c.execute(
+            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND ABS(stake - ?) < 0.011" + skip
+            + " ORDER BY (status='pending') DESC, id", (user_id, b["stake"])).fetchall()]
+    best, best_score = None, 0.0
     for row in rows:
-        if want and selection_tokens(row["selection"] or row["market_raw"]) == want:
-            return _bet(row)
+        sc = _similar(b, row)
+        if sc > best_score:
+            best, best_score = row, sc
+    return best
+
+
+def ticket_parts(t):
+    """'6KUBLCMI / 2969427285' -> {'6KUBLCMI', '2969427285'}; 'O/14203801/0000123'
+    -> {'14203801', '0000123'}."""
+    return set(re.findall(r"[A-Z0-9]{5,}", (t or "").upper()))
+
+
+def same_ticket(x, y):
+    """One reference's parts all appear in the other: '6KUBLCMI' and
+    '6KUBLCMI / 2969427285', 'O/14203801/0000123' and '14203801/0000123'.
+    ('O/14203801/0000120' vs 'O/14203801/0000121' share only the account.)"""
+    a, b = ticket_parts(x), ticket_parts(y)
+    return bool(a and b) and (a <= b or b <= a)
+
+
+def _ticket_match(c, user_id, ticket, excluded):
+    """A stored bet whose reference is the same one written another way."""
+    for r in c.execute("SELECT id, ticket_id FROM bets WHERE user_id=? AND state!='discarded' "
+                       "AND COALESCE(ticket_id,'')!=''", (user_id,)).fetchall():
+        if r["id"] not in excluded and same_ticket(ticket, r["ticket_id"]):
+            return _bet(c.execute("SELECT * FROM bets WHERE id=?", (r["id"],)).fetchone())
     return None
+
+
+# words that say nothing about which team it is
+TEAM_FILLER = {"fc", "cf", "cd", "ud", "sd", "sc", "ac", "afc", "club", "de", "del", "la", "el", "the",
+               "and", "y", "res", "reserves", "women", "fem", "femenino", "u19", "u21", "u23", "ii", "b"}
+
+
+def team_tokens(name):
+    return {t for t in norm_text(name).split() if len(t) > 2 and t not in TEAM_FILLER}
+
+
+def _same_team(x, y):
+    a, b = team_tokens(x), team_tokens(y)
+    if not a or not b:
+        return False
+    if a & b:
+        return True
+    # "Atl." / "Atlético", "Man Utd" / "Manchester United": a shared prefix
+    return any(len(p) >= 3 and len(q) >= 3 and (p.startswith(q[:4]) or q.startswith(p[:4])) and p[:3] == q[:3]
+               for p in a for q in b)
+
+
+def _teams(bet):
+    from .betlogic import split_event
+    home, away = bet.get("home") or "", bet.get("away") or ""
+    if not (home and away):
+        home, away = split_event(bet.get("event") or "")
+    return home, away
+
+
+def _when(bet):
+    from datetime import datetime
+    v = bet.get("placed_at") or ""
+    for fmt, n in (("%Y-%m-%d %H:%M", 16), ("%Y-%m-%d", 10)):
+        try:
+            return datetime.strptime(v[:n], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+# opposite picks that otherwise read almost the same
+OPPOSITES = [({"mas", "over"}, {"menos", "under"}), ({"si", "yes"}, {"no"}), ({"par", "even"}, {"impar", "odd"})]
+
+
+def _jaccard(x, y):
+    return len(x & y) / len(x | y) if x and y else 0.0
+
+
+def _conflict(b, row):
+    """Something that proves two reads are different bets, whatever else
+    matches: different references, days apart, opposite picks."""
+    if b.get("ticket_id") and row.get("ticket_id") and not same_ticket(b["ticket_id"], row["ticket_id"]):
+        return True
+    wb, wr = _when(b), _when(row)
+    if wb and wr and abs((wb - wr).total_seconds()) > 48 * 3600:
+        return True                                    # same fixture another season / week
+    tb_, tr_ = set(norm_text(b.get("selection")).split()), set(norm_text(row.get("selection")).split())
+    return any((tb_ & p and tr_ & q) or (tb_ & q and tr_ & p) for p, q in OPPOSITES)
+
+
+def _similar(b, row):
+    """How sure (0 = not the same bet) that stored `row` is new read `b`.
+    Same stake is already given by the caller."""
+    if _conflict(b, row) or (b.get("ticket_id") and row.get("ticket_id")):
+        return 0.0                                     # both referenced: the ticket step decided
+    # odds: equal within reading noise; a history row may have none
+    ob, orow = b.get("odds"), row.get("odds")
+    if ob and orow and abs(ob - orow) > max(0.02, 0.015 * max(ob, orow)):
+        return 0.0
+    # the same line and side when both are known
+    for f in ("line", "home_handicap"):
+        if b.get(f) is not None and row.get(f) is not None and abs(b[f] - row[f]) > 0.01:
+            return 0.0
+    if b.get("team_side") and row.get("team_side") and b["team_side"] != row["team_side"]:
+        return 0.0
+    mb, mr = b.get("market_type"), row.get("market_type")
+    market_clash = bool(mb and mr and mb != mr and "OTHER" not in (mb, mr))
+    wb, wr = _when(b), _when(row)
+    sel = _jaccard(selection_tokens(b.get("selection") or b.get("market_raw")),
+                   selection_tokens(row.get("selection") or row.get("market_raw")))
+    numbers = lambda x: set(re.findall(r"\d+(?:[.,]\d+)?", (x or "").replace(",", ".")))
+    nb, nr = numbers(b.get("selection")), numbers(row.get("selection"))
+    if nb and nr and nb != nr and not (nb & nr):
+        return 0.0                                     # "Más 2.5" vs "Más 3"
+    hb, ab = _teams(b)
+    hr, ar = _teams(row)
+    if hb and ab and hr and ar:
+        if not (_same_team(hb, hr) and _same_team(ab, ar)):
+            return 0.0
+        if market_clash and sel < 0.5:
+            return 0.0                                 # another market on the same match
+        score = 2.0
+    else:
+        if sel < 0.6 or not (ob and orow):             # no fixture to compare: wording + odds
+            return 0.0
+        score = 1.0
+    score += sel
+    if ob and orow:
+        score += 0.5 - abs(ob - orow) * 10
+    if wb and wr:
+        score += 0.5 - abs((wb - wr).total_seconds()) / (48 * 3600) * 0.5
+    if row.get("status") == "pending":
+        score += 0.1
+    return score
 
 
 # Filler words that differ between how a slip and a history word the same pick.

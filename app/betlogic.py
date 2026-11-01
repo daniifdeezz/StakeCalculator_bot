@@ -111,6 +111,7 @@ def clean_extracted(raw, now=None):
         "currency": _str(raw.get("currency")) or "EUR",
         "is_freebet": 1 if raw.get("is_freebet") else 0,
         "status": raw.get("status") if raw.get("status") in STATUSES else "pending",
+        "status_raw": _str(raw.get("status_raw")),
         "payout": _num(raw.get("payout")),
         "is_parlay": 1 if raw.get("is_parlay") else 0,
         "legs": raw.get("legs") or [],
@@ -130,6 +131,7 @@ def clean_extracted(raw, now=None):
         h, a = split_event(b["event"])
         b["home"] = b["home"] or h
         b["away"] = b["away"] or a
+    _cashout_check(b, reasons)
     if (not b["odds"] or b["odds"] <= 1.0) and b["stake"] and b["payout"] and not b["is_freebet"]:
         # Histories like Winamax's show no odds, only the stake and the gross
         # return: a winning bet's odds follow exactly from them.
@@ -159,6 +161,45 @@ def clean_extracted(raw, now=None):
     b["review_reasons"] = "; ".join(reasons)
     b["dedup_key"] = dedup_key(b)
     return b
+
+
+# The words bookmakers print for a bet closed early. ("Cerrada" alone is not
+# one: many books call every settled bet "cerrada".)
+CASHOUT_WORDS = re.compile(r"cash\s*-?\s*out|retirad[ao]|vendid[ao]|cobro anticipado|cerrad[ao] con|"
+                           r"cerrar apuesta|cobrar apuesta|cobrad[ao] (?:con|anticipad)", re.I)
+
+
+def _cashout_check(b, reasons):
+    """The model's status is only one signal: the printed result word and the
+    money also tell a cash-out apart."""
+    st, pay, stake, odds = b["status"], b["payout"], b["stake"], b["odds"]
+    if st == "cashout":
+        if pay is None:
+            reasons.append("cashout sin importe cobrado")
+        return
+    if b.get("status_raw") and CASHOUT_WORDS.search(b["status_raw"]):
+        b["status"] = "cashout"
+        if pay is None:
+            reasons.append("cashout sin importe cobrado")
+        return
+    if not pay or not stake or b["is_freebet"] or b["is_parlay"] and not odds:
+        return
+    if st == "won" and odds and abs(pay - (odds - 1) * stake) <= 0.02 * stake + 0.05:
+        b["payout"] = round(pay + stake, 2)           # the net winnings were read: make it the return
+        return
+    if st == "lost" and odds and abs(pay - odds * stake) <= 0.02 * pay + 0.05:
+        b["payout"] = 0.0                              # the potential return was read, not a payment
+        return
+    why = None
+    if st == "lost" and pay > 0.01:
+        why = "perdida pero cobró %.2f €" % pay                   # a lost bet pays nothing
+    elif st == "won" and odds and pay < odds * stake * 0.97 - 0.05:
+        why = "cobró %.2f € de %.2f € posibles" % (pay, odds * stake)
+    elif st == "void" and abs(pay - stake) > 0.02 * stake + 0.05:
+        why = "nula pero cobró %.2f € de %.2f €" % (pay, stake)
+    if why:
+        b["status"] = "cashout"
+        reasons.append("cashout deducido: " + why)
 
 
 DEDUCED = ("partido deducido", "fecha deducida")

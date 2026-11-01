@@ -62,7 +62,9 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         if old:
             matched.add(old["id"])
             fill_gaps(user_id, old, b)
-            if b["status"] != "pending" and b["status"] != old["status"]:
+            # a later read that misses the cash-out (plain won/lost) doesn't undo it
+            keep = old["status"] == "cashout" and b["status"] in ("won", "lost")
+            if b["status"] != "pending" and b["status"] != old["status"] and not keep:
                 db.settle(user_id, old["id"], b["status"], b["payout"])
                 updated.append((old["id"], old["status"], b["status"]))
             else:

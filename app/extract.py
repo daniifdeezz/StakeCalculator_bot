@@ -53,7 +53,7 @@ BET_SCHEMA = {
         "ticket_id", "placed_at", "sport", "competition", "event",
         "home", "away", "kickoff", "is_live", "market_raw", "market_type",
         "selection", "team_side", "line", "home_handicap", "odds", "stake",
-        "currency", "is_freebet", "status", "payout", "is_parlay", "legs",
+        "currency", "is_freebet", "status", "status_raw", "payout", "is_parlay", "legs",
         "confidence", "doubts",
     ],
     "properties": {
@@ -77,6 +77,7 @@ BET_SCHEMA = {
         "currency": {"type": "string"},
         "is_freebet": {"type": "boolean"},
         "status": {"type": "string", "enum": list(STATUSES)},
+        "status_raw": _nullable("string"),
         "payout": _nullable("number"),
         "is_parlay": {"type": "boolean"},
         "legs": {"type": "array", "items": LEG_SCHEMA},
@@ -108,7 +109,8 @@ Fields
 - market_raw: the market and selection text exactly as printed, e.g. "Hándicap (0:1) - Empate", "Total de goles - Más de 2.5".
 - selection: short human label in Spanish, e.g. "Real Madrid (-1) EH", "Empate (Real Madrid -1) EH", "Más de 2.5", "Getafe AH +0.25".
 - odds: decimal odds of the slip (convert "2,10" -> 2.10; fractional -> decimal). stake: amount risked. payout: amount returned/paid if settled (gross, stake included) or the cash-out amount. Numbers use a dot as decimal separator, no currency symbols.
-- status: pending (abierta/en curso/pendiente), won (ganada/ganado), lost (perdida/perdido), void (nula/reembolsada/anulada/anulado), half_won, half_lost (asian quarter lines settled half), cashout (cerrada con cash out).
+- status: pending (abierta/en curso/pendiente), won (ganada/ganado), lost (perdida/perdido), void (nula/reembolsada/anulada/anulado), half_won, half_lost (asian quarter lines settled half), cashout (closed early for money: "Cash Out", "Cashout", "Cash out realizado", "Cerrada con Cash Out", "Retirada", "Vendida", "Cobro anticipado", "Cerrar apuesta" done, Betfair's "Cash Out" tag or "Cobrado con Cash Out"; the amount shown is the payout). A cashed-out bet often still shows the original odds and potential winnings: the status is cashout, payout = the cash-out amount, never the potential return. "Pago anticipado" (bet365 early payout, two goals ahead) is won, not cashout.
+- status_raw: the result word(s) exactly as printed on the slip ("Ganada", "Perdida", "Cash Out", "Cashout 5,96 €"...), null if none is visible.
 - is_live: placed in play (directo/en vivo). is_freebet: paid with a free bet / apuesta gratis / bono.
 - is_parlay: combinada/múltiple/acumulada with several selections; then fill legs (one per selection) and put the combined odds in odds. market_type of a parlay = OTHER. A "bet builder"/"crea tu apuesta" on one match is also a parlay.
 
