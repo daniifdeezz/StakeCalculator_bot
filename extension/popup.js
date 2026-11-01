@@ -24,11 +24,12 @@ async function call(name, args = []) {
 }
 
 // Remember the last numbers used.
-chrome.storage.local.get(["start", "count"], (v) => {
+chrome.storage.local.get(["start", "count", "pages"], (v) => {
   if (v.start) $("start").value = v.start;
   if (v.count) $("count").value = v.count;
+  if (v.pages) $("pages").value = v.pages;
 });
-for (const id of ["start", "count"]) {
+for (const id of ["start", "count", "pages"]) {
   $(id).addEventListener("change", () => chrome.storage.local.set({ [id]: $(id).value }));
 }
 
@@ -38,22 +39,29 @@ $("run").addEventListener("click", () => {
 });
 $("number").addEventListener("click", () => call("number"));
 $("learn").addEventListener("click", () => call("learn"));
+$("paginate").addEventListener("click", () => {
+  chrome.storage.local.set({ pages: $("pages").value });
+  call("pages", [{ pages: $("pages").value }]);
+});
+$("learnNext").addEventListener("click", () => call("learnNext"));
 
-// Is there a taught toggle for this site?
+// Taught buttons for this site, with a way to forget them.
 (async () => {
   try {
     const tab = await activeTab();
     const host = new URL(tab.url).hostname.replace(/^www\./, "");
-    const key = "sig:" + host;
-    chrome.storage.local.get(key, (v) => {
-      if (!v[key]) return;
-      const box = $("learned");
-      box.textContent = "Desplegable aprendido para " + host + " ✓ ";
-      const forget = document.createElement("button");
-      forget.className = "link";
-      forget.textContent = "olvidar";
-      forget.addEventListener("click", () => chrome.storage.local.remove(key, () => (box.textContent = "Olvidado.")));
-      box.appendChild(forget);
-    });
+    for (const [prefix, box, what] of [["sig:", "learned", "Desplegable"], ["next:", "learnedNext", "Botón siguiente"]]) {
+      const key = prefix + host;
+      chrome.storage.local.get(key, (v) => {
+        if (!v[key]) return;
+        const el = $(box);
+        el.textContent = what + " aprendido para " + host + " ✓ ";
+        const forget = document.createElement("button");
+        forget.className = "link";
+        forget.textContent = "olvidar";
+        forget.addEventListener("click", () => chrome.storage.local.remove(key, () => (el.textContent = "Olvidado.")));
+        el.appendChild(forget);
+      });
+    }
   } catch (_) {}
 })();

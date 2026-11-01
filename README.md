@@ -108,6 +108,13 @@ una y copia todo el texto (o lo descarga como `.txt`).
    solo esas apuestas, desplegadas.
 4. Pégalo en el bot o en `/web`, o manda el `.txt` al bot como archivo.
 
+**Winamax (apuestas finalizadas, por páginas):** ahí todo está a la vista; solo
+hay que pasar páginas. Ve a la página por la que quieras empezar, abre la
+extensión, pon **Cuántas páginas** y pulsa **Pasar páginas y copiar**: copia
+cada página, pulsa «siguiente», espera a que cambie y sigue; para sola en la
+última. Si no encuentra el botón «siguiente», usa **🎯 Enseñar el botón «página
+siguiente»** y haz clic en él una vez.
+
 **Si no despliega nada** (el botón de la casa es solo una flecha o tiene otro
 texto): pulsa **🎯 Enseñar el botón de desplegar** y haz clic en el desplegable
 de UNA apuesta. Lo recuerda para esa web.

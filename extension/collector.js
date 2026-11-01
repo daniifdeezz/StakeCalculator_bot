@@ -303,6 +303,113 @@
     ]);
   }
 
+  // ── paging: lists where everything is visible but split into pages
+  //    (Winamax "apuestas finalizadas"): copy each page, go to the next ─────
+  const NEXT_TEXT = /^\s*(siguiente|p[aá]gina\s+siguiente|next|next\s+page|suivante?|›|»|>|→|⟩)\s*$/i;
+  const NEXT_LABEL = /(siguiente|next|suivant)/i;
+  const isDisabled = (el) => el.disabled || el.getAttribute("aria-disabled") === "true"
+    || /(^|[\s_-])disabled([\s_-]|$)/i.test(typeof el.className === "string" ? el.className : "");
+  // Pagination links usually stay on the page (the site's own router); a link
+  // to another site or path would unload this script, so it's never used.
+  function leavesPage(el) {
+    const a = el.closest("a[href]");
+    if (!a) return false;
+    const href = a.getAttribute("href") || "";
+    if (href === "" || href.startsWith("#") || href.startsWith("javascript:") || href.startsWith("?")) return false;
+    try { const u = new URL(href, location.href); return u.origin !== location.origin || u.pathname !== location.pathname; }
+    catch (_) { return true; }
+  }
+  function currentPage() {
+    const cur = document.querySelector('[aria-current="page"], [aria-current="true"]');
+    if (cur && /^\s*\d{1,4}\s*$/.test(cur.innerText || "")) return parseInt(cur.innerText, 10);
+    for (const el of document.querySelectorAll("button, a, li, span")) {
+      const t = (el.innerText || "").trim();
+      const cls = typeof el.className === "string" ? el.className : "";
+      if (/^\d{1,4}$/.test(t) && /(active|selected|current)/i.test(cls) && visible(el)) return +t;
+    }
+    return null;
+  }
+  async function findNext() {
+    const taught = await storageGet("next:" + host);
+    if (taught) {
+      const f = bySignature(taught).filter((el) => !leavesPage(el));
+      if (f.length) return f[f.length - 1];                           // the bottom-most one
+    }
+    const found = [];
+    for (const el of document.querySelectorAll("button, a, [role=button]")) {
+      if (!visible(el) || leavesPage(el)) continue;
+      const label = (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "");
+      if (NEXT_TEXT.test((el.innerText || "").trim()) || NEXT_LABEL.test(label)) found.push(el);
+    }
+    if (found.length) return found[found.length - 1];
+    const n = currentPage();                                         // numbered pages: n + 1
+    if (n) {
+      for (const el of document.querySelectorAll("button, a, [role=button], li")) {
+        if ((el.innerText || "").trim() === String(n + 1) && visible(el) && !leavesPage(el)) return clickable(el);
+      }
+    }
+    return null;
+  }
+  function pageText() {
+    panelHost.style.display = "none";
+    clearBadges();
+    const text = (document.querySelector("main") || document.body).innerText;
+    panelHost.style.display = "";
+    return text.replace(/\n{3,}/g, "\n\n").trim();
+  }
+  // Until the page text changes and then holds still for a moment.
+  async function waitChange(before, ms) {
+    let changed = null;
+    for (let waited = 0; waited < ms; waited += 200) {
+      await sleep(200);
+      const now = pageText();
+      if (now !== before) {
+        if (changed === now) return true;                             // same twice in a row: settled
+        changed = now;
+      }
+    }
+    return changed !== null;
+  }
+  async function realClick(el) {
+    try { return await trustedClick(el); } catch (_) { return false; }
+  }
+
+  function finishPages(texts, stopped, reason) {
+    const text = texts.join("\n\n");
+    window.__betTracker.lastText = text;
+    msg((stopped ? "Parado. " : "✅ Listo. ") + texts.length + " página" + (texts.length === 1 ? "" : "s")
+        + " copiada" + (texts.length === 1 ? "" : "s") + (reason ? " (" + reason + ")" : "") + ". "
+        + "Pégalo en el bot o en /web, o descárgalo y mándalo al bot.");
+    buttons([
+      ["Copiar", async () => {
+        try { await navigator.clipboard.writeText(text); msg("✅ Copiado. Ya puedes pegarlo en el bot o en /web."); }
+        catch (_) { msg("No se pudo copiar: usa Descargar .txt."); }
+      }, true],
+      ["Descargar .txt", () => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+        a.download = "apuestas_" + host.split(".")[0] + "_" + texts.length + "pag.txt";
+        a.click();
+      }],
+      ["Cerrar", closePanel],
+    ]);
+  }
+
+  function learnClick(storageKey, prompt, done) {
+    showPanel();
+    msg(prompt);
+    buttons([["Cancelar", () => { document.removeEventListener("click", onClick, true); closePanel(); }]]);
+    const onClick = async (e) => {
+      if (e.composedPath().includes(panelHost)) return;
+      document.removeEventListener("click", onClick, true);
+      const sig = signature(e.target);
+      await storageSet(storageKey + host, sig);
+      msg("✅ Aprendido (" + (sig.text || sig.tag + (sig.classes[0] ? "." + sig.classes[0] : "")) + "). " + done(sig));
+      buttons([["Cerrar", closePanel]]);
+    };
+    document.addEventListener("click", onClick, true);
+  }
+
   window.__betTracker = {
     async run(opts = {}) {
       const start = Math.max(1, parseInt(opts.start, 10) || 1);
@@ -331,19 +438,46 @@
     },
 
     learn() {
+      learnClick("sig:", "🎯 Pulsa ahora en el desplegable de UNA apuesta (la flecha o el texto que abre sus detalles).",
+        (sig) => "Veo " + bySignature(sig).length + " como ese. Abre la extensión y pulsa Empezar.");
+    },
+
+    learnNext() {
+      learnClick("next:", "🎯 Pulsa ahora el botón de PÁGINA SIGUIENTE (la flecha o el número). Se abrirá la página siguiente; no pasa nada.",
+        () => "Vuelve a la página por la que quieras empezar, abre la extensión y pulsa «Pasar páginas».");
+    },
+
+    async pages(opts = {}) {
+      const total = Math.max(1, parseInt(opts.pages, 10) || 5);
+      state.stop = false;
       showPanel();
-      msg("🎯 Pulsa ahora en el desplegable de UNA apuesta (la flecha o el texto que abre sus detalles).");
-      buttons([["Cancelar", () => { document.removeEventListener("click", onClick, true); closePanel(); }]]);
-      const onClick = async (e) => {
-        if (e.composedPath().includes(panelHost)) return;
-        document.removeEventListener("click", onClick, true);
-        const sig = signature(e.target);
-        await storageSet("sig:" + host, sig);
-        msg("✅ Aprendido (" + (sig.text || sig.tag + (sig.classes[0] ? "." + sig.classes[0] : "")) + "). "
-            + "Veo " + bySignature(sig).length + " como ese. Abre la extensión y pulsa Empezar.");
-        buttons([["Cerrar", closePanel]]);
-      };
-      document.addEventListener("click", onClick, true);
+      buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
+      const texts = [];
+      let reason = "";
+      let before = pageText();
+      for (let i = 1; i <= total && !state.stop; i++) {
+        msg("Copiando la página " + i + " de " + total + "…");
+        await waitChange("", 600);                                    // let it finish rendering
+        before = pageText();
+        texts.push(before);
+        if (i === total) break;
+        const next = await findNext();
+        if (!next || isDisabled(next)) {
+          reason = next ? "era la última" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón siguiente»";
+          break;
+        }
+        next.click();                                                 // script click first…
+        if (!(await waitChange(before, 5000))) {
+          // …and a real one if the site ignored it
+          if (!(await realClick(next)) || !(await waitChange(before, 8000))) {
+            reason = "la página no cambió al pasar: puede que fuera la última";
+            break;
+          }
+        }
+        window.scrollTo(0, 0);
+      }
+      try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {}
+      finishPages(texts, state.stop, reason);
     },
   };
 })();

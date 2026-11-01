@@ -8,6 +8,7 @@
   body { margin: 0; width: 280px; padding: 14px; background: var(--bg); color: var(--ink);
          font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   h1 { font-size: 14px; margin: 0 0 8px; }
+  h2 { font-size: 13px; margin: 16px 0 6px; padding-top: 12px; border-top: 1px solid var(--border); }
   .row { display: flex; gap: 8px; }
   label { flex: 1; display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; }
   input { font: inherit; font-size: 15px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border);
@@ -22,6 +23,7 @@
 </head>
 <body>
   <h1>BetTracker</h1>
+  <h2 style="margin-top:0;padding-top:0;border:0">Apuestas que hay que desplegar (Betfair)</h2>
   <div class="row">
     <label>Desde la nº <input type="number" id="start" min="1" value="1"></label>
     <label>Cuántas <input type="number" id="count" min="1" value="20"></label>
@@ -31,6 +33,15 @@
   <button id="number">🔢 Numerar las apuestas en la página</button>
   <button id="learn">🎯 Enseñar el botón de desplegar</button>
   <div class="small" id="learned"></div>
+
+  <h2>Apuestas por páginas (Winamax: apuestas finalizadas)</h2>
+  <div class="row">
+    <label>Cuántas páginas <input type="number" id="pages" min="1" value="5"></label>
+  </div>
+  <div class="small">Empieza en la página en la que estés: ve antes a la que quieras.</div>
+  <button class="primary" id="paginate">Pasar páginas y copiar</button>
+  <button id="learnNext">🎯 Enseñar el botón «página siguiente»</button>
+  <div class="small" id="learnedNext"></div>
   <div id="status"></div>
   <script src="popup.js"></script>
 </body>
