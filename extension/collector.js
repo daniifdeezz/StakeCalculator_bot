@@ -206,21 +206,60 @@
     return r.top > 70 && r.bottom < innerHeight - 30 && r.width > 0; };
   // A real mouse click through the browser's debugger (background page),
   // only once the target itself is under the pointer.
+  // Room below the last bet so the last ones can also scroll up clear of a
+  // bet-slip bar or our panel. Added only when a click is blocked: on pages
+  // that load more bets on reaching the bottom it would stop that.
+  let rooms = [];
+  function addRooms(el) {
+    if (rooms.length) return;
+    const where = [document.body];
+    const inner = boxes().find((sc) => sc !== document.scrollingElement && sc.contains(el));
+    if (inner) where.push(inner);                      // the list scrolls inside its own box
+    for (const w of where) {
+      const room = document.createElement("div");
+      room.style.cssText = "height:75vh;pointer-events:none";
+      room.setAttribute("aria-hidden", "true");
+      w.appendChild(room);
+      rooms.push(room);
+    }
+  }
+  function clearRooms() { rooms.forEach((r) => r.remove()); rooms = []; }
+
+  // Where to put the toggle on each attempt: centre, then high (below a
+  // sticky header), then low — whatever covers it (a bet slip bar at the
+  // bottom, a header at the top) is somewhere else.
+  const SPOTS = [0.5, 0.25, 0.7, 0.15];
   async function trustedClick(t) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < SPOTS.length; attempt++) {
       if (!t.isConnected) return false;
-      if (attempt || !inView(t)) t.scrollIntoView({ block: "center", behavior: "instant" });
+      if (attempt || !inView(t)) {
+        if (attempt) addRooms(t);
+        const r0 = t.getBoundingClientRect();
+        window.scrollBy({ top: r0.top + r0.height / 2 - innerHeight * SPOTS[attempt], behavior: "instant" });
+        for (const sc of boxes()) {                      // lists that scroll inside a box
+          if (sc === document.scrollingElement || !sc.contains(t)) continue;
+          const b = sc.getBoundingClientRect(), r1 = t.getBoundingClientRect();
+          sc.scrollBy({ top: r1.top - (b.top + b.height * SPOTS[attempt]), behavior: "instant" });
+        }
+      }
       await settle(t);
       const r = t.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      const hit = document.elementFromPoint(x, y);
-      if (hit && (hit === t || t.contains(hit) || hit.contains(t))) {
-        const res = await chrome.runtime.sendMessage({ trustedClick: { x, y } });
-        if (!res || !res.ok) throw new Error((res && res.error) || "sin respuesta");
-        return true;
+      let hit = document.elementFromPoint(x, y);
+      const ours = hit === panelHost;
+      if (ours) {                                        // our own panel is in the way: hide it for the click
+        panelHost.style.visibility = "hidden";
+        hit = document.elementFromPoint(x, y);
       }
-      window.scrollBy(0, -120);                       // something covers it (a sticky header...)
-      await sleep(150);
+      try {
+        if (hit && (hit === t || t.contains(hit) || hit.contains(t))) {
+          const res = await chrome.runtime.sendMessage({ trustedClick: { x, y } });
+          if (!res || !res.ok) throw new Error((res && res.error) || "sin respuesta");
+          return true;
+        }
+      } finally {
+        if (ours) panelHost.style.visibility = "";
+      }
     }
     return false;
   }
@@ -231,6 +270,11 @@
     }
     return out;
   }
+
+  // scrolling containers, looked up once per run (it reads the style of
+  // every div: too slow to repeat for every bet)
+  let scrollBoxes = null;
+  const boxes = () => scrollBoxes || (scrollBoxes = scrollables());
 
   // ── the run: bets start..start+count-1, one at a time ───────────────────
   // Several bets are clicked in a row and then awaited together (the site
@@ -245,6 +289,9 @@
     const tried = new Map();            // key -> tries
     const lens = new Map();             // key -> card text length while closed (taught toggles)
     let probes = 0, idle = 0, lastLen = document.body.innerText.length;
+    // room below the last bet, so the last ones can also scroll up to the
+    // middle of the screen (clear of a bet slip bar or our own panel)
+    scrollBoxes = null;
 
     // Open = the toggle says so AND the card has grown (some sites flip the
     // label at once and fetch the details afterwards). If a card never grows
@@ -308,6 +355,7 @@
     } catch (e) {
       res.error = String(e.message || e);
     }
+    clearRooms();
     if (res.trusted) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
     for (let k = 0, prev = -1; k < 20; k++) {                // let the last details finish loading
       const len = document.body.innerText.length;
