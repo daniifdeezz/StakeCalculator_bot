@@ -48,8 +48,16 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     # without one can't take the stored bet that the reference identifies.
     order = sorted(range(len(cleaned)), key=lambda i: (not cleaned[i]["ticket_id"], i))
     matched, inserted_from, unreadable = set(), {}, 0
+    seen_tickets = []                                  # references already handled in this upload
     for i in order:
         b = cleaned[i]
+        # A reference is unique: the same one twice in one upload is the same
+        # bet copied twice (a page that repeats each card), never a twin.
+        if b["ticket_id"] and any(db.same_ticket(b["ticket_id"], t) for t in seen_tickets):
+            dups += 1
+            continue
+        if b["ticket_id"]:
+            seen_tickets.append(b["ticket_id"])
         # Two identical slips in the SAME screenshot are two bets (the same
         # line taken twice). Across screenshots of one album they may be the
         # same slip seen twice (scrolled captures overlap), so those still

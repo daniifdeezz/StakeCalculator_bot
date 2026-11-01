@@ -132,3 +132,21 @@ def test_later_read_does_not_undo_a_cashout(fresh_db, monkeypatch):
     ingest(monkeypatch, [raw_bet(**dict(BASE, status="cashout", payout=6.0))])
     ingest(monkeypatch, [raw_bet(**dict(BASE, status="won", payout=18.0))], text="historial")
     assert db.bets_where(UID)[0]["status"] == "cashout"
+
+
+def test_same_reference_twice_in_one_paste_is_one_bet(fresh_db, monkeypatch):
+    # a page that repeats every card (Betfair, extension 2.3.x) -> each bet x4 in the text
+    bets = []
+    for k in range(3):
+        bets += [raw_bet(**dict(BASE, ticket_id="O/14203801/000243%d" % k,
+                                placed_at="2026-11-01 1%d:00" % k))] * 4
+    r = ingest(monkeypatch, bets, text="historial")
+    assert len(r["new"]) == 3 and r["dups"] == 9
+    # pasting it again: all known
+    r = ingest(monkeypatch, bets, text="historial")
+    assert len(r["new"]) == 0 and r["dups"] == 12
+
+
+def test_identical_rows_without_reference_are_still_twins(fresh_db, monkeypatch):
+    r = ingest(monkeypatch, [raw_bet(**BASE)] * 2, text="historial")
+    assert len(r["new"]) == 2

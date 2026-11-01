@@ -133,9 +133,14 @@
     }
     return text.replace(/\s+/g, " ").trim().slice(0, 160);
   }
+  // The bet's own reference: shown only with its details (Betfair "ID de
+  // Apuesta", Winamax "Ref:"...).
+  const BET_ID = /(?:ID de (?:la )?apuesta|Ref(?:erencia)?\.?:|N[º°o]\.? de apuesta:?)\s*\n?\s*([A-Z0-9][A-Z0-9/ -]{2,}[A-Z0-9])/i;
+  const betId = (card) => { const m = BET_ID.exec(card.innerText || ""); return m ? m[1].replace(/\s+/g, "") : ""; };
   const isOpen = (el, sig, card, closedLen) => el.isConnected && (el.getAttribute("aria-expanded") === "true"
     || OPENED.test((el.innerText || "").trim())
-    || (!!sig && closedLen > 0 && (card.innerText || "").length > closedLen + 20));
+    || (!!sig && closedLen > 0 && (card.innerText || "").length > closedLen + 20)
+    || !!betId(card));                                 // its details (with the reference) already show
 
   // card + head per toggle, computed once: reading innerText of every card on
   // every check was most of the time on long pages
@@ -154,13 +159,22 @@
     let els = byText(CLOSED).concat(byText(OPENED));
     if (!els.length && sig) els = bySignature(sig);
     els = [...new Set(els)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-    const seen = {};
-    return els.map((el) => {
+    const seen = {}, cards = [], ids = new Set();
+    const out = [];
+    for (const el of els) {
       const { card, head: h } = cardAndHead(el);
+      // one bet per card, whatever number of matching controls it holds
+      // (Betfair has rendered the toggle several times per card)
+      if (cards.slice(-4).some((c) => c === card || c.contains(card) || card.contains(c))) continue;
+      const id = betId(card);
+      if (id && ids.has(id)) continue;                 // the same bet drawn twice
+      cards.push(card);
+      if (id) ids.add(id);
       seen[h] = (seen[h] || 0) + 1;
       const key = h + "#" + seen[h];                   // two identical bets: #1 and #2
-      return { el, card, key, open: isOpen(el, sig, card, (lens && lens.get(key)) || 0) };
-    });
+      out.push({ el, card, key, open: isOpen(el, sig, card, (lens && lens.get(key)) || 0) });
+    }
+    return out;
   }
 
   // Small numbers next to each bet, so "empezar en la nº" is easy to pick.
@@ -204,20 +218,17 @@
   }
   const inView = (el) => { const r = el.getBoundingClientRect();
     return r.top > 70 && r.bottom < innerHeight - 30 && r.width > 0; };
-  // A real mouse click through the browser's debugger (background page),
-  // only once the target itself is under the pointer.
   // Room below the last bet so the last ones can also scroll up clear of a
   // bet-slip bar or our panel. Added only when a click is blocked: on pages
   // that load more bets on reaching the bottom it would stop that.
   let rooms = [];
   function addRooms(el) {
     if (rooms.length) return;
-    const where = [document.body];
-    const inner = boxes().find((sc) => sc !== document.scrollingElement && sc.contains(el));
-    if (inner) where.push(inner);                      // the list scrolls inside its own box
+    // the page and every box that scrolls the list (nested ones too)
+    const where = [document.body].concat(boxes().filter((sc) => sc !== document.scrollingElement && sc.contains(el)));
     for (const w of where) {
       const room = document.createElement("div");
-      room.style.cssText = "height:75vh;pointer-events:none";
+      room.style.cssText = "height:75vh;pointer-events:none;flex:none";
       room.setAttribute("aria-hidden", "true");
       w.appendChild(room);
       rooms.push(room);
@@ -225,13 +236,30 @@
   }
   function clearRooms() { rooms.forEach((r) => r.remove()); rooms = []; }
 
-  // Where to put the toggle on each attempt: centre, then high (below a
-  // sticky header), then low — whatever covers it (a bet slip bar at the
-  // bottom, a header at the top) is somewhere else.
+  // The fixed or sticky thing (bet slip, banner, header, our panel) that
+  // covers a point, so it can be hidden for one click. Null if what covers it
+  // scrolls with the page.
+  function fixedCover(hit, t) {
+    for (let n = hit; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (n.contains(t)) return null;                  // an ancestor of the toggle: not a cover
+      const pos = getComputedStyle(n).position;
+      if (pos === "fixed" || pos === "sticky") return n;
+    }
+    return null;
+  }
+  const describe = (el) => el ? (el.tagName.toLowerCase() + (el.id ? "#" + el.id : "")
+    + (el.classList.length ? "." + [...el.classList].slice(0, 2).join(".") : "")
+    + ((el.innerText || "").trim() ? " «" + (el.innerText || "").trim().slice(0, 25).replace(/\s+/g, " ") + "»" : "")) : "nada";
+
+  // A real mouse click through the browser's debugger (background page),
+  // only once the target itself is under the pointer. Where to put the toggle
+  // on each attempt: centre, then high (below a sticky header), then low.
   const SPOTS = [0.5, 0.25, 0.7, 0.15];
+  let lastWhy = "";
   async function trustedClick(t) {
+    lastWhy = "";
     for (let attempt = 0; attempt < SPOTS.length; attempt++) {
-      if (!t.isConnected) return false;
+      if (!t.isConnected) { lastWhy = "la página la volvió a dibujar"; return false; }
       if (attempt || !inView(t)) {
         if (attempt) addRooms(t);
         const r0 = t.getBoundingClientRect();
@@ -239,16 +267,21 @@
         for (const sc of boxes()) {                      // lists that scroll inside a box
           if (sc === document.scrollingElement || !sc.contains(t)) continue;
           const b = sc.getBoundingClientRect(), r1 = t.getBoundingClientRect();
-          sc.scrollBy({ top: r1.top - (b.top + b.height * SPOTS[attempt]), behavior: "instant" });
+          sc.scrollBy({ top: r1.top + r1.height / 2 - (b.top + b.height * SPOTS[attempt]), behavior: "instant" });
         }
       }
       await settle(t);
       const r = t.getBoundingClientRect();
-      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (r.bottom < 0 || r.top > innerHeight) { lastWhy = "no consigo llevarla a la pantalla"; continue; }
+      const x = r.left + r.width / 2, y = Math.min(Math.max(r.top + r.height / 2, 2), innerHeight - 2);
       let hit = document.elementFromPoint(x, y);
-      const ours = hit === panelHost;
-      if (ours) {                                        // our own panel is in the way: hide it for the click
-        panelHost.style.visibility = "hidden";
+      const hidden = [];
+      // hide whatever fixed thing covers it (our panel, a bet slip bar...) for this click
+      for (let k = 0; k < 4 && hit && !(hit === t || t.contains(hit) || hit.contains(t)); k++) {
+        const cover = hit === panelHost ? panelHost : fixedCover(hit, t);
+        if (!cover) break;
+        hidden.push([cover, cover.style.visibility]);
+        cover.style.visibility = "hidden";
         hit = document.elementFromPoint(x, y);
       }
       try {
@@ -257,8 +290,9 @@
           if (!res || !res.ok) throw new Error((res && res.error) || "sin respuesta");
           return true;
         }
+        lastWhy = "tapada por " + describe(hit);
       } finally {
-        if (ours) panelHost.style.visibility = "";
+        for (const [el, v] of hidden.reverse()) el.style.visibility = v;
       }
     }
     return false;
@@ -352,6 +386,28 @@
         if (idle >= 4) break;                          // the list has no more bets
         msg("Cargando más apuestas… (hay " + items.length + ", necesito hasta la nº " + last + ")");
       }
+      // Last pass, one by one with more patience, for what is still closed
+      // (often the last bets of the list): and say why if one still fails.
+      res.failed = [];
+      for (let pass = 0; pass < 2 && !state.stop; pass++) {
+        const items = scan(sig, lens);
+        const left = items.slice(start - 1, last).filter((it) => !it.open);
+        if (!left.length) break;
+        msg("Repasando " + left.length + " que siguen cerradas…");
+        res.failed = [];
+        for (const stale of left) {
+          if (state.stop) break;
+          const it = scan(sig, lens).find((x) => x.key === stale.key) || stale;
+          if (it.open) continue;
+          const n = items.indexOf(stale) + 1;
+          lens.set(it.key, (it.card.innerText || "").length);
+          let clicked = true;
+          if (res.trusted) clicked = await trustedClick(it.el);
+          else synthClick(it.el);
+          const ok = clicked && await waitOpen([it], 6000);
+          if (!ok) res.failed.push("nº " + n + " (" + (clicked ? "pulsada, pero no se abrió" : lastWhy || "no la pude pulsar") + ")");
+        }
+      }
     } catch (e) {
       res.error = String(e.message || e);
     }
@@ -373,7 +429,9 @@
   function finish(r, start, stopped) {
     window.__betTracker.lastText = r.text;
     const end = start + r.done - 1;
-    const warn = r.opened < r.done ? " ⚠️ " + (r.done - r.opened) + " sin abrir" + (r.error ? " (" + r.error + ")" : "") + "." : "";
+    const why = r.failed && r.failed.length ? ": " + r.failed.slice(0, 6).join(", ") + (r.failed.length > 6 ? "…" : "") : "";
+    const warn = r.opened < r.done ? " ⚠️ " + (r.done - r.opened) + " sin abrir" + why + (r.error ? " (" + r.error + ")" : "")
+      + ". Si se repite, mándame este mensaje." : "";
     msg((stopped ? "Parado. " : r.opened ? "✅ Listo. " : "⚠️ ")
         + (r.done ? "Apuestas nº " + start + " a " + end + ": " + r.opened + " de " + r.done + " abiertas." : "No hay apuestas en ese rango.")
         + warn + " Copia el texto y pégalo en el bot o en /web (o descárgalo y mándalo al bot).");
