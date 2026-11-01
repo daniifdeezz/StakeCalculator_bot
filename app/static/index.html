@@ -88,6 +88,13 @@ tr.selected td { background: var(--surface-2); }
 .view .n { opacity: .75; margin-left: 4px; }
 .fit { display: inline-block; margin-top: 2px; border-radius: 6px; padding: 0 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); }
 .fit.many { background: var(--warn-bg); color: var(--warn-ink); }
+.qtips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.qtip { border: 1px solid var(--accent); color: var(--accent); background: var(--surface); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; font-weight: 600; }
+.qtip:hover { background: var(--accent); color: var(--accent-ink); }
+.qtips.many .qtip { border-color: var(--warn-ink); color: var(--warn-ink); }
+.qtips.many .qtip:hover { background: var(--warn-ink); color: var(--surface); }
+.qtips select { max-width: 9.5em; padding: 3px 6px; font-size: 13px; }
+#view-save:empty { display: none; }
 #tip-filters table td { white-space: nowrap; }
 .badge { display: inline-block; border-radius: 6px; padding: 0 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
@@ -164,7 +171,7 @@ tr.selected td { background: var(--surface-2); }
     </div>
 
     <h3>Por guardar <span class="muted" id="draft-count"></span></h3>
-    <p class="muted small" style="margin-top:0">Revisa, corrige lo que haga falta (se guarda al salir de cada celda) y asigna el tipster.</p>
+    <p class="muted small" style="margin-top:0">Corrige lo que haga falta (se guarda al salir de cada celda) y pulsa el tipster de cada apuesta: se guarda al momento. Los botones salen de tus filtros; para otro, usa «Otro…».</p>
     <div class="views" id="draft-views" role="group" aria-label="Vistas"></div>
     <div class="row" style="margin-bottom:8px">
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
@@ -177,14 +184,14 @@ tr.selected td { background: var(--surface-2); }
       <div class="tablewrap"><table class="cards"></table></div>
       <div class="row" style="margin-top:8px"><button class="btn" id="tf-new">➕ Nuevo filtro</button></div>
     </div>
-    <div class="row" style="margin-bottom:8px">
-      <label class="small"><input type="checkbox" id="draft-all"> Todas las visibles</label>
-      <select id="draft-bulk-tip"></select>
-      <button class="btn" id="draft-apply">Aplicar tipster a las marcadas</button>
-    </div>
+    <div id="save-msg"></div>
+    <div id="view-save" style="margin-bottom:8px"></div>
     <div class="tablewrap"><table id="drafts" class="cards"></table></div>
     <div class="actions row">
-      <button class="btn primary" id="draft-save">Guardar marcadas</button>
+      <label class="small"><input type="checkbox" id="draft-all"> Todas las visibles</label>
+      <span class="small">Guardar marcadas como</span>
+      <select id="draft-bulk-tip"></select>
+      <button class="btn primary" id="draft-save">Guardar</button>
       <button class="btn danger" id="draft-discard">Descartar marcadas</button>
     </div>
     <div id="suggestions"></div>
@@ -324,7 +331,9 @@ async function newTipster() {
   return r.id;
 }
 function refreshTipsterSelects() {
-  $("#draft-bulk-tip").innerHTML = tipsterOptions(tipsters[0]?.id, {placeholder: "Elige tipster"});
+  const bulk = $("#draft-bulk-tip"), keepBulk = bulk.value;
+  bulk.innerHTML = tipsterOptions(null, {placeholder: "tipster…"});
+  if (+keepBulk) bulk.value = keepBulk;
   const keep = (sel, ph) => { const v = sel.value; sel.innerHTML = `<option value="0">${ph}</option>` + tipsterOptions(null, {allowNew: false}); sel.value = v; };
   keep($("#f-tip"), "Todos los tipsters");
   keep($("#s-tip"), "Todos los tipsters");
@@ -424,18 +433,10 @@ async function loadDrafts() {
   $("#draft-count").textContent = drafts.length ? `(${drafts.length})` : "";
   const t = $("#drafts");
   if (!drafts.length) { t.innerHTML = `<tr><td class="muted">No hay apuestas pendientes de guardar.</td></tr>`; renderViews(); return; }
-  // with view filters in use nothing is preselected: each bet's tipster is a conscious choice
-  const def = active().length ? null : tipsters[0]?.id;
   t.innerHTML = `<thead><tr><th></th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th></tr></thead><tbody>` +
     drafts.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" checked></td>${betCells(b)}
-      <td data-label="Tipster"><select class="tip">${tipsterOptions(b.tipster_id || def, {placeholder: b.tipster_id || def ? null : "Elige tipster"})}</select><div class="fitbox"></div></td></tr>`).join("") + "</tbody>";
-  $$("tbody tr", t).forEach(tr => {
-    const id = +tr.dataset.id;
-    wireRow(tr, id, () => {});
-    $(".tip", tr).addEventListener("change", async e => {
-      if (e.target.value === "new") { const nid = await newTipster(); e.target.innerHTML = tipsterOptions(nid); }
-    });
-  });
+      <td data-label="Tipster" class="tipcell"></td></tr>`).join("") + "</tbody>";
+  $$("tbody tr", t).forEach(tr => wireRow(tr, +tr.dataset.id, () => {}));
   renderViews();
 }
 
@@ -464,6 +465,7 @@ function renderViews() {
     if (f?.tipster_id) $("#draft-bulk-tip").value = f.tipster_id;
     renderViews();
   }));
+  $("#view-save").innerHTML = "";
   applyDraftView();
 }
 
@@ -480,12 +482,20 @@ function applyDraftView() {
     tr.hidden = !ok;
     $(".pick", tr).checked = ok;          // actions only touch what is on screen
     if (ok) shown++;
-    const who = [...new Set(f.map(filterName))];
-    $(".fitbox", tr).innerHTML = !who.length ? "" : who.length > 1
-      ? `<span class="fit many" title="Encaja con filtros de varios tipsters: elige tú">🎯 ${who.map(esc).join(" o ")}</span>`
-      : `<span class="fit" title="Encaja con su filtro (no se asigna sola)">🎯 ${esc(who[0])}</span>`;
+    renderTipCell(tr, b, f);
   });
   $("#draft-all").checked = shown > 0;
+  // one click for the whole view when its filter belongs to a tipster
+  const vt = view?.tipster_id && tipName(view.tipster_id);
+  $("#view-save").innerHTML = vt && shown ? `<button class="btn primary" id="view-save-btn" data-name="${esc(vt)}"></button>
+    <span class="muted small">Quita antes la marca ☑ de las que no sean suyas.</span>` : "";
+  if (vt && shown) $("#view-save-btn").addEventListener("click", () => {
+    const items = $$("#drafts tbody tr").filter(tr => !tr.hidden && $(".pick", tr)?.checked)
+      .map(tr => ({id: +tr.dataset.id, tipster_id: view.tipster_id}));
+    if (!items.length) return alert("No hay ninguna marcada.");
+    saveItems(items);
+  });
+  updateCounts();
   const tb = $("#drafts tbody");
   let empty = $("#drafts .none-shown");
   if (tb && !shown && !empty) tb.insertAdjacentHTML("beforeend", `<tr class="none-shown"><td colspan="8" class="muted">Ninguna apuesta pendiente encaja con esta vista.</td></tr>`);
@@ -552,24 +562,52 @@ $("#tf-new").addEventListener("click", async () => {
   renderTipFilters();
   $("#tip-filters tbody tr:last-child .tf-tip")?.focus();
 });
-$("#draft-all").addEventListener("change", e => $$("#drafts tbody tr").forEach(tr => { const c = $(".pick", tr); if (c && !tr.hidden) c.checked = e.target.checked; }));
+$("#draft-all").addEventListener("change", e => { $$("#drafts tbody tr").forEach(tr => { const c = $(".pick", tr); if (c && !tr.hidden) c.checked = e.target.checked; }); updateCounts(); });
 $("#draft-bulk-tip").addEventListener("change", async e => {
   if (e.target.value === "new") { const nid = await newTipster(); if (nid) e.target.value = nid; }
 });
-$("#draft-apply").addEventListener("click", () => {
-  const v = $("#draft-bulk-tip").value;
-  if (!+v) return;
-  $$("#drafts tbody tr").forEach(tr => { if (!tr.hidden && $(".pick", tr)?.checked) { const s = $(".tip", tr); s.innerHTML = tipsterOptions(+v); s.value = v; } });
-});
-$("#draft-save").addEventListener("click", async () => {
+function updateCounts() {
+  const n = $$("#drafts tbody tr").filter(tr => !tr.hidden && $(".pick", tr)?.checked).length;
+  const vb = $("#view-save-btn");
+  if (vb) { vb.textContent = `✅ Guardar ${n === 1 ? "la marcada" : `las ${n} marcadas`} de esta vista como ${vb.dataset.name}`; vb.disabled = !n; }
+  $("#draft-save").textContent = n ? `Guardar (${n})` : "Guardar";
+}
+$("#drafts").addEventListener("change", e => { if (e.target.classList.contains("pick")) updateCounts(); });
+/* one click = saved: the tipsters its filters point to, plus «Otro…» for anyone else */
+function renderTipCell(tr, b, fitted) {
+  const ids = [...new Set(fitted.map(f => f.tipster_id).filter(Boolean))];
+  if (b.tipster_id && !ids.includes(b.tipster_id)) ids.unshift(b.tipster_id);
+  const cell = $(".tipcell", tr);
+  cell.innerHTML = `<div class="qtips${ids.length > 1 ? " many" : ""}" ${ids.length > 1 ? 'title="Encaja con varios tipsters: elige tú"' : ""}>` +
+    ids.map(id => `<button class="qtip" data-tip="${id}" title="Guardar como ${esc(tipName(id))}">${esc(tipName(id))}</button>`).join("") +
+    `<select aria-label="Otro tipster"><option value="0">${ids.length ? "Otro…" : "Elige tipster…"}</option>` +
+    tipsters.filter(t => !ids.includes(t.id)).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("") +
+    `<option value="new">➕ Nuevo tipster…</option></select></div>`;
+  const id = +tr.dataset.id;
+  $$(".qtip", cell).forEach(btn => btn.addEventListener("click", () => saveItems([{id, tipster_id: +btn.dataset.tip}])));
+  $("select", cell).addEventListener("change", async e => {
+    let v = e.target.value;
+    if (v === "new") v = await newTipster();
+    if (+v) saveItems([{id, tipster_id: +v}]);
+    else e.target.value = "0";
+  });
+}
+async function saveItems(items) {
+  try {
+    const r = await getJSON("/api/drafts/save", {method: "POST", json: {items}});
+    renderSuggestions(r.suggestions, r.merged);
+    const who = [...new Set(items.map(i => tipName(i.tipster_id)))].join(", ");
+    flash($("#save-msg"), `✅ ${r.saved === 1 ? "Guardada" : r.saved + " guardadas"} para ${esc(who)}. Si te equivocas, cámbialo en «Apuestas».`);
+    await loadDrafts();
+  } catch (e) { if (e.message !== "401") alert(e.message); }
+}
+$("#draft-save").addEventListener("click", () => {
+  const tid = +$("#draft-bulk-tip").value || 0;
   const items = $$("#drafts tbody tr").filter(tr => !tr.hidden && $(".pick", tr)?.checked)
-    .map(tr => ({id: +tr.dataset.id, tipster_id: +$(".tip", tr).value || 0}));
-  if (!items.length) return;
-  if (items.some(i => !i.tipster_id)) return alert("Falta el tipster en alguna apuesta marcada.");
-  const r = await getJSON("/api/drafts/save", {method: "POST", json: {items}});
-  renderSuggestions(r.suggestions, r.merged);
-  flash($("#import-msg"), `✅ ${r.saved} guardada(s).`);
-  loadDrafts();
+    .map(tr => ({id: +tr.dataset.id, tipster_id: tid}));
+  if (!items.length) return alert("No hay ninguna marcada.");
+  if (!tid) return alert("Elige el tipster en «Guardar marcadas como».");
+  saveItems(items);
 });
 $("#draft-discard").addEventListener("click", async () => {
   const ids = $$("#drafts tbody tr").filter(tr => !tr.hidden && $(".pick", tr)?.checked).map(tr => +tr.dataset.id);
@@ -578,6 +616,7 @@ $("#draft-discard").addEventListener("click", async () => {
   loadDrafts();
 });
 function renderSuggestions(list, merged = []) {
+  if (!list.length && !merged.length) return;
   $("#suggestions").innerHTML = merged.map(m => `<div class="msg">🔗 Unidas en una apuesta: <b>${esc(m.label)}</b> (${esc(m.event)}) · ${money(m.stake)} · ${m.n} apuestas
      <button class="btn" data-split="${m.id}">✂️ Separar</button></div>`).join("") + list.map((s, i) => `<div class="msg">🔗 Las apuestas ${s.ids.map(x => "#" + x).join(", ")} (${esc(s.event)}) equivalen a <b>${esc(s.label)} @ ${s.odds.toFixed(3)}</b> · ${money(s.stake)}
      <button class="btn" data-sg="${i}">Agrupar</button></div>`).join("");

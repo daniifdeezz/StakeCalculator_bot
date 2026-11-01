@@ -144,3 +144,22 @@ def test_old_tipster_filters_migrate(fresh_db):
     db.init()                                                        # idempotent
     f = db.filters(1)
     assert len(f) == 1 and f[0]["tipster_id"] == tid and f[0]["stake"] == 15
+
+
+def test_saving_one_leg_saves_its_draft_group(client, monkeypatch):
+    from app import db
+    legs = [raw_bet(),
+            raw_bet(market_raw="Hándicap (0:1) - Empate", selection="Empate (Real Madrid -1) EH",
+                    team_side="draw", odds=4.0, stake=3.33)]
+    monkeypatch.setattr(service, "extract", fake_extract(legs))
+    client.post("/api/import", data={"text": "", "note": ""},
+                files=[("files", ("a.png", b"\x89PNG", "image/png"))], headers=H)
+    ids = [d["id"] for d in client.get("/api/drafts").json()["bets"]]
+    with db.conn() as c:                                      # joined while still drafts
+        gid = c.execute("INSERT INTO groups (user_id, created_at, label, axis, side, line, odds, stake, exact)"
+                        " VALUES (?, '2026-10-30 20:00', 'x', 'diff', 'home', -1, 2, 13.33, 1)", (UID,)).lastrowid
+        c.execute("UPDATE bets SET group_id=? WHERE id IN (?, ?)", (gid, *ids))
+    tid = client.post("/api/tipsters", json={"name": "Pepe"}, headers=H).json()["id"]
+    r = client.post("/api/drafts/save", json={"items": [{"id": ids[0], "tipster_id": tid}]}, headers=H).json()
+    assert r["saved"] == 2 and client.get("/api/drafts").json()["bets"] == []
+    assert {db.get_bet(UID, i)["tipster_id"] for i in ids} == {tid}

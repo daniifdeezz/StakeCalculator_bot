@@ -199,7 +199,11 @@ async def save_drafts(body: dict, uid: int = Depends(current_user)):
         tid = int(item.get("tipster_id") or 0)
         if not b or b["state"] != "draft" or tid not in tips:
             continue
-        saved += db.save_batch(uid, b["batch_id"], tid, only_bet=b["id"])
+        # a draft already joined to others (same slip, Asian combo) goes with them
+        legs = [b] + ([o for o in db.bets_where(uid, "state='draft' AND group_id=?", (b["group_id"],))
+                       if o["id"] != b["id"]] if b.get("group_id") else [])
+        for leg in legs:
+            saved += db.save_batch(uid, leg["batch_id"], tid, only_bet=leg["id"])
     merged = [{"id": gid, "label": label, "stake": round(sum(l["stake"] for l in legs), 2),
                "event": legs[0].get("event") or "", "n": len(legs)}
               for gid, label, legs, kind in service.auto_merge(uid, saved)]

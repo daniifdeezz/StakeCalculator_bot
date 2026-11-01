@@ -72,8 +72,12 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   que tengas puesto en los desplegables. Cada filtro es una vista; nunca
   asignan nada solos. Una apuesta que encaja con filtros de dos tipsters
   (15 € de baloncesto) sale en las dos vistas con la marca «🎯 Basket o
-  Quince» para que elijas tú. Al abrir una vista se marcan solo las visibles
-  y el tipster en bloque pasa a ser el del filtro.
+  Quince» para que elijas tú.
+  **Asignar es un clic**: cada apuesta muestra como botones los tipsters de
+  sus filtros; pulsar uno la guarda al momento («Otro…» para cualquier otro).
+  En la vista de un filtro hay un botón «✅ Guardar las N marcadas como X»
+  (quita antes la marca de las que no sean suyas), y abajo «Guardar marcadas
+  como…» para cualquier selección. Si te equivocas, se cambia en «Apuestas».
   Entra siempre con el enlace de `/web`; la dirección de Railway a secas te
   lleva al panel, pero sin sesión.
 - `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
