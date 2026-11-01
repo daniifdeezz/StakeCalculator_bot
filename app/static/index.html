@@ -680,7 +680,7 @@ async function loadStats() {
   else series = r.tipsters.filter(t => t.curve.length).sort((a, b) => b.n - a.n).slice(0, 8)
     .sort((a, b) => r.color_order.indexOf(a.tipster_id) - r.color_order.indexOf(b.tipster_id))
     .map(t => ({name: t.name, color: slot(t.tipster_id), points: t.curve}));
-  $("#chart-title").textContent = tid ? `${r.name} · beneficio acumulado` : "Beneficio acumulado por tipster";
+  $("#chart-title").textContent = (tid ? `${r.name} · beneficio acumulado` : "Beneficio acumulado por tipster") + " · por nº de apuestas";
   $("#legend").innerHTML = series.length > 1 ? series.map(x => `<span><i style="background:${x.color}"></i>${esc(x.name)}</span>`).join("") : "";
   drawChart($("#chart"), series);
 
@@ -700,7 +700,8 @@ let lastChart = null;
 window.addEventListener("resize", () => { if (lastChart && !$("#tab-stats").hidden) drawChart(...lastChart); });
 function drawChart(box, series) {
   lastChart = [box, series];
-  const pts = series.map(s => ({...s, pts: s.points.map(([d, v]) => [Date.parse(d.replace(" ", "T")), v]).filter(p => !isNaN(p[0]))}));
+  // x = number of bets settled so far (0 = start), not the date
+  const pts = series.map(s => ({...s, pts: s.points.map(([d, v], i) => [i, v, d])}));
   const all = pts.flatMap(s => s.pts);
   if (!all.length) { box.innerHTML = `<p class="muted">Sin apuestas resueltas todavía.</p>`; return; }
   // drawn at the box's real width so text stays 11px on a phone
@@ -708,7 +709,7 @@ function drawChart(box, series) {
   const H = narrow ? 240 : 320, L = 56, T = 12, B = 28;
   const labels = series.length <= 4 && !narrow, R = labels ? 120 : 12;
   let x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]));
-  if (x1 === x0) { x0 -= 864e5; x1 += 864e5; }
+  x0 = 0; if (x1 < 1) x1 = 1;
   let y0 = Math.min(0, ...all.map(p => p[1])), y1 = Math.max(0, ...all.map(p => p[1]));
   if (y1 === y0) y1 = y0 + 10;
   const step = niceStep((y1 - y0) / 4);
@@ -720,10 +721,9 @@ function drawChart(box, series) {
     g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${Math.abs(v) < 1e-9 ? "baseline" : "grid"})" stroke-width="1"/>`;
     g += `<text x="${L - 8}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v > 0 ? "+" : ""}${Math.round(v)} €</text>`;
   }
-  const ticks = narrow ? 3 : 5;
-  for (let i = 0; i <= ticks; i++) {
-    const t = x0 + (x1 - x0) * i / ticks, d = new Date(t);
-    g += `<text x="${sx(t)}" y="${H - 8}" text-anchor="${i === 0 ? "start" : i === ticks ? "end" : "middle"}" font-size="11" fill="var(--muted)">${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}</text>`;
+  const xstep = Math.max(1, niceStep(x1 / (narrow ? 3 : 6)));
+  for (let t = 0; t <= x1 + 1e-9; t += xstep) {
+    g += `<text x="${sx(t)}" y="${H - 8}" text-anchor="${t === 0 ? "start" : "middle"}" font-size="11" fill="var(--muted)">${Math.round(t)}</text>`;
   }
   const ends = [];
   for (const s of pts) {
@@ -744,15 +744,16 @@ function drawChart(box, series) {
   g += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/>`;
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado">${g}</svg><div class="tip" hidden></div>`;
   const svg = $("svg", box), tip = $(".tip", box), xh = $("#xh", box);
-  const valueAt = (s, t) => { let v = null; for (const p of s.pts) { if (p[0] <= t) v = p[1]; else break; } return v; };
+
   $("#hit", box).addEventListener("pointermove", e => {
     const rect = svg.getBoundingClientRect();
     const px = (e.clientX - rect.left) / rect.width * W;
     const t = x0 + (px - L) / (W - L - R) * (x1 - x0);
-    let near = all.reduce((a, p) => Math.abs(p[0] - t) < Math.abs(a[0] - t) ? p : a, all[0])[0];
+    const near = Math.max(0, Math.min(Math.round(x1), Math.round(t)));
     xh.setAttribute("x1", sx(near)); xh.setAttribute("x2", sx(near)); xh.setAttribute("visibility", "visible");
-    const d = new Date(near);
-    tip.innerHTML = `<b>${d.toLocaleDateString("es-ES")}</b><br>` + pts.map(s => { const v = valueAt(s, near); return v == null ? "" : `<span style="color:${s.color}">●</span> ${esc(s.name)}: ${signed(v)}`; }).filter(Boolean).join("<br>");
+    const one = pts.length === 1 ? pts[0].pts[near] : null;
+    tip.innerHTML = `<b>${near ? "Apuesta nº " + near : "Inicio"}</b>${one && near ? ` <span class="muted">${esc(fmtDate(one[2]).slice(0, 10))}</span>` : ""}<br>` +
+      pts.map(s => { const p = s.pts[near]; return p ? `<span style="color:${s.color}">●</span> ${esc(s.name)}: ${signed(p[1])}` : ""; }).filter(Boolean).join("<br>");
     tip.hidden = false;
     const left = sx(near) / W * rect.width;
     tip.style.left = Math.min(left + 12, rect.width - tip.offsetWidth - 4) + "px";

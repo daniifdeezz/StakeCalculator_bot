@@ -10,8 +10,8 @@ from datetime import datetime
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.dates as mdates  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 SURFACE = "#fcfcfb"
@@ -41,15 +41,6 @@ def color_for(tipster_id, color_order):
     return SERIES[i] if i < len(SERIES) else OTHER
 
 
-def _dt(s):
-    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(s[:16], fmt)
-        except ValueError:
-            continue
-    return None
-
-
 def _style(ax):
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
@@ -70,13 +61,10 @@ def _png(fig):
 
 
 def _plot_curve(ax, points, color, label=None, end_label=False):
-    """Draw one cumulative line; returns its end-label annotation (or None)."""
-    xs, ys = [], []
-    for d, v in points:
-        dt = _dt(d)
-        if dt:
-            xs.append(dt)
-            ys.append(v)
+    """Draw one cumulative line against the number of bets (0 = start);
+    returns its end-label annotation (or None)."""
+    ys = [v for _, v in points]
+    xs = list(range(len(ys)))
     if not xs:
         return None
     ax.plot(xs, ys, color=color, linewidth=2, label=label, solid_capstyle="round",
@@ -97,7 +85,7 @@ def _spread_labels(ax, labels, gap_pt=12):
     fig = ax.figure
     fig.canvas.draw()
     px_per_pt = fig.dpi / 72.0
-    ys = sorted(((ax.transData.transform((mdates.date2num(a.xy[0]), a.xy[1]))[1], a)
+    ys = sorted(((ax.transData.transform((a.xy[0], a.xy[1]))[1], a)
                  for a in labels), key=lambda t: t[0])
     placed = [ys[0][0]]
     for y, _ in ys[1:]:
@@ -106,12 +94,11 @@ def _spread_labels(ax, labels, gap_pt=12):
         a.set_position((6, (new - y) / px_per_pt))
 
 
-def _date_axis(ax):
-    """Whole-day ticks only (labels are dd/mm, so sub-day ticks would repeat)."""
-    lo, hi = ax.get_xlim()
-    every = max(1, int((hi - lo) // 6) + 1)
-    ax.xaxis.set_major_locator(mdates.DayLocator(interval=every))
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%d/%m"))
+def _count_axis(ax):
+    """X axis = number of bets: whole numbers only, starting at 0."""
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=7, integer=True))
+    ax.set_xlim(left=0)
+    ax.set_xlabel("Nº de apuestas", color=INK_2, fontsize=9)
 
 
 def tipster_chart(rep, color_order):
@@ -121,7 +108,7 @@ def tipster_chart(rep, color_order):
     color = color_for(rep["tipster_id"], color_order)
     _style(top)
     _plot_curve(top, rep["curve"], color, end_label=True)
-    _date_axis(top)
+    _count_axis(top)
     top.set_title("%s · beneficio acumulado" % rep["name"], loc="left", color=INK, fontsize=12)
 
     _style(bottom)
@@ -151,7 +138,7 @@ def compare_chart(rep, color_order, max_series=8):
                     if t["tipster_id"] in color_order else 99):
         ends.append(_plot_curve(ax, t["curve"], color_for(t["tipster_id"], color_order),
                                 label=t["name"], end_label=len(series) <= 4))
-    _date_axis(ax)
+    _count_axis(ax)
     _spread_labels(ax, ends)
     ax.set_title("Beneficio acumulado por tipster", loc="left", color=INK, fontsize=12)
     if len(series) >= 2:
