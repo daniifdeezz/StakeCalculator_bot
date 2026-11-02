@@ -119,6 +119,9 @@
 
   // ── each bet: its block and a key from its own text before the toggle
   //    (status, odds, selection, stake), which doesn't change when it opens ─
+  function idCount(text) {
+    return (text.match(/ID de (?:la )?apuesta|\bRef(?:erencia)?\.?:|N[º°o]\.? de apuesta/gi) || []).length;
+  }
   function textBefore(block, toggle) {
     try {
       const r = document.createRange();
@@ -131,10 +134,14 @@
   // toggle sits in a section that, once open, also holds the details with
   // "@ odds": that section isn't the bet.)
   function cardOf(t) {
-    let n = t;
+    let n = t, prev = t;
     for (let up = 0; up < 10 && n.parentElement && n.parentElement !== document.body; up++) {
+      prev = n;
       n = n.parentElement;
-      if ((n.innerText || "").length > 6000) break;
+      const text = n.innerText || "";
+      if (text.length > 6000) break;
+      // a block with the references of two bets is the list, not a card
+      if (idCount(text) > 1) return prev === t ? (t.parentElement || t) : prev;
       if (/@\s*\d|\d+[.,]\d{2}\s*€/.test(textBefore(n, t))) return n;
     }
     return t.parentElement || t;
@@ -151,7 +158,13 @@
   // The bet's own reference: shown only with its details (Betfair "ID de
   // Apuesta", Winamax "Ref:"...).
   const BET_ID = /(?:ID de (?:la )?apuesta|Ref(?:erencia)?\.?:|N[º°o]\.? de apuesta:?)\s*\n?\s*([A-Z0-9][A-Z0-9/ -]{2,}[A-Z0-9])/i;
-  const betId = (card) => { const m = BET_ID.exec(card.innerText || ""); return m ? m[1].replace(/\s+/g, "") : ""; };
+  // the card's reference, only when it holds exactly one (else it is too big to tell)
+  const betId = (card) => {
+    const text = card.innerText || "";
+    if (idCount(text) !== 1) return "";
+    const m = BET_ID.exec(text);
+    return m ? m[1].replace(/\s+/g, "") : "";
+  };
   const isOpen = (el, sig, card, closedLen) => el.isConnected && (el.getAttribute("aria-expanded") === "true"
     || OPENED.test((el.innerText || "").trim())
     || (!!sig && closedLen > 0 && (card.innerText || "").length > closedLen + 20)
@@ -174,17 +187,18 @@
     let els = byText(CLOSED).concat(byText(OPENED));
     if (!els.length && sig) els = bySignature(sig);
     els = [...new Set(els)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-    const seen = {}, cards = [], ids = new Set();
+    const seen = {}, cards = [], ids = new Map();
     const out = [];
     for (const el of els) {
       const { card, head: h } = cardAndHead(el);
       // one bet per card, whatever number of matching controls it holds
       // (Betfair has rendered the toggle several times per card)
-      if (cards.slice(-4).some((c) => c === card || c.contains(card) || card.contains(c))) continue;
+      if (cards.slice(-6).includes(card)) continue;
       const id = betId(card);
-      if (id && ids.has(id)) continue;                 // the same bet drawn twice
+      const sameAs = id && ids.get(id);
+      if (sameAs && sameAs === (card.innerText || "").trim()) continue;   // the same bet drawn twice
       cards.push(card);
-      if (id) ids.add(id);
+      if (id) ids.set(id, (card.innerText || "").trim());
       seen[h] = (seen[h] || 0) + 1;
       const key = h + "#" + seen[h];                   // two identical bets: #1 and #2
       out.push({ el, card, key, open: isOpen(el, sig, card, (lens && lens.get(key)) || 0) });
@@ -333,6 +347,10 @@
   const BATCH = 8;
   async function harvest(sig, start, count, t0) {
     const last = start + count - 1;
+    let clicks = new WeakMap();          // toggle -> real clicks: never toggle the same one back and forth
+    const clickable2 = (it) => (clicks.get(it.el) || 0) < 2;
+    const counted = (it) => clicks.set(it.el, (clicks.get(it.el) || 0) + 1);
+    let stuck = 0, lastItems = 0;
     const mode = await storageGet("click:" + host);           // what worked here last time
     const res = { done: 0, opened: 0, trusted: mode === "trusted", error: "" };
     const tried = new Map();            // key -> tries
@@ -365,7 +383,7 @@
       while (!state.stop && Date.now() - t0 < MAX_MS) {
         const items = scan(sig, lens);
         const range = items.slice(start - 1, last);
-        const batch = range.filter((it) => !it.open && (tried.get(it.key) || 0) < 2).slice(0, BATCH);
+        const batch = range.filter((it) => !it.open && (tried.get(it.key) || 0) < 2 && clickable2(it)).slice(0, BATCH);
         res.opened = range.filter((it) => it.open).length;
         if (batch.length) {
           const n = items.indexOf(batch[0]) + 1;
@@ -377,6 +395,7 @@
           let clicked = [];
           for (const it of batch.slice().reverse()) {
             if (state.stop) break;
+            counted(it);
             if (res.trusted) { if (await trustedClick(it.el)) clicked.push(it); }
             else { synthClick(it.el); clicked.push(it); }    // no scrolling for script clicks
           }
@@ -385,11 +404,19 @@
           if (!ok && !res.trusted && ++probes >= 2 && !range.some((it) => it.open)) {
             res.trusted = true;                        // the site ignores script clicks
             tried.clear();
+            clicks = new WeakMap();                    // the ignored script clicks don't count
             msg("Esta web no hace caso a los clics simulados: paso a clics reales (Brave avisará de la depuración)…");
           }
           continue;
         }
         if (items.length >= last) break;               // every bet in the range is open (or tried twice)
+        // loading more but the bets found don't grow: the page isn't read right, don't scroll forever
+        stuck = items.length > lastItems ? 0 : stuck + 1;
+        lastItems = Math.max(lastItems, items.length);
+        if (stuck >= 6) {
+          res.error = "la página carga más pero sigo viendo " + items.length + " apuestas";
+          break;
+        }
         // not enough bets on the page yet: load more
         const more = byText(LOAD_MORE);
         for (const b of more) b.click();
@@ -415,6 +442,8 @@
           const it = scan(sig, lens).find((x) => x.key === stale.key) || stale;
           if (it.open) continue;
           const n = items.indexOf(stale) + 1;
+          if (!clickable2(it)) { res.failed.push("nº " + n + " (pulsada dos veces y no se abre)"); continue; }
+          counted(it);
           lens.set(it.key, (it.card.innerText || "").length);
           let clicked = true;
           if (res.trusted) clicked = await trustedClick(it.el);
@@ -441,12 +470,44 @@
     return res;
   }
 
+  // What the extension sees on this page, without amounts or names: tags,
+  // classes and sizes, so a failure on a site I can't open can be fixed.
+  function diagnose(sig) {
+    const path = (el) => { const out = []; for (let n = el, k = 0; n && n !== document.body && k < 6; n = n.parentElement, k++)
+      out.push(n.tagName.toLowerCase() + (n.classList.length ? "." + [...n.classList].slice(0, 2).join(".") : "")); return out.join(" < "); };
+    const closed = byText(CLOSED), opened = byText(OPENED);
+    const items = scan(sig, new Map());
+    const lines = [
+      "BetTracker diagnóstico · v" + chrome.runtime.getManifest().version + " · " + host + " · " + new Date().toISOString(),
+      "botones: " + closed.length + " cerrados + " + opened.length + " abiertos · apuestas contadas: " + items.length
+        + " · abiertas: " + items.filter((it) => it.open).length + " · enseñado: " + (sig ? "sí" : "no"),
+      "texto de la página: " + document.body.innerText.length + " caracteres · IDs visibles: " + idCount(document.body.innerText),
+    ];
+    const uniq = new Set(items.map((it) => it.card));
+    lines.push("tarjetas distintas: " + uniq.size);
+    const picks = [...new Set([0, 1, 2, 3, items.length - 2, items.length - 1])].filter((i) => i >= 0 && i < items.length);
+    for (const i of picks) {
+      const it = items[i], t = it.card.innerText || "";
+      const inside = closed.concat(opened).filter((b) => it.card.contains(b)).length;
+      lines.push("nº " + (i + 1) + " botón: " + path(it.el));
+      lines.push("   tarjeta: " + path(it.card) + " · " + t.length + " car. · IDs: " + idCount(t)
+        + " · botones dentro: " + inside + " · abierta: " + it.open);
+    }
+    return lines.join("\n");
+  }
+
+  const diagButton = (sig) => ["🩺 Copiar diagnóstico", async () => {
+    const d = diagnose(sig);
+    try { await navigator.clipboard.writeText(d); msg("🩺 Diagnóstico copiado: pégalo en el chat con Claude o mándamelo."); }
+    catch (_) { window.__betTracker.lastDiag = d; msg("No se pudo copiar el diagnóstico."); }
+  }];
+
   function finish(r, start, stopped) {
     window.__betTracker.lastText = r.text;
     const end = start + r.done - 1;
     const why = r.failed && r.failed.length ? ": " + r.failed.slice(0, 6).join(", ") + (r.failed.length > 6 ? "…" : "") : "";
     const warn = r.opened < r.done ? " ⚠️ " + (r.done - r.opened) + " sin abrir" + why + (r.error ? " (" + r.error + ")" : "")
-      + ". Si se repite, mándame este mensaje." : "";
+      + ". Si se repite, mándame este mensaje y el diagnóstico." : r.error ? " ⚠️ Paré: " + r.error + "." : "";
     msg((stopped ? "Parado. " : r.opened ? "✅ Listo. " : "⚠️ ")
         + (r.done ? "Apuestas nº " + start + " a " + end + ": " + r.opened + " de " + r.done + " abiertas." : "No hay apuestas en ese rango.")
         + warn + " Copia el texto y pégalo en el bot o en /web (o descárgalo y mándalo al bot).");
@@ -461,6 +522,7 @@
         a.download = "apuestas_" + host.split(".")[0] + "_" + start + "-" + end + ".txt";
         a.click();
       }],
+      diagButton(r.sig),
       ["Cerrar", closePanel],
     ]);
   }
@@ -598,10 +660,11 @@
       buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
       const sig = await storageGet("sig:" + host);
       const r = await harvest(sig, start, count, Date.now());
+      r.sig = sig;
       if (!r.done && !state.stop) {
         msg("No encuentro apuestas que abrir. Si el botón de la casa es una flecha, abre la extensión y usa "
             + "«🎯 Enseñar el botón», luego vuelve a empezar.");
-        buttons([["Cerrar", closePanel]]);
+        buttons([diagButton(sig), ["Cerrar", closePanel]]);
         return;
       }
       finish(r, start, state.stop);

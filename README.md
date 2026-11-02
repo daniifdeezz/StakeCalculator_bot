@@ -157,6 +157,10 @@ Cuenta una apuesta por tarjeta aunque la casa repita el botón dentro (Betfair
 lo dibuja varias veces), y una tarjeta que ya muestra su ID se da por abierta.
 Al final repasa una a una las que sigan cerradas; si alguna no se deja, el
 panel dice cuál y por qué (p. ej. «tapada por div.betslip»).
+Si la página carga más pero no aparecen apuestas nuevas, para y lo dice en vez
+de bajar sin fin. El botón **🩺 Copiar diagnóstico** del panel copia cómo ve la
+extensión la página (botones, tarjetas, tamaños; sin importes ni nombres) para
+poder arreglarla en una web que no puedo abrir.
 
 Busca los botones por su texto, no por el código de la página: si la casa
 cambia el diseño suele seguir funcionando. Nunca pulsa enlaces que lleven a
