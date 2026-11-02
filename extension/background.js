@@ -13,19 +13,23 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     attached.delete(tabId);
     return;
   }
-  if (!msg.trustedClick) return;
+  if (!msg.trustedClick && !msg.trustedWheel) return;
   (async () => {
     try {
       if (!attached.has(tabId)) {
         await chrome.debugger.attach({ tabId }, "1.3");
         attached.add(tabId);
       }
-      const { x, y } = msg.trustedClick;
+      const { x, y } = msg.trustedClick || msg.trustedWheel;
       const send = (type, extra) => chrome.debugger.sendCommand({ tabId }, "Input.dispatchMouseEvent",
         Object.assign({ type, x, y }, extra));
       await send("mouseMoved", {});
-      await send("mousePressed", { button: "left", clickCount: 1 });
-      await send("mouseReleased", { button: "left", clickCount: 1 });
+      if (msg.trustedWheel) {                     // a real mouse-wheel turn (lists that load more on scrolling)
+        await send("mouseWheel", { deltaX: 0, deltaY: msg.trustedWheel.dy || 600 });
+      } else {
+        await send("mousePressed", { button: "left", clickCount: 1 });
+        await send("mouseReleased", { button: "left", clickCount: 1 });
+      }
       reply({ ok: true });
     } catch (e) {
       reply({ ok: false, error: String(e && e.message || e) });

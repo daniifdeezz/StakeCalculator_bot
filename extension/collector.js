@@ -9,7 +9,9 @@
 (() => {
   if (window.__betTracker) return;                  // already injected in this page
 
-  const LOAD_MORE = /^\s*(mostrar|ver|cargar)\s+m[aá]s(\s+apuestas)?\s*$|^\s*(load|show)\s+more\s*$/i;
+  const LOAD_MORE = new RegExp(
+    "^\\s*((mostrar|ver|cargar)\\s+(m[aá]s|anteriores)(\\s+(apuestas|resultados|antiguas|anteriores))?" +
+    "|m[aá]s\\s+apuestas|(load|show|see|view)\\s+(more|older)(\\s+bets)?)\\s*[.…]*\\s*$", "i");
   const CLOSED = new RegExp(
     "^\\s*((mostrar|ver)\\s+(m[aá]s\\s+)?(la\\s+)?(informaci[oó]n|detalles?|info)(\\s+de\\s+(la\\s+)?(selecci[oó]n|apuesta))?" +
     "|detalles?(\\s+de\\s+(la\\s+)?apuesta)?|m[aá]s\\s+informaci[oó]n" +
@@ -221,23 +223,69 @@
     return out;
   }
 
+  const docOrder = (a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+  // "Simple @ 1.80", "Combinada", ...: one per bet summary
+  const betTypes = (text) => (text.match(/(^|\n)\s*(Simple|Combinada|Doble|Triple|M[uú]ltiple|Sistema|Acumulada)\b/gi) || []).length;
+
   // Every bet on the page, top to bottom: { el, card, key, open }.
+  // The list is found first (the block holding most toggles / references);
+  // each bet is then a fixed block of it, closed or open, so opening one
+  // never changes what is counted. Open = its reference shows (or its toggle
+  // says so); otherwise its toggle is what gets clicked.
   function scan(sig, lens) {
-    let els = byText(CLOSED).concat(byText(OPENED));
-    if (!els.length) {
-      // no toggle to read: if the references already show, take each bet by
-      // its reference (no clicks) rather than a taught control
-      const anchors = idAnchors();
-      if (anchors.length >= 2 || (anchors.length && !sig)) return scanById(anchors);
-      if (sig) els = bySignature(sig);
+    const text = byText(CLOSED).concat(byText(OPENED));
+    const toggles = [...new Set(text.length ? text : (sig ? bySignature(sig) : []))].sort(docOrder);
+    const anchors = idAnchors();
+    const markers = toggles.concat(anchors);
+    if (markers.length >= 2) {
+      const items = listItems(toggles, anchors, sig, lens);
+      if (items.length) return items;
     }
-    els = [...new Set(els)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    if (toggles.length) return scanByToggles(toggles, sig, lens);
+    return scanById(anchors);
+  }
+
+  function listItems(toggles, anchors, sig, lens) {
+    const markers = toggles.concat(anchors);
+    const holds = (el, list) => { let k = 0; for (const m of list) if (el.contains(m)) k++; return k; };
+    const need = Math.max(2, Math.ceil(markers.length * 0.8));
+    let root = document.body;
+    for (let depth = 0; depth < 40; depth++) {
+      const next = [...root.children].find((c) => c !== panelHost && holds(c, markers) >= need);
+      if (!next) break;
+      root = next;
+    }
+    const oneBet = (el) => holds(el, anchors) <= 1 && betTypes(el.innerText || "") <= 1;
+    // everything sits inside a single bet (one bet open on the page)
+    if (root !== document.body && oneBet(root) && holds(root, toggles) <= 1) return [];
+    const cards = [];
+    (function split(node, depth) {
+      for (const c of node.children) {
+        if (c === panelHost || !(holds(c, toggles) || holds(c, anchors))) continue;
+        // a block holding several bets (a day's group): its own children are the bets
+        if (!oneBet(c) && depth < 4 && c.children.length > 1) split(c, depth + 1);
+        else cards.push(c);
+      }
+    })(root, 0);
+    const seen = {};
+    return cards.map((card) => {
+      const toggle = toggles.find((m) => card.contains(m));
+      const el = toggle || anchors.find((m) => card.contains(m));
+      const id = betId(card);
+      const base = id || (card.innerText || "").replace(/\s+/g, " ").trim().slice(0, 160);
+      seen[base] = (seen[base] || 0) + 1;
+      const key = base + "#" + seen[base];
+      const open = !!id || !toggle || isOpen(toggle, sig, card, (lens && lens.get(key)) || 0);
+      return { el, card, key, open };
+    });
+  }
+
+  // Fallback without a recognisable list: one item per toggle's card.
+  function scanByToggles(els, sig, lens) {
     const seen = {}, cards = [], ids = new Map();
     const out = [];
     for (const el of els) {
       const { card, head: h } = cardAndHead(el);
-      // one bet per card, whatever number of matching controls it holds
-      // (Betfair has rendered the toggle several times per card)
       if (cards.slice(-6).includes(card)) continue;
       const id = betId(card);
       const sameAs = id && ids.get(id);
@@ -395,7 +443,7 @@
     let clicks = new WeakMap();          // toggle -> real clicks: never toggle the same one back and forth
     const clickable2 = (it) => (clicks.get(it.el) || 0) < 2;
     const counted = (it) => clicks.set(it.el, (clicks.get(it.el) || 0) + 1);
-    let stuck = 0, lastItems = 0, fruitless = 0;
+    let stuck = 0, lastItems = 0, fruitless = 0, wheeled = false;
     const mode = await storageGet("click:" + host);           // what worked here last time
     const res = { done: 0, opened: 0, trusted: mode === "trusted", error: "" };
     const tried = new Map();            // key -> tries
@@ -467,15 +515,34 @@
           res.error = "la página carga más pero sigo viendo " + items.length + " apuestas";
           break;
         }
-        // not enough bets on the page yet: load more
+        // not enough bets on the page yet: load more — a "load more" button
+        // (real click where script clicks are ignored), scroll to the last
+        // bet, and if nothing came, real mouse-wheel turns over the list
         const more = byText(LOAD_MORE);
-        for (const b of more) b.click();
+        for (const b of more) {
+          if (res.trusted || idle) { try { await trustedClick(b); wheeled = true; } catch (_) { b.click(); } }
+          else b.click();
+        }
         for (const sc of scrollables()) sc.scrollTop = sc.scrollHeight;
-        await sleep(more.length ? 1200 : 700);
+        const lastCard = items.length ? items[items.length - 1].card : null;
+        if (lastCard) lastCard.scrollIntoView({ block: "end", behavior: "instant" });
+        if (idle && lastCard) {
+          const r = lastCard.getBoundingClientRect();
+          const x = Math.min(Math.max(r.left + r.width / 2, 5), innerWidth - 5);
+          const y = Math.min(Math.max(r.top + r.height / 2, 5), innerHeight - 5);
+          try {
+            for (let k = 0; k < 3; k++) {
+              await chrome.runtime.sendMessage({ trustedWheel: { x, y, dy: 700 } });
+              wheeled = true;
+              await sleep(150);
+            }
+          } catch (_) {}
+        }
+        await sleep(more.length ? 1200 : 900);
         const len = document.body.innerText.length;
-        idle = len === lastLen && !more.length ? idle + 1 : 0;
+        idle = len === lastLen ? idle + 1 : 0;         // nothing came (a button pressed in vain counts too)
         lastLen = len;
-        if (idle >= 4) break;                          // the list has no more bets
+        if (idle >= 5) break;                          // the list has no more bets
         msg("Cargando más apuestas… (hay " + items.length + ", necesito hasta la nº " + last + ")");
       }
       // Last pass, one by one with more patience, for what is still closed
@@ -506,7 +573,7 @@
       res.error = String(e.message || e);
     }
     clearRooms();
-    if (res.trusted) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
+    if (res.trusted || wheeled) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
     for (let k = 0, prev = -1; k < 20; k++) {                // let the last details finish loading
       const len = document.body.innerText.length;
       if (len === prev) break;
@@ -535,7 +602,20 @@
     ];
     const uniq = new Set(items.map((it) => it.card));
     lines.push("tarjetas distintas: " + uniq.size + " · etiquetas de ID: " + idAnchors().length
-      + " · modo: " + (closed.length + opened.length ? "botones" : idAnchors().length ? "por ID (sin clics)" : sig ? "botón enseñado" : "nada"));
+      + " · modo: " + (closed.length + opened.length ? "botones de texto" : sig ? "botón enseñado (" + bySignature(sig).length + " en la página)"
+        : idAnchors().length ? "solo IDs" : "nada"));
+    if (items.length) {
+      const lastCard = items[items.length - 1].card, below = [];
+      for (const el of document.querySelectorAll("button, a, [role=button], span, div, p")) {
+        if (below.length >= 8 || !(lastCard.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) || lastCard.contains(el)) continue;
+        const t = (el.innerText || "").trim();
+        if (t && t.length <= 40 && el.children.length === 0 && visible(el)) below.push("«" + t.replace(/\d/g, "9") + "»");
+      }
+      lines.push("debajo de la última: " + (below.join(" ") || "nada"));
+    }
+    lines.push("zonas con scroll: " + scrollables().map((sc) => (sc === document.scrollingElement ? "página"
+      : sc.tagName.toLowerCase() + (sc.classList[0] ? "." + sc.classList[0] : "")) + " " + sc.scrollTop + "/" + (sc.scrollHeight - sc.clientHeight)).join(", ")
+      + " · ventana " + innerHeight + "px");
     const picks = [...new Set([0, 1, 2, 3, items.length - 2, items.length - 1])].filter((i) => i >= 0 && i < items.length);
     for (const i of picks) {
       const it = items[i], t = it.card.innerText || "";
