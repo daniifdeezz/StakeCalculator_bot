@@ -7,7 +7,12 @@
 // Progress and the result live in an on-page panel: closing the popup loses
 // nothing.
 (() => {
-  if (window.__betTracker) return;                  // already injected in this page
+  // Already injected in this page: keep it, unless the extension was updated
+  // since (an open tab would otherwise go on running the old version).
+  const VERSION = (() => { try { return chrome.runtime.getManifest().version; } catch (_) { return "?"; } })();
+  if (window.__betTracker && window.__betTracker.version === VERSION) return;
+  if (window.__betTracker && window.__betTracker.dispose) { try { window.__betTracker.dispose(); } catch (_) {} }
+  document.querySelectorAll('div[style*="2147483647"]').forEach((el) => el.remove());   // an older version's panel
 
   const LOAD_MORE = /^\s*(mostrar|ver|cargar)\s+m[aá]s(\s+apuestas)?\s*$|^\s*(load|show)\s+more\s*$/i;
   const CLOSED = new RegExp(
@@ -605,6 +610,8 @@
   }
 
   window.__betTracker = {
+    version: VERSION,
+    dispose() { state.stop = true; clearBadges(); panelHost.remove(); },
     async run(opts = {}) {
       const start = Math.max(1, parseInt(opts.start, 10) || 1);
       const count = Math.max(1, parseInt(opts.count, 10) || 20);
