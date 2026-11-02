@@ -157,17 +157,11 @@ Cuenta una apuesta por tarjeta aunque la casa repita el botón dentro (Betfair
 lo dibuja varias veces), y una tarjeta que ya muestra su ID se da por abierta.
 Al final repasa una a una las que sigan cerradas; si alguna no se deja, el
 panel dice cuál y por qué (p. ej. «tapada por div.betslip»).
-Primero localiza la **lista** de apuestas y toma cada apuesta como un bloque
-fijo, esté cerrada o abierta: así, al desplegarse sigue contándose (en el
-Betfair rediseñado la apuesta se abre pulsándola, sin texto «Mostrar
-información»: se enseña una vez con «🎯 Enseñar»). Una apuesta está abierta si
-ya muestra su ID; si no, pulsa su botón. Para cargar más pulsa «Ver más…» (con
-clic real si hace falta), baja hasta la última y, si no llega nada, gira la
-rueda del ratón sobre la lista.
-Si la página carga más pero no aparecen apuestas nuevas, para y lo dice en vez
-de bajar sin fin. El botón **🩺 Copiar diagnóstico** del panel copia cómo ve la
-extensión la página (botones, tarjetas, tamaños; sin importes ni nombres) para
-poder arreglarla en una web que no puedo abrir.
+**2.8.0** vuelve a la forma de abrir de la 2.3.1 (la que funcionaba en Betfair);
+si la casa repite una tarjeta, en el texto copiado sale una vez (y el bot
+también cuenta una sola vez cada ID). **🩺 Copiar informe** (al terminar o tras
+«Parar») copia el registro paso a paso y cómo lee la página, para arreglar un
+fallo de una vez.
 
 Busca los botones por su texto, no por el código de la página: si la casa
 cambia el diseño suele seguir funcionando. Nunca pulsa enlaces que lleven a
