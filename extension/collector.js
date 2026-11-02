@@ -16,6 +16,12 @@
     "|show\\s+(selection\\s+)?(details|info(rmation)?)|details)\\s*$", "i");
   const OPENED = /^\s*(ocultar|hide|cerrar)\s+(la\s+)?(m[aá]s\s+)?(informaci[oó]n|detalles?|info|selecci[oó]n)/i;
   const TOGGLE_WORDS = /(mostrar|ocultar|ver|hide|show|cerrar)\s+(la\s+)?(m[aá]s\s+)?(informaci|detall|info|selecci)/i;
+  // Text as a person reads it: accents composed ("ó" may come as o + ´),
+  // icon glyphs and invisible characters dropped, spaces collapsed.
+  const plain = (s) => (s || "").normalize("NFC")
+    .replace(/[\u200B-\u200D\u2060\uFEFF\uE000-\uF8FF]/g, "")
+    .replace(/[^\p{L}\p{N}\s.,:;()\-+/@%€'"¿?¡!]/gu, " ")
+    .replace(/\s+/g, " ").trim();
   const MAX_MS = 15 * 60 * 1000;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const host = location.hostname.replace(/^www\./, "");
@@ -93,9 +99,9 @@
   function byText(pattern) {
     const hits = [];
     for (const el of document.querySelectorAll("button, a, [role=button], span, div, p, li")) {
-      const text = (el.innerText || "").trim();
+      const text = plain(el.innerText);
       if (!text || text.length > 80 || !pattern.test(text) || !visible(el)) continue;
-      if ([...el.children].some((c) => pattern.test((c.innerText || "").trim()))) continue;
+      if ([...el.children].some((c) => pattern.test(plain(c.innerText)))) continue;
       const t = clickable(el);
       if (!navigates(t)) hits.push(t);
     }
@@ -115,8 +121,10 @@
   function bySignature(sig) {
     const sel = sig.tag + sig.classes.map((c) => "." + CSS.escape(c)).join("");
     let found = [...document.querySelectorAll(sel)].filter((el) => visible(el) && !navigates(el));
-    if (!sig.classes.length && sig.text) found = found.filter((el) => (el.innerText || "").trim() === sig.text);
-    return found;
+    if (!sig.classes.length && sig.text) found = found.filter((el) => plain(el.innerText) === plain(sig.text));
+    // blocks nested inside each other with the same text are one control:
+    // keep the innermost (clicking all of them opened and shut the same bet)
+    return found.filter((el) => !found.some((o) => o !== el && el.contains(o)));
   }
   const storageGet = (k) => new Promise((r) => chrome.storage.local.get(k, (v) => r(v[k])));
   const storageSet = (k, v) => new Promise((r) => chrome.storage.local.set({ [k]: v }, r));
@@ -147,13 +155,13 @@
     let text = textBefore(card, toggle);
     if (!text.trim()) {
       const all = card.innerText || "";
-      const cut = all.search(TOGGLE_WORDS);
+      const cut = plain(all).search(TOGGLE_WORDS) >= 0 ? all.normalize("NFC").search(TOGGLE_WORDS) : -1;
       text = cut > 0 ? all.slice(0, cut) : all;
     }
     return text.replace(/\s+/g, " ").trim().slice(0, 160);
   }
   const isOpen = (el, sig, card, closedLen) => el.isConnected && (el.getAttribute("aria-expanded") === "true"
-    || OPENED.test((el.innerText || "").trim())
+    || OPENED.test(plain(el.innerText))
     || (!!sig && closedLen > 0 && (card.innerText || "").length > closedLen + 20));
 
   // card + head per toggle, computed once: reading innerText of every card on
