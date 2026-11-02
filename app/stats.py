@@ -27,10 +27,12 @@ def units(user_id):
         if b.get("group_id"):
             groups.setdefault(b["group_id"], []).append(b)
         elif b["status"] == "pending":
-            pending.append({"tipster_id": b["tipster_id"], "stake": b["stake"] or 0.0})
+            pending.append({"tipster_id": b["tipster_id"], "stake": b["stake"] or 0.0,
+                            "book": b.get("bookmaker") or ""})
         else:
             settled.append({
-                "tipster_id": b["tipster_id"], "date": _date(b), "odds": b["odds"] or 0.0,
+                "tipster_id": b["tipster_id"], "book": b.get("bookmaker") or "",
+                "date": _date(b), "odds": b["odds"] or 0.0,
                 "stake": 0.0 if b.get("is_freebet") else (b["stake"] or 0.0),
                 "profit": realized_profit(b), "label": b.get("selection") or "",
             })
@@ -39,10 +41,12 @@ def units(user_id):
         if not g:
             continue
         if any(l["status"] == "pending" for l in legs):
-            pending.append({"tipster_id": legs[0]["tipster_id"], "stake": g["stake"]})
+            pending.append({"tipster_id": legs[0]["tipster_id"], "stake": g["stake"],
+                            "book": legs[0].get("bookmaker") or ""})
             continue
         settled.append({
-            "tipster_id": legs[0]["tipster_id"], "date": min(_date(l) for l in legs),
+            "tipster_id": legs[0]["tipster_id"], "book": legs[0].get("bookmaker") or "",
+            "date": min(_date(l) for l in legs),
             "odds": g["odds"], "stake": g["stake"],
             "profit": sum(realized_profit(l) for l in legs), "label": g["label"],
         })
@@ -120,6 +124,14 @@ def report(user_id, tipster_id=None):
                  curve=curve(us))
         per_tipster.append(s)
     per_tipster.sort(key=lambda s: -s["profit"])
+    # by bookmaker (only once the extension has marked some)
+    per_book = []
+    if any(u["book"] for u in settled + pending):
+        for book in sorted({u["book"] for u in settled + pending}):
+            s = summarize([u for u in settled if u["book"] == book])
+            s.update(name=book or "Sin casa", pending=sum(1 for u in pending if u["book"] == book))
+            per_book.append(s)
+        per_book.sort(key=lambda s: (s["name"] == "Sin casa", -s["n"]))
     return {
         "tipster_id": tipster_id,
         "name": tips.get(tipster_id) if tipster_id else "Todos",
@@ -130,5 +142,6 @@ def report(user_id, tipster_id=None):
         "pending": len(pending),
         "at_risk": round(sum(u["stake"] for u in pending), 2),
         "tipsters": per_tipster,
+        "books": per_book,
         "color_order": sorted(tips, key=lambda t: t or 0),
     }

@@ -58,6 +58,12 @@ def format_report(rep):
             out.append("%d. %s · %d · %s · %+.1f%%%s" % (
                 i, esc(t["name"]), t["n"], signed(t["profit"]), t["yield"],
                 " · %d⏳" % t["pending"] if t["pending"] else ""))
+    if len(rep.get("books") or []) > 1:
+        out.append("\n<b>Por casa</b>")
+        for b in rep["books"]:
+            out.append("🏦 %s · %d · %s · %+.1f%%%s" % (
+                esc(b["name"]), b["n"], signed(b["profit"]), b["yield"],
+                " · %d⏳" % b["pending"] if b["pending"] else ""))
     months = [(m, s) for m, s in rep["months"].items()][-6:]
     if months:
         out.append("\n<b>Por mes</b>")

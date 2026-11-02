@@ -80,6 +80,9 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   como…» para cualquier selección. Si te equivocas, se cambia en «Apuestas».
   Entra siempre con el enlace de `/web`; la dirección de Railway a secas te
   lleva al panel, pero sin sesión.
+- `/borrartodo` — borra todas las apuestas para empezar de cero (pide
+  confirmación y antes te manda una copia de la base de datos). En la web:
+  Exportar → «Empezar de cero». Tipsters y filtros se quedan.
 - `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
   `/resumen`, `/backup`, `/ayuda`.
 
@@ -141,6 +144,15 @@ Recuerda qué tipo de clic funciona en cada web, así que la segunda vez empieza
 directamente. Abre las apuestas de 8 en 8 (de abajo arriba, para que al
 desplegarse no muevan las siguientes) y espera a que carguen juntas: en
 pruebas, 40 apuestas pasan de ~30 s a ~6-8 s.
+**Marca la casa**: lo que copia empieza por `BETTRACKER_CASA: Betfair` (sale de
+la web en la que estás), y el tracker pone esa casa a cada apuesta del texto.
+Las que ya tenías por captura reciben la casa cuando el historial las reconoce;
+la misma apuesta en dos casas distintas nunca se toma por repetida. Se ve en
+el bot (🏦), en la web (editable, con filtro en «Apuestas» y tabla «Por casa»
+en Estadísticas) y se corrige con `/editar 12 casa Betfair`. En el CSV de
+Bet-Analytix la columna Bookmaker sigue en blanco: BA rechaza la fila si el
+nombre no coincide exactamente con uno de tu cuenta.
+
 Cuenta una apuesta por tarjeta aunque la casa repita el botón dentro (Betfair
 lo dibuja varias veces), y una tarjeta que ya muestra su ID se da por abierta.
 Al final repasa una a una las que sigan cerradas; si alguna no se deja, el

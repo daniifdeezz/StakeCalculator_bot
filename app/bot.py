@@ -54,7 +54,7 @@ HELP = (
     "/unir 12 13 — juntar apuestas en una (EH -1 + EH empate = AH -1; Más 2.5 + Más 3 = Más 2.75; "
     "o varias líneas del mismo partido). Las líneas del mismo partido, tipster y mercado se unen solas\n"
     "/separar 4 — deshacer un grupo\n"
-    "/editar 12 cuota 2.10 — corregir (fecha, cuota, stake, estado, pago, seleccion, partido, tipster)\n"
+    "/editar 12 cuota 2.10 — corregir (fecha, cuota, stake, estado, pago, seleccion, partido, tipster, casa)\n"
     "/borrar 12 — eliminar una apuesta\n"
     "/tipsters, /nuevotipster Nombre, /borrartipster Nombre\n"
     "/estadisticas — beneficio, yield, racha y gráfica por tipster "
@@ -577,7 +577,7 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 EDIT_FIELDS = {"cuota": "odds", "stake": "stake", "estado": "status", "pago": "payout",
                "seleccion": "selection", "selección": "selection", "partido": "event",
-               "fecha": "placed_at", "tipster": "tipster_id"}
+               "fecha": "placed_at", "tipster": "tipster_id", "casa": "bookmaker"}
 STATUS_WORDS = {"ganada": "won", "perdida": "lost", "nula": "void", "pendiente": "pending",
                 "mediaganada": "half_won", "mediaperdida": "half_lost", "cashout": "cashout"}
 

@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS bets (
     batch_id INTEGER,
     state TEXT NOT NULL DEFAULT 'draft',      -- draft | saved | discarded
     created_at TEXT NOT NULL,
-    placed_at TEXT, bookmaker TEXT, ticket_id TEXT, sport TEXT,   -- bookmaker: unused
+    placed_at TEXT, bookmaker TEXT, ticket_id TEXT, sport TEXT,   -- bookmaker: from the extension
     competition TEXT, event TEXT, home TEXT, away TEXT, kickoff TEXT,
     is_live INTEGER DEFAULT 0,
     market_raw TEXT, market_type TEXT, selection TEXT, team_side TEXT,
@@ -80,7 +80,7 @@ BET_FIELDS = (
     "home", "away", "kickoff", "is_live", "market_raw", "market_type",
     "selection", "team_side", "line", "home_handicap", "odds", "stake",
     "currency", "is_freebet", "status", "payout", "is_parlay", "legs",
-    "confidence", "doubts", "needs_review", "review_reasons", "dedup_key",
+    "confidence", "doubts", "needs_review", "review_reasons", "dedup_key", "bookmaker",
 )
 
 
@@ -333,6 +333,8 @@ def _conflict(b, row):
     matches: different references, days apart, opposite picks."""
     if b.get("ticket_id") and row.get("ticket_id") and not same_ticket(b["ticket_id"], row["ticket_id"]):
         return True
+    if b.get("bookmaker") and row.get("bookmaker") and norm_text(b["bookmaker"]) != norm_text(row["bookmaker"]):
+        return True                                    # placed at different bookmakers
     wb, wr = _when(b), _when(row)
     if wb and wr and abs((wb - wr).total_seconds()) > 48 * 3600:
         return True                                    # same fixture another season / week

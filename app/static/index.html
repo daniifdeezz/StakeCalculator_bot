@@ -88,6 +88,7 @@ tr.selected td { background: var(--surface-2); }
 .view .n { opacity: .75; margin-left: 4px; }
 .fit { display: inline-block; margin-top: 2px; border-radius: 6px; padding: 0 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); }
 .fit.many { background: var(--warn-bg); color: var(--warn-ink); }
+td input.w-book { font-size: 12px; color: var(--muted); padding: 1px 6px; min-width: 0; width: 10em; }
 .qtips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .qtip { border: 1px solid var(--accent); color: var(--accent); background: var(--surface); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; font-weight: 600; }
 .qtip:hover { background: var(--accent); color: var(--accent-ink); }
@@ -208,6 +209,7 @@ tr.selected td { background: var(--surface-2); }
       <select id="f-sec"><option value="a">Todas</option><option value="p">Pendientes</option><option value="f">Resueltas</option></select>
       <select id="f-month"><option value="">Todos los meses</option></select>
       <select id="f-tip"><option value="0">Todos los tipsters</option></select>
+      <select id="f-book"><option value="">Todas las casas</option></select>
       <input type="search" id="f-q" class="grow" placeholder="Buscar equipo, selección, competición…">
     </div>
     <div id="bets-summary" class="muted" style="margin-bottom:8px"></div>
@@ -235,6 +237,7 @@ tr.selected td { background: var(--surface-2); }
       <div class="chart" id="chart"></div>
     </div>
     <div id="ranking"></div>
+    <div id="books"></div>
     <h3>Por mes</h3>
     <div class="tablewrap"><table id="months"></table></div>
   </section>
@@ -355,7 +358,7 @@ function refreshTipsterSelects() {
 function betCells(b) {
   return `
     <td data-label="Fecha"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${b.date_source === "slip" ? "Fecha del ticket" : b.date_source === "kickoff" ? "Fecha del partido (el ticket no la muestra)" : "Fecha de envío (el ticket no la muestra)"}">${b.date_source !== "slip" ? `<div class="muted small">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</div>` : ""}</td>
-    <td class="wide" data-label="Partido"><input type="text" class="w-ev" data-f="event" value="${esc(b.event)}"></td>
+    <td class="wide" data-label="Partido"><input type="text" class="w-ev" data-f="event" value="${esc(b.event)}"><input type="text" class="w-book" data-f="bookmaker" value="${esc(b.bookmaker)}" placeholder="casa" title="Casa de apuestas (la marca la extensión)"></td>
     <td class="wide" data-label="Selección"><input type="text" class="w-sel" data-f="selection" value="${esc(b.selection)}">${b.deduced ? `<div class="muted small">ℹ️ ${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">⚠️ ${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge">🔗 ${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
     <td class="num" data-label="Cuota"><input type="text" class="w-odds" data-f="odds" value="${b.odds ?? ""}"></td>
     <td class="num" data-label="Stake"><input type="text" class="w-stake" data-f="stake" value="${b.stake ?? ""}"></td>
@@ -658,17 +661,26 @@ async function loadBets() {
   fm.innerHTML = `<option value="">Todos los meses</option>` + r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
   fm.value = cur;
   $("#e-month").innerHTML = r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
+  const fb = $("#f-book"), curB = fb.value;
+  const books = [...new Set(bets.map(b => b.bookmaker).filter(Boolean))].sort();
+  fb.innerHTML = `<option value="">Todas las casas</option>` + books.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("")
+    + (books.length && bets.some(b => !b.bookmaker) ? `<option value="-">Sin casa</option>` : "");
+  fb.value = [...fb.options].some(o => o.value === curB) ? curB : "";
+  fb.hidden = !books.length;
   renderBets();
 }
+$("#f-book").addEventListener("change", () => { page = 0; renderBets(); });
 function renderBets() {
-  const settled = bets.filter(b => b.status !== "pending");
+  const book = $("#f-book").value;
+  const list = !book ? bets : bets.filter(b => book === "-" ? !b.bookmaker : b.bookmaker === book);
+  const settled = list.filter(b => b.status !== "pending");
   const profit = settled.reduce((a, b) => a + (b.profit || 0), 0);
   const staked = settled.reduce((a, b) => a + (b.is_freebet ? 0 : b.stake || 0), 0);
-  const risk = bets.filter(b => b.status === "pending").reduce((a, b) => a + (b.stake || 0), 0);
-  $("#bets-summary").innerHTML = `${bets.length} apuesta(s)` + (settled.length ? ` · <span class="${cls(profit)}">${signed(profit)}</span> · yield ${staked ? pct(profit / staked * 100) : "—"}` : "") + (risk ? ` · ${money(risk)} en juego` : "");
-  const pages = Math.max(1, Math.ceil(bets.length / PAGE));
+  const risk = list.filter(b => b.status === "pending").reduce((a, b) => a + (b.stake || 0), 0);
+  $("#bets-summary").innerHTML = `${list.length} apuesta(s)` + (settled.length ? ` · <span class="${cls(profit)}">${signed(profit)}</span> · yield ${staked ? pct(profit / staked * 100) : "—"}` : "") + (risk ? ` · ${money(risk)} en juego` : "");
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
   page = Math.min(page, pages - 1);
-  const shown = bets.slice(page * PAGE, (page + 1) * PAGE);
+  const shown = list.slice(page * PAGE, (page + 1) * PAGE);
   const t = $("#bets");
   t.innerHTML = `<thead><tr><th></th><th>#</th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th><th class="num">Beneficio</th></tr></thead><tbody>` +
     (shown.length ? shown.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick"></td><td class="muted">#${b.id}</td>${betCells(b)}
@@ -739,6 +751,9 @@ async function loadStats() {
     <thead><tr><th>Tipster</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
     r.tipsters.map(t => `<tr><td><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${slot(t.tipster_id)};margin-right:6px"></i>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
 
+  $("#books").innerHTML = (r.books || []).length > 1 ? `<h3>Por casa</h3><div class="tablewrap"><table>
+    <thead><tr><th>Casa</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
+    r.books.map(t => `<tr><td>🏦 ${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
   const maxAbs = Math.max(1, ...r.months.map(m => Math.abs(m.profit)));
   $("#months").innerHTML = `<thead><tr><th>Mes</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="hide-sm"></th><th class="num">Yield</th></tr></thead><tbody>` +
     (r.months.length ? r.months.slice().reverse().map(m => `<tr><td>${m.month === "sin fecha" ? m.month : monthName(m.month)}</td><td class="num">${m.n}</td><td class="num hide-sm">${m.hit_rate.toFixed(1).replace(".", ",")} %</td><td class="num hide-sm">${money(m.staked)}</td>

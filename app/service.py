@@ -23,6 +23,22 @@ LADDER_MARKETS = ("MATCH_1X2", "DOUBLE_CHANCE", "DNB", "ASIAN_HANDICAP", "EURO_H
                   "TOTAL", "ASIAN_TOTAL", "BTTS")
 
 
+BOOK_HEADER = re.compile(r"^BETTRACKER_CASA:[ \t]*(.*?)[ \t]*$", re.M)
+
+
+def split_by_bookmaker(text):
+    """[(bookmaker or None, text)]: each 'BETTRACKER_CASA: X' line starts a
+    part read as placed at X (the line itself is dropped)."""
+    text = text or ""
+    marks = list(BOOK_HEADER.finditer(text))
+    if not marks:
+        return [(None, text)]
+    out = [(None, text[:marks[0].start()])] if text[:marks[0].start()].strip() else []
+    for m, nxt in zip(marks, marks[1:] + [None]):
+        out.append((m.group(1)[:40] or None, text[m.end():nxt.start() if nxt else len(text)]))
+    return out
+
+
 async def ingest(user_id, images=(), text="", source="telegram", note=""):
     """Read bets, drop duplicates, update bets that were pending and now come
     back settled, and store the rest as drafts of a new batch (they become
@@ -34,11 +50,24 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     since = since.group(1) if since else None
     if since:
         text = re.sub(r"^BETTRACKER_DESDE:.*$", "", text, count=1, flags=re.M)
-    raw, failed = await extract(images=images, text=text, note=note)
+    # The extension heads what it copies with the bookmaker of the page; the
+    # web may join several such files, each read with its own bookmaker.
+    raw, failed = [], 0
+    for k, (book, part) in enumerate(split_by_bookmaker(text)):
+        if not part.strip() and (k or not images):
+            continue
+        got, f = await extract(images=images if k == 0 else (), text=part, note=note)
+        for r in got:
+            if book:
+                r["_book"] = book
+        raw += got
+        failed += f
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     srcs = [r.get("_src") for r in raw]
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
+    for b, r in zip(cleaned, raw):
+        b["bookmaker"] = r.get("_book")
     older = 0
     if since:
         keep = [i for i, b in enumerate(cleaned) if not (b["placed_at"] and b["placed_at"][:10] < since)]
@@ -97,7 +126,7 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
 # Fields one read may have and another lack (a Winamax history has no odds, a
 # collapsed screenshot no match): a re-read of the same bet completes them.
 GAP_FIELDS = ("odds", "stake", "payout", "event", "home", "away", "competition", "kickoff",
-              "placed_at", "ticket_id", "market_type", "team_side", "line", "home_handicap")
+              "placed_at", "ticket_id", "market_type", "team_side", "line", "home_handicap", "bookmaker")
 
 
 def fill_gaps(user_id, old, new):

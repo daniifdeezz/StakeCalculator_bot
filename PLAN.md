@@ -196,7 +196,8 @@ ya probado contra la plantilla oficial:
   - **un archivo por tipster y mes**: `betanalytix_<Tipster>_<YYYY-MM>.csv`;
   - `Comment` vacío salvo cuando la fila difiere del ticket (½ ganada/perdida,
     cashout, freebet, grupo), para explicar la cuota o stake ajustados.
-- **No se registra la casa** (decisión: no compensa).
+- **La casa la marca la extensión** (cabecera `BETTRACKER_CASA`), no la IA; en
+  el CSV la columna Bookmaker sigue en blanco (BA exige nombres exactos).
 - `Live` y `Freebet` se dejan en blanco (formato no verificado).
 - Exporta **solo lo nuevo** por defecto (se marca `exported_at`). También hay
   `/exportar oct`, `/exportar todo` y `/reexportar` si un envío falla, como en el
@@ -310,7 +311,8 @@ bet_tracker/
 3. **Unidades del tipster**: de momento no; solo euros.
 4. **Banco de capturas** para medir la precisión: más adelante.
 5. **Modelo**: vía OpenRouter.
-7. **Casa de apuestas**: no se registra.
+7. **Casa de apuestas**: la marca la extensión según la web; capturas sin casa
+   hasta que un historial las reconozca.
 9. **Varias líneas al mismo partido** (escalonar): se **unen solas** en una
    apuesta cuando coinciden partido, tipster, mercado y lado (colocadas en
    menos de 72 h). Una línea nueva se añade al grupo existente. En Bet-Analytix

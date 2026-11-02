@@ -34,7 +34,7 @@ def fmt_bet(b, with_id=True):
         line += "\n    📅 " + fmt_when(b["kickoff"]) + " (fecha del partido)"
     else:
         line += "\n    📅 " + (fmt_when(b.get("created_at")) or "hoy") + " (cuando la mandaste)"
-    tags = []
+    tags = ["🏦 " + esc(b["bookmaker"])] if b.get("bookmaker") else []
     if b.get("is_live"):
         tags.append("directo")
     if b.get("is_freebet"):

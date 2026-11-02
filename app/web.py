@@ -111,7 +111,7 @@ def bet_json(b, tips, groups):
         "date_source": "slip" if b.get("placed_at") else ("kickoff" if b.get("kickoff") else "received"),
         "event": b.get("event") or "", "selection": b.get("selection") or "",
         "market_raw": b.get("market_raw") or "", "competition": b.get("competition") or "",
-        "sport": b.get("sport") or "Football",
+        "sport": b.get("sport") or "Football", "bookmaker": b.get("bookmaker") or "",
         "odds": b.get("odds"), "stake": b.get("stake"), "status": b["status"],
         "payout": b.get("payout"), "profit": realized_profit(b),
         "is_freebet": bool(b.get("is_freebet")), "is_live": bool(b.get("is_live")),
@@ -240,6 +240,8 @@ async def edit_bet(bet_id: int, body: dict, uid: int = Depends(current_user)):
     for k in ("selection", "event"):
         if k in body:
             changes[k] = str(body[k]).strip()[:200]
+    if "bookmaker" in body:
+        changes["bookmaker"] = " ".join(str(body["bookmaker"] or "").split())[:40] or None
     if "date" in body:
         value, _ = parse_date(body["date"])
         if not value:

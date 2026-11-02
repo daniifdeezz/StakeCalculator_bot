@@ -19,6 +19,21 @@
   const MAX_MS = 15 * 60 * 1000;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const host = location.hostname.replace(/^www\./, "");
+  // The bookmaker of this page, written at the top of what is copied
+  // ("BETTRACKER_CASA: Betfair") so the tracker marks every bet with it.
+  const BOOKS = [
+    [/betfair/, "Betfair"], [/winamax/, "Winamax"], [/pokerstars|stars\.?bet/, "PokerStars"], [/retabet/, "Retabet"],
+    [/888/, "888sport"], [/luckia/, "Luckia"], [/daznbet|dazn/, "DAZN Bet"], [/versus/, "Versus"],
+    [/speedybet/, "Speedybet"], [/bet365/, "bet365"], [/codere/, "Codere"], [/sportium/, "Sportium"],
+    [/bwin/, "bwin"], [/williamhill/, "William Hill"], [/kirolbet/, "Kirolbet"], [/marcaapuestas/, "Marca Apuestas"],
+    [/betway/, "Betway"], [/leovegas/, "LeoVegas"], [/paf/, "Paf"], [/interwetten/, "Interwetten"],
+    [/goldenpark/, "Golden Park"], [/casumo/, "Casumo"], [/jokerbet/, "Jokerbet"], [/olybet/, "Olybet"],
+    [/tonybet/, "TonyBet"], [/betsson/, "Betsson"], [/yaass/, "Yaass Casino"], [/aupabet/, "Aupabet"],
+  ];
+  const BOOK = (BOOKS.find(([re]) => re.test(host)) || [])[1]
+    || (/^[\d.]+$|^localhost$|^\[/.test(host) ? ""                 // a test page, not a bookmaker
+      : (host.split(".").slice(-2, -1)[0] || host).replace(/^./, (c) => c.toUpperCase()));
+  const withBook = (text) => BOOK ? "BETTRACKER_CASA: " + BOOK + "\n\n" + text : text;
   const state = { stop: false };
 
   // ── on-page panel (shadow DOM: the site's CSS can't touch it, and its text
@@ -422,7 +437,7 @@
     const range = scan(sig, lens).slice(start - 1, last);
     res.done = range.length;
     res.opened = range.filter((it) => it.open).length;
-    res.text = range.map((it) => (it.card.innerText || "").replace(/\n{3,}/g, "\n\n").trim()).join("\n\n");
+    res.text = withBook(range.map((it) => (it.card.innerText || "").replace(/\n{3,}/g, "\n\n").trim()).join("\n\n"));
     return res;
   }
 
@@ -538,7 +553,7 @@
   }
 
   function finishPages(texts, stopped, reason) {
-    const text = texts.join("\n\n");
+    const text = withBook(texts.join("\n\n"));
     window.__betTracker.lastText = text;
     msg((stopped ? "Parado. " : "✅ Listo. ") + texts.length + " página" + (texts.length === 1 ? "" : "s")
         + " copiada" + (texts.length === 1 ? "" : "s") + (reason ? " (" + reason + ")" : "") + ". "
