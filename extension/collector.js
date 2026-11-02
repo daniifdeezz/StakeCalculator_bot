@@ -126,7 +126,10 @@
   function bySignature(sig) {
     const sel = sig.tag + sig.classes.map((c) => "." + CSS.escape(c)).join("");
     let found = [...document.querySelectorAll(sel)].filter((el) => visible(el) && !navigates(el));
-    if (!sig.classes.length && sig.text) found = found.filter((el) => plain(el.innerText) === plain(sig.text));
+    // a taught text control matches its closed text and, once learnt, its
+    // open one ("Mostrar…" / "Ocultar…"), so open bets keep being counted
+    const texts = [sig.text, sig.openText].filter(Boolean).map(plain);
+    if (!sig.classes.length && texts.length) found = found.filter((el) => texts.includes(plain(el.innerText)));
     // blocks nested inside each other with the same text are one control:
     // keep the innermost (clicking all of them opened and shut the same bet)
     return found.filter((el) => !found.some((o) => o !== el && el.contains(o)));
@@ -167,6 +170,7 @@
   }
   const isOpen = (el, sig, card, closedLen) => el.isConnected && (el.getAttribute("aria-expanded") === "true"
     || OPENED.test(plain(el.innerText))
+    || (!!sig && !!sig.openText && plain(el.innerText) === plain(sig.openText))
     || (!!sig && closedLen > 0 && (card.innerText || "").length > closedLen + 20));
 
   // card + head per toggle, computed once: reading innerText of every card on
@@ -322,7 +326,7 @@
     logLine("inicio: nº " + start + "–" + last + " · clics guardados: " + (mode || "ninguno") + " · botón enseñado: " + (sig ? sig.tag + "." + sig.classes.join(".") : "no"));
     const tried = new Map();            // key -> tries
     const lens = new Map();             // key -> card text length while closed (taught toggles)
-    let probes = 0, idle = 0, lastLen = document.body.innerText.length;
+    let probes = 0, idle = 0, lastLen = document.body.innerText.length, stuck = 0, mostItems = 0;
     // room below the last bet, so the last ones can also scroll up to the
     // middle of the screen (clear of a bet slip bar or our own panel)
     scrollBoxes = null;
@@ -366,6 +370,18 @@
             else { synthClick(it.el); clicked.push(it); }    // no scrolling for script clicks
           }
           const ok = clicked.length ? await waitOpen(clicked, res.trusted ? 4000 : 1500) : 0;
+          if (ok && sig && !sig.classes.length && sig.text && !sig.openText) {
+            // what the taught control says once its bet is open
+            for (const it of clicked) {
+              const t = it.el.isConnected ? plain(it.el.innerText) : "";
+              if (t && t.length <= 80 && t !== plain(sig.text)) {
+                sig.openText = t;
+                await storageSet("sig:" + host, sig);
+                logLine("aprendido el texto de una apuesta abierta: «" + t + "»");
+                break;
+              }
+            }
+          }
           logLine("lote nº " + n + "–" + (n + batch.length - 1) + ": " + (res.trusted ? "clics reales" : "clics simulados")
             + " · pulsadas " + clicked.length + "/" + batch.length + " · abiertas tras esperar " + ok
             + " · en la página " + items.length + " · abiertas en el rango " + res.opened);
@@ -389,6 +405,14 @@
         logLine("cargar más: botones «más» " + more.length + " · apuestas vistas " + items.length + " · texto " + lastLen + "→" + len + " · sin cambios " + idle);
         lastLen = len;
         if (idle >= 4) { logLine("la lista no da más"); break; }  // the list has no more bets
+        // the page grows but the bets read don't: stop rather than scroll forever
+        stuck = items.length > mostItems ? 0 : stuck + 1;
+        mostItems = Math.max(mostItems, items.length);
+        if (stuck >= 6) {
+          res.error = "la página carga más pero sigo leyendo " + items.length + " apuestas";
+          logLine("PARO: " + res.error);
+          break;
+        }
         msg("Cargando más apuestas… (hay " + items.length + ", necesito hasta la nº " + last + ")");
       }
     } catch (e) {
@@ -447,6 +471,9 @@
       lines.push("nº " + (i + 1) + " botón «" + (it.el.innerText || "").trim().slice(0, 40).replace(/\d/g, "9") + "»: " + path(it.el));
       lines.push("   tarjeta: " + path(it.card) + " · " + t.length + " car. · IDs " + ids(t) + " · abierta " + it.open);
     }
+    const codes = (t) => [...(t || "")].map((c) => c.charCodeAt(0) > 126 || c.charCodeAt(0) < 32 ? "U+" + c.charCodeAt(0).toString(16).padStart(4, "0") : c).join("");
+    if (sig && sig.text) lines.push("texto enseñado: " + codes(sig.text) + (sig.openText ? " · abierta: " + codes(sig.openText) : " · abierta: (sin aprender)"));
+    if (items[0]) lines.push("texto del nº 1: " + codes((items[0].el.innerText || "").slice(0, 60)));
     lines.push("— registro —");
     return lines.concat(runLog.length ? runLog : ["(sin ejecución todavía)"]).join("\n");
   }
@@ -465,7 +492,8 @@
   function finish(r, start, stopped) {
     window.__betTracker.lastText = r.text;
     const end = start + r.done - 1;
-    const warn = r.opened < r.done ? " ⚠️ " + (r.done - r.opened) + " sin abrir" + (r.error ? " (" + r.error + ")" : "") + "." : "";
+    const warn = r.opened < r.done ? " ⚠️ " + (r.done - r.opened) + " sin abrir" + (r.error ? " (" + r.error + ")" : "") + "."
+      : r.error ? " ⚠️ Paré: " + r.error + "." : "";
     const uniq = r.unique != null && r.unique < r.done ? " (" + r.unique + " apuestas distintas: la casa repite tarjetas)" : "";
     msg((stopped ? "Parado. " : r.opened ? "✅ Listo. " : "⚠️ ")
         + (r.done ? "Apuestas nº " + start + " a " + end + ": " + r.opened + " de " + r.done + " abiertas" + uniq + "." : "No hay apuestas en ese rango.")
