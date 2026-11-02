@@ -163,3 +163,16 @@ def test_saving_one_leg_saves_its_draft_group(client, monkeypatch):
     r = client.post("/api/drafts/save", json={"items": [{"id": ids[0], "tipster_id": tid}]}, headers=H).json()
     assert r["saved"] == 2 and client.get("/api/drafts").json()["bets"] == []
     assert {db.get_bet(UID, i)["tipster_id"] for i in ids} == {tid}
+
+
+def test_reset_deletes_bets_keeps_tipsters(client, monkeypatch):
+    from app import db
+    monkeypatch.setattr(service, "extract", fake_extract([raw_bet(), raw_bet(event="A vs B")]))
+    client.post("/api/import", data={"text": "x", "note": ""}, headers=H)
+    tid = client.post("/api/tipsters", json={"name": "Pepe"}, headers=H).json()["id"]
+    client.post("/api/filters", json={"tipster_id": tid, "stake": "15"}, headers=H)
+    assert client.post("/api/reset", json={"confirm": "no"}, headers=H).status_code == 400
+    assert client.post("/api/reset", json={"confirm": "BORRAR"}, headers=H).json()["deleted"] == 2
+    assert db.count_live(UID) == 0 and client.get("/api/drafts").json()["bets"] == []
+    me = client.get("/api/me").json()
+    assert [t["name"] for t in me["tipsters"]] == ["Pepe"] and len(me["filters"]) == 1

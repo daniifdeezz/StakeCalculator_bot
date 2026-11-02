@@ -60,7 +60,8 @@ HELP = (
     "/estadisticas — beneficio, yield, racha y gráfica por tipster "
     "(<code>/estadisticas pepe</code> para uno)\n"
     "/web — enlace al panel web (importar en bloque, editar en tabla, exportar)\n"
-    "/backup — copia de la base de datos"
+    "/backup — copia de la base de datos\n"
+    "/borrartodo — borrar todas las apuestas y empezar de cero (pide confirmación y te manda antes una copia)"
 )
 
 
@@ -419,6 +420,16 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     op = parts[0]
     await q.answer()
 
+    if op == "wipe":
+        if parts[1] != "yes":
+            await q.edit_message_text("Cancelado: no he borrado nada.")
+            return
+        await context.bot.send_document(q.message.chat_id, document=_backup_doc(),
+                                        caption="Copia de seguridad antes de borrar todo")
+        n = db.wipe(user_id)
+        await q.edit_message_text("🗑 Borradas %s. Empiezas de cero (tipsters y filtros siguen ahí)."
+                                  % plural(n, "apuesta"))
+        return
     if op == "bt":                       # whole batch -> tipster
         batch_id, tid = int(parts[1]), int(parts[2])
         ids = db.save_batch(user_id, batch_id, tid)
@@ -687,11 +698,28 @@ async def cmd_web(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "<i>El enlace caduca en 15 minutos. La sesión dura 30 días.</i>" % esc(link))
 
 
-async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
+def _backup_doc():
     with open(DB_PATH, "rb") as f:
         doc = io.BytesIO(f.read())
-    doc.name = "bettracker.db"
-    await update.message.reply_document(document=doc, caption="Copia de seguridad")
+    doc.name = "bettracker_%s.db" % now_local().strftime("%Y-%m-%d_%H%M")
+    return doc
+
+
+async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_document(document=_backup_doc(), caption="Copia de seguridad")
+
+
+async def cmd_wipe(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    n = db.count_live(update.message.from_user.id)
+    if not n:
+        await reply(update.message, "No tienes apuestas guardadas: ya estás de cero.")
+        return
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("🗑 Sí, borrar las %d" % n, callback_data="wipe:yes"),
+                                InlineKeyboardButton("Cancelar", callback_data="wipe:no")]])
+    await reply(update.message,
+                "⚠️ <b>Borrar todas tus apuestas</b> (%s, pendientes de guardar incluidas) para empezar de cero.\n"
+                "Los tipsters y los filtros se quedan. Antes de borrar te mando una copia de la base de datos "
+                "por si acaso.\n<b>No se puede deshacer.</b>" % plural(n, "apuesta"), reply_markup=kb)
 
 
 COMMANDS = [
@@ -703,6 +731,7 @@ COMMANDS = [
     ("nuevotipster", "Crear tipster"), ("borrartipster", "Archivar tipster"),
     ("estadisticas", "Estadísticas por tipster"), ("web", "Abrir el panel web"),
     ("backup", "Copia de la base de datos"),
+    ("borrartodo", "Borrar todas las apuestas"),
     ("ayuda", "Cómo funciona"),
 ]
 
@@ -720,7 +749,7 @@ def build_application(token, updater=True):
                      ("borrartipster", cmd_del_tipster), ("estadisticas", stats_view.cmd_stats),
                      ("stats", stats_view.cmd_stats), ("resumen", stats_view.cmd_stats),
                      ("web", cmd_web),
-                     ("backup", cmd_backup)]:
+                     ("backup", cmd_backup), ("borrartodo", cmd_wipe)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(browse.on_browse, pattern=r"^l"))
     app.add_handler(CallbackQueryHandler(stats_view.on_stats, pattern=r"^es:"))

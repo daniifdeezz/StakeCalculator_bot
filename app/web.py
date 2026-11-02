@@ -293,6 +293,14 @@ def _filter_fields(uid, body):
     return tid, sport, stake, text
 
 
+@router.post("/api/reset")
+async def reset(body: dict, uid: int = Depends(current_user)):
+    """Delete every bet of the user (tipsters and filters stay)."""
+    if str(body.get("confirm", "")).strip().upper() != "BORRAR":
+        raise HTTPException(400, "Falta la confirmación.")
+    return {"deleted": db.wipe(uid)}
+
+
 @router.get("/api/filters")
 async def list_filters(uid: int = Depends(current_user)):
     return {"filters": db.filters(uid)}

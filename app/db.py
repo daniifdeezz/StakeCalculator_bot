@@ -493,6 +493,23 @@ def ungroup(user_id, group_id, by_user=True):
     return n
 
 
+def count_live(user_id):
+    with conn() as c:
+        return c.execute("SELECT COUNT(*) FROM bets WHERE user_id=? AND state!='discarded'",
+                         (user_id,)).fetchone()[0]
+
+
+def wipe(user_id):
+    """Start from scratch: every bet, merged bet and upload of the user goes.
+    Tipsters and view filters stay. Returns how many live bets were deleted."""
+    n = count_live(user_id)
+    with conn() as c:
+        c.execute("DELETE FROM bets WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM groups WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM batches WHERE user_id=?", (user_id,))
+    return n
+
+
 def mark_exported(user_id, bet_ids):
     with conn() as c:
         c.executemany("UPDATE bets SET exported_at=? WHERE id=? AND user_id=?",

@@ -254,6 +254,13 @@ tr.selected td { background: var(--surface-2); }
       <p class="muted small">«Nuevas» marca las apuestas como exportadas, igual que /exportar en el bot.</p>
       <div id="export-msg"></div>
     </div>
+    <div class="card" style="margin-top:16px;border-color:var(--neg)">
+      <h3 style="margin-top:0">Empezar de cero</h3>
+      <p class="muted small" style="margin-top:0">Borra <b>todas</b> tus apuestas (también las pendientes de guardar). Los tipsters y los filtros se quedan.
+        No se puede deshacer: si quieres una copia, pide <code>/backup</code> al bot antes (o usa <code>/borrartodo</code>, que te la manda solo).</p>
+      <button class="btn danger" id="wipe-btn">🗑 Borrar todas las apuestas…</button>
+      <div id="wipe-msg"></div>
+    </div>
   </section>
 </main>
 
@@ -870,6 +877,16 @@ loaders.import = loadDrafts;
 loaders.bets = loadBets;
 loaders.stats = loadStats;
 loaders.export = loadBets;
+$("#wipe-btn").addEventListener("click", async () => {
+  const typed = prompt("Esto borra TODAS tus apuestas y no se puede deshacer.\nEscribe BORRAR para confirmar:");
+  if (typed === null) return;
+  if (typed.trim().toUpperCase() !== "BORRAR") return flash($("#wipe-msg"), "No has escrito BORRAR: no he borrado nada.", true);
+  try {
+    const r = await getJSON("/api/reset", {method: "POST", json: {confirm: "BORRAR"}});
+    flash($("#wipe-msg"), `🗑 Borradas ${r.deleted} apuesta(s). Empiezas de cero.`);
+    loadBets();
+  } catch (e) { if (e.message !== "401") flash($("#wipe-msg"), esc(e.message), true); }
+});
 $("#logout").addEventListener("click", async () => { await api("/api/logout", {method: "POST"}); showLogin(); });
 (async () => {
   try {
