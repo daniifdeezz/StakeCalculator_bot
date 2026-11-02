@@ -182,10 +182,55 @@
     return v;
   }
 
+  // ── pages that already show every bet's reference (Betfair since its
+  //    redesign: no "Mostrar información" toggle, details always visible) ─
+  const ID_LABEL = /ID de (?:la )?apuesta|\bRef(?:erencia)?\.?:|N[º°o]\.? de apuesta/i;
+  function idAnchors() {
+    const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!ID_LABEL.test(n.nodeValue)) continue;
+      const el = n.parentElement;
+      if (!el || el.closest("[aria-hidden=true]") || (panelHost.contains && panelHost.contains(el)) || !visible(el)) continue;
+      out.push(el);
+    }
+    return out;
+  }
+  // The bet around a reference: the largest block holding that reference only.
+  const idCardCache = new WeakMap();
+  function idCard(anchor) {
+    const c = idCardCache.get(anchor);
+    if (c && c.isConnected && c.contains(anchor)) return c;
+    let n = anchor;
+    for (let up = 0; up < 15 && n.parentElement && n.parentElement !== document.body; up++) {
+      if (idCount(n.parentElement.innerText || "") > 1) break;
+      n = n.parentElement;
+    }
+    idCardCache.set(anchor, n);
+    return n;
+  }
+  function scanById(anchors) {
+    const out = [], cards = new Set(), seen = {};
+    for (const a of anchors) {
+      const card = idCard(a);
+      if (cards.has(card)) continue;
+      cards.add(card);
+      const key = betId(card) || (card.innerText || "").replace(/\s+/g, " ").slice(0, 160);
+      seen[key] = (seen[key] || 0) + 1;
+      out.push({ el: a, card, key: key + "#" + seen[key], open: true });
+    }
+    return out;
+  }
+
   // Every bet on the page, top to bottom: { el, card, key, open }.
   function scan(sig, lens) {
     let els = byText(CLOSED).concat(byText(OPENED));
-    if (!els.length && sig) els = bySignature(sig);
+    if (!els.length) {
+      // no toggle to read: if the references already show, take each bet by
+      // its reference (no clicks) rather than a taught control
+      const anchors = idAnchors();
+      if (anchors.length >= 2 || (anchors.length && !sig)) return scanById(anchors);
+      if (sig) els = bySignature(sig);
+    }
     els = [...new Set(els)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
     const seen = {}, cards = [], ids = new Map();
     const out = [];
@@ -350,7 +395,7 @@
     let clicks = new WeakMap();          // toggle -> real clicks: never toggle the same one back and forth
     const clickable2 = (it) => (clicks.get(it.el) || 0) < 2;
     const counted = (it) => clicks.set(it.el, (clicks.get(it.el) || 0) + 1);
-    let stuck = 0, lastItems = 0;
+    let stuck = 0, lastItems = 0, fruitless = 0;
     const mode = await storageGet("click:" + host);           // what worked here last time
     const res = { done: 0, opened: 0, trusted: mode === "trusted", error: "" };
     const tried = new Map();            // key -> tries
@@ -400,6 +445,11 @@
             else { synthClick(it.el); clicked.push(it); }    // no scrolling for script clicks
           }
           const ok = clicked.length ? await waitOpen(clicked, res.trusted ? 4000 : 1500) : 0;
+          fruitless = res.trusted && clicked.length && !ok ? fruitless + 1 : 0;
+          if (fruitless >= 3) {                          // clicking opens nothing: stop instead of going on
+            res.error = "pulso pero no se abre ninguna (si enseñaste un botón, olvídalo en la extensión)";
+            break;
+          }
           if (ok && !mode) storageSet("click:" + host, res.trusted ? "trusted" : "script");
           if (!ok && !res.trusted && ++probes >= 2 && !range.some((it) => it.open)) {
             res.trusted = true;                        // the site ignores script clicks
@@ -431,7 +481,7 @@
       // Last pass, one by one with more patience, for what is still closed
       // (often the last bets of the list): and say why if one still fails.
       res.failed = [];
-      for (let pass = 0; pass < 2 && !state.stop; pass++) {
+      for (let pass = 0; pass < 2 && !state.stop && !res.error; pass++) {
         const items = scan(sig, lens);
         const left = items.slice(start - 1, last).filter((it) => !it.open);
         if (!left.length) break;
@@ -484,7 +534,8 @@
       "texto de la página: " + document.body.innerText.length + " caracteres · IDs visibles: " + idCount(document.body.innerText),
     ];
     const uniq = new Set(items.map((it) => it.card));
-    lines.push("tarjetas distintas: " + uniq.size);
+    lines.push("tarjetas distintas: " + uniq.size + " · etiquetas de ID: " + idAnchors().length
+      + " · modo: " + (closed.length + opened.length ? "botones" : idAnchors().length ? "por ID (sin clics)" : sig ? "botón enseñado" : "nada"));
     const picks = [...new Set([0, 1, 2, 3, items.length - 2, items.length - 1])].filter((i) => i >= 0 && i < items.length);
     for (const i of picks) {
       const it = items[i], t = it.card.innerText || "";

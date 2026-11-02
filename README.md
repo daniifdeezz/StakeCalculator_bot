@@ -157,6 +157,9 @@ Cuenta una apuesta por tarjeta aunque la casa repita el botón dentro (Betfair
 lo dibuja varias veces), y una tarjeta que ya muestra su ID se da por abierta.
 Al final repasa una a una las que sigan cerradas; si alguna no se deja, el
 panel dice cuál y por qué (p. ej. «tapada por div.betslip»).
+**Páginas que ya muestran el ID de cada apuesta** (Betfair desde su rediseño:
+sin «Mostrar información», todo a la vista): no pulsa nada; toma cada apuesta
+por su ID y solo baja para cargar más. En ese caso ignora el botón enseñado.
 Si la página carga más pero no aparecen apuestas nuevas, para y lo dice en vez
 de bajar sin fin. El botón **🩺 Copiar diagnóstico** del panel copia cómo ve la
 extensión la página (botones, tarjetas, tamaños; sin importes ni nombres) para
