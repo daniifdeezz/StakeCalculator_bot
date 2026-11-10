@@ -461,6 +461,31 @@ def discard_bets(user_id, bet_ids):
         rebuild_group(user_id, gid)
 
 
+def restorable(user_id, limit=100):
+    """Deleted bets that can come back: not the ones that are stored again
+    (re-imported since, or a copy of a bet that is still there)."""
+    return [b for b in db.discarded(user_id, limit) if not db.find_existing(user_id, b)]
+
+
+def restore_bets(user_id, bet_ids):
+    """Undo a delete. A bet that exists again in the meantime is left deleted
+    (restoring it would count it twice). Restored saved bets rejoin the other
+    lines of their match. Returns (restored ids, how many were skipped)."""
+    done, skipped = [], 0
+    for i in bet_ids:
+        b = db.get_bet(user_id, i)
+        if not b or b["state"] != "discarded":
+            continue
+        # two identical bets deleted together are twins, not copies: both return
+        if db.find_existing(user_id, b, exclude=done):
+            skipped += 1
+            continue
+        db.restore(user_id, i)
+        done.append(i)
+    auto_merge(user_id, [i for i in done if db.get_bet(user_id, i)["state"] == "saved"])
+    return done, skipped
+
+
 def drop_ticket_copies():
     """Copies of one bet (the same bookmaker reference) stored before uploads
     were de-duplicated by reference, e.g. Betfair texts with every card x4.

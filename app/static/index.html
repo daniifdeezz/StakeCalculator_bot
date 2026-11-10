@@ -256,6 +256,9 @@ select.st option { color: var(--ink); background: var(--surface); }
   border: 1px solid var(--border); border-radius: 999px; padding: 10px 18px; box-shadow: var(--shadow-lg); font-weight: 500; max-width: calc(100vw - 32px);
   transition: opacity .3s ease, transform .5s var(--ease); }
 #toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+#toast.show.act { pointer-events: auto; }
+#toast { display: flex; align-items: center; gap: 12px; }
+#toast .link { font-weight: 600; }
 
 @media (max-width: 760px) {
   body { font-size: 15px; }
@@ -344,6 +347,8 @@ select.st option { color: var(--ink); background: var(--surface); }
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
       <select id="dv-stake" aria-label="Importe"><option value="">Todos los importes</option></select>
       <span class="grow"></span>
+      <button class="link small neg" id="draft-discard" hidden>Eliminar marcadas</button>
+      <button class="link small" id="trash-btn" hidden>Papelera</button>
       <button class="link small" id="dv-save" title="Crea un filtro con el deporte y el importe elegidos">Guardar como filtro</button>
       <button class="btn" id="tip-filters-btn">Filtros</button>
     </div>
@@ -352,6 +357,14 @@ select.st option { color: var(--ink); background: var(--surface); }
       <div class="tablewrap"><table class="cards"></table></div>
       <div class="row" style="margin-top:12px"><button class="btn" id="tf-new">Nuevo filtro</button></div>
     </div>
+    <div class="card" id="trash" hidden style="margin-bottom:14px">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <b>Papelera</b>
+        <span class="row"><button class="btn primary" id="trash-all"></button><button class="btn" id="trash-close">Cerrar</button></span>
+      </div>
+      <p class="muted small" style="margin-top:0">Apuestas eliminadas (las últimas arriba). Al recuperarlas vuelven a donde estaban: a «Por guardar» o, si ya tenían tipster, a «Apuestas».</p>
+      <div class="tablewrap" style="box-shadow:none;border:1px solid var(--border)"><table class="cards"></table></div>
+    </div>
     <div id="suggestions"></div>
     <div class="tablewrap"><table id="drafts" class="cards"></table></div>
     <div class="dock" id="draft-dock" hidden><div class="dock-in">
@@ -359,7 +372,7 @@ select.st option { color: var(--ink); background: var(--surface); }
       <span class="sep"></span>
       <div class="dock-chips" id="assign-chips"></div>
       <span class="sep"></span>
-      <button class="btn danger" id="draft-discard" disabled>Descartar</button>
+      <button class="btn" id="draft-clear" disabled title="Quita las marcas; no borra nada (Esc)">Quitar marcas</button>
     </div></div>
   </section>
 
@@ -382,7 +395,7 @@ select.st option { color: var(--ink); background: var(--surface); }
       <span class="sep"></span>
       <button class="btn primary" id="join-btn" disabled title="Junta varias apuestas en una línea asiática: EH -1 + EH empate = AH -1, Más 2.5 + Más 3 = Más 2.75">Unir</button>
       <button class="btn" id="clear-btn">Quitar marcas</button>
-      <button class="btn danger" id="del-btn" disabled>Borrar</button>
+      <button class="btn danger" id="del-btn" disabled>Eliminar</button>
     </div></div>
   </section>
 
@@ -487,10 +500,47 @@ function showLogin() {
     $("#login-note").textContent = "Ese enlace ha caducado (duran 15 minutos). Pide otro con /web.";
 }
 let toastTimer;
-function toast(html, ms = 3200) {
+function toast(html, ms = 3200, action = null) {
   const t = $("#toast");
-  t.innerHTML = html; t.classList.add("show");
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), ms);
+  t.innerHTML = `<span>${html}</span>` + (action ? `<button class="link">${esc(action.label)}</button>` : "");
+  t.classList.add("show"); t.classList.toggle("act", !!action);
+  if (action) $("button", t).addEventListener("click", () => { t.classList.remove("show"); action.run(); });
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), action ? Math.max(ms, 9000) : ms);
+}
+/* deleting is never final: an Undo right away, and the bin afterwards */
+async function removeBets(ids, reload) {
+  if (!ids.length) return;
+  await api("/api/bets/discard", {method: "POST", json: {ids}});
+  await reload();
+  refreshTrash();
+  toast(`${ids.length === 1 ? "1 apuesta eliminada" : ids.length + " apuestas eliminadas"}`, 9000, {label: "Deshacer", run: async () => {
+    const r = await getJSON("/api/bets/restore", {method: "POST", json: {ids}});
+    await reload(); refreshTrash();
+    toast(`<span class="pos">✓</span> ${r.restored === 1 ? "Recuperada" : r.restored + " recuperadas"}`);
+  }});
+}
+async function refreshTrash() {
+  let list = [];
+  try { list = (await getJSON("/api/discarded")).bets; } catch (_) { return; }
+  $("#trash-btn").hidden = !list.length;
+  $("#trash-btn").textContent = `Papelera (${list.length})`;
+  const box = $("#trash");
+  if (!list.length) { box.hidden = true; return; }
+  if (box.hidden) return;
+  $("table", box).innerHTML = `<thead><tr><th>Eliminada</th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Tipster</th><th></th></tr></thead><tbody>` +
+    list.map(b => `<tr data-id="${b.id}"><td class="muted small" data-label="Eliminada">${b.discarded_at ? esc(fmtDate(b.discarded_at)) : "—"}</td>
+      <td data-label="Fecha">${esc(fmtDate(b.date))}</td><td class="wide" data-label="Partido"><b>${esc(b.event) || "—"}</b>${b.bookmaker ? ` <span class="muted small">${esc(b.bookmaker)}</span>` : ""}</td>
+      <td class="wide" data-label="Selección">${esc(b.selection)}</td><td class="num" data-label="Cuota">${b.odds ?? "—"}</td><td class="num" data-label="Stake">${b.stake ?? "—"}</td>
+      <td data-label="Tipster">${esc(b.tipster) || `<span class="muted">sin asignar</span>`}</td>
+      <td><button class="btn" data-restore="${b.id}">Recuperar</button></td></tr>`).join("") + "</tbody>";
+  $("#trash-all").textContent = list.length === 1 ? "Recuperarla" : `Recuperar las ${list.length}`;
+  $("#trash-all").onclick = () => restoreBets(list.map(b => b.id));
+}
+async function restoreBets(ids) {
+  const r = await getJSON("/api/bets/restore", {method: "POST", json: {ids}});
+  toast(`<span class="pos">✓</span> ${r.restored === 1 ? "Recuperada" : r.restored + " recuperadas"}` + (r.skipped ? ` · ${r.skipped} ya estaban` : ""));
+  await loadDrafts(); if (!$("#tab-bets").hidden) loadBets();
+  refreshTrash();
 }
 /* segmented controls: a thumb that slides to the selected button */
 function moveThumb(seg) {
@@ -770,7 +820,9 @@ function renderDock() {
   const all = $("#draft-all");
   all.checked = n > 0 && n === vis; all.indeterminate = n > 0 && n < vis;
   $("#dock-count").textContent = n ? `${n} marcada${n === 1 ? "" : "s"}` : "Marcar todas";
-  $("#draft-discard").disabled = !n;
+  $("#draft-clear").disabled = !n;
+  $("#draft-discard").hidden = !n;
+  $("#draft-discard").textContent = n === 1 ? "Eliminar la marcada" : `Eliminar las ${n} marcadas`;
   const order = [...tipsters].sort((a, b) => (b.id === viewTip) - (a.id === viewTip));
   dockOrder = order.map(t => t.id);
   $("#assign-chips").innerHTML = `<span class="dock-label">${n ? "Guardar como" : "Marca apuestas y elige tipster"}</span>` +
@@ -845,12 +897,11 @@ async function saveItems(items) {
     if (e.message !== "401") alert(e.message);
   }
 }
-$("#draft-discard").addEventListener("click", async () => {
-  const ids = pickedDrafts().map(tr => +tr.dataset.id);
-  if (!ids.length || !confirm(`¿Descartar ${ids.length} apuesta(s)?`)) return;
-  await api("/api/bets/discard", {method: "POST", json: {ids}});
-  loadDrafts();
-});
+$("#draft-discard").addEventListener("click", () => removeBets(pickedDrafts().map(tr => +tr.dataset.id), loadDrafts));
+$("#draft-clear").addEventListener("click", () => { draftRows().forEach(tr => setPick(tr, false)); renderDock(); });
+$("#trash-btn").addEventListener("click", () => { $("#trash").hidden = !$("#trash").hidden; refreshTrash(); });
+$("#trash-close").addEventListener("click", () => { $("#trash").hidden = true; });
+$("#trash").addEventListener("click", e => { const b = e.target.closest("[data-restore]"); if (b) restoreBets([+b.dataset.restore]); });
 function renderSuggestions(list, merged = []) {
   if (!list.length && !merged.length) return;
   $("#suggestions").innerHTML = merged.map(m => `<div class="msg"><span>Unidas en una apuesta: <b>${esc(m.label)}</b> <span class="muted">${esc(m.event)} · ${money(m.stake)} · ${m.n} apuestas</span></span>
@@ -944,12 +995,7 @@ $("#join-btn").addEventListener("click", async () => {
     loadBets();
   } catch (e) { if (e.message !== "401") flash($("#bets-msg"), esc(e.message), true); }
 });
-$("#del-btn").addEventListener("click", async () => {
-  const ids = pickedBets();
-  if (!confirm(`¿Borrar ${ids.length} apuesta(s)?`)) return;
-  await api("/api/bets/discard", {method: "POST", json: {ids}});
-  loadBets();
-});
+$("#del-btn").addEventListener("click", () => removeBets(pickedBets(), loadBets));
 
 /* ── stats ────────────────────────────────────────────── */
 $("#s-tip").addEventListener("change", loadStats);
@@ -1191,6 +1237,7 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", {m
     $("#app").hidden = false;
     if (location.search) history.replaceState(null, "", "/web");
     refreshTipsterSelects();
+    refreshTrash();
     let tab = "import";
     try { tab = localStorage.getItem("bt-tab") || tab; } catch (_) {}
     showTab(tab);

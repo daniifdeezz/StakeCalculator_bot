@@ -218,7 +218,20 @@ async def save_drafts(body: dict, uid: int = Depends(current_user)):
 async def discard(body: dict, uid: int = Depends(current_user)):
     ids = [int(i) for i in body.get("ids", [])]
     service.discard_bets(uid, ids)
-    return {"discarded": len(ids)}
+    return {"discarded": len(ids), "ids": ids}
+
+
+@router.post("/api/bets/restore")
+async def restore(body: dict, uid: int = Depends(current_user)):
+    done, skipped = service.restore_bets(uid, [int(i) for i in body.get("ids", [])])
+    return {"restored": len(done), "skipped": skipped}
+
+
+@router.get("/api/discarded")
+async def discarded(uid: int = Depends(current_user)):
+    tips, groups = _lookup(uid)
+    return {"bets": [dict(bet_json(b, tips, groups), discarded_at=b.get("discarded_at") or "")
+                     for b in service.restorable(uid)]}
 
 
 @router.patch("/api/bets/{bet_id}")

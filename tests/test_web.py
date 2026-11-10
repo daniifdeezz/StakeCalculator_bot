@@ -193,3 +193,34 @@ def test_join_other_looking_matches_asks_first(client, monkeypatch):
     assert r.status_code == 409 and "mismo partido" in r.json()["detail"]
     r = client.post("/api/groups", json={"ids": ids, "force": True}, headers=H)
     assert r.status_code == 200 and r.json()["stake"] == 20
+
+
+def test_delete_can_be_undone(client, monkeypatch):
+    legs = [raw_bet(), raw_bet(event="A vs B", home="A", away="B"), raw_bet(event="A vs B", home="A", away="B")]
+    monkeypatch.setattr(service, "extract", fake_extract(legs))
+    client.post("/api/import", data={"text": "x", "note": ""}, headers=H)
+    ids = [d["id"] for d in client.get("/api/drafts").json()["bets"]]
+    assert len(ids) == 3
+    tid = client.post("/api/tipsters", json={"name": "Pepe"}, headers=H).json()["id"]
+    client.post("/api/drafts/save", json={"items": [{"id": ids[0], "tipster_id": tid}]}, headers=H)
+    client.post("/api/bets/discard", json={"ids": ids}, headers=H)
+    assert client.get("/api/drafts").json()["bets"] == [] and client.get("/api/bets").json()["bets"] == []
+    bin_ = client.get("/api/discarded").json()["bets"]
+    assert {b["id"] for b in bin_} == set(ids) and all(b["discarded_at"] for b in bin_)
+    r = client.post("/api/bets/restore", json={"ids": ids}, headers=H).json()
+    assert r == {"restored": 3, "skipped": 0}             # the identical twins both come back
+    assert len(client.get("/api/drafts").json()["bets"]) == 2          # back to waiting for a tipster
+    saved = client.get("/api/bets").json()["bets"]
+    assert len(saved) == 1 and saved[0]["tipster"] == "Pepe"          # back with its tipster
+    assert client.get("/api/discarded").json()["bets"] == []
+
+
+def test_restore_skips_a_bet_imported_again(client, monkeypatch):
+    monkeypatch.setattr(service, "extract", fake_extract([raw_bet(ticket_id="O/1/0000001")]))
+    client.post("/api/import", data={"text": "x", "note": ""}, headers=H)
+    old = client.get("/api/drafts").json()["bets"][0]["id"]
+    client.post("/api/bets/discard", json={"ids": [old]}, headers=H)
+    client.post("/api/import", data={"text": "x", "note": ""}, headers=H)          # read again
+    assert len(client.get("/api/drafts").json()["bets"]) == 1
+    assert client.get("/api/discarded").json()["bets"] == []           # nothing to recover: it is back
+    assert client.post("/api/bets/restore", json={"ids": [old]}, headers=H).json() == {"restored": 0, "skipped": 1}

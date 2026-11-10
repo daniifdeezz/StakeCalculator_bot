@@ -95,6 +95,9 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   o marca varias (clic en la fila, Mayús+clic para un tramo) y elige el
   tipster en la barra flotante o con las teclas 1–9. Botón claro/oscuro
   arriba a la derecha; la gráfica se ve por nº de apuesta o por fecha.
+- **Eliminar se puede deshacer** (web): al eliminar apuestas sale «Deshacer»
+  unos segundos, y después siguen en la **Papelera** (pestaña Importar), desde
+  donde se recuperan a donde estaban. «Quitar marcas» solo desmarca.
 - `/borrartodo` — borra todas las apuestas para empezar de cero (pide
   confirmación y antes te manda una copia de la base de datos). En la web:
   Exportar → «Empezar de cero». Tipsters y filtros se quedan.

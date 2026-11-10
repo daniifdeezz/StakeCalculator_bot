@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS bets (
     dedup_key TEXT,
     settled_at TEXT,
     exported_at TEXT,
-    no_group INTEGER NOT NULL DEFAULT 0      -- user split it: never auto-merge again
+    no_group INTEGER NOT NULL DEFAULT 0,     -- user split it: never auto-merge again
+    discarded_at TEXT
 );
 CREATE INDEX IF NOT EXISTS bets_user_state ON bets (user_id, state);
 CREATE INDEX IF NOT EXISTS bets_dedup ON bets (user_id, dedup_key);
@@ -90,6 +91,8 @@ MIGRATIONS = [
     # view filters for the web: "this tipster is all basketball" / "always 15 €"
     ("tipsters", "f_sport", "ALTER TABLE tipsters ADD COLUMN f_sport TEXT"),
     ("tipsters", "f_stake", "ALTER TABLE tipsters ADD COLUMN f_stake REAL"),
+    # when a bet was deleted, so the latest ones can be listed and restored
+    ("bets", "discarded_at", "ALTER TABLE bets ADD COLUMN discarded_at TEXT"),
 ]
 
 
@@ -445,9 +448,27 @@ def save_batch(user_id, batch_id, tipster_id, only_bet=None):
 
 
 def discard(user_id, bet_ids):
+    """Deleted bets stay in the table (state 'discarded'): they can be restored."""
     with conn() as c:
-        c.executemany("UPDATE bets SET state='discarded', group_id=NULL WHERE id=? AND user_id=?",
-                      [(i, user_id) for i in bet_ids])
+        c.executemany("UPDATE bets SET state='discarded', group_id=NULL, discarded_at=? "
+                      "WHERE id=? AND user_id=? AND state!='discarded'",
+                      [(now_str(), i, user_id) for i in bet_ids])
+
+
+def discarded(user_id, limit=100):
+    """Deleted bets, the latest first (those deleted before the date was kept
+    come after, newest id first)."""
+    with conn() as c:
+        return [_bet(r) for r in c.execute(
+            "SELECT * FROM bets WHERE user_id=? AND state='discarded' "
+            "ORDER BY (discarded_at IS NULL), discarded_at DESC, id DESC LIMIT ?", (user_id, limit))]
+
+
+def restore(user_id, bet_id):
+    """Back to where it was: saved if it had a tipster, else waiting for one."""
+    with conn() as c:
+        c.execute("UPDATE bets SET state=CASE WHEN tipster_id IS NULL THEN 'draft' ELSE 'saved' END, "
+                  "discarded_at=NULL WHERE id=? AND user_id=? AND state='discarded'", (bet_id, user_id))
 
 
 # ── groups ──────────────────────────────────────────────────────────────
