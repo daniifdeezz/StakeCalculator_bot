@@ -332,7 +332,10 @@ async def delete_filter(filter_id: int, uid: int = Depends(current_user)):
 async def make_group(body: dict, uid: int = Depends(current_user)):
     try:
         gid, f, label = service.make_group(uid, [int(i) for i in body.get("ids", [])],
-                                           allow_approx=bool(body.get("approx", True)))
+                                           allow_approx=bool(body.get("approx", True)),
+                                           force=bool(body.get("force")))
+    except service.DifferentMatch as e:
+        raise HTTPException(409, str(e))                 # the page asks, then sends force
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"id": gid, "label": label, "odds": f.odds, "stake": f.stake, "exact": f.exact}

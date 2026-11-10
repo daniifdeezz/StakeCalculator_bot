@@ -50,6 +50,17 @@ def norm_text(s):
     return " ".join(s.split())
 
 
+def book_from_ticket(ticket):
+    """The bookmaker a bet reference belongs to, when its shape says so:
+    'O/14203801/0002512' is Betfair, '6KUBLCMI / 2969427285' is Winamax."""
+    t = (ticket or "").strip().upper()
+    if re.fullmatch(r"O/\d+/\d+", t):
+        return "Betfair"
+    if re.fullmatch(r"[A-Z0-9]{8}\s*/\s*\d{8,12}", t):
+        return "Winamax"
+    return None
+
+
 def split_event(event):
     """('home', 'away') from 'Home vs Away' / 'Home - Away'."""
     parts = re.split(r"\s+(?:vs\.?|v|-|–)\s+", event or "", maxsplit=1)

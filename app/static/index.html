@@ -475,7 +475,7 @@ async function api(path, opts = {}) {
   if (!r.ok) {
     let detail = r.statusText;
     try { detail = (await r.json()).detail || detail; } catch (_) {}
-    throw new Error(detail);
+    throw Object.assign(new Error(detail), {status: r.status});
   }
   return r;
 }
@@ -931,8 +931,15 @@ $("#clear-btn").addEventListener("click", () => {
   updateBulk();
 });
 $("#join-btn").addEventListener("click", async () => {
+  const ids = pickedBets();
   try {
-    const g = await getJSON("/api/groups", {method: "POST", json: {ids: pickedBets(), approx: true}});
+    let g;
+    try { g = await getJSON("/api/groups", {method: "POST", json: {ids, approx: true}}); }
+    catch (e) {
+      // two bookmakers can name a match in ways the tracker can't tell are the same: you decide
+      if (e.status !== 409 || !confirm(e.message + "\n\n¿Son el mismo partido? Aceptar las une igualmente.")) throw e;
+      g = await getJSON("/api/groups", {method: "POST", json: {ids, approx: true, force: true}});
+    }
     flash($("#bets-msg"), `<span><span class="pos">✓</span> Unidas: <b>${esc(g.label)} @ ${g.odds.toFixed(3)}</b>${g.exact ? "" : " (aproximado: al exportar se usa el beneficio real)"}</span>`);
     loadBets();
   } catch (e) { if (e.message !== "401") flash($("#bets-msg"), esc(e.message), true); }

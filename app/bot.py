@@ -641,8 +641,13 @@ async def cmd_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_join(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
     ids = [int(a.lstrip("#")) for a in (context.args or []) if a.lstrip("#").isdigit()]
+    force = any(a.lower() in ("forzar", "force", "!") for a in (context.args or []))
     try:
-        gid, f, label = service.make_group(user_id, ids, allow_approx=True)
+        gid, f, label = service.make_group(user_id, ids, allow_approx=True, force=force)
+    except service.DifferentMatch as e:
+        await reply(update.message, "❓ %s\nSi son el mismo partido, únelas con: <code>/unir %s forzar</code>" % (
+            esc(e), " ".join(str(i) for i in ids)))
+        return
     except ValueError as e:
         await reply(update.message, "❌ %s\nUso: <code>/unir 12 13</code>" % esc(e))
         return

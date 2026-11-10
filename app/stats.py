@@ -40,15 +40,28 @@ def units(user_id):
         g = db.get_group(user_id, gid)
         if not g:
             continue
+        # one pick, but its lines may sit at two bookmakers: `parts` keeps
+        # each bookmaker's share for the per-bookmaker table
+        by_book = OrderedDict()
+        for l in legs:
+            by_book.setdefault(l.get("bookmaker") or "", []).append(l)
         if any(l["status"] == "pending" for l in legs):
             pending.append({"tipster_id": legs[0]["tipster_id"], "stake": g["stake"],
-                            "book": legs[0].get("bookmaker") or ""})
+                            "book": legs[0].get("bookmaker") or "",
+                            "parts": [{"book": k, "stake": sum(l["stake"] or 0.0 for l in v)}
+                                      for k, v in by_book.items()]})
             continue
+        date = min(_date(l) for l in legs)
         settled.append({
             "tipster_id": legs[0]["tipster_id"], "book": legs[0].get("bookmaker") or "",
-            "date": min(_date(l) for l in legs),
+            "date": date,
             "odds": g["odds"], "stake": g["stake"],
             "profit": sum(realized_profit(l) for l in legs), "label": g["label"],
+            "parts": [{"book": k, "date": date, "tipster_id": legs[0]["tipster_id"], "label": g["label"],
+                       "stake": sum(l["stake"] or 0.0 for l in v),
+                       "odds": (sum((l["stake"] or 0.0) * (l["odds"] or 0.0) for l in v)
+                                / (sum(l["stake"] or 0.0 for l in v) or 1.0)),
+                       "profit": sum(realized_profit(l) for l in v)} for k, v in by_book.items()],
         })
     settled.sort(key=lambda u: u["date"])
     return settled, pending
@@ -126,10 +139,12 @@ def report(user_id, tipster_id=None):
     per_tipster.sort(key=lambda s: -s["profit"])
     # by bookmaker (only once the extension has marked some)
     per_book = []
-    if any(u["book"] for u in settled + pending):
-        for book in sorted({u["book"] for u in settled + pending}):
-            s = summarize([u for u in settled if u["book"] == book])
-            s.update(name=book or "Sin casa", pending=sum(1 for u in pending if u["book"] == book))
+    by_book_s = [p for u in settled for p in (u.get("parts") or [u])]
+    by_book_p = [p for u in pending for p in (u.get("parts") or [u])]
+    if any(u["book"] for u in by_book_s + by_book_p):
+        for book in sorted({u["book"] for u in by_book_s + by_book_p}):
+            s = summarize([u for u in by_book_s if u["book"] == book])
+            s.update(name=book or "Sin casa", pending=sum(1 for u in by_book_p if u["book"] == book))
             per_book.append(s)
         per_book.sort(key=lambda s: (s["name"] == "Sin casa", -s["n"]))
     return {

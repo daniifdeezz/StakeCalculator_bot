@@ -6,11 +6,12 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db
-from .betlogic import clean_extracted, dedup_key, norm_text, realized_profit
+from .betlogic import book_from_ticket, clean_extracted, dedup_key, norm_text, realized_profit
 from .config import now_local
 from .equivalence import Fit, axis_of, fit, fit_label, fmt_line
 from .export_betanalytix import bet_month, bet_row, build_csv, group_row, safe_filename
 from .extract import extract
+from .matching import fixture_orientation, same_match
 
 GROUP_WINDOW_MIN = 30          # exact Asian-line suggestions (EH + EH = AH)
 LADDER_WINDOW_H = 72           # several lines on one match merged automatically
@@ -67,7 +68,9 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     srcs = [r.get("_src") for r in raw]
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
     for b, r in zip(cleaned, raw):
-        b["bookmaker"] = r.get("_book")
+        # the extension says where it copied from; failing that, the shape of
+        # the reference does ("O/14203801/0002512" is Betfair's)
+        b["bookmaker"] = r.get("_book") or book_from_ticket(b["ticket_id"])
     older = 0
     if since:
         keep = [i for i, b in enumerate(cleaned) if not (b["placed_at"] and b["placed_at"][:10] < since)]
@@ -272,6 +275,10 @@ def _groupable(b):
 def _asian_fit(legs, allow_approx=False):
     if any(axis_of(l) is None or (l.get("sport") or "Football") not in GOAL_SPORTS for l in legs):
         return None
+    # the maths reads every leg as home minus away: legs on another match (a
+    # forced join) or with the teams the other way round are not one line
+    if any(fixture_orientation(legs[0], l) != 1 for l in legs[1:]):
+        return None
     return fit(legs, allow_approx=allow_approx)
 
 
@@ -321,8 +328,23 @@ def _market_family(b):
     return mt, side
 
 
-def _ladder_key(b):
-    return (b["tipster_id"], norm_text(b["event"])) + _market_family(b)
+SIDE_SWAPPED = {"home": "away", "away": "home", "home_draw": "draw_away", "draw_away": "home_draw"}
+
+
+def _same_ladder(a, b, same_tipster=True):
+    """Bets a and b are the same idea: same match (however each bookmaker
+    writes it), market family and side — and the same tipster. When one
+    bookmaker lists the teams the other way round, 'home' at one is 'away'
+    at the other."""
+    if same_tipster and a["tipster_id"] != b["tipster_id"]:
+        return False
+    way = fixture_orientation(a, b)
+    if not way:
+        return False
+    fam_b, side_b = _market_family(b)
+    if way < 0:
+        side_b = SIDE_SWAPPED.get(side_b, side_b)
+    return _market_family(a) == (fam_b, side_b)
 
 
 def _team_handicap(l):
@@ -353,18 +375,17 @@ def auto_merge(user_id, bet_ids):
             groups[r["id"]] = r["kind"]
     out, done = [], set()
     for b in (db.get_bet(user_id, i) for i in bet_ids):
-        if not b or not _ladderable(b) or _ladder_key(b) in done:
+        if not b or not _ladderable(b) or b["id"] in done:
             continue
         if b.get("group_id") and groups.get(b["group_id"]) != "position":
             continue
-        key = _ladder_key(b)
-        done.add(key)
         t0 = _dt(b)
         pool = [o for o in db.bets_where(user_id, "state='saved' AND tipster_id IS ?", (b["tipster_id"],))
-                if _ladderable(o) and _ladder_key(o) == key
+                if _ladderable(o) and _same_ladder(b, o)
                 and (not o.get("group_id") or groups.get(o["group_id"]) == "position")
                 and (t0 is None or _dt(o) is None
                      or abs(_dt(o) - t0) <= timedelta(hours=LADDER_WINDOW_H))]
+        done.update(o["id"] for o in pool)
         if len(pool) < 2:
             continue
         old = sorted({o["group_id"] for o in pool if o.get("group_id")})
@@ -392,15 +413,15 @@ def preview_clusters(user_id, bet_ids):
     get the same one when assigned in bulk): [[legs], ...] in input order,
     singles as one-element lists."""
     bets = [b for b in (db.get_bet(user_id, i) for i in bet_ids) if b]
-    clusters, by_key = [], {}
+    clusters, ladders = [], []
     for b in bets:
         if _ladderable(b, state=b["state"]):
-            key = _ladder_key(dict(b, tipster_id=None))
-            if key in by_key:
-                by_key[key].append(b)
+            mine = next((c for c in ladders if _same_ladder(c[0], b, same_tipster=False)), None)
+            if mine:
+                mine.append(b)
                 continue
-            by_key[key] = [b]
-            clusters.append(by_key[key])
+            ladders.append([b])
+            clusters.append(ladders[-1])
         else:
             clusters.append([b])
     return clusters
@@ -489,12 +510,11 @@ def suggest_groups(user_id, bet_ids):
     for anchor in fresh:
         if anchor["id"] in used:
             continue
-        ev = norm_text(anchor["event"])
         t0 = _dt(anchor)
         pool = [b for b in db.bets_where(
                     user_id, "state='saved' AND group_id IS NULL AND tipster_id IS ?",
                     (anchor["tipster_id"],))
-                if _groupable(b) and norm_text(b["event"]) == ev
+                if _groupable(b) and fixture_orientation(anchor, b) == 1
                 and axis_of(b) == axis_of(anchor) and b["id"] not in used
                 and (t0 is None or _dt(b) is None
                      or abs(_dt(b) - t0) <= timedelta(minutes=GROUP_WINDOW_MIN))]
@@ -517,10 +537,28 @@ def suggest_groups(user_id, bet_ids):
     return out
 
 
-def make_group(user_id, bet_ids, allow_approx=True, align_tipster=False):
+class DifferentMatch(ValueError):
+    """The bets don't look like the same match: joined only if the user insists."""
+
+
+def _maybe_same_match(a, b):
+    """Looser than same_match: at least the teams share a word on each side,
+    in either order (names in another language, nicknames...)."""
+    if same_match(a, b):
+        return True
+    (ha, aa), (hb, ab) = db._teams(a), db._teams(b)
+    if not (ha and aa and hb and ab):
+        return False
+    return ((db._same_team(ha, hb) and db._same_team(aa, ab))
+            or (db._same_team(ha, ab) and db._same_team(aa, hb)))
+
+
+def make_group(user_id, bet_ids, allow_approx=True, align_tipster=False, force=False):
     """Join bets (and the groups they already belong to) into one bet.
     align_tipster: give every line the tipster of the first bet instead of
     refusing when they differ (the user explicitly picked what to join).
+    force: join even if the matches don't look the same (two bookmakers can
+    name a fixture in ways no rule recognises; the user knows).
     Returns (group_id, fit, label) or raises ValueError for the user."""
     picked = [db.get_bet(user_id, i) for i in bet_ids]
     if any(l is None for l in picked):
@@ -540,8 +578,11 @@ def make_group(user_id, bet_ids, allow_approx=True, align_tipster=False):
             raise ValueError("Las apuestas son de tipsters distintos.")
         for l in legs:
             l["tipster_id"] = picked[0]["tipster_id"]
-    if len({norm_text(l["event"]) for l in legs}) != 1:
-        raise ValueError("Las apuestas no son del mismo partido.")
+    if not force:
+        odd = next((l for l in legs[1:] if not _maybe_same_match(legs[0], l)), None)
+        if odd:
+            raise DifferentMatch("No parecen del mismo partido: «%s» y «%s»." % (
+                legs[0].get("event") or "?", odd.get("event") or "?"))
     if any(l.get("is_freebet") or l.get("is_parlay") for l in legs):
         raise ValueError("No se pueden unir freebets ni combinadas.")
     if any(not l.get("odds") or not l.get("stake") for l in legs):
@@ -561,9 +602,9 @@ def join_candidates(user_id, bet_id):
     b = db.get_bet(user_id, bet_id)
     if not b or not b.get("event"):
         return []
-    ev, out, groups = norm_text(b["event"]), [], set()
+    out, groups = [], set()
     for o in db.bets_where(user_id, "state='saved' AND id!=?", (bet_id,)):
-        if norm_text(o.get("event")) != ev or (o.get("group_id") and o["group_id"] == b.get("group_id")):
+        if not _maybe_same_match(b, o) or (o.get("group_id") and o["group_id"] == b.get("group_id")):
             continue
         if o.get("group_id"):
             if o["group_id"] not in groups:

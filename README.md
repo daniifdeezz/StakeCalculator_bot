@@ -80,6 +80,21 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   como…» para cualquier selección. Si te equivocas, se cambia en «Apuestas».
   Entra siempre con el enlace de `/web`; la dirección de Railway a secas te
   lleva al panel, pero sin sesión.
+- **Unir apuestas de un mismo partido**: varias apuestas del mismo tipster al
+  mismo partido, mercado y lado se juntan solas en una (a 72 h como mucho),
+  también si están en **dos casas distintas**: reconoce el partido aunque cada
+  casa lo escriba a su manera («Atl. Madrid - Getafe» / «Atlético de Madrid vs
+  Getafe CF», «Man Utd» / «Manchester United», «PSG» / «Paris Saint-Germain») o
+  ponga primero al visitante. Nunca junta equipos que solo se parecen (Real
+  Madrid / Real Sociedad, Barcelona / Barcelona B, masculino / femenino) ni
+  lados contrarios. La casa de cada línea sale en el comentario del CSV y la
+  tabla «Por casa» reparte el beneficio entre las dos. Si unes a mano dos
+  apuestas cuyos partidos no reconoce como el mismo (nombres en otro idioma),
+  pregunta antes: en la web acepta el aviso; en el bot, `/unir 12 13 forzar`.
+- **Panel web**: en «Por guardar», pulsa el tipster de una fila para guardarla,
+  o marca varias (clic en la fila, Mayús+clic para un tramo) y elige el
+  tipster en la barra flotante o con las teclas 1–9. Botón claro/oscuro
+  arriba a la derecha; la gráfica se ve por nº de apuesta o por fecha.
 - `/borrartodo` — borra todas las apuestas para empezar de cero (pide
   confirmación y antes te manda una copia de la base de datos). En la web:
   Exportar → «Empezar de cero». Tipsters y filtros se quedan.

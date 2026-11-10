@@ -126,7 +126,10 @@ def group_row(group, legs):
     label = group["label"]
     if first.get("event"):
         label += " (" + first["event"] + ")"
-    notes = ["%d apuestas: %s" % (len(legs), " | ".join(leg_note(l) for l in legs))]
+    # placed at more than one bookmaker: say where each line was
+    mixed = len({l.get("bookmaker") for l in legs if l.get("bookmaker")}) > 1
+    notes = ["%d apuestas: %s" % (len(legs), " | ".join(
+        leg_note(l) + (" [%s]" % l["bookmaker"] if mixed and l.get("bookmaker") else "") for l in legs))]
     if group.get("kind", "asian") == "asian" and not group.get("exact"):
         notes.append("línea aproximada")
     return _row(first.get("placed_at"), first.get("kickoff"), first.get("created_at"),

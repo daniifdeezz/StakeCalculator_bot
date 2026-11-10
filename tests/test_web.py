@@ -176,3 +176,20 @@ def test_reset_deletes_bets_keeps_tipsters(client, monkeypatch):
     assert db.count_live(UID) == 0 and client.get("/api/drafts").json()["bets"] == []
     me = client.get("/api/me").json()
     assert [t["name"] for t in me["tipsters"]] == ["Pepe"] and len(me["filters"]) == 1
+
+
+def test_join_other_looking_matches_asks_first(client, monkeypatch):
+    a = raw_bet(event="Alemania vs Francia", home="Alemania", away="Francia", market_type="MATCH_1X2",
+                home_handicap=None, selection="Alemania")
+    b = raw_bet(event="Allemagne vs France", home="Allemagne", away="France", market_type="MATCH_1X2",
+                home_handicap=None, selection="Allemagne", odds=2.2)
+    monkeypatch.setattr(service, "extract", fake_extract([a, b]))
+    client.post("/api/import", data={"text": "x", "note": ""}, headers=H)
+    tid = client.post("/api/tipsters", json={"name": "Pepe"}, headers=H).json()["id"]
+    ids = [d["id"] for d in client.get("/api/drafts").json()["bets"]]
+    r = client.post("/api/drafts/save", json={"items": [{"id": i, "tipster_id": tid} for i in ids]}, headers=H).json()
+    assert r["saved"] == 2 and r["merged"] == []
+    r = client.post("/api/groups", json={"ids": ids}, headers=H)
+    assert r.status_code == 409 and "mismo partido" in r.json()["detail"]
+    r = client.post("/api/groups", json={"ids": ids, "force": True}, headers=H)
+    assert r.status_code == 200 and r.json()["stake"] == 20

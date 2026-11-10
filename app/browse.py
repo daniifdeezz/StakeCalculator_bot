@@ -383,8 +383,9 @@ async def on_browse(update: Update, context: ContextTypes.DEFAULT_TYPE):
             others = [int(target[1:])]
         try:
             # the picked target comes first: its tipster wins
+            # picked from the list of bets on that match: no second question
             gid, f, label = service.make_group(user_id, others + [bet_id], allow_approx=True,
-                                               align_tipster=True)
+                                               align_tipster=True, force=True)
         except ValueError as e:
             await _edit(q, "❌ %s" % esc(str(e)), InlineKeyboardMarkup(
                 [[InlineKeyboardButton("« Volver", callback_data="lb:%d" % bet_id)]]))
