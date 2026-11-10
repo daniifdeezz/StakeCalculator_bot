@@ -101,9 +101,16 @@
     }
     return n;
   }
+  // Any element whose own text matches, whatever its tag: Betfair writes
+  // "Mostrar información de selección" in an <h3> inside a div[role=button]
+  // (a fixed list of tags missed it, and nothing was ever found by text).
+  const SKIP_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD|META|LINK|TITLE|OPTION)$/;
   function byText(pattern) {
     const hits = [];
-    for (const el of document.querySelectorAll("button, a, [role=button], span, div, p, li")) {
+    for (const el of document.body.getElementsByTagName("*")) {
+      if (SKIP_TAGS.test(el.tagName) || el.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
+      const raw = el.textContent;
+      if (!raw || raw.length > 200 || !raw.trim()) continue;        // cheap check before innerText
       const text = plain(el.innerText);
       if (!text || text.length > 80 || !pattern.test(text) || !visible(el)) continue;
       if ([...el.children].some((c) => pattern.test(plain(c.innerText)))) continue;
@@ -320,7 +327,7 @@
   const BATCH = 8;
   async function harvest(sig, start, count, t0) {
     const last = start + count - 1;
-    const mode = await storageGet("click:" + host);           // what worked here last time
+    const mode = await storageGet("click2:" + host);           // what worked here last time
     const res = { done: 0, opened: 0, trusted: mode === "trusted", error: "" };
     runLog = []; runT0 = Date.now();
     logLine("inicio: nº " + start + "–" + last + " · clics guardados: " + (mode || "ninguno") + " · botón enseñado: " + (sig ? sig.tag + "." + sig.classes.join(".") : "no"));
@@ -385,7 +392,7 @@
           logLine("lote nº " + n + "–" + (n + batch.length - 1) + ": " + (res.trusted ? "clics reales" : "clics simulados")
             + " · pulsadas " + clicked.length + "/" + batch.length + " · abiertas tras esperar " + ok
             + " · en la página " + items.length + " · abiertas en el rango " + res.opened);
-          if (ok && !mode) storageSet("click:" + host, res.trusted ? "trusted" : "script");
+          if (ok && !mode) storageSet("click2:" + host, res.trusted ? "trusted" : "script");
           if (!ok && !res.trusted && ++probes >= 2 && !range.some((it) => it.open)) {
             res.trusted = true;                        // the site ignores script clicks
             tried.clear();
@@ -398,13 +405,17 @@
         // not enough bets on the page yet: load more
         const more = byText(LOAD_MORE);
         for (const b of more) b.click();
+        // up a little and back to the bottom: lists that load on reaching the
+        // end only notice when the end comes into view again
+        for (const sc of scrollables()) { sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight - 400); }
+        await sleep(120);
         for (const sc of scrollables()) sc.scrollTop = sc.scrollHeight;
-        await sleep(more.length ? 1200 : 700);
+        await sleep(more.length ? 1200 : 800);
         const len = document.body.innerText.length;
         idle = len === lastLen && !more.length ? idle + 1 : 0;
         logLine("cargar más: botones «más» " + more.length + " · apuestas vistas " + items.length + " · texto " + lastLen + "→" + len + " · sin cambios " + idle);
         lastLen = len;
-        if (idle >= 4) { logLine("la lista no da más"); break; }  // the list has no more bets
+        if (idle >= 7) { logLine("la lista no da más"); break; }  // the list has no more bets
         // the page grows but the bets read don't: stop rather than scroll forever
         stuck = items.length > mostItems ? 0 : stuck + 1;
         mostItems = Math.max(mostItems, items.length);
