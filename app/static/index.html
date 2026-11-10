@@ -4,150 +4,312 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BetTracker</title>
+<script>try { const t = localStorage.getItem("bt-theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}</script>
 <style>
 :root {
   color-scheme: light;
-  --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #f2f1ed; --border: rgba(11,11,11,.10);
-  --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9; --baseline: #c3c2b7;
-  --accent: #2a78d6; --accent-ink: #ffffff; --pos: #006300; --neg: #c42f2f; --warn-bg: #fff4d6; --warn-ink: #6b4a00;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
-  --bar-pos: #2a78d6; --bar-neg: #e34948;
+  --page: #f5f5f7; --surface: #ffffff; --surface-2: rgba(120,120,128,.10); --fill: rgba(120,120,128,.14);
+  --border: rgba(0,0,0,.08); --ink: #1d1d1f; --ink-2: #424245; --muted: #86868b;
+  --grid: rgba(0,0,0,.06); --baseline: rgba(0,0,0,.20);
+  --accent: #0071e3; --accent-ink: #ffffff; --accent-soft: rgba(0,113,227,.10);
+  --pos: #1d8a3a; --pos-soft: rgba(52,199,89,.16); --neg: #d70015; --neg-soft: rgba(255,59,48,.12);
+  --amber: #9a5b00; --amber-soft: rgba(255,159,10,.18);
+  --warn-bg: rgba(255,204,0,.20); --warn-ink: #7a5200;
+  --glass: rgba(255,255,255,.72); --glass-strong: rgba(255,255,255,.86);
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 6px 24px rgba(0,0,0,.05);
+  --shadow-lg: 0 2px 6px rgba(0,0,0,.06), 0 18px 48px rgba(0,0,0,.16);
+  --s1: #0071e3; --s2: #ff7a30; --s3: #1baf7a; --s4: #e0a100; --s5: #e8659b; --s6: #248a3d; --s7: #7d5fe6; --s8: #e34948;
+  --bar-pos: #34c759; --bar-neg: #ff453a;
+  --ease: cubic-bezier(.32,.72,0,1);
+  --r-lg: 20px; --r-md: 14px; --r-sm: 10px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --border: rgba(255,255,255,.10);
-    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a; --baseline: #383835;
-    --accent: #3987e5; --pos: #0ca30c; --neg: #e66767; --warn-bg: #3a2f12; --warn-ink: #f5d58a;
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
-    --bar-pos: #3987e5; --bar-neg: #e66767;
+    --page: #000000; --surface: #1c1c1e; --surface-2: rgba(120,120,128,.20); --fill: rgba(120,120,128,.28);
+    --border: rgba(255,255,255,.10); --ink: #f5f5f7; --ink-2: #d1d1d6; --muted: #98989d;
+    --grid: rgba(255,255,255,.07); --baseline: rgba(255,255,255,.24);
+    --accent: #0a84ff; --accent-soft: rgba(10,132,255,.18);
+    --pos: #30d158; --pos-soft: rgba(48,209,88,.18); --neg: #ff453a; --neg-soft: rgba(255,69,58,.18);
+    --amber: #ffb340; --amber-soft: rgba(255,159,10,.20);
+    --warn-bg: rgba(255,214,10,.16); --warn-ink: #ffd60a;
+    --glass: rgba(28,28,30,.72); --glass-strong: rgba(44,44,46,.86);
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 24px rgba(0,0,0,.3);
+    --shadow-lg: 0 2px 6px rgba(0,0,0,.4), 0 18px 48px rgba(0,0,0,.55);
+    --s1: #0a84ff; --s2: #ff9f0a; --s3: #30d158; --s4: #ffd60a; --s5: #ff6482; --s6: #63e6be; --s7: #bf5af2; --s8: #ff453a;
+    --bar-pos: #30d158; --bar-neg: #ff453a;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --border: rgba(255,255,255,.10);
-  --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a; --baseline: #383835;
-  --accent: #3987e5; --pos: #0ca30c; --neg: #e66767; --warn-bg: #3a2f12; --warn-ink: #f5d58a;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
-  --bar-pos: #3987e5; --bar-neg: #e66767;
+  --page: #000000; --surface: #1c1c1e; --surface-2: rgba(120,120,128,.20); --fill: rgba(120,120,128,.28);
+  --border: rgba(255,255,255,.10); --ink: #f5f5f7; --ink-2: #d1d1d6; --muted: #98989d;
+  --grid: rgba(255,255,255,.07); --baseline: rgba(255,255,255,.24);
+  --accent: #0a84ff; --accent-soft: rgba(10,132,255,.18);
+  --pos: #30d158; --pos-soft: rgba(48,209,88,.18); --neg: #ff453a; --neg-soft: rgba(255,69,58,.18);
+  --amber: #ffb340; --amber-soft: rgba(255,159,10,.20);
+  --warn-bg: rgba(255,214,10,.16); --warn-ink: #ffd60a;
+  --glass: rgba(28,28,30,.72); --glass-strong: rgba(44,44,46,.86);
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 24px rgba(0,0,0,.3);
+  --shadow-lg: 0 2px 6px rgba(0,0,0,.4), 0 18px 48px rgba(0,0,0,.55);
+  --s1: #0a84ff; --s2: #ff9f0a; --s3: #30d158; --s4: #ffd60a; --s5: #ff6482; --s6: #63e6be; --s7: #bf5af2; --s8: #ff453a;
+  --bar-pos: #30d158; --bar-neg: #ff453a;
 }
 * { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--page); color: var(--ink);
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--border); }
-.bar { max-width: 1180px; margin: 0 auto; padding: 0 16px; display: flex; align-items: center; gap: 16px; min-height: 52px; flex-wrap: wrap; }
-.brand { font-weight: 700; letter-spacing: -.01em; }
-nav { display: flex; gap: 4px; flex: 1; overflow-x: auto; }
-nav button { background: none; border: 0; color: var(--ink-2); padding: 14px 10px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
-nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
-main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 64px; }
-section[hidden], tr[hidden] { display: none !important; }
-h2 { font-size: 18px; margin: 0 0 12px; }
-h3 { font-size: 15px; margin: 24px 0 8px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  font: 15px/1.47 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; transition: background-color .4s ease, color .4s ease; }
+[hidden] { display: none !important; }
+
+/* ── header: glass bar with a segmented control ── */
+header { position: sticky; top: 0; z-index: 20; background: var(--glass);
+  -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--border); }
+.bar { max-width: 1200px; margin: 0 auto; padding: 0 20px; display: flex; align-items: center; gap: 16px; min-height: 60px; }
+.brand { font-weight: 700; font-size: 17px; letter-spacing: -.02em; display: flex; align-items: center; gap: 8px; }
+.brand i { width: 22px; height: 22px; border-radius: 7px; background: linear-gradient(135deg, #34c759, #0a84ff); display: inline-block; }
+.bar .spacer { flex: 1; }
+.seg { position: relative; display: inline-flex; background: var(--fill); border-radius: 999px; padding: 3px; }
+.seg .thumb { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 999px; background: var(--surface);
+  box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 1px 1px rgba(0,0,0,.06); transition: transform .45s var(--ease), width .45s var(--ease); }
+.seg.instant .thumb { transition: none; }
+.seg button { position: relative; z-index: 1; background: none; border: 0; color: var(--ink-2); padding: 7px 16px; font: inherit; font-weight: 500;
+  font-size: 14px; cursor: pointer; border-radius: 999px; white-space: nowrap; transition: color .2s ease, transform .15s ease; }
+.seg button:active { transform: scale(.96); }
+.seg button[aria-selected="true"], .seg button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
+.seg.small button { padding: 4px 12px; font-size: 13px; }
+.iconbtn { width: 34px; height: 34px; border-radius: 999px; border: 0; background: var(--fill); color: var(--ink-2); cursor: pointer; padding: 0;
+  display: inline-grid; place-items: center; font-size: 16px; transition: transform .15s ease, background-color .2s ease; }
+.iconbtn:hover { background: var(--surface-2); color: var(--ink); }
+.iconbtn:active { transform: scale(.92); }
+
+main { max-width: 1200px; margin: 0 auto; padding: 28px 20px 96px; }
+main > section.enter { animation: bt-in .5s var(--ease) both; }
+@keyframes bt-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+h2 { font-size: 30px; line-height: 1.1; letter-spacing: -.025em; font-weight: 700; margin: 0 0 18px; }
+h3 { font-size: 19px; letter-spacing: -.015em; font-weight: 650; margin: 32px 0 10px; }
+.card { background: var(--surface); border-radius: var(--r-lg); padding: 20px; box-shadow: var(--shadow); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .grow { flex: 1; min-width: 160px; }
 .muted { color: var(--muted); }
-.small { font-size: 12px; }
+.small { font-size: 12.5px; }
+code { background: var(--fill); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
+
+/* ── controls ── */
 button, select, input, textarea { font: inherit; color: var(--ink); }
-.btn { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
-.btn:hover { border-color: var(--baseline); }
-.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
-.btn.danger { color: var(--neg); }
-.btn:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.btn { background: var(--fill); border: 0; border-radius: 999px; padding: 8px 16px; cursor: pointer; font-weight: 500;
+  transition: transform .15s ease, background-color .2s ease, opacity .2s ease; }
+.btn:hover { background: color-mix(in srgb, var(--fill) 70%, var(--ink) 8%); }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 90%, #000); }
+.btn.danger { color: var(--neg); background: var(--neg-soft); }
+.btn:disabled { opacity: .4; cursor: default; transform: none; }
 .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
-select, input[type=text], input[type=search], textarea { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
-textarea { width: 100%; min-height: 110px; resize: vertical; }
-.drop { display: block; border: 2px dashed var(--baseline); border-radius: 10px; padding: 26px 16px; text-align: center; cursor: pointer; background: var(--surface); }
-.drop.over { border-color: var(--accent); }
+.link:hover { text-decoration: underline; }
+select, input[type=text], input[type=search], textarea { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 8px 11px; transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease; }
+select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor: pointer; border-radius: 999px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2386868b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center; }
+input[type=text]:focus, input[type=search]:focus, textarea:focus, select:focus { outline: 0; border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft); }
+input[type=search] { border-radius: 999px; padding-left: 16px; }
+input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--baseline);
+  background: transparent; cursor: pointer; display: inline-grid; place-items: center; vertical-align: middle; margin: 0;
+  transition: background-color .2s ease, border-color .2s ease, transform .2s var(--ease); }
+input[type=checkbox]::after { content: ""; width: 9px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff;
+  transform: rotate(-45deg) scale(0); margin-top: -2px; transition: transform .25s var(--ease); }
+input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::after { transform: rotate(-45deg) scale(1); }
+input[type=checkbox]:indeterminate { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:indeterminate::after { transform: scale(1); border-left: 0; width: 9px; height: 0; margin-top: 0; }
+input[type=checkbox]:active { transform: scale(.88); }
+textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: var(--r-md); }
+
+/* ── import ── */
+.drop { display: block; border: 1.5px dashed var(--baseline); border-radius: var(--r-md); padding: 30px 16px; text-align: center; cursor: pointer;
+  background: var(--surface-2); transition: border-color .2s ease, background-color .2s ease, transform .3s var(--ease); }
+.drop:hover { border-color: var(--accent); }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); transform: scale(1.01); }
 .drop input { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.chip { background: var(--surface-2); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
-.msg { margin: 12px 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
-.msg.error { color: var(--neg); }
-.tablewrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-th, td { padding: 6px 8px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: middle; white-space: nowrap; }
-th { font-size: 12px; color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--surface); }
+.chip { background: var(--fill); border-radius: 999px; padding: 3px 11px; font-size: 13px; }
+.msg { margin: 12px 0; padding: 12px 16px; border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow);
+  animation: bt-in .4s var(--ease) both; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.card .msg { background: var(--surface-2); box-shadow: none; }
+.msg.error { color: var(--neg); background: var(--neg-soft); box-shadow: none; }
+.msg .btn { margin-left: auto; padding: 5px 12px; font-size: 13px; }
+details.import > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; }
+details.import > summary::-webkit-details-marker { display: none; }
+
+/* ── tables ── */
+.tablewrap { overflow-x: auto; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 14px; }
+th, td { padding: 8px 5px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: middle; white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+th:first-child, td:first-child { padding-left: 18px; } th:last-child, td:last-child { padding-right: 18px; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .01em; position: sticky; top: 0; background: var(--surface); padding-top: 12px; padding-bottom: 10px; }
 td.num, th.num { text-align: right; }
-td input[type=text] { display: block; width: 100%; min-width: 60px; padding: 4px 6px; border-color: transparent; background: transparent; }
-td input[type=text]:hover, td input[type=text]:focus { border-color: var(--border); background: var(--surface); }
-td input.w-odds { width: 68px; text-align: right; margin-left: auto; }
-td input.w-stake { width: 76px; text-align: right; margin-left: auto; }
-td input.w-date { width: 152px; }
-td input.w-sel { min-width: 200px; }
-td input.w-ev { min-width: 190px; }
-td select { padding: 4px 6px; }
-tr.selected td { background: var(--surface-2); }
+tbody tr { transition: background-color .15s ease, opacity .3s ease, transform .3s var(--ease); }
+tbody tr[data-id]:hover td { background: var(--surface-2); }
+tr.selected td, tbody tr.selected:hover td { background: var(--accent-soft); }
+tr.leaving { opacity: 0; transform: translateX(24px) scale(.98); }
+#drafts tbody tr[data-id] { cursor: default; }
+td input[type=text] { display: block; width: 100%; min-width: 60px; padding: 5px 8px; border-color: transparent; background: transparent; border-radius: 8px; }
+td input[type=text]:hover { background: var(--fill); }
+td input[type=text]:focus { background: var(--surface); }
+td input.w-odds { width: 60px; text-align: right; margin-left: auto; font-weight: 600; }
+td input.w-stake { width: 64px; text-align: right; margin-left: auto; }
+td input.w-date { width: 138px; color: var(--ink-2); font-size: 13px; padding: 5px 6px; }
+td input.w-sel { min-width: 150px; }
+td input.w-ev { min-width: 160px; font-weight: 600; }
+td input.w-book { font-size: 12px; color: var(--muted); padding: 1px 8px; min-width: 0; width: 10em; font-weight: 500; }
+td select { padding: 5px 26px 5px 11px; font-size: 13.5px; max-width: 136px; text-overflow: ellipsis; border-color: transparent; background-color: var(--fill); }
+select.st { font-weight: 600; font-size: 13px; }
+select.st-won, select.st-half_won { background-color: var(--pos-soft); color: var(--pos); }
+select.st-lost, select.st-half_lost { background-color: var(--neg-soft); color: var(--neg); }
+select.st-pending { background-color: var(--amber-soft); color: var(--amber); }
+select.st-cashout { background-color: var(--accent-soft); color: var(--accent); }
+select.st option { color: var(--ink); background: var(--surface); }
 .pos { color: var(--pos); } .neg { color: var(--neg); }
-.warn { display: inline-block; margin-top: 2px; background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 1px 6px; font-size: 12px; white-space: normal; }
-.views { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
-.view { background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13px; color: var(--ink-2); }
-.view:hover { border-color: var(--baseline); }
-.view[aria-pressed="true"] { background: var(--accent); border-color: transparent; color: var(--accent-ink); font-weight: 600; }
-.view .n { opacity: .75; margin-left: 4px; }
-.fit { display: inline-block; margin-top: 2px; border-radius: 6px; padding: 0 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); }
+.warn { display: inline-block; margin-top: 3px; background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 1px 8px; font-size: 12px; white-space: normal; }
+.badge { display: inline-block; border-radius: 8px; padding: 1px 8px; font-size: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.fit { display: inline-block; margin-top: 2px; border-radius: 8px; padding: 0 8px; font-size: 12px; background: var(--fill); color: var(--ink-2); }
 .fit.many { background: var(--warn-bg); color: var(--warn-ink); }
-td input.w-book { font-size: 12px; color: var(--muted); padding: 1px 6px; min-width: 0; width: 10em; }
-.qtips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.qtip { border: 1px solid var(--accent); color: var(--accent); background: var(--surface); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; font-weight: 600; }
+
+/* ── views (filter chips) ── */
+.views { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.view { background: var(--surface); border: 0; box-shadow: var(--shadow); border-radius: 999px; padding: 7px 14px; cursor: pointer; font-size: 14px; color: var(--ink-2);
+  transition: transform .15s ease, background-color .25s ease, color .25s ease; }
+.view:active { transform: scale(.96); }
+.view[aria-pressed="true"] { background: var(--ink); color: var(--page); font-weight: 600; }
+.view .n { opacity: .6; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.view .small { opacity: .75; font-weight: 400; }
+
+/* ── quick tipster buttons in each row ── */
+.qtips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.qtip { border: 0; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; font-weight: 600;
+  transition: transform .15s ease, background-color .2s ease, color .2s ease; }
 .qtip:hover { background: var(--accent); color: var(--accent-ink); }
-.qtips.many .qtip { border-color: var(--warn-ink); color: var(--warn-ink); }
-.qtips.many .qtip:hover { background: var(--warn-ink); color: var(--surface); }
-.qtips select { max-width: 9.5em; padding: 3px 6px; font-size: 13px; }
-#view-save:empty { display: none; }
+.qtip:active { transform: scale(.94); }
+.qtips.many .qtip { background: var(--amber-soft); color: var(--amber); }
+.qtips.many .qtip:hover { background: var(--amber); color: var(--surface); }
+.qtips select { max-width: 9.5em; font-size: 13px; }
 #tip-filters table td { white-space: nowrap; }
-.badge { display: inline-block; border-radius: 6px; padding: 0 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-.tile .k { font-size: 12px; color: var(--muted); }
-.tile .v { font-size: 22px; font-weight: 650; margin-top: 2px; }
+
+/* ── floating dock: what to do with the marked bets ── */
+.dock { position: sticky; bottom: 18px; z-index: 10; display: flex; justify-content: center; margin-top: 16px; pointer-events: none;
+  transition: opacity .3s ease, transform .45s var(--ease); }
+.dock-in { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 100%;
+  background: var(--glass-strong); -webkit-backdrop-filter: saturate(180%) blur(24px); backdrop-filter: saturate(180%) blur(24px);
+  border: 1px solid var(--border); border-radius: 26px; padding: 10px 14px 10px 18px; box-shadow: var(--shadow-lg); }
+.dock.idle { opacity: 0; transform: translateY(24px) scale(.96); }
+.dock.idle .dock-in { pointer-events: none; }
+.dock label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.dock .sep { width: 1px; align-self: stretch; background: var(--border); margin: 2px 2px; }
+.dock-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dock-label { font-size: 13px; color: var(--ink-2); margin-right: 2px; }
+.chipbtn { border: 0; border-radius: 999px; padding: 7px 14px; background: var(--fill); color: var(--ink); font-weight: 600; font-size: 14px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px; transition: transform .15s ease, background-color .2s ease, opacity .25s ease, color .2s ease; }
+.chipbtn:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); }
+.chipbtn:active:not(:disabled) { transform: scale(.94); }
+.chipbtn.primary { background: var(--accent); color: var(--accent-ink); }
+.chipbtn:disabled { opacity: .45; cursor: default; }
+.chipbtn.add { padding: 7px 12px; color: var(--accent); }
+.chipbtn kbd { font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; min-width: 17px; padding: 3px 4px; text-align: center; border-radius: 5px;
+  background: color-mix(in srgb, currentColor 14%, transparent); }
+@media (hover: none) { .chipbtn kbd { display: none; } }
+
+/* ── stats ── */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border-radius: var(--r-lg); padding: 16px 18px; box-shadow: var(--shadow); animation: bt-in .5s var(--ease) both; }
+.tile.hero { grid-column: span 2; }
+.tile .k { font-size: 13px; color: var(--muted); font-weight: 500; }
+.tile .v { font-size: 26px; font-weight: 700; margin-top: 2px; letter-spacing: -.025em; }
+.tile.hero .v { font-size: 38px; }
+.tile .s { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
 .chart { position: relative; }
-.chart svg { display: block; width: 100%; height: auto; }
-.chart svg.anim .ln { stroke-dasharray: 1; stroke-dashoffset: 1; animation: bt-draw 1.1s cubic-bezier(.3,.7,.2,1) forwards; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart svg .ln { transition: opacity .25s ease; }
+.chart svg.anim .ln { stroke-dasharray: 1; stroke-dashoffset: 1; animation: bt-draw 1.2s var(--ease) forwards; }
 .chart svg.anim .area, .chart svg.anim .end { opacity: 0; animation: bt-fade .5s ease-out .8s forwards; }
 @keyframes bt-draw { to { stroke-dashoffset: 0; } }
 @keyframes bt-fade { to { opacity: 1; } }
-.chart .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; }
-.legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0 8px; font-size: 12px; color: var(--ink-2); }
-.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.chart .tip { position: absolute; pointer-events: none; background: var(--glass-strong); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  border: 1px solid var(--border); border-radius: 12px; padding: 8px 11px; font-size: 12.5px; box-shadow: var(--shadow-lg); white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; font-size: 13px; }
+.legend button { border: 0; background: var(--surface-2); border-radius: 999px; padding: 4px 11px; cursor: pointer; color: var(--ink-2); display: inline-flex; align-items: center; gap: 7px;
+  transition: opacity .2s ease, transform .15s ease; }
+.legend button:active { transform: scale(.95); }
+.legend button.off { opacity: .4; text-decoration: line-through; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
 .mbar { display: inline-block; height: 8px; border-radius: 4px; vertical-align: middle; }
-.actions { position: sticky; bottom: 0; background: var(--page); padding: 10px 0; }
-.pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 8px; }
-#login { max-width: 460px; margin: 12vh auto; text-align: center; }
-@media (max-width: 720px) {
-  .tile .v { font-size: 18px; }
-  .bar { gap: 0 12px; }
-  .brand { flex: 1; padding: 12px 0 0; }
-  #logout { padding-top: 12px; }
-  nav { order: 3; flex-basis: 100%; }
-  nav button { padding: 10px 8px; }
+.pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 12px; }
+#login { max-width: 460px; margin: 14vh auto; text-align: center; padding: 32px; }
+
+/* ── toast ── */
+#toast { position: fixed; top: 76px; left: 50%; z-index: 40; transform: translate(-50%, -16px) scale(.96); opacity: 0; pointer-events: none;
+  background: var(--glass-strong); -webkit-backdrop-filter: saturate(180%) blur(24px); backdrop-filter: saturate(180%) blur(24px);
+  border: 1px solid var(--border); border-radius: 999px; padding: 10px 18px; box-shadow: var(--shadow-lg); font-weight: 500; max-width: calc(100vw - 32px);
+  transition: opacity .3s ease, transform .5s var(--ease); }
+#toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  .bar { flex-wrap: wrap; padding: 8px 14px; gap: 8px 10px; }
+  .bar .spacer { display: none; }
+  .brand { flex: 1; }
+  .seg#tabs { order: 3; width: 100%; }
+  .seg#tabs button { flex: 1; padding: 7px 6px; }
+  main { padding: 20px 14px 96px; }
+  h2 { font-size: 26px; }
+  .tile .v { font-size: 21px; } .tile.hero .v { font-size: 30px; }
+  .tiles { grid-template-columns: repeat(2, 1fr); }
   /* bet tables become one card per bet */
   table.cards thead { display: none; }
   table.cards, table.cards tbody { display: block; }
-  table.cards tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 10px 12px; border-bottom: 1px solid var(--grid); }
-  table.cards td { display: block; border: 0; padding: 0; white-space: normal; text-align: left; }
+  table.cards tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 12px 14px; border-bottom: 1px solid var(--grid); }
+  table.cards td { display: block; border: 0; padding: 0 !important; white-space: normal; text-align: left; }
   table.cards td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); }
   table.cards td.wide { grid-column: 1 / -1; }
   table.cards td input[type=text] { border-color: var(--border); background: var(--surface); width: 100%; min-width: 0; text-align: left; margin: 0; }
   table.cards td select { width: 100%; }
   .hide-sm { display: none; }
+  table.cards tr.selected { background: var(--accent-soft); }
+  table.cards tr.selected td, table.cards tbody tr[data-id]:hover td { background: transparent; }
+  .dock { bottom: 10px; }
+  .dock .sep { display: none; }
+  .dock-in { border-radius: 20px; padding: 10px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  header, .dock-in, #toast, .chart .tip { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 </style>
 </head>
 <body>
 <header>
   <div class="bar">
-    <span class="brand">BetTracker</span>
-    <nav id="tabs" role="tablist">
+    <span class="brand"><i></i>BetTracker</span>
+    <span class="spacer"></span>
+    <nav id="tabs" role="tablist" class="seg instant">
+      <span class="thumb"></span>
       <button role="tab" data-tab="import" aria-selected="true">Importar</button>
       <button role="tab" data-tab="bets">Apuestas</button>
       <button role="tab" data-tab="stats">Estadísticas</button>
       <button role="tab" data-tab="export">Exportar</button>
     </nav>
-    <button class="link small" id="logout">Salir</button>
+    <span class="spacer"></span>
+    <button class="iconbtn" id="theme-btn" title="Cambiar entre claro y oscuro" aria-label="Cambiar tema"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg></button>
+    <button class="iconbtn" id="logout" title="Salir" aria-label="Salir"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l4-4-4-4M14 12H4"/></svg></button>
   </div>
 </header>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <div id="login" class="card" hidden>
   <h2>Panel de BetTracker</h2>
@@ -176,30 +338,29 @@ td input.w-book { font-size: 12px; color: var(--muted); padding: 1px 6px; min-wi
     </div>
 
     <h3>Por guardar <span class="muted" id="draft-count"></span></h3>
-    <p class="muted small" style="margin-top:0">Corrige lo que haga falta (se guarda al salir de cada celda) y pulsa el tipster de cada apuesta: se guarda al momento. Los botones salen de tus filtros; para otro, usa «Otro…».</p>
+    <p class="muted" style="margin-top:0">Pulsa el tipster de una apuesta para guardarla, o marca varias (clic en la fila, Mayús+clic para un tramo) y elige el tipster en la barra de abajo<span class="hide-sm"> o con las teclas 1–9</span>.</p>
     <div class="views" id="draft-views" role="group" aria-label="Vistas"></div>
     <div class="row" style="margin-bottom:8px">
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
       <select id="dv-stake" aria-label="Importe"><option value="">Todos los importes</option></select>
-      <button class="link small" id="dv-save" title="Crea un filtro con el deporte y el importe elegidos, para el tipster de «Aplicar tipster»">💾 Guardar como filtro</button>
-      <button class="link small" id="tip-filters-btn">⚙️ Filtros</button>
+      <span class="grow"></span>
+      <button class="link small" id="dv-save" title="Crea un filtro con el deporte y el importe elegidos">Guardar como filtro</button>
+      <button class="btn" id="tip-filters-btn">Filtros</button>
     </div>
-    <div class="card" id="tip-filters" hidden style="margin-bottom:10px">
+    <div class="card" id="tip-filters" hidden style="margin-bottom:14px">
       <p class="muted small" style="margin-top:0">Cada filtro es una vista para encontrar las apuestas que pueden ser de un tipster. Nunca asignan nada solos: una apuesta de 15 € de baloncesto saldrá en la vista del de 15 € y en la del de baloncesto, y tú eliges. Un tipster puede tener varios filtros. Se guarda al cambiar cada campo.</p>
       <div class="tablewrap"><table class="cards"></table></div>
-      <div class="row" style="margin-top:8px"><button class="btn" id="tf-new">➕ Nuevo filtro</button></div>
-    </div>
-    <div id="save-msg"></div>
-    <div id="view-save" style="margin-bottom:8px"></div>
-    <div class="tablewrap"><table id="drafts" class="cards"></table></div>
-    <div class="actions row">
-      <label class="small"><input type="checkbox" id="draft-all"> Todas las visibles</label>
-      <span class="small">Guardar marcadas como</span>
-      <select id="draft-bulk-tip"></select>
-      <button class="btn primary" id="draft-save">Guardar</button>
-      <button class="btn danger" id="draft-discard">Descartar marcadas</button>
+      <div class="row" style="margin-top:12px"><button class="btn" id="tf-new">Nuevo filtro</button></div>
     </div>
     <div id="suggestions"></div>
+    <div class="tablewrap"><table id="drafts" class="cards"></table></div>
+    <div class="dock" id="draft-dock" hidden><div class="dock-in">
+      <label><input type="checkbox" id="draft-all"> <span id="dock-count">Marcar todas</span></label>
+      <span class="sep"></span>
+      <div class="dock-chips" id="assign-chips"></div>
+      <span class="sep"></span>
+      <button class="btn danger" id="draft-discard" disabled>Descartar</button>
+    </div></div>
   </section>
 
   <!-- APUESTAS -->
@@ -212,14 +373,17 @@ td input.w-book { font-size: 12px; color: var(--muted); padding: 1px 6px; min-wi
       <select id="f-book"><option value="">Todas las casas</option></select>
       <input type="search" id="f-q" class="grow" placeholder="Buscar equipo, selección, competición…">
     </div>
-    <div id="bets-summary" class="muted" style="margin-bottom:8px"></div>
+    <div id="bets-summary" class="muted" style="margin-bottom:10px"></div>
+    <div id="bets-msg"></div>
     <div class="tablewrap"><table id="bets" class="cards"></table></div>
     <div class="pager" id="pager"></div>
-    <div class="actions row">
-      <button class="btn" id="join-btn" disabled title="Junta varias apuestas en una línea asiática: EH -1 + EH empate = AH -1, Más 2.5 + Más 3 = Más 2.75">🔗 Unir marcadas</button>
-      <button class="btn danger" id="del-btn" disabled>Borrar marcadas</button>
-      <span id="bets-msg" class="small"></span>
-    </div>
+    <div class="dock idle" id="bets-dock"><div class="dock-in">
+      <b id="bets-count"></b>
+      <span class="sep"></span>
+      <button class="btn primary" id="join-btn" disabled title="Junta varias apuestas en una línea asiática: EH -1 + EH empate = AH -1, Más 2.5 + Más 3 = Más 2.75">Unir</button>
+      <button class="btn" id="clear-btn">Quitar marcas</button>
+      <button class="btn danger" id="del-btn" disabled>Borrar</button>
+    </div></div>
   </section>
 
   <!-- ESTADISTICAS -->
@@ -231,7 +395,12 @@ td input.w-book { font-size: 12px; color: var(--muted); padding: 1px 6px; min-wi
     <div class="tiles" id="tiles"></div>
     <div class="card" style="margin-top:12px">
       <div class="row" style="justify-content:space-between">
-        <b id="chart-title">Beneficio acumulado</b>
+        <b id="chart-title" style="font-size:17px;letter-spacing:-.01em">Beneficio acumulado</b>
+        <div class="seg small" id="xmode" role="group" aria-label="Eje horizontal">
+          <span class="thumb"></span>
+          <button data-x="n" aria-pressed="true">Por apuesta</button>
+          <button data-x="date" aria-pressed="false">Por fecha</button>
+        </div>
       </div>
       <div class="legend" id="legend"></div>
       <div class="chart" id="chart"></div>
@@ -257,11 +426,11 @@ td input.w-book { font-size: 12px; color: var(--muted); padding: 1px 6px; min-wi
       <p class="muted small">«Nuevas» marca las apuestas como exportadas, igual que /exportar en el bot.</p>
       <div id="export-msg"></div>
     </div>
-    <div class="card" style="margin-top:16px;border-color:var(--neg)">
+    <div class="card" style="margin-top:16px">
       <h3 style="margin-top:0">Empezar de cero</h3>
       <p class="muted small" style="margin-top:0">Borra <b>todas</b> tus apuestas (también las pendientes de guardar). Los tipsters y los filtros se quedan.
         No se puede deshacer: si quieres una copia, pide <code>/backup</code> al bot antes (o usa <code>/borrartodo</code>, que te la manda solo).</p>
-      <button class="btn danger" id="wipe-btn">🗑 Borrar todas las apuestas…</button>
+      <button class="btn danger" id="wipe-btn">Borrar todas las apuestas…</button>
       <div id="wipe-msg"></div>
     </div>
   </section>
@@ -313,10 +482,29 @@ async function api(path, opts = {}) {
 const getJSON = async (p, o) => (await api(p, o)).json();
 
 function showLogin() {
-  $("#app").hidden = true; $("#login").hidden = false; $("#logout").hidden = true;
+  $("#app").hidden = true; $("#login").hidden = false; $("#logout").hidden = true; $("#tabs").hidden = true;
   if (new URLSearchParams(location.search).get("login") === "expired")
     $("#login-note").textContent = "Ese enlace ha caducado (duran 15 minutos). Pide otro con /web.";
 }
+let toastTimer;
+function toast(html, ms = 3200) {
+  const t = $("#toast");
+  t.innerHTML = html; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), ms);
+}
+/* segmented controls: a thumb that slides to the selected button */
+function moveThumb(seg) {
+  const on = $('button[aria-selected="true"], button[aria-pressed="true"]', seg), th = $(".thumb", seg);
+  if (!on || !th || !on.offsetWidth) return;
+  th.style.width = on.offsetWidth + "px"; th.style.transform = `translateX(${on.offsetLeft}px)`;
+  requestAnimationFrame(() => seg.classList.remove("instant"));
+}
+window.addEventListener("resize", () => $$(".seg").forEach(seg => { seg.classList.add("instant"); moveThumb(seg); }));
+$("#theme-btn").addEventListener("click", () => {
+  const dark = (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  try { localStorage.setItem("bt-theme", dark ? "light" : "dark"); } catch (_) {}
+});
 function flash(el, text, error = false) {
   el.innerHTML = text ? `<div class="msg ${error ? "error" : ""}">${text}</div>` : "";
 }
@@ -326,7 +514,8 @@ const loaders = {};
 $$("#tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 function showTab(name) {
   $$("#tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
-  $$("main > section").forEach(s => s.hidden = s.id !== "tab-" + name);
+  $$("main > section").forEach(s => { s.hidden = s.id !== "tab-" + name; s.classList.toggle("enter", !s.hidden); });
+  moveThumb($("#tabs"));
   try { localStorage.setItem("bt-tab", name); } catch (_) {}
   loaders[name] && loaders[name]();
 }
@@ -346,9 +535,7 @@ async function newTipster() {
   return r.id;
 }
 function refreshTipsterSelects() {
-  const bulk = $("#draft-bulk-tip"), keepBulk = bulk.value;
-  bulk.innerHTML = tipsterOptions(null, {placeholder: "tipster…"});
-  if (+keepBulk) bulk.value = keepBulk;
+  renderDock();
   const keep = (sel, ph) => { const v = sel.value; sel.innerHTML = `<option value="0">${ph}</option>` + tipsterOptions(null, {allowNew: false}); sel.value = v; };
   keep($("#f-tip"), "Todos los tipsters");
   keep($("#s-tip"), "Todos los tipsters");
@@ -359,10 +546,10 @@ function betCells(b) {
   return `
     <td data-label="Fecha"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${b.date_source === "slip" ? "Fecha del ticket" : b.date_source === "kickoff" ? "Fecha del partido (el ticket no la muestra)" : "Fecha de envío (el ticket no la muestra)"}">${b.date_source !== "slip" ? `<div class="muted small">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</div>` : ""}</td>
     <td class="wide" data-label="Partido"><input type="text" class="w-ev" data-f="event" value="${esc(b.event)}"><input type="text" class="w-book" data-f="bookmaker" value="${esc(b.bookmaker)}" placeholder="casa" title="Casa de apuestas (la marca la extensión)"></td>
-    <td class="wide" data-label="Selección"><input type="text" class="w-sel" data-f="selection" value="${esc(b.selection)}">${b.deduced ? `<div class="muted small">ℹ️ ${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">⚠️ ${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge">🔗 ${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
+    <td class="wide" data-label="Selección"><input type="text" class="w-sel" data-f="selection" value="${esc(b.selection)}">${b.deduced ? `<div class="muted small">ℹ️ ${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">⚠️ ${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge">${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
     <td class="num" data-label="Cuota"><input type="text" class="w-odds" data-f="odds" value="${b.odds ?? ""}"></td>
     <td class="num" data-label="Stake"><input type="text" class="w-stake" data-f="stake" value="${b.stake ?? ""}"></td>
-    <td data-label="Estado"><select data-f="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === b.status ? "selected" : ""}>${v}</option>`).join("")}</select></td>`;
+    <td data-label="Estado"><select data-f="status" class="st st-${b.status}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === b.status ? "selected" : ""}>${v}</option>`).join("")}</select></td>`;
 }
 async function saveCell(el, id, onSaved) {
   const f = el.dataset.f;
@@ -387,7 +574,10 @@ function wireRow(tr, id, onSaved) {
     inp.addEventListener("keydown", e => { if (e.key === "Enter") inp.blur(); });
     inp.addEventListener("change", () => saveCell(inp, id, onSaved));
   });
-  $$("select[data-f]", tr).forEach(sel => sel.addEventListener("change", () => saveCell(sel, id, onSaved)));
+  $$("select[data-f]", tr).forEach(sel => sel.addEventListener("change", () => {
+    if (sel.classList.contains("st")) sel.className = "st st-" + sel.value;
+    saveCell(sel, id, onSaved);
+  }));
   $$("[data-ungroup]", tr).forEach(btn => btn.addEventListener("click", async () => {
     await api(`/api/groups/${btn.dataset.ungroup}`, {method: "DELETE"});
     onSaved && onSaved();
@@ -447,10 +637,10 @@ async function loadDrafts() {
   drafts = (await getJSON("/api/drafts")).bets;
   $("#draft-count").textContent = drafts.length ? `(${drafts.length})` : "";
   const t = $("#drafts");
-  if (!drafts.length) { t.innerHTML = `<tr><td class="muted">No hay apuestas pendientes de guardar.</td></tr>`; renderViews(); return; }
+  if (!drafts.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">No hay apuestas pendientes de guardar. Importa capturas o pega el historial arriba.</td></tr>`; renderViews(); return; }
   t.innerHTML = `<thead><tr><th></th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th></tr></thead><tbody>` +
-    drafts.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" checked></td>${betCells(b)}
-      <td data-label="Tipster" class="tipcell"></td></tr>`).join("") + "</tbody>";
+    drafts.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td>${betCells(b)}
+      <td data-label="Tipster" class="tipcell wide"></td></tr>`).join("") + "</tbody>";
   $$("tbody tr", t).forEach(tr => wireRow(tr, +tr.dataset.id, () => {}));
   renderViews();
 }
@@ -476,44 +666,34 @@ function renderViews() {
   $$("#draft-views .view").forEach(btn => btn.addEventListener("click", () => {
     const v = btn.dataset.view;
     draftView = v === "all" || v === "none" ? v : +v;
-    const f = filters.find(x => x.id === draftView);
-    if (f?.tipster_id) $("#draft-bulk-tip").value = f.tipster_id;
     renderViews();
   }));
-  $("#view-save").innerHTML = "";
   applyDraftView();
 }
 
 function applyDraftView() {
   const sport = $("#dv-sport").value, stake = $("#dv-stake").value;
   const view = typeof draftView === "number" ? filters.find(x => x.id === draftView) : null;
+  // a narrowed view comes marked (one tap saves it all); «Todas» starts clean
+  const pre = draftView !== "all" || !!sport || !!stake;
   let shown = 0;
-  $$("#drafts tbody tr").forEach(tr => {
+  draftRows().forEach(tr => {
     const b = drafts.find(x => x.id === +tr.dataset.id);
     if (!b) return;
     const f = fitsOf(b);
     const ok = (!sport || b.sport === sport) && (!stake || b.stake === +stake)
       && (draftView === "all" || (draftView === "none" ? !f.length : view && fits(view, b)));
     tr.hidden = !ok;
-    $(".pick", tr).checked = ok;          // actions only touch what is on screen
+    setPick(tr, ok && pre);               // actions only touch what is on screen
     if (ok) shown++;
     renderTipCell(tr, b, f);
   });
-  $("#draft-all").checked = shown > 0;
-  // one click for the whole view when its filter belongs to a tipster
-  const vt = view?.tipster_id && tipName(view.tipster_id);
-  $("#view-save").innerHTML = vt && shown ? `<button class="btn primary" id="view-save-btn" data-name="${esc(vt)}"></button>
-    <span class="muted small">Quita antes la marca ☑ de las que no sean suyas.</span>` : "";
-  if (vt && shown) $("#view-save-btn").addEventListener("click", () => {
-    const items = $$("#drafts tbody tr").filter(tr => !tr.hidden && $(".pick", tr)?.checked)
-      .map(tr => ({id: +tr.dataset.id, tipster_id: view.tipster_id}));
-    if (!items.length) return alert("No hay ninguna marcada.");
-    saveItems(items);
-  });
-  updateCounts();
+  viewTip = view?.tipster_id || 0;
+  lastPick = null;
+  renderDock();
   const tb = $("#drafts tbody");
   let empty = $("#drafts .none-shown");
-  if (tb && !shown && !empty) tb.insertAdjacentHTML("beforeend", `<tr class="none-shown"><td colspan="8" class="muted">Ninguna apuesta pendiente encaja con esta vista.</td></tr>`);
+  if (tb && !shown && !empty) tb.insertAdjacentHTML("beforeend", `<tr class="none-shown"><td colspan="8" class="muted" style="padding:22px 18px">Ninguna apuesta pendiente encaja con esta vista.</td></tr>`);
   if (shown && empty) empty.remove();
 }
 $("#dv-sport").addEventListener("change", applyDraftView);
@@ -521,8 +701,7 @@ $("#dv-stake").addEventListener("change", applyDraftView);
 $("#dv-save").addEventListener("click", async () => {
   const sport = $("#dv-sport").value, stake = $("#dv-stake").value;
   if (!sport && !stake) return alert("Elige primero un deporte y/o un importe en los desplegables.");
-  const tid = +$("#draft-bulk-tip").value || 0;
-  await saveFilters(getJSON("/api/filters", {method: "POST", json: {sport, stake, tipster_id: tid}}));
+  await saveFilters(getJSON("/api/filters", {method: "POST", json: {sport, stake, tipster_id: viewTip || 0}}));
   draftView = filters[filters.length - 1].id;
   $("#dv-sport").value = ""; $("#dv-stake").value = "";
   $("#tip-filters").hidden = false;
@@ -541,14 +720,14 @@ $("#tip-filters-btn").addEventListener("click", () => {
 function renderTipFilters() {
   const tbl = $("#tip-filters table");
   const tipOpts = sel => `<option value="0">— Sin tipster —</option>` + tipsters.map(t => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(t.name)}</option>`).join("") + `<option value="new">➕ Nuevo tipster…</option>`;
-  tbl.innerHTML = !filters.length ? `<tr><td class="muted">Aún no hay filtros. Crea uno con «➕ Nuevo filtro».</td></tr>` :
+  tbl.innerHTML = !filters.length ? `<tr><td class="muted" style="padding:16px 18px">Aún no hay filtros. Crea uno con «➕ Nuevo filtro».</td></tr>` :
     `<thead><tr><th>Tipster</th><th>Deporte</th><th>Importe</th><th>Contiene</th><th></th></tr></thead><tbody>` + filters.map(f => `
     <tr data-fid="${f.id}">
       <td data-label="Tipster"><select class="tf-tip">${tipOpts(f.tipster_id)}</select></td>
       <td data-label="Deporte"><select class="tf-sport"><option value="">Cualquiera</option>${SPORT_LIST.map(s => `<option value="${s}" ${s === f.sport ? "selected" : ""}>${esc(sportName(s))}</option>`).join("")}</select></td>
       <td data-label="Importe"><input type="text" class="tf-stake" inputmode="decimal" placeholder="Cualquiera" style="width:7em" value="${f.stake ? String(f.stake).replace(".", ",") : ""}"></td>
       <td data-label="Contiene"><input type="text" class="tf-text" placeholder="NBA, Premier, Lakers…" style="width:12em" value="${esc(f.text || "")}">${hasCrit(f) ? "" : `<div class="muted small">vacío: aún no filtra nada</div>`}</td>
-      <td><button class="link small danger-link" title="Borrar filtro">🗑</button></td></tr>`).join("") + "</tbody>";
+      <td><button class="link small neg" title="Borrar filtro">Borrar</button></td></tr>`).join("") + "</tbody>";
   $$("tbody tr", tbl).forEach(tr => {
     const save = async () => {
       await saveFilters(getJSON(`/api/filters/${tr.dataset.fid}`, {method: "PATCH", json: {
@@ -577,17 +756,61 @@ $("#tf-new").addEventListener("click", async () => {
   renderTipFilters();
   $("#tip-filters tbody tr:last-child .tf-tip")?.focus();
 });
-$("#draft-all").addEventListener("change", e => { $$("#drafts tbody tr").forEach(tr => { const c = $(".pick", tr); if (c && !tr.hidden) c.checked = e.target.checked; }); updateCounts(); });
-$("#draft-bulk-tip").addEventListener("change", async e => {
-  if (e.target.value === "new") { const nid = await newTipster(); if (nid) e.target.value = nid; }
-});
-function updateCounts() {
-  const n = $$("#drafts tbody tr").filter(tr => !tr.hidden && $(".pick", tr)?.checked).length;
-  const vb = $("#view-save-btn");
-  if (vb) { vb.textContent = `✅ Guardar ${n === 1 ? "la marcada" : `las ${n} marcadas`} de esta vista como ${vb.dataset.name}`; vb.disabled = !n; }
-  $("#draft-save").textContent = n ? `Guardar (${n})` : "Guardar";
+/* ── marking bets and the dock that assigns them ── */
+let viewTip = 0, lastPick = null, dockOrder = [];
+function draftRows() { return $$("#drafts tbody tr[data-id]"); }
+const visibleDrafts = () => draftRows().filter(tr => !tr.hidden);
+const pickedDrafts = () => visibleDrafts().filter(tr => $(".pick", tr).checked);
+function setPick(tr, on) { $(".pick", tr).checked = on; tr.classList.toggle("selected", on); }
+function renderDock() {
+  const dock = $("#draft-dock");
+  if (!dock) return;
+  dock.hidden = !drafts.length;
+  const vis = visibleDrafts().length, n = pickedDrafts().length;
+  const all = $("#draft-all");
+  all.checked = n > 0 && n === vis; all.indeterminate = n > 0 && n < vis;
+  $("#dock-count").textContent = n ? `${n} marcada${n === 1 ? "" : "s"}` : "Marcar todas";
+  $("#draft-discard").disabled = !n;
+  const order = [...tipsters].sort((a, b) => (b.id === viewTip) - (a.id === viewTip));
+  dockOrder = order.map(t => t.id);
+  $("#assign-chips").innerHTML = `<span class="dock-label">${n ? "Guardar como" : "Marca apuestas y elige tipster"}</span>` +
+    order.map((t, i) => `<button class="chipbtn${n && t.id === viewTip ? " primary" : ""}" data-tip="${t.id}" ${n ? "" : "disabled"}>${i < 9 ? `<kbd>${i + 1}</kbd>` : ""}${esc(t.name)}</button>`).join("") +
+    `<button class="chipbtn add" data-tip="new" title="Nuevo tipster" aria-label="Nuevo tipster">＋</button>`;
 }
-$("#drafts").addEventListener("change", e => { if (e.target.classList.contains("pick")) updateCounts(); });
+function assignPicked(tid) {
+  const items = pickedDrafts().map(tr => ({id: +tr.dataset.id, tipster_id: tid}));
+  if (items.length && tid) saveItems(items);
+}
+$("#assign-chips").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-tip]");
+  if (!btn || btn.disabled) return;
+  if (btn.dataset.tip === "new") { const nid = await newTipster(); if (nid) assignPicked(nid); return; }
+  assignPicked(+btn.dataset.tip);
+});
+$("#draft-all").addEventListener("change", e => { visibleDrafts().forEach(tr => setPick(tr, e.target.checked)); renderDock(); });
+$("#drafts").addEventListener("click", e => {
+  const tr = e.target.closest("tr[data-id]");
+  if (!tr) return;
+  const box = $(".pick", tr), onBox = e.target === box;
+  if (!onBox && e.target.closest("input, select, button, a, label")) return;   // editing a cell, not marking
+  const on = onBox ? box.checked : !box.checked;
+  const rows = visibleDrafts(), i = rows.indexOf(tr);
+  if (e.shiftKey && lastPick !== null && lastPick < rows.length) {
+    const [a, b] = [Math.min(i, lastPick), Math.max(i, lastPick)];
+    rows.slice(a, b + 1).forEach(r => setPick(r, on));
+    getSelection()?.removeAllRanges();
+  } else setPick(tr, on);
+  lastPick = i;
+  renderDock();
+});
+document.addEventListener("keydown", e => {
+  if ($("#tab-import").hidden || $("#app").hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+  const el = document.activeElement;
+  if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && el.type !== "checkbox") return;
+  if (e.key === "Escape") { draftRows().forEach(tr => setPick(tr, false)); renderDock(); return; }
+  const i = "123456789".indexOf(e.key);
+  if (i >= 0 && dockOrder[i] && pickedDrafts().length) { e.preventDefault(); assignPicked(dockOrder[i]); }
+});
 /* one click = saved: the tipsters its filters point to, plus «Otro…» for anyone else */
 function renderTipCell(tr, b, fitted) {
   const ids = [...new Set(fitted.map(f => f.tipster_id).filter(Boolean))];
@@ -608,41 +831,39 @@ function renderTipCell(tr, b, fitted) {
   });
 }
 async function saveItems(items) {
+  const ids = new Set(items.map(i => i.id));
+  const rows = draftRows().filter(tr => ids.has(+tr.dataset.id));
+  rows.forEach(tr => tr.classList.add("leaving"));
   try {
-    const r = await getJSON("/api/drafts/save", {method: "POST", json: {items}});
+    const [r] = await Promise.all([getJSON("/api/drafts/save", {method: "POST", json: {items}}), new Promise(ok => setTimeout(ok, calm() ? 0 : 260))]);
     renderSuggestions(r.suggestions, r.merged);
     const who = [...new Set(items.map(i => tipName(i.tipster_id)))].join(", ");
-    flash($("#save-msg"), `✅ ${r.saved === 1 ? "Guardada" : r.saved + " guardadas"} para ${esc(who)}. Si te equivocas, cámbialo en «Apuestas».`);
+    toast(`<span class="pos">✓</span> ${r.saved === 1 ? "Guardada" : r.saved + " guardadas"} para <b>${esc(who)}</b>`);
     await loadDrafts();
-  } catch (e) { if (e.message !== "401") alert(e.message); }
+  } catch (e) {
+    rows.forEach(tr => tr.classList.remove("leaving"));
+    if (e.message !== "401") alert(e.message);
+  }
 }
-$("#draft-save").addEventListener("click", () => {
-  const tid = +$("#draft-bulk-tip").value || 0;
-  const items = $$("#drafts tbody tr").filter(tr => !tr.hidden && $(".pick", tr)?.checked)
-    .map(tr => ({id: +tr.dataset.id, tipster_id: tid}));
-  if (!items.length) return alert("No hay ninguna marcada.");
-  if (!tid) return alert("Elige el tipster en «Guardar marcadas como».");
-  saveItems(items);
-});
 $("#draft-discard").addEventListener("click", async () => {
-  const ids = $$("#drafts tbody tr").filter(tr => !tr.hidden && $(".pick", tr)?.checked).map(tr => +tr.dataset.id);
+  const ids = pickedDrafts().map(tr => +tr.dataset.id);
   if (!ids.length || !confirm(`¿Descartar ${ids.length} apuesta(s)?`)) return;
   await api("/api/bets/discard", {method: "POST", json: {ids}});
   loadDrafts();
 });
 function renderSuggestions(list, merged = []) {
   if (!list.length && !merged.length) return;
-  $("#suggestions").innerHTML = merged.map(m => `<div class="msg">🔗 Unidas en una apuesta: <b>${esc(m.label)}</b> (${esc(m.event)}) · ${money(m.stake)} · ${m.n} apuestas
-     <button class="btn" data-split="${m.id}">✂️ Separar</button></div>`).join("") + list.map((s, i) => `<div class="msg">🔗 Las apuestas ${s.ids.map(x => "#" + x).join(", ")} (${esc(s.event)}) equivalen a <b>${esc(s.label)} @ ${s.odds.toFixed(3)}</b> · ${money(s.stake)}
-     <button class="btn" data-sg="${i}">Agrupar</button></div>`).join("");
+  $("#suggestions").innerHTML = merged.map(m => `<div class="msg"><span>Unidas en una apuesta: <b>${esc(m.label)}</b> <span class="muted">${esc(m.event)} · ${money(m.stake)} · ${m.n} apuestas</span></span>
+     <button class="btn" data-split="${m.id}">Separar</button></div>`).join("") + list.map((s, i) => `<div class="msg"><span>Las apuestas ${s.ids.map(x => "#" + x).join(", ")} <span class="muted">(${esc(s.event)})</span> equivalen a <b>${esc(s.label)} @ ${s.odds.toFixed(3)}</b> · ${money(s.stake)}</span>
+     <button class="btn primary" data-sg="${i}">Agrupar</button></div>`).join("");
   $$("[data-split]").forEach(b => b.addEventListener("click", async () => {
     await api(`/api/groups/${b.dataset.split}`, {method: "DELETE"});
-    b.parentElement.innerHTML = "✂️ Separadas: no se volverán a unir solas.";
+    b.parentElement.innerHTML = "Separadas: no se volverán a unir solas.";
   }));
   $$("[data-sg]").forEach(b => b.addEventListener("click", async () => {
     try {
       const g = await getJSON("/api/groups", {method: "POST", json: {ids: list[+b.dataset.sg].ids, approx: false}});
-      b.parentElement.innerHTML = `✅ Agrupadas: <b>${esc(g.label)} @ ${g.odds.toFixed(3)}</b>`;
+      b.parentElement.innerHTML = `<span><span class="pos">✓</span> Agrupadas: <b>${esc(g.label)} @ ${g.odds.toFixed(3)}</b></span>`;
     } catch (e) { alert(e.message); }
   }));
 }
@@ -677,13 +898,13 @@ function renderBets() {
   const profit = settled.reduce((a, b) => a + (b.profit || 0), 0);
   const staked = settled.reduce((a, b) => a + (b.is_freebet ? 0 : b.stake || 0), 0);
   const risk = list.filter(b => b.status === "pending").reduce((a, b) => a + (b.stake || 0), 0);
-  $("#bets-summary").innerHTML = `${list.length} apuesta(s)` + (settled.length ? ` · <span class="${cls(profit)}">${signed(profit)}</span> · yield ${staked ? pct(profit / staked * 100) : "—"}` : "") + (risk ? ` · ${money(risk)} en juego` : "");
+  $("#bets-summary").innerHTML = `${list.length} apuesta${list.length === 1 ? "" : "s"}` + (settled.length ? ` · <b class="${cls(profit)}">${signed(profit)}</b> · yield <b class="${cls(profit)}">${staked ? pct(profit / staked * 100) : "—"}</b>` : "") + (risk ? ` · ${money(risk)} en juego` : "");
   const pages = Math.max(1, Math.ceil(list.length / PAGE));
   page = Math.min(page, pages - 1);
   const shown = list.slice(page * PAGE, (page + 1) * PAGE);
   const t = $("#bets");
   t.innerHTML = `<thead><tr><th></th><th>#</th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th><th class="num">Beneficio</th></tr></thead><tbody>` +
-    (shown.length ? shown.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick"></td><td class="muted">#${b.id}</td>${betCells(b)}
+    (shown.length ? shown.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td><td class="muted small">#${b.id}</td>${betCells(b)}
       <td data-label="Tipster"><select data-f="tipster_id">${tipsterOptions(b.tipster_id, {allowNew: false})}</select></td>
       <td class="num ${cls(b.profit)}" data-label="Beneficio">${b.profit == null ? "—" : signed(b.profit)}</td></tr>`).join("")
       : `<tr><td colspan="10" class="muted">No hay apuestas con estos filtros.</td></tr>`) + "</tbody>";
@@ -693,7 +914,7 @@ function renderBets() {
     $("[data-f=tipster_id]", tr).addEventListener("change", e => saveCell(e.target, id, () => loadBets()));
     $(".pick", tr).addEventListener("change", e => { tr.classList.toggle("selected", e.target.checked); updateBulk(); });
   });
-  $("#pager").innerHTML = pages > 1 ? `<button class="btn" id="pg-prev" ${page ? "" : "disabled"}>‹ Anterior</button><span class="muted">${page + 1}/${pages}</span><button class="btn" id="pg-next" ${page < pages - 1 ? "" : "disabled"}>Siguiente ›</button>` : "";
+  $("#pager").innerHTML = pages > 1 ? `<button class="btn" id="pg-prev" ${page ? "" : "disabled"}>‹ Anterior</button><span class="muted">${page + 1} de ${pages}</span><button class="btn" id="pg-next" ${page < pages - 1 ? "" : "disabled"}>Siguiente ›</button>` : "";
   $("#pg-prev")?.addEventListener("click", () => { page--; renderBets(); });
   $("#pg-next")?.addEventListener("click", () => { page++; renderBets(); });
   updateBulk();
@@ -702,13 +923,19 @@ const pickedBets = () => $$("#bets tbody tr[data-id]").filter(tr => $(".pick", t
 function updateBulk() {
   const n = pickedBets().length;
   $("#join-btn").disabled = n < 2; $("#del-btn").disabled = n < 1;
+  $("#bets-dock").classList.toggle("idle", !n);
+  if (n) $("#bets-count").textContent = `${n} marcada${n === 1 ? "" : "s"}`;
 }
+$("#clear-btn").addEventListener("click", () => {
+  $$("#bets tbody tr[data-id]").forEach(tr => { $(".pick", tr).checked = false; tr.classList.remove("selected"); });
+  updateBulk();
+});
 $("#join-btn").addEventListener("click", async () => {
   try {
     const g = await getJSON("/api/groups", {method: "POST", json: {ids: pickedBets(), approx: true}});
-    $("#bets-msg").innerHTML = `✅ Grupo ${g.id}: <b>${esc(g.label)} @ ${g.odds.toFixed(3)}</b>${g.exact ? "" : " (aproximado: al exportar se usa el beneficio real)"}`;
+    flash($("#bets-msg"), `<span><span class="pos">✓</span> Unidas: <b>${esc(g.label)} @ ${g.odds.toFixed(3)}</b>${g.exact ? "" : " (aproximado: al exportar se usa el beneficio real)"}</span>`);
     loadBets();
-  } catch (e) { if (e.message !== "401") $("#bets-msg").innerHTML = `<span class="neg">${esc(e.message)}</span>`; }
+  } catch (e) { if (e.message !== "401") flash($("#bets-msg"), esc(e.message), true); }
 });
 $("#del-btn").addEventListener("click", async () => {
   const ids = pickedBets();
@@ -724,18 +951,16 @@ async function loadStats() {
   const r = await getJSON("/api/stats?tipster=" + tid);
   const s = r.total;
   const tiles = [
-    ["Beneficio", `<span class="${cls(s.profit)}">${signed(s.profit)}</span>`],
-    ["Yield", `<span class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</span>`],
-    ["Apuestas", `${s.n} <span class="muted small">${s.wins}✅ ${s.losses}❌ ${s.pushes}↩️</span>`],
-    ["Acierto", s.n ? pct(s.hit_rate).replace("+", "") : "—"],
-    ["Apostado", money(s.staked)],
-    ["Cuota media", s.avg_odds ? s.avg_odds.toFixed(2).replace(".", ",") : "—"],
-    ["Racha", s.streak ? `${s.streak[1]} ${s.streak[0] === "W" ? "✅" : "❌"}` : "—"],
-    ["Máx. caída", s.max_drawdown ? "−" + money(s.max_drawdown) : "—"],
-    ["Últimos 30 días", `<span class="${cls(r.last30.profit)}">${signed(r.last30.profit)}</span>`],
-    ["En juego", r.pending ? `${money(r.at_risk)} <span class="muted small">${r.pending}⏳</span>` : "—"],
+    ["Beneficio", `<span class="${cls(s.profit)}">${signed(s.profit)}</span>`, s.n ? `yield ${pct(s.yield)} · ${money(s.staked)} apostados` : "", "hero"],
+    ["Últimos 30 días", `<span class="${cls(r.last30.profit)}">${signed(r.last30.profit)}</span>`, r.last30.n ? `${r.last30.n} apuestas · yield ${pct(r.last30.yield)}` : ""],
+    ["Yield", `<span class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</span>`, ""],
+    ["Apuestas", s.n, `<span class="pos">${s.wins} G</span> · <span class="neg">${s.losses} P</span>${s.pushes ? ` · ${s.pushes} N` : ""}`],
+    ["Acierto", s.n ? pct(s.hit_rate).replace("+", "") : "—", s.avg_odds ? `cuota media ${s.avg_odds.toFixed(2).replace(".", ",")}` : ""],
+    ["Racha", s.streak ? `<span class="${s.streak[0] === "W" ? "pos" : "neg"}">${s.streak[1]} ${s.streak[0] === "W" ? "ganada" : "perdida"}${s.streak[1] === 1 ? "" : "s"}</span>` : "—", s.streak && s.streak[1] > 1 ? "seguidas" : "la última"],
+    ["Máx. caída", s.max_drawdown ? "−" + money(s.max_drawdown) : "—", "desde un máximo"],
+    ["En juego", r.pending ? money(r.at_risk) : "—", r.pending ? `${r.pending} pendiente${r.pending === 1 ? "" : "s"}` : "nada pendiente"],
   ];
-  $("#tiles").innerHTML = tiles.map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+  $("#tiles").innerHTML = tiles.map(([k, v, sub, kind], i) => `<div class="tile ${kind || ""}" style="animation-delay:${i * 35}ms"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`).join("");
 
   const slot = id => { const i = r.color_order.indexOf(id); return i >= 0 && i < 8 ? `var(--s${i + 1})` : "var(--muted)"; };
   let series;
@@ -743,9 +968,12 @@ async function loadStats() {
   else series = r.tipsters.filter(t => t.curve.length).sort((a, b) => b.n - a.n).slice(0, 8)
     .sort((a, b) => r.color_order.indexOf(a.tipster_id) - r.color_order.indexOf(b.tipster_id))
     .map(t => ({name: t.name, color: slot(t.tipster_id), points: t.curve}));
-  $("#chart-title").textContent = (tid ? `${r.name} · beneficio acumulado` : "Beneficio acumulado por tipster") + " · por nº de apuestas";
-  $("#legend").innerHTML = series.length > 1 ? series.map(x => `<span><i style="background:${x.color}"></i>${esc(x.name)}</span>`).join("") : "";
-  drawChart($("#chart"), series);
+  $("#chart-title").textContent = tid ? `${r.name} · beneficio acumulado` : "Beneficio acumulado por tipster";
+  allSeries = series;
+  hiddenSeries = new Set([...hiddenSeries].filter(n => series.some(x => x.name === n)));
+  renderLegend();
+  moveThumb($("#xmode"));
+  drawChart($("#chart"), shownSeries());
 
   $("#ranking").innerHTML = !tid && r.tipsters.length > 1 ? `<h3>Ranking</h3><div class="tablewrap"><table>
     <thead><tr><th>Tipster</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
@@ -753,7 +981,7 @@ async function loadStats() {
 
   $("#books").innerHTML = (r.books || []).length > 1 ? `<h3>Por casa</h3><div class="tablewrap"><table>
     <thead><tr><th>Casa</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
-    r.books.map(t => `<tr><td>🏦 ${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
+    r.books.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
   const maxAbs = Math.max(1, ...r.months.map(m => Math.abs(m.profit)));
   $("#months").innerHTML = `<thead><tr><th>Mes</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="hide-sm"></th><th class="num">Yield</th></tr></thead><tbody>` +
     (r.months.length ? r.months.slice().reverse().map(m => `<tr><td>${m.month === "sin fecha" ? m.month : monthName(m.month)}</td><td class="num">${m.n}</td><td class="num hide-sm">${m.hit_rate.toFixed(1).replace(".", ",")} %</td><td class="num hide-sm">${money(m.staked)}</td>
@@ -762,7 +990,29 @@ async function loadStats() {
       <td class="num ${cls(m.yield)}">${pct(m.yield)}</td></tr>`).join("") : `<tr><td colspan="7" class="muted">Sin apuestas resueltas.</td></tr>`) + "</tbody>";
 }
 
-let lastChart = null;
+let lastChart = null, allSeries = [], hiddenSeries = new Set(), xMode = "n";
+try { xMode = localStorage.getItem("bt-xmode") === "date" ? "date" : "n"; } catch (_) {}
+const shownSeries = () => allSeries.filter(x => !hiddenSeries.has(x.name));
+function renderLegend() {
+  $("#legend").innerHTML = allSeries.length > 1 ? allSeries.map(x => `<button class="${hiddenSeries.has(x.name) ? "off" : ""}" data-s="${esc(x.name)}" title="Mostrar u ocultar"><i style="background:${x.color}"></i>${esc(x.name)}</button>`).join("") : "";
+}
+$("#legend").addEventListener("click", e => {
+  const b = e.target.closest("[data-s]");
+  if (!b) return;
+  const name = b.dataset.s;
+  hiddenSeries.has(name) ? hiddenSeries.delete(name) : (shownSeries().length > 1 && hiddenSeries.add(name));
+  renderLegend(); drawChart($("#chart"), shownSeries(), false);
+});
+$$("#xmode button").forEach(b => {
+  b.setAttribute("aria-pressed", b.dataset.x === xMode);
+  b.addEventListener("click", () => {
+    xMode = b.dataset.x;
+    try { localStorage.setItem("bt-xmode", xMode); } catch (_) {}
+    $$("#xmode button").forEach(o => o.setAttribute("aria-pressed", o === b));
+    moveThumb($("#xmode"));
+    drawChart($("#chart"), shownSeries());
+  });
+});
 window.addEventListener("resize", () => { if (lastChart && !$("#tab-stats").hidden) drawChart(...lastChart, false); });
 /* monotone cubic (Fritsch–Carlson): a smooth line that still passes through
    every bet and never overshoots between two of them */
@@ -787,52 +1037,64 @@ function smoothPath(P) {
 }
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+const MONTHS = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
 function drawChart(box, series, animate = true) {
   lastChart = [box, series];
-  // x = number of bets settled so far (0 = start), not the date
-  const pts = series.map(s => ({...s, pts: s.points.map(([d, v], i) => [i, v, d])}));
+  const time = d => Date.parse(String(d || "").replace(" ", "T"));
+  // x = number of bets settled so far (0 = start), or the date of each bet
+  const byDate = xMode === "date" && series.every(s => s.points.every(([d]) => !isNaN(time(d))));
+  const pts = series.map(s => ({...s, pts: s.points.map(([d, v], i) => [byDate ? time(d) : i, v, d, i])}));
   const all = pts.flatMap(s => s.pts);
   if (all.length < 2) { box.innerHTML = `<p class="muted">Sin apuestas resueltas todavía.</p>`; return; }
   // drawn at the box's real width so text stays 11px on a phone
   const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
-  const H = narrow ? 250 : 340, L = 58, T = 16, B = 30;
-  const labels = series.length <= 4 && !narrow, R = labels ? 124 : 16;
-  const x1 = Math.max(1, ...all.map(p => p[0]));
+  const H = narrow ? 260 : 360, L = 58, T = 16, B = 30;
+  const labels = series.length <= 4 && !narrow, R = labels ? 132 : 16;
+  const x0 = byDate ? Math.min(...all.map(p => p[0])) : 0;
+  let x1 = Math.max(...all.map(p => p[0]));
+  if (x1 <= x0) x1 = x0 + 1;
   let y0 = Math.min(0, ...all.map(p => p[1])), y1 = Math.max(0, ...all.map(p => p[1]));
   if (y1 === y0) y1 = y0 + 10;
   const step = niceStep((y1 - y0) / 4);
   y0 = Math.floor(y0 / step) * step; y1 = Math.ceil(y1 / step) * step;
-  const sx = t => L + t / x1 * (W - L - R);
+  const sx = t => L + (t - x0) / (x1 - x0) * (W - L - R);
   const sy = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
   const zero = sy(0);
   let defs = "", g = "";
   for (let v = y0; v <= y1 + 1e-9; v += step) {
     const z = Math.abs(v) < 1e-9;
-    g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${z ? "baseline" : "grid"})" stroke-width="1"/>`;
+    g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${z ? "baseline" : "grid"})" stroke-width="1" ${z ? "" : 'stroke-dasharray="2 4"'}/>`;
     g += `<text x="${L - 10}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v > 0 ? "+" : v < 0 ? "−" : ""}${nf0.format(Math.abs(v))} €</text>`;
   }
-  const xstep = Math.max(1, niceStep(x1 / (narrow ? 3 : 6)));
-  for (let t = 0; t <= x1 + 1e-9; t += xstep)
-    g += `<text x="${sx(t)}" y="${H - 9}" text-anchor="${t === 0 ? "start" : "middle"}" font-size="11" fill="var(--muted)">${Math.round(t)}</text>`;
+  const ticks = narrow ? 3 : 6;
+  if (byDate) {
+    for (let k = 0; k <= ticks; k++) {
+      const t = x0 + (x1 - x0) * k / ticks, d = new Date(t);
+      g += `<text x="${sx(t)}" y="${H - 9}" text-anchor="${k === 0 ? "start" : k === ticks ? "end" : "middle"}" font-size="11" fill="var(--muted)">${d.getDate()} ${MONTHS[d.getMonth()]}</text>`;
+    }
+  } else {
+    const xstep = Math.max(1, niceStep(x1 / ticks));
+    for (let t = 0; t <= x1 + 1e-9; t += xstep)
+      g += `<text x="${sx(t)}" y="${H - 9}" text-anchor="${t === 0 ? "start" : "middle"}" font-size="11" fill="var(--muted)">${Math.round(t)}</text>`;
+  }
 
   const single = pts.length === 1, ends = [];
   pts.forEach((s, k) => {
     if (s.pts.length < 2) return;
     const P = s.pts.map(p => [sx(p[0]), sy(p[1])]);
     const line = smoothPath(P);
-    if (single) {
-      // a soft wash under the line, strongest at the curve and fading to the zero line
-      const top = Math.min(zero, ...P.map(p => p[1])), bot = Math.max(zero, ...P.map(p => p[1]));
-      defs += `<linearGradient id="ga${k}" gradientUnits="userSpaceOnUse" x1="0" y1="${top}" x2="0" y2="${bot}">
-        <stop offset="0" stop-color="${s.color}" stop-opacity="${top < zero ? .22 : .04}"/>
-        <stop offset="${((zero - top) / ((bot - top) || 1)).toFixed(3)}" stop-color="${s.color}" stop-opacity=".03"/>
-        <stop offset="1" stop-color="${s.color}" stop-opacity="${bot > zero ? .22 : .04}"/></linearGradient>`;
-      g += `<path class="area" d="${line} L${P[P.length - 1][0].toFixed(1)} ${zero} L${P[0][0].toFixed(1)} ${zero} Z" fill="url(#ga${k})"/>`;
-    }
-    g += `<path class="ln" pathLength="1" d="${line}" fill="none" stroke="${s.color}" stroke-width="${single ? 2.5 : 2}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    // a soft wash under the line, strongest at the curve and fading to the zero line
+    const top = Math.min(zero, ...P.map(p => p[1])), bot = Math.max(zero, ...P.map(p => p[1]));
+    const a = .26;
+    defs += `<linearGradient id="ga${k}" gradientUnits="userSpaceOnUse" x1="0" y1="${top}" x2="0" y2="${bot}">
+      <stop offset="0" stop-color="${s.color}" stop-opacity="${top < zero ? a : .02}"/>
+      <stop offset="${((zero - top) / ((bot - top) || 1)).toFixed(3)}" stop-color="${s.color}" stop-opacity=".01"/>
+      <stop offset="1" stop-color="${s.color}" stop-opacity="${bot > zero ? a : .02}"/></linearGradient>`;
+    if (single) g += `<path class="area" d="${line} L${P[P.length - 1][0].toFixed(1)} ${zero} L${P[0][0].toFixed(1)} ${zero} Z" fill="url(#ga${k})"/>`;
+    g += `<path class="ln" data-k="${k}" pathLength="1" d="${line}" fill="none" stroke="${s.color}" stroke-width="${single ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round"/>`;
     const last = P[P.length - 1];
-    g += `<circle class="end" cx="${last[0]}" cy="${last[1]}" r="4.5" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`;
-    ends.push({x: last[0] + 9, y: last[1] + 4, text: (series.length > 1 ? esc(s.name) + " " : "") + signed(s.pts[s.pts.length - 1][1])});
+    g += `<circle class="end" cx="${last[0]}" cy="${last[1]}" r="5" fill="${s.color}" stroke="var(--surface)" stroke-width="2.5"/>`;
+    ends.push({x: last[0] + 10, y: last[1] + 4, text: (series.length > 1 ? esc(s.name) + " " : "") + signed(s.pts[s.pts.length - 1][1])});
   });
   if (labels) {
     // nudge end labels apart so lines finishing close together stay readable
@@ -843,20 +1105,31 @@ function drawChart(box, series, animate = true) {
   }
   g += `<line id="xh" y1="${T}" y2="${H - B}" stroke="var(--baseline)" stroke-width="1" visibility="hidden"/><g id="hdots"></g>`;
   g += `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="hit"/>`;
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado por número de apuestas"><defs>${defs}</defs>${g}</svg><div class="tip" hidden></div>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado"><defs>${defs}</defs>${g}</svg><div class="tip" hidden></div>`;
   const svg = $("svg", box), tip = $(".tip", box), xh = $("#xh", box), hd = $("#hdots", box);
   if (animate && !calm()) svg.classList.add("anim");
+  // the point of each line that the pointer is on: the same bet number, or the last bet up to that date
+  const at = (s, x) => {
+    let best = null;
+    for (const p of s.pts) { if (byDate ? p[0] <= x : Math.abs(p[0] - x) <= .5) best = p; }
+    return best;
+  };
   $("#hit", box).addEventListener("pointermove", e => {
     const rect = svg.getBoundingClientRect();
     const px = (e.clientX - rect.left) / rect.width * W;
-    const near = Math.max(0, Math.min(Math.round(x1), Math.round((px - L) / (W - L - R) * x1)));
-    xh.setAttribute("x1", sx(near)); xh.setAttribute("x2", sx(near)); xh.setAttribute("visibility", "visible");
-    hd.innerHTML = pts.map(s => { const p = s.pts[near]; return p ? `<circle cx="${sx(near)}" cy="${sy(p[1])}" r="5" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>` : ""; }).join("");
-    const one = single ? pts[0].pts[near] : null;
-    tip.innerHTML = `<b>${near ? "Apuesta nº " + near : "Inicio"}</b>${one && near ? ` <span class="muted">${esc(fmtDate(one[2]).slice(0, 10))}</span>` : ""}<br>` +
-      pts.map(s => { const p = s.pts[near]; return p ? `<span style="color:${s.color}">●</span> ${esc(s.name)}: <b>${signed(p[1])}</b>` : ""; }).filter(Boolean).join("<br>");
+    let x = x0 + Math.max(0, Math.min(1, (px - L) / (W - L - R))) * (x1 - x0);
+    if (byDate) { let near = all[0]; for (const p of all) if (Math.abs(p[0] - x) < Math.abs(near[0] - x)) near = p; x = near[0]; }
+    else x = Math.round(x);
+    xh.setAttribute("x1", sx(x)); xh.setAttribute("x2", sx(x)); xh.setAttribute("visibility", "visible");
+    const hits = pts.map(s => [s, at(s, x)]).filter(h => h[1]);
+    hd.innerHTML = hits.map(([s, p]) => `<circle cx="${sx(p[0])}" cy="${sy(p[1])}" r="5.5" fill="${s.color}" stroke="var(--surface)" stroke-width="2.5"/>`).join("");
+    const one = single && hits[0] ? hits[0][1] : null;
+    const head = byDate ? esc(fmtDate(new Date(x - new Date(x).getTimezoneOffset() * 6e4).toISOString().slice(0, 10)))
+      : (x ? "Apuesta nº " + x : "Inicio") + (one && x ? ` <span class="muted">${esc(fmtDate(one[2]).slice(0, 10))}</span>` : "");
+    tip.innerHTML = `<b>${head}</b><br>` + hits.sort((a, b) => b[1][1] - a[1][1])
+      .map(([s, p]) => `<span style="color:${s.color}">●</span> ${esc(s.name)}: <b>${signed(p[1])}</b>${byDate ? ` <span class="muted">· ${p[3]} ap.</span>` : ""}`).join("<br>");
     tip.hidden = false;
-    const left = sx(near) / W * rect.width;
+    const left = sx(x) / W * rect.width;
     tip.style.left = (left + 14 + tip.offsetWidth > rect.width ? left - tip.offsetWidth - 14 : left + 14) + "px";
     tip.style.top = "8px";
   });
@@ -914,6 +1187,7 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", {m
     let tab = "import";
     try { tab = localStorage.getItem("bt-tab") || tab; } catch (_) {}
     showTab(tab);
+    document.fonts?.ready.then(() => $$(".seg").forEach(moveThumb));
   } catch (_) { showLogin(); }
 })();
 </script>
