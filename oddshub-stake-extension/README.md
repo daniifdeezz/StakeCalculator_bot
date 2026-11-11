@@ -7,6 +7,8 @@ calcula la web) por la cifra a apostar con tope: `min(X.XX, 2)`.
   se ve el valor original de OddsHub.
 - Se actualiza solo cuando el terminal refresca filas o cuotas.
 - Desde el icono de la extensión puedes cambiar el tope o desactivarla.
+- Si pones el valor de 1 unidad (y la moneda), añade el dinero a apostar:
+  `stake 2u · 25€`. Con el valor vacío o a 0 solo muestra unidades.
 
 ## Instalación
 

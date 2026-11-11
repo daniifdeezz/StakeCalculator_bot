@@ -4,7 +4,7 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = { maxUnits: 2, enabled: true };
+  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true };
   let cfg = { ...DEFAULTS };
 
   // text node -> { original: string, written: string }
@@ -29,7 +29,9 @@
     const v = parseNum(numStr);
     if (!isFinite(v)) return null;
     const capped = Math.min(v, cfg.maxUnits);
-    return { text: fmt(capped, numStr), isCapped: v > cfg.maxUnits, original: v };
+    // Money suffix (" · 20€"), only when a unit value is configured.
+    const money = cfg.unitValue > 0 ? ' · ' + fmt(capped * cfg.unitValue, numStr) + cfg.currency : '';
+    return { text: fmt(capped, numStr), money, isCapped: v > cfg.maxUnits, original: v };
   }
 
   function nextTextNodes(walker, n) {
@@ -57,16 +59,21 @@
 
   function writeNode(node, newValue, info) {
     const rec = touched.get(node);
-    if (rec && rec.written === node.nodeValue) return; // already ours, unchanged
-    const original = node.nodeValue;
-    if (newValue !== original) node.nodeValue = newValue;
+    // If the node still holds our text, keep the site's original for restore.
+    const original = rec && rec.written === node.nodeValue ? rec.original : node.nodeValue;
+    if (newValue !== node.nodeValue) node.nodeValue = newValue;
     touched.set(node, { original, written: newValue });
-    markParent(node, info);
+    if (info) markParent(node, info);
   }
 
   function isOurs(node) {
     const rec = touched.get(node);
     return rec && rec.written === node.nodeValue;
+  }
+
+  // The site's own text for a node, even if we have rewritten it.
+  function siteText(node) {
+    return isOurs(node) ? touched.get(node).original : node.nodeValue;
   }
 
   function scan() {
@@ -89,7 +96,7 @@
         if (isOurs(node)) continue;
         const info = capText(m[2]);
         if (!info) continue;
-        writeNode(node, val.replace(STAKE_INLINE_RE, m[1] + info.text + m[3]), info);
+        writeNode(node, val.replace(STAKE_INLINE_RE, m[1] + info.text + m[3] + info.money), info);
         continue;
       }
 
@@ -102,11 +109,20 @@
       if (isOurs(a)) continue;
 
       let mm = a.nodeValue.match(NUM_U_RE);
-      if (!mm && b && U_RE.test(b.nodeValue)) mm = a.nodeValue.match(NUM_RE); // "2.95" + "u"
+      if (mm) {
+        const info = capText(mm[2]);
+        if (!info) continue;
+        writeNode(a, mm[1] + info.text + mm[3].replace(/\s+$/, '') + info.money, info);
+        continue;
+      }
+      // "2.95" + "u" in separate text nodes: money goes after the "u".
+      if (!b || !U_RE.test(siteText(b))) continue;
+      mm = a.nodeValue.match(NUM_RE);
       if (!mm) continue;
       const info = capText(mm[2]);
       if (!info) continue;
       writeNode(a, mm[1] + info.text + mm[3], info);
+      writeNode(b, siteText(b).replace(/\s+$/, '') + info.money, null);
     }
   }
 
@@ -151,6 +167,9 @@
     cfg = { ...DEFAULTS, ...next };
     const n = Number(cfg.maxUnits);
     cfg.maxUnits = isFinite(n) && n > 0 ? n : DEFAULTS.maxUnits;
+    const u = Number(cfg.unitValue);
+    cfg.unitValue = isFinite(u) && u > 0 ? u : 0;
+    cfg.currency = String(cfg.currency || '').trim().slice(0, 4);
     scan();
   }
 
