@@ -12,6 +12,9 @@ calcula la web) por la cifra a apostar con tope: `min(X.XX, 2)`.
 - En la ventana **Track bet** añade la cifra a la etiqueta del campo Stake
   (`STAKE → 2u · 25€`) y la recalcula al cambiar la cuota o el stake. No
   modifica el valor del campo.
+- Con el valor de la unidad puesto, bajo el campo Stake de **Track bet** sale
+  una casilla de dinero: escribe lo que has apostado de verdad (p. ej. `5`) y
+  rellena el Stake con las unidades equivalentes.
 
 ## Instalación
 

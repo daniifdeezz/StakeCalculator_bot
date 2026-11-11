@@ -138,7 +138,7 @@
   // lives in an <input>, so the capped figure is appended to the label:
   // "Stake → 2u · 25€". The input itself is never modified.
   function findStakeInput(labelNode) {
-    const sel = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden])';
+    const sel = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([data-osc])';
     let el = labelNode.parentElement;
     for (let i = 0; el && i < 4; i++, el = el.parentElement) {
       const inputs = [...el.querySelectorAll(sel)].filter(
@@ -158,6 +158,7 @@
   function rewriteInputLabel(node) {
     const input = findStakeInput(node);
     if (!input) return;
+    syncMoneyField(input);
     const base = siteText(node);
     const info = /^\s*\d+(?:[.,]\d+)?\s*$/.test(input.value) ? capText(input.value.trim()) : null;
     const suffix = info && (info.isCapped || info.money) ? ' → ' + info.text + 'u' + info.money : '';
@@ -166,7 +167,66 @@
     writeNode(node, next, info || { isCapped: false });
   }
 
+  // Money field under the Track bet stake input: type what you actually bet
+  // in money and the stake input is filled with the equivalent units.
+  const moneyFields = new Map(); // stake input -> { wrap, field, lastUnits }
+
+  function setSiteInput(input, value) {
+    // Native setter + input event, so the site's framework sees the change.
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function removeMoneyField(input) {
+    const rec = moneyFields.get(input);
+    if (rec) rec.wrap.remove();
+    moneyFields.delete(input);
+  }
+
+  function syncMoneyField(input) {
+    let rec = moneyFields.get(input);
+    if (!(cfg.unitValue > 0)) { if (rec) removeMoneyField(input); return; }
+    if (rec && !rec.wrap.isConnected) { moneyFields.delete(input); rec = null; }
+
+    if (!rec) {
+      const wrap = document.createElement('div');
+      wrap.setAttribute('data-osc', 'money');
+      wrap.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;opacity:.9;';
+      const field = document.createElement('input');
+      field.setAttribute('data-osc', 'money');
+      field.type = 'text';
+      field.inputMode = 'decimal';
+      field.autocomplete = 'off';
+      field.style.cssText =
+        'width:80px;padding:4px 6px;border:1px solid #f5a623;border-radius:4px;' +
+        'background:transparent;color:inherit;font:inherit;';
+      const unit = document.createElement('span');
+      wrap.append(field, unit);
+      rec = { wrap, field, unit, lastUnits: null };
+      field.addEventListener('input', () => {
+        const money = parseNum(field.value.trim());
+        if (!(cfg.unitValue > 0) || !isFinite(money) || money < 0) return;
+        rec.lastUnits = String(parseFloat((money / cfg.unitValue).toFixed(2)));
+        setSiteInput(input, rec.lastUnits);
+      });
+      input.insertAdjacentElement('afterend', wrap);
+      moneyFields.set(input, rec);
+    }
+
+    rec.unit.textContent = cfg.currency + ' apostados';
+    rec.field.placeholder = 'dinero';
+    // If the stake was changed by the site or by hand, the typed money is stale.
+    if (document.activeElement !== rec.field && rec.lastUnits !== null &&
+        parseNum(input.value) !== parseNum(rec.lastUnits)) {
+      rec.field.value = '';
+      rec.lastUnits = null;
+    }
+  }
+
   function restoreAll() {
+    for (const input of [...moneyFields.keys()]) removeMoneyField(input);
     for (const [node, rec] of touched) {
       if (node.isConnected && node.nodeValue === rec.written) {
         node.nodeValue = rec.original;
@@ -182,6 +242,7 @@
 
   function prune() {
     for (const node of touched.keys()) if (!node.isConnected) touched.delete(node);
+    for (const input of [...moneyFields.keys()]) if (!input.isConnected) removeMoneyField(input);
   }
 
   // Throttled rescans driven by DOM mutations (the terminal updates live).
