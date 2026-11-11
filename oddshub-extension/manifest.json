@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "OddsHub Stake Cap",
+  "version": "1.0.0",
+  "description": "Limita el stake sugerido del terminal de OddsHub a un máximo de unidades y, opcionalmente, lo muestra en euros.",
+  "permissions": ["storage"],
+  "action": {
+    "default_title": "OddsHub Stake Cap",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://oddshub.io/*", "https://*.oddshub.io/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}
