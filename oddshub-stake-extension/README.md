@@ -1,0 +1,16 @@
+# OddsHub Stake Cap (extensión de Chrome/Edge/Brave)
+
+Cambia el `stake X.XXu` del terminal de oddshub.io (Kelly 25 % sobre 100 u que ya
+calcula la web) por la cifra a apostar con tope: `min(X.XX, 2)`.
+
+- Los stakes que pasan del tope se ven como `2u` en naranja. Al pasar el ratón,
+  se ve el valor original de OddsHub.
+- Se actualiza solo cuando el terminal refresca filas o cuotas.
+- Desde el icono de la extensión puedes cambiar el tope o desactivarla.
+
+## Instalación
+
+1. Descarga esta carpeta (`oddshub-stake-extension/`).
+2. Abre `chrome://extensions` y activa el **Modo desarrollador**.
+3. Pulsa **Cargar descomprimida** y elige la carpeta.
+4. Recarga oddshub.io/terminal.

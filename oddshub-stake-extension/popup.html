@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; margin: 0; padding: 14px; width: 220px; background: #161616; color: #eee; }
+  h1 { font-size: 14px; margin: 0 0 12px; }
+  label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
+  input[type=number] { width: 70px; background: #222; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 4px; }
+  #status { color: #3ec5e0; font-size: 12px; min-height: 16px; }
+</style>
+</head>
+<body>
+  <h1>OddsHub Stake Cap</h1>
+  <label>Activado <input type="checkbox" id="enabled"></label>
+  <label>Tope (unidades) <input type="number" id="maxUnits" min="0.1" step="0.1"></label>
+  <div id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
