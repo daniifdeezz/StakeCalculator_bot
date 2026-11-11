@@ -100,30 +100,70 @@
         continue;
       }
 
-      // Case 2: "stake" label followed by the number in later text node(s).
-      if (!STAKE_ONLY_RE.test(val)) continue;
-      const probe = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      probe.currentNode = node;
-      const [a, b] = nextTextNodes(probe, 2);
-      if (!a) continue;
-      if (isOurs(a)) continue;
-
-      let mm = a.nodeValue.match(NUM_U_RE);
-      if (mm) {
-        const info = capText(mm[2]);
-        if (!info) continue;
-        writeNode(a, mm[1] + info.text + mm[3].replace(/\s+$/, '') + info.money, info);
-        continue;
-      }
-      // "2.95" + "u" in separate text nodes: money goes after the "u".
-      if (!b || !U_RE.test(siteText(b))) continue;
-      mm = a.nodeValue.match(NUM_RE);
-      if (!mm) continue;
-      const info = capText(mm[2]);
-      if (!info) continue;
-      writeNode(a, mm[1] + info.text + mm[3], info);
-      writeNode(b, siteText(b).replace(/\s+$/, '') + info.money, null);
+      // The remaining cases start from a bare "stake" label.
+      if (!STAKE_ONLY_RE.test(siteText(node))) continue;
+      if (!isOurs(node) && rewriteAfterLabel(node)) continue;
+      rewriteInputLabel(node);
     }
+  }
+
+  // Case 2: "stake" label followed by the number in later text node(s).
+  function rewriteAfterLabel(node) {
+    const probe = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    probe.currentNode = node;
+    const [a, b] = nextTextNodes(probe, 2);
+    if (!a) return false;
+
+    let mm = siteText(a).match(NUM_U_RE);
+    if (mm) {
+      if (isOurs(a)) return true;
+      const info = capText(mm[2]);
+      if (!info) return false;
+      writeNode(a, mm[1] + info.text + mm[3].replace(/\s+$/, '') + info.money, info);
+      return true;
+    }
+    // "2.95" + "u" in separate text nodes: money goes after the "u".
+    if (!b || !U_RE.test(siteText(b))) return false;
+    if (isOurs(a)) return true;
+    mm = a.nodeValue.match(NUM_RE);
+    if (!mm) return false;
+    const info = capText(mm[2]);
+    if (!info) return false;
+    writeNode(a, mm[1] + info.text + mm[3], info);
+    writeNode(b, siteText(b).replace(/\s+$/, '') + info.money, null);
+    return true;
+  }
+
+  // Case 3: "Stake" label of a form field (the Track bet dialog). The stake
+  // lives in an <input>, so the capped figure is appended to the label:
+  // "Stake → 2u · 25€". The input itself is never modified.
+  function findStakeInput(labelNode) {
+    const sel = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden])';
+    let el = labelNode.parentElement;
+    for (let i = 0; el && i < 4; i++, el = el.parentElement) {
+      const inputs = [...el.querySelectorAll(sel)].filter(
+        (inp) => labelNode.compareDocumentPosition(inp) & Node.DOCUMENT_POSITION_FOLLOWING
+      );
+      if (inputs.length === 1) return inputs[0];
+      if (inputs.length > 1) {
+        // Labels row + inputs row: pick the input at the label's position.
+        const labels = el.querySelectorAll('label');
+        const idx = [...labels].findIndex((l) => l.contains(labelNode));
+        return labels.length === inputs.length && idx >= 0 ? inputs[idx] : null;
+      }
+    }
+    return null;
+  }
+
+  function rewriteInputLabel(node) {
+    const input = findStakeInput(node);
+    if (!input) return;
+    const base = siteText(node);
+    const info = /^\s*\d+(?:[.,]\d+)?\s*$/.test(input.value) ? capText(input.value.trim()) : null;
+    const suffix = info && (info.isCapped || info.money) ? ' → ' + info.text + 'u' + info.money : '';
+    const next = suffix ? base.replace(/\s+$/, '') + suffix : base;
+    if (next === node.nodeValue) return;
+    writeNode(node, next, info || { isCapped: false });
   }
 
   function restoreAll() {
@@ -174,6 +214,9 @@
   }
 
   injectStyle();
+  // Typing in the Track bet dialog changes input values without DOM mutations.
+  document.addEventListener('input', schedule, true);
+  setInterval(() => { if (!document.hidden) schedule(); }, 800);
   new MutationObserver(schedule).observe(document.documentElement, {
     childList: true,
     subtree: true,

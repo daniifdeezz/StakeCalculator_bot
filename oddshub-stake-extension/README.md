@@ -9,6 +9,9 @@ calcula la web) por la cifra a apostar con tope: `min(X.XX, 2)`.
 - Desde el icono de la extensión puedes cambiar el tope o desactivarla.
 - Si pones el valor de 1 unidad (y la moneda), añade el dinero a apostar:
   `stake 2u · 25€`. Con el valor vacío o a 0 solo muestra unidades.
+- En la ventana **Track bet** añade la cifra a la etiqueta del campo Stake
+  (`STAKE → 2u · 25€`) y la recalcula al cambiar la cuota o el stake. No
+  modifica el valor del campo.
 
 ## Instalación
 
