@@ -20,8 +20,8 @@
     return parseFloat(s.replace(',', '.'));
   }
 
-  function fmt(value, sample) {
-    const out = String(parseFloat(value.toFixed(2)));
+  function fmt(value, sample, decimals = 2) {
+    const out = String(parseFloat(value.toFixed(decimals)));
     return sample.includes(',') ? out.replace('.', ',') : out;
   }
 
@@ -30,7 +30,7 @@
     if (!isFinite(v)) return null;
     const capped = Math.min(v, cfg.maxUnits);
     // Money suffix (" · 20€"), only when a unit value is configured.
-    const money = cfg.unitValue > 0 ? ' · ' + fmt(capped * cfg.unitValue, numStr) + cfg.currency : '';
+    const money = cfg.unitValue > 0 ? ' · ' + fmt(capped * cfg.unitValue, numStr, 1) + cfg.currency : '';
     return { text: fmt(capped, numStr), money, isCapped: v > cfg.maxUnits, original: v };
   }
 
