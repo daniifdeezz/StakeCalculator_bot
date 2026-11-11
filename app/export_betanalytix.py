@@ -101,7 +101,7 @@ def bet_row(b):
     if b.get("status") == "cashout":
         notes.append("Cashout %.2f" % (b.get("payout") or 0))
     return _row(b.get("placed_at"), b.get("kickoff"), b.get("created_at"),
-                b.get("sport"), label, b["odds"], b["stake"], profit, notes)
+                b.get("sport"), label, b["odds"], b["stake"], profit, notes, closing=b.get("closing_odds"))
 
 
 LEG_RESULT = {"won": "ganada", "lost": "perdida", "void": "nula", "half_won": "½ ganada",
@@ -141,13 +141,15 @@ def _names_team(label, b):
     return any(t and t.lower() in low for t in (b.get("home"), b.get("away")))
 
 
-def _row(placed, kickoff, created, sport, label, odds, stake, profit, notes):
+def _row(placed, kickoff, created, sport, label, odds, stake, profit, notes, closing=None):
     state, x_odds, x_stake, note = export_state(stake, odds, profit)
     comment = " | ".join(notes + ([note] if note else []))
     return [
         _fmt_date(placed, kickoff, created), "Simple", to_betanalytix_sport(sport),
         label, "%.3f" % x_odds, "%.2f" % x_stake, state,
-        "", "", "", "", "", "", "", "", "", "", "", "", comment,
+        "", "", "", "", "",
+        "%.3f" % closing if closing and closing > 1 else "",       # Closing: closing odds (CLV)
+        "", "", "", "", "", "", comment,
     ]
 
 

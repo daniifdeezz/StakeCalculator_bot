@@ -112,6 +112,7 @@ def bet_json(b, tips, groups):
         "event": b.get("event") or "", "selection": b.get("selection") or "",
         "market_raw": b.get("market_raw") or "", "competition": b.get("competition") or "",
         "sport": b.get("sport") or "Football", "bookmaker": b.get("bookmaker") or "",
+        "closing_odds": b.get("closing_odds"), "clv": b.get("clv"),
         "odds": b.get("odds"), "stake": b.get("stake"), "status": b["status"],
         "payout": b.get("payout"), "profit": realized_profit(b),
         "is_freebet": bool(b.get("is_freebet")), "is_live": bool(b.get("is_live")),
@@ -182,12 +183,24 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
             raise HTTPException(400, "Formato no soportado: %s" % f.filename)
     if not images and not texts:
         raise HTTPException(400, "Sube capturas o pega el historial.")
+    # OddsHub exports are read directly and saved under the tipster "OddsHub"
+    from . import oddshub
+    oh = {"rows": 0, "saved": 0, "dups": 0, "updated": 0}
+    for t in [t for t in texts if oddshub.looks_like(t)]:
+        r = service.import_oddshub(uid, t)
+        oh = {"rows": oh["rows"] + r["rows"], "saved": oh["saved"] + len(r["new"]),
+              "dups": oh["dups"] + r["dups"], "updated": oh["updated"] + len(r["updated"])}
+    texts = [t for t in texts if not oddshub.looks_like(t)]
+    out = {"new": 0, "updated": 0, "dups": 0, "failed": 0, "batch_id": None, "oddshub": oh if oh["rows"] else None}
+    if not images and not texts:
+        return out
     try:
         res = await service.ingest(uid, images=images, text="\n\n".join(texts), source="web", note=note)
     except ExtractError as e:
         raise HTTPException(502, "No he podido leerlo: %s" % e)
-    return {"new": len(res["new"]), "updated": len(res["updated"]),
-            "dups": res["dups"], "failed": res["failed"], "batch_id": res["batch_id"]}
+    out.update({"new": len(res["new"]), "updated": len(res["updated"]),
+                "dups": res["dups"], "failed": res["failed"], "batch_id": res["batch_id"]})
+    return out
 
 
 @router.post("/api/drafts/save")

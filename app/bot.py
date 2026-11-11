@@ -81,7 +81,38 @@ async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ── ingest ──────────────────────────────────────────────────────────────
 
+def oddshub_message(user_id, res):
+    """Summary of an OddsHub import."""
+    new = [db.get_bet(user_id, i) for i in res["new"]]
+    lines = ["📈 <b>OddsHub</b>: %s leídas" % plural(res["rows"], "apuesta")]
+    parts = []
+    if res["new"]:
+        parts.append("➕ %d guardada%s como <b>%s</b>" % (len(res["new"]), "" if len(res["new"]) == 1 else "s", esc(res["tipster"])))
+    if res["dups"]:
+        parts.append("✅ %d ya las tenías" % res["dups"])
+    if res["updated"]:
+        parts.append("🔄 %d con resultado actualizado" % len(res["updated"]))
+    lines.append(" · ".join(parts) or "Nada nuevo.")
+    clvs = [b["clv"] for b in new if b and b.get("clv") is not None]
+    if clvs:
+        lines.append("CLV medio de las nuevas: %+.2f%%" % (sum(clvs) / len(clvs)))
+    if res.get("merged"):
+        lines.append("🔗 %d unidas con otras líneas del mismo partido" % len(res["merged"]))
+    lines.append("Con su casa, cuota de cierre y CLV. Van al CSV de Bet-Analytix (columna Closing) con /exportar.")
+    return "\n".join(lines)
+
+
 async def _process(context, chat_id, user_id, images=(), text="", source="telegram", note=""):
+    from . import oddshub
+    if text and not images and oddshub.looks_like(text):
+        try:
+            res = service.import_oddshub(user_id, text)
+        except Exception:
+            log.exception("oddshub import failed")
+            await context.bot.send_message(chat_id, "❌ No he podido leer el CSV de OddsHub.")
+            return
+        await context.bot.send_message(chat_id, oddshub_message(user_id, res), parse_mode=ParseMode.HTML)
+        return
     pieces = len(chunk_text(text)) if text else 0
     status = await context.bot.send_message(
         chat_id, "⏳ Leyendo el historial (%d partes, puede tardar un poco)…" % pieces

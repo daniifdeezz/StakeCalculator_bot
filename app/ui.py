@@ -35,6 +35,8 @@ def fmt_bet(b, with_id=True):
     else:
         line += "\n    📅 " + (fmt_when(b.get("created_at")) or "hoy") + " (cuando la mandaste)"
     tags = ["🏦 " + esc(b["bookmaker"])] if b.get("bookmaker") else []
+    if b.get("clv") is not None:
+        tags.append("CLV %+.1f%%" % b["clv"] + (" (cierre %.2f)" % b["closing_odds"] if b.get("closing_odds") else ""))
     if b.get("is_live"):
         tags.append("directo")
     if b.get("is_freebet"):

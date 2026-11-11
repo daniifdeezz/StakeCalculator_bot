@@ -656,10 +656,13 @@ $("#read-btn").addEventListener("click", async () => {
   flash($("#import-msg"), `⏳ Leyendo ${pickedFiles.length ? pickedFiles.length + " archivo(s)" : "el historial"}… puede tardar un poco.`);
   try {
     const r = await getJSON("/api/import", {method: "POST", body: fd});
-    const parts = [`<b>${r.new}</b> nueva(s)`];
+    const oh = r.oddshub;
+    const parts = oh && !r.batch_id ? [] : [`<b>${r.new}</b> nueva(s)`];
     if (r.updated) parts.push(`${r.updated} actualizada(s)`);
     if (r.dups) parts.push(`${r.dups} ya registrada(s)`);
     if (r.failed) parts.push(`⚠️ ${r.failed} parte(s) sin leer: vuelve a subirlas`);
+    if (oh) parts.unshift(`📈 OddsHub: <b>${oh.saved}</b> guardada(s) como OddsHub` + (oh.dups ? ` · ${oh.dups} ya las tenías` : "")
+      + (oh.updated ? ` · ${oh.updated} actualizada(s)` : "") + " (con cuota de cierre y CLV)");
     flash($("#import-msg"), parts.join(" · "));
     pickedFiles = []; addFiles([]); $("#paste").value = "";
     loadDrafts();

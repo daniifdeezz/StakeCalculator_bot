@@ -98,6 +98,11 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - **Eliminar se puede deshacer** (web): al eliminar apuestas sale «Deshacer»
   unos segundos, y después siguen en la **Papelera** (pestaña Importar), desde
   donde se recuperan a donde estaban. «Quitar marcas» solo desmarca.
+- **OddsHub** (oddshub.io): manda al bot (o sube en la web) el CSV que exporta
+  su tracker. Se lee directamente, sin IA, y cada apuesta se guarda con el
+  tipster **OddsHub**, su casa, la cuota de cierre y el CLV (la cuota de cierre
+  va a la columna Closing del CSV de Bet-Analytix). Volver a subir el mismo CSV
+  no duplica nada; las que estaban pendientes se actualizan.
 - `/borrartodo` — borra todas las apuestas para empezar de cero (pide
   confirmación y antes te manda una copia de la base de datos). En la web:
   Exportar → «Empezar de cero». Tipsters y filtros se quedan.

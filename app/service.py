@@ -40,6 +40,44 @@ def split_by_bookmaker(text):
     return out
 
 
+def import_oddshub(user_id, text):
+    """An OddsHub CSV export: read directly (no AI) and saved under the tipster
+    "OddsHub", with each bet's bookmaker, closing odds and CLV. Bets already
+    stored (an earlier export, or the same bet from a screenshot/history) are
+    completed and settled instead of added again."""
+    from . import oddshub
+    rows = oddshub.parse(text)
+    tid = db.add_tipster(user_id, oddshub.TIPSTER)
+    batch_id = db.new_batch(user_id, "oddshub")
+    now = now_local()
+    saved, updated, dups, matched = [], [], 0, set()
+    for raw in rows:
+        b = clean_extracted(raw, now=now)
+        b["bookmaker"] = raw.get("_bookmaker")
+        b["closing_odds"], b["clv"] = raw.get("_closing"), raw.get("_clv")
+        # every row of the export is its own bet: never match one inserted from this file
+        old = db.find_existing(user_id, b, exclude=matched | set(saved))
+        if old:
+            matched.add(old["id"])
+            fill_gaps(user_id, old, b)
+            if b["closing_odds"]:                       # the latest closing line wins
+                db.update_bet(user_id, old["id"], closing_odds=b["closing_odds"], clv=b["clv"])
+            if old["state"] == "draft":                 # waiting for a tipster: it is OddsHub's
+                db.save_batch(user_id, old["batch_id"], tid, only_bet=old["id"])
+            keep = old["status"] == "cashout" and b["status"] in ("won", "lost")
+            if b["status"] != "pending" and b["status"] != old["status"] and not keep:
+                db.settle(user_id, old["id"], b["status"], b["payout"])
+                updated.append((old["id"], old["status"], b["status"]))
+            else:
+                dups += 1
+            continue
+        bid = db.insert_bet(user_id, batch_id, b)
+        saved += db.save_batch(user_id, batch_id, tid, only_bet=bid)
+    merged = auto_merge(user_id, saved) if saved else []
+    return {"rows": len(rows), "new": saved, "updated": updated, "dups": dups,
+            "merged": merged, "tipster": oddshub.TIPSTER, "batch_id": batch_id}
+
+
 async def ingest(user_id, images=(), text="", source="telegram", note=""):
     """Read bets, drop duplicates, update bets that were pending and now come
     back settled, and store the rest as drafts of a new batch (they become
@@ -129,7 +167,8 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
 # Fields one read may have and another lack (a Winamax history has no odds, a
 # collapsed screenshot no match): a re-read of the same bet completes them.
 GAP_FIELDS = ("odds", "stake", "payout", "event", "home", "away", "competition", "kickoff",
-              "placed_at", "ticket_id", "market_type", "team_side", "line", "home_handicap", "bookmaker")
+              "placed_at", "ticket_id", "market_type", "team_side", "line", "home_handicap", "bookmaker",
+              "closing_odds", "clv")
 
 
 def fill_gaps(user_id, old, new):

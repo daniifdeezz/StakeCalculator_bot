@@ -82,6 +82,7 @@ BET_FIELDS = (
     "selection", "team_side", "line", "home_handicap", "odds", "stake",
     "currency", "is_freebet", "status", "payout", "is_parlay", "legs",
     "confidence", "doubts", "needs_review", "review_reasons", "dedup_key", "bookmaker",
+    "closing_odds", "clv",
 )
 
 
@@ -93,6 +94,9 @@ MIGRATIONS = [
     ("tipsters", "f_stake", "ALTER TABLE tipsters ADD COLUMN f_stake REAL"),
     # when a bet was deleted, so the latest ones can be listed and restored
     ("bets", "discarded_at", "ALTER TABLE bets ADD COLUMN discarded_at TEXT"),
+    # closing odds and CLV % (OddsHub exports them)
+    ("bets", "closing_odds", "ALTER TABLE bets ADD COLUMN closing_odds REAL"),
+    ("bets", "clv", "ALTER TABLE bets ADD COLUMN clv REAL"),
 ]
 
 
