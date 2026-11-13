@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { font: 13px system-ui, sans-serif; margin: 0; padding: 14px; width: 220px; background: #161616; color: #eee; }
+  body { font: 13px system-ui, sans-serif; margin: 0; padding: 14px; width: 250px; background: #161616; color: #eee; }
   h1 { font-size: 14px; margin: 0 0 12px; }
   label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
   input[type=number], input[type=text] { width: 70px; background: #222; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 4px; }
@@ -16,6 +16,8 @@
   <label>Tope (unidades) <input type="number" id="maxUnits" min="0.1" step="0.1"></label>
   <label>Valor de 1 unidad <input type="number" id="unitValue" min="0" step="0.5" placeholder="0 = off"></label>
   <label>Moneda <input type="text" id="currency" maxlength="4"></label>
+  <label>EV máx. para el stake (%) <input type="number" id="evCap" min="0" step="1" placeholder="0 = off"></label>
+  <label>Aviso cuota mayor de <input type="number" id="oddsWarn" min="0" step="0.5" placeholder="0 = off"></label>
   <div id="status"></div>
   <script src="popup.js"></script>
 </body>

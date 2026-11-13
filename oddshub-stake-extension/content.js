@@ -1,13 +1,22 @@
-// OddsHub Stake Cap — rewrites the terminal's "stake X.XXu" with min(X.XX, tope).
-// Works only on text nodes, so it does not depend on the site's class names
-// and never inserts elements into the page's React tree.
+// OddsHub Stake Cap
+//
+// Terminal rows: rewrites "stake X.XXu" with the stake to actually bet:
+//   - if EV > evCap (20 %), the stake is resized as if EV were evCap
+//     (Kelly is linear in EV, so site stake * evCap / EV);
+//   - then capped at maxUnits (2u);
+//   - optional money figure and warnings for EV > evCap and odds > oddsWarn.
+// Track bet dialog: the same sizing is written into the Stake input itself,
+// plus a money box to enter what was really bet.
+//
+// Rows are handled through text nodes only, so nothing depends on the site's
+// class names and no elements are inserted into the table.
 (() => {
   'use strict';
 
-  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true };
+  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5 };
   let cfg = { ...DEFAULTS };
 
-  // text node -> { original: string, written: string }
+  // text node -> { original, written, key }
   const touched = new Map();
 
   const STAKE_ONLY_RE = /^\s*stake\s*:?\s*$/i;                      // "stake"
@@ -15,24 +24,65 @@
   const NUM_U_RE = /^(\s*)(\d+(?:[.,]\d+)?)(\s*u\s*)$/i;           // "2.95u"
   const NUM_RE = /^(\s*)(\d+(?:[.,]\d+)?)(\s*)$/;                    // "2.95" (+ "u" node)
   const U_RE = /^\s*u\s*$/i;
+  const EV_RE = /([+-]\d+(?:[.,]\d+)?)\s*%/;                         // "+5.6%"
+  const EV_VS_FAIR_RE = /([+-]?\d+(?:[.,]\d+)?)\s*%\s*vs\.?\s*fair/i; // "+6.5% vs fair price"
+  const FAIR_RE = /fair\s*:?\s*(\d+(?:[.,]\d+)?)/i;                  // "fair 4.26"
+  const ODDS_LABEL_RE = /^\s*odds(\s+taken)?\s*:?\s*$/i;
+  const NUM_VALUE_RE = /^\s*\d+(?:[.,]\d+)?\s*$/;
+  // NOTE: text written by this script must never contain "%" or "fair",
+  // otherwise it would be read back as row context.
 
   function parseNum(s) {
-    return parseFloat(s.replace(',', '.'));
+    return parseFloat(String(s).replace(',', '.'));
   }
 
-  function fmt(value, sample, decimals = 2) {
+  function fmt(value, sample = '.', decimals = 2) {
     const out = String(parseFloat(value.toFixed(decimals)));
-    return sample.includes(',') ? out.replace('.', ',') : out;
+    return String(sample).includes(',') ? out.replace('.', ',') : out;
   }
 
-  function capText(numStr) {
-    const v = parseNum(numStr);
-    if (!isFinite(v)) return null;
-    const capped = Math.min(v, cfg.maxUnits);
-    // Money suffix (" · 20€"), only when a unit value is configured.
-    const money = cfg.unitValue > 0 ? ' · ' + fmt(capped * cfg.unitValue, numStr, 1) + cfg.currency : '';
-    return { text: fmt(capped, numStr), money, isCapped: v > cfg.maxUnits, original: v };
+  function money(units, sample) {
+    return cfg.unitValue > 0 ? ' · ' + fmt(units * cfg.unitValue, sample, 1) + cfg.currency : '';
   }
+
+  // ---------- sizing ----------
+
+  function evCapFrac() {
+    return cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
+  }
+
+  // site: stake in units as OddsHub computed it. ctx: { ev, odds } or null.
+  function sizeStake(site, ctx) {
+    let target = site;
+    const evCapped = !!(ctx && ctx.ev > evCapFrac());
+    if (evCapped) target = (site * evCapFrac()) / ctx.ev;
+    const capped = target > cfg.maxUnits;
+    if (capped) target = cfg.maxUnits;
+    target = parseFloat(target.toFixed(2));
+    return { site, target, evCapped, capped, adjusted: target < site - 0.005 };
+  }
+
+  function warnings(ctx) {
+    if (!ctx) return '';
+    const w = [];
+    if (ctx.ev > evCapFrac()) w.push('EV>' + cfg.evCap);
+    if (cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) w.push('cuota>' + cfg.oddsWarn);
+    return w.length ? ' ⚠ ' + w.join(' ') : '';
+  }
+
+  function describe(s, ctx) {
+    const parts = ['OddsHub: ' + fmt(s.site) + 'u'];
+    if (s.evCapped) parts.push('EV ' + fmt(ctx.ev * 100, '.', 1) + '% → stake calculado con EV ' + cfg.evCap + '%');
+    if (s.capped) parts.push('tope ' + cfg.maxUnits + 'u');
+    if (ctx && cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) parts.push('cuota ' + fmt(ctx.odds) + ' > ' + cfg.oddsWarn);
+    return 'Stake ' + parts.join(' · ');
+  }
+
+  function ctxKey(ctx) {
+    return ctx ? ctx.ev.toFixed(4) + '|' + ctx.odds.toFixed(3) : '-';
+  }
+
+  // ---------- text-node bookkeeping ----------
 
   function nextTextNodes(walker, n) {
     const out = [];
@@ -45,35 +95,60 @@
     return out;
   }
 
-  function markParent(node, info) {
-    const el = node.parentElement;
-    if (!el) return;
-    if (info.isCapped) {
-      el.setAttribute('data-osc-capped', '1');
-      el.title = 'Stake OddsHub: ' + fmt(info.original, '.') + 'u → tope ' + cfg.maxUnits + 'u';
-    } else {
-      el.removeAttribute('data-osc-capped');
-      if (el.title && el.title.startsWith('Stake OddsHub:')) el.removeAttribute('title');
-    }
+  function clearMarks(el) {
+    el.removeAttribute('data-osc-capped');
+    el.removeAttribute('data-osc-warn');
+    if (el.title && el.title.startsWith('Stake OddsHub:')) el.removeAttribute('title');
   }
 
-  function writeNode(node, newValue, info) {
-    const rec = touched.get(node);
-    // If the node still holds our text, keep the site's original for restore.
-    const original = rec && rec.written === node.nodeValue ? rec.original : node.nodeValue;
-    if (newValue !== node.nodeValue) node.nodeValue = newValue;
-    touched.set(node, { original, written: newValue });
-    if (info) markParent(node, info);
+  function markParent(node, s, ctx) {
+    const el = node.parentElement;
+    if (!el) return;
+    clearMarks(el);
+    if (!s) return;
+    if (s.adjusted) el.setAttribute('data-osc-capped', '1');
+    if (warnings(ctx)) el.setAttribute('data-osc-warn', '1');
+    if (s.adjusted || warnings(ctx)) el.title = describe(s, ctx);
   }
 
   function isOurs(node) {
     const rec = touched.get(node);
-    return rec && rec.written === node.nodeValue;
+    return !!rec && rec.written === node.nodeValue;
   }
 
   // The site's own text for a node, even if we have rewritten it.
   function siteText(node) {
     return isOurs(node) ? touched.get(node).original : node.nodeValue;
+  }
+
+  function upToDate(node, key) {
+    return isOurs(node) && touched.get(node).key === key;
+  }
+
+  function writeNode(node, newValue, key) {
+    const original = siteText(node);
+    if (newValue !== node.nodeValue) node.nodeValue = newValue;
+    touched.set(node, { original, written: newValue, key });
+  }
+
+  // ---------- terminal rows ----------
+
+  // EV and odds of the row a "stake" text belongs to: the closest ancestor
+  // holding a single "stake" plus "+X%" and "fair Y". Odds = fair * (1 + EV).
+  function rowContext(node) {
+    let el = node.parentElement;
+    for (let i = 0; el && el !== document.body && i < 6; i++, el = el.parentElement) {
+      const t = el.textContent;
+      if ((t.match(/stake/gi) || []).length > 1) return null;
+      const e = t.match(EV_RE);
+      const f = t.match(FAIR_RE);
+      if (e && f) {
+        const ev = parseNum(e[1]) / 100;
+        const fair = parseNum(f[1]);
+        return isFinite(ev) && fair > 1 ? { ev, odds: fair * (1 + ev) } : null;
+      }
+    }
+    return null;
   }
 
   function scan() {
@@ -87,21 +162,25 @@
 
     let node;
     while ((node = walker.nextNode())) {
-      const val = node.nodeValue;
-      if (!/stake/i.test(val)) continue;
+      const src = siteText(node);
+      if (!/stake/i.test(src)) continue;
 
       // Case 1: "stake 2.95u" in a single text node.
-      const m = val.match(STAKE_INLINE_RE);
+      const m = src.match(STAKE_INLINE_RE);
       if (m) {
-        if (isOurs(node)) continue;
-        const info = capText(m[2]);
-        if (!info) continue;
-        writeNode(node, val.replace(STAKE_INLINE_RE, m[1] + info.text + m[3] + info.money), info);
+        const ctx = rowContext(node);
+        const key = ctxKey(ctx) + '|' + m[2];
+        if (upToDate(node, key)) continue;
+        const s = sizeStake(parseNum(m[2]), ctx);
+        if (!isFinite(s.site)) continue;
+        const text = m[1] + fmt(s.target, m[2]) + m[3] + money(s.target, m[2]) + warnings(ctx);
+        writeNode(node, src.replace(STAKE_INLINE_RE, text), key);
+        markParent(node, s, ctx);
         continue;
       }
 
       // The remaining cases start from a bare "stake" label.
-      if (!STAKE_ONLY_RE.test(siteText(node))) continue;
+      if (!STAKE_ONLY_RE.test(src)) continue;
       if (!isOurs(node) && rewriteAfterLabel(node)) continue;
       rewriteInputLabel(node);
     }
@@ -113,35 +192,38 @@
     probe.currentNode = node;
     const [a, b] = nextTextNodes(probe, 2);
     if (!a) return false;
+    const aSrc = siteText(a);
 
-    let mm = siteText(a).match(NUM_U_RE);
-    if (mm) {
-      if (isOurs(a)) return true;
-      const info = capText(mm[2]);
-      if (!info) return false;
-      writeNode(a, mm[1] + info.text + mm[3].replace(/\s+$/, '') + info.money, info);
-      return true;
-    }
-    // "2.95" + "u" in separate text nodes: money goes after the "u".
-    if (!b || !U_RE.test(siteText(b))) return false;
-    if (isOurs(a)) return true;
-    mm = a.nodeValue.match(NUM_RE);
+    let mm = aSrc.match(NUM_U_RE);
+    const split = !mm && b && U_RE.test(siteText(b)) && (mm = aSrc.match(NUM_RE));
     if (!mm) return false;
-    const info = capText(mm[2]);
-    if (!info) return false;
-    writeNode(a, mm[1] + info.text + mm[3], info);
-    writeNode(b, siteText(b).replace(/\s+$/, '') + info.money, null);
+
+    const ctx = rowContext(node);
+    const key = ctxKey(ctx) + '|' + mm[2];
+    if (upToDate(a, key)) return true;
+    const s = sizeStake(parseNum(mm[2]), ctx);
+    if (!isFinite(s.site)) return false;
+    const extra = money(s.target, mm[2]) + warnings(ctx);
+    if (split) {
+      // "2.95" + "u" in separate text nodes: extras go after the "u".
+      writeNode(a, mm[1] + fmt(s.target, mm[2]) + mm[3], key);
+      writeNode(b, siteText(b).replace(/\s+$/, '') + extra, key);
+    } else {
+      writeNode(a, mm[1] + fmt(s.target, mm[2]) + mm[3].replace(/\s+$/, '') + extra, key);
+    }
+    markParent(a, s, ctx);
     return true;
   }
 
-  // Case 3: "Stake" label of a form field (the Track bet dialog). The stake
-  // lives in an <input>, so the capped figure is appended to the label:
-  // "Stake → 2u · 25€". The input itself is never modified.
-  function findStakeInput(labelNode) {
-    const sel = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([data-osc])';
+  // ---------- Track bet dialog ----------
+
+  const INPUT_SEL = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([data-osc])';
+
+  // The <input> a text label belongs to (label above or beside its field).
+  function findInputForLabel(labelNode) {
     let el = labelNode.parentElement;
     for (let i = 0; el && i < 4; i++, el = el.parentElement) {
-      const inputs = [...el.querySelectorAll(sel)].filter(
+      const inputs = [...el.querySelectorAll(INPUT_SEL)].filter(
         (inp) => labelNode.compareDocumentPosition(inp) & Node.DOCUMENT_POSITION_FOLLOWING
       );
       if (inputs.length === 1) return inputs[0];
@@ -149,27 +231,50 @@
         // Labels row + inputs row: pick the input at the label's position.
         const labels = el.querySelectorAll('label');
         const idx = [...labels].findIndex((l) => l.contains(labelNode));
-        return labels.length === inputs.length && idx >= 0 ? inputs[idx] : null;
+        return labels.length === inputs.length && idx >= 0 ? inputs[idx] : inputs[0];
       }
     }
     return null;
   }
 
-  function rewriteInputLabel(node) {
-    const input = findStakeInput(node);
-    if (!input) return;
-    syncMoneyField(input);
-    const base = siteText(node);
-    const info = /^\s*\d+(?:[.,]\d+)?\s*$/.test(input.value) ? capText(input.value.trim()) : null;
-    const suffix = info && (info.isCapped || info.money) ? ' → ' + info.text + 'u' + info.money : '';
-    const next = suffix ? base.replace(/\s+$/, '') + suffix : base;
-    if (next === node.nodeValue) return;
-    writeNode(node, next, info || { isCapped: false });
+  function findLabelText(container, re) {
+    const w = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) if (re.test(siteText(n))) return n;
+    return null;
   }
 
-  // Money field under the Track bet stake input: type what you actually bet
-  // in money and the stake input is filled with the equivalent units.
-  const moneyFields = new Map(); // stake input -> { wrap, field, lastUnits }
+  // EV and odds inside the dialog. EV: the site's "+X% vs fair price", or
+  // odds taken / "fair Y". Odds: the "Odds taken" input.
+  function dialogContext(stakeInput) {
+    let el = stakeInput.parentElement;
+    for (let i = 0; el && el !== document.body && i < 8; i++, el = el.parentElement) {
+      const oddsLabel = findLabelText(el, ODDS_LABEL_RE);
+      if (!oddsLabel) continue;
+      const oddsInput = findInputForLabel(oddsLabel);
+      const odds = oddsInput && oddsInput !== stakeInput ? parseNum(oddsInput.value) : NaN;
+      const t = el.textContent;
+      const e = t.match(EV_VS_FAIR_RE);
+      const f = t.match(FAIR_RE);
+      const fair = f ? parseNum(f[1]) : NaN;
+      let ev = e ? parseNum(e[1]) / 100 : NaN;
+      if (!isFinite(ev) && odds > 1 && fair > 1) ev = odds / fair - 1;
+      if (!isFinite(ev)) return null;
+      return { ev, odds: odds > 1 ? odds : fair > 1 ? fair * (1 + ev) : 0 };
+    }
+    return null;
+  }
+
+  // stake input -> { ours, user, site, ev, sizing }
+  //   ours: value this script wrote; user: value typed by the user (kept as is);
+  //   site: OddsHub's own stake behind `ours`.
+  const stakeRecs = new Map();
+
+  function stakeRec(input) {
+    let rec = stakeRecs.get(input);
+    if (!rec) stakeRecs.set(input, (rec = { ours: null, user: null, site: null, ev: null, sizing: null }));
+    return rec;
+  }
 
   function setSiteInput(input, value) {
     // Native setter + input event, so the site's framework sees the change.
@@ -178,6 +283,65 @@
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
+
+  // Keep the Stake input at the sized value (EV cap + 2u cap) whenever the
+  // value comes from OddsHub. Values the user typed are left alone.
+  function manageStakeInput(input, rec, ctx) {
+    const cur = input.value.trim();
+    if (!NUM_VALUE_RE.test(cur)) { rec.sizing = null; return; }
+    if (rec.user !== null && cur === rec.user) { rec.sizing = null; return; }
+
+    let site;
+    if (rec.ours !== null && cur === rec.ours) {
+      const sameEv = (ctx ? ctx.ev : null) === rec.ev ||
+        (ctx && rec.ev !== null && Math.abs(ctx.ev - rec.ev) < 1e-4);
+      if (sameEv) return;
+      site = rec.site; // EV changed but OddsHub kept the stake: resize from it
+    } else {
+      site = parseNum(cur); // fresh value from OddsHub
+    }
+
+    const s = sizeStake(site, ctx);
+    rec.user = null;
+    rec.site = site;
+    rec.ev = ctx ? ctx.ev : null;
+    rec.sizing = s;
+    if (s.adjusted) {
+      rec.ours = String(s.target);
+      if (parseNum(cur) !== s.target) setSiteInput(input, rec.ours);
+      else rec.ours = cur;
+    } else {
+      rec.ours = null;
+      if (parseNum(cur) !== site) setSiteInput(input, String(site));
+    }
+  }
+
+  // Case 3: "Stake" label of the Track bet dialog.
+  function rewriteInputLabel(node) {
+    const input = findInputForLabel(node);
+    if (!input) return;
+    const ctx = dialogContext(input);
+    const rec = stakeRec(input);
+    manageStakeInput(input, rec, ctx);
+    syncMoneyField(input);
+
+    const base = siteText(node).replace(/\s+$/, '');
+    const cur = NUM_VALUE_RE.test(input.value) ? parseNum(input.value) : null;
+    const s = rec.sizing;
+    let suffix = '';
+    if (cur !== null && ((s && s.adjusted) || cfg.unitValue > 0)) suffix += ' → ' + fmt(cur) + 'u' + money(cur, '.');
+    if (s && s.adjusted) suffix += ' (OddsHub ' + fmt(s.site) + 'u)';
+    suffix += warnings(ctx);
+    const next = suffix ? base + suffix : siteText(node);
+    if (next !== node.nodeValue) writeNode(node, next, 'dialog');
+    // A stake typed by the user is shown as is: only warnings, no sizing marks.
+    const asIs = cur !== null ? { site: cur, target: cur, evCapped: false, capped: false, adjusted: false } : null;
+    markParent(node, s || asIs, ctx);
+  }
+
+  // Money box under the Track bet stake input: type what you actually bet
+  // in money and the stake input is filled with the equivalent units.
+  const moneyFields = new Map(); // stake input -> { wrap, field, unit, lastUnits }
 
   function removeMoneyField(input) {
     const rec = moneyFields.get(input);
@@ -206,9 +370,12 @@
       wrap.append(field, unit);
       rec = { wrap, field, unit, lastUnits: null };
       field.addEventListener('input', () => {
-        const money = parseNum(field.value.trim());
-        if (!(cfg.unitValue > 0) || !isFinite(money) || money < 0) return;
-        rec.lastUnits = String(parseFloat((money / cfg.unitValue).toFixed(2)));
+        const amount = parseNum(field.value.trim());
+        if (!(cfg.unitValue > 0) || !isFinite(amount) || amount < 0) return;
+        rec.lastUnits = String(parseFloat((amount / cfg.unitValue).toFixed(2)));
+        const sr = stakeRec(input);
+        sr.user = rec.lastUnits; // what was really bet: never resized
+        sr.ours = null;
         setSiteInput(input, rec.lastUnits);
       });
       input.insertAdjacentElement('afterend', wrap);
@@ -225,16 +392,29 @@
     }
   }
 
+  // A stake typed by the user (a real keystroke) is respected as is.
+  document.addEventListener('input', (e) => {
+    if (e.isTrusted && stakeRecs.has(e.target)) {
+      const rec = stakeRecs.get(e.target);
+      rec.user = e.target.value.trim();
+      rec.ours = null;
+    }
+  }, true);
+
+  // ---------- lifecycle ----------
+
   function restoreAll() {
     for (const input of [...moneyFields.keys()]) removeMoneyField(input);
+    for (const [input, rec] of stakeRecs) {
+      if (input.isConnected && rec.ours !== null && input.value.trim() === rec.ours && rec.site !== null) {
+        setSiteInput(input, String(rec.site));
+      }
+    }
+    stakeRecs.clear();
     for (const [node, rec] of touched) {
       if (node.isConnected && node.nodeValue === rec.written) {
         node.nodeValue = rec.original;
-        const el = node.parentElement;
-        if (el) {
-          el.removeAttribute('data-osc-capped');
-          if (el.title && el.title.startsWith('Stake OddsHub:')) el.removeAttribute('title');
-        }
+        if (node.parentElement) clearMarks(node.parentElement);
       }
     }
     touched.clear();
@@ -243,6 +423,7 @@
   function prune() {
     for (const node of touched.keys()) if (!node.isConnected) touched.delete(node);
     for (const input of [...moneyFields.keys()]) if (!input.isConnected) removeMoneyField(input);
+    for (const input of [...stakeRecs.keys()]) if (!input.isConnected) stakeRecs.delete(input);
   }
 
   // Throttled rescans driven by DOM mutations (the terminal updates live).
@@ -259,17 +440,24 @@
 
   function injectStyle() {
     const style = document.createElement('style');
-    style.textContent = '[data-osc-capped="1"]{color:#f5a623 !important;font-weight:600;}';
+    style.textContent =
+      '[data-osc-capped="1"]{color:#f5a623 !important;font-weight:600;}' +
+      '[data-osc-warn="1"]{color:#ff5c5c !important;font-weight:600;}';
     (document.head || document.documentElement).appendChild(style);
+  }
+
+  function num(v, fallback, min = 0) {
+    const n = Number(v);
+    return isFinite(n) && n >= min ? n : fallback;
   }
 
   function applySettings(next) {
     restoreAll();
     cfg = { ...DEFAULTS, ...next };
-    const n = Number(cfg.maxUnits);
-    cfg.maxUnits = isFinite(n) && n > 0 ? n : DEFAULTS.maxUnits;
-    const u = Number(cfg.unitValue);
-    cfg.unitValue = isFinite(u) && u > 0 ? u : 0;
+    cfg.maxUnits = num(cfg.maxUnits, DEFAULTS.maxUnits) || DEFAULTS.maxUnits;
+    cfg.unitValue = num(cfg.unitValue, 0);
+    cfg.evCap = num(cfg.evCap, DEFAULTS.evCap);
+    cfg.oddsWarn = num(cfg.oddsWarn, DEFAULTS.oddsWarn);
     cfg.currency = String(cfg.currency || '').trim().slice(0, 4);
     scan();
   }

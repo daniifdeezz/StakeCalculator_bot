@@ -1,23 +1,32 @@
 # OddsHub Stake Cap (extensión de Chrome/Edge/Brave)
 
-Cambia el `stake X.XXu` del terminal de oddshub.io (Kelly 25 % sobre 100 u que ya
-calcula la web) por la cifra a apostar con tope: `min(X.XX, 2)`.
+Ajusta el stake que calcula OddsHub (Kelly 25 % sobre 100 u) a lo que de verdad
+hay que apostar.
 
-- Los stakes que pasan del tope se ven como `2u` en naranja. Al pasar el ratón,
-  se ve el valor original de OddsHub.
-- Se actualiza solo cuando el terminal refresca filas o cuotas.
-- Desde el icono de la extensión puedes cambiar el tope o desactivarla.
-- Si pones el valor de 1 unidad (y la moneda), añade el dinero a apostar:
-  `stake 2u · 25€`. Con el valor vacío o a 0 solo muestra unidades.
-- En la ventana **Track bet** añade la cifra a la etiqueta del campo Stake
-  (`STAKE → 2u · 25€`) y la recalcula al cambiar la cuota o el stake. No
-  modifica el valor del campo.
-- Con el valor de la unidad puesto, bajo el campo Stake de **Track bet** sale
-  una casilla de dinero: escribe lo que has apostado de verdad (p. ej. `5`) y
-  rellena el Stake con las unidades equivalentes.
+## En el terminal
+- **EV > 20 %:** el stake se recalcula como si el EV fuera del 20 %
+  (stake de OddsHub × 20 / EV), porque esos EV suelen estar inflados.
+- **Tope:** después se limita a 2u. Los stakes ajustados salen en naranja.
+- **Avisos:** `⚠ EV>20` y `⚠ cuota>5` en rojo. La cuota se deduce de
+  `fair × (1 + EV)`.
+- **Dinero:** con el valor de la unidad puesto, `stake 2u · 25€`, redondeado a
+  un decimal.
+- Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
+  ha cambiado.
+
+## En la ventana Track bet
+- El campo **Stake** se ajusta solo con las mismas reglas (EV 20 % y tope 2u)
+  cada vez que OddsHub lo rellena, también al cambiar la cuota. Así se registra
+  lo que realmente apuestas.
+- La etiqueta muestra `STAKE → 2u · 25€ (OddsHub 4.29u)` y los avisos.
+- Si escribes tú un stake, o el dinero en la casilla de debajo, se respeta tal
+  cual aunque pase de 2u.
+
+## Ajustes (icono de la extensión)
+Tope en unidades, valor de 1 unidad y moneda, EV máximo para el stake (0 =
+desactivado) y cuota a partir de la que avisa (0 = desactivado).
 
 ## Instalación
-
 1. Descarga esta carpeta (`oddshub-stake-extension/`).
 2. Abre `chrome://extensions` y activa el **Modo desarrollador**.
 3. Pulsa **Cargar descomprimida** y elige la carpeta.

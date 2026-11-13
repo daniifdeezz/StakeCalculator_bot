@@ -1,4 +1,4 @@
-const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true };
+const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5 };
 const $ = (id) => document.getElementById(id);
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
@@ -6,6 +6,8 @@ chrome.storage.sync.get(DEFAULTS, (cfg) => {
   $('maxUnits').value = cfg.maxUnits;
   $('unitValue').value = cfg.unitValue || '';
   $('currency').value = cfg.currency;
+  $('evCap').value = cfg.evCap || '';
+  $('oddsWarn').value = cfg.oddsWarn || '';
 });
 
 function save() {
@@ -14,7 +16,10 @@ function save() {
   const unitValue = parseFloat(String($('unitValue').value).replace(',', '.')) || 0;
   if (unitValue < 0) { $('status').textContent = 'Valor de unidad no válido'; return; }
   const currency = $('currency').value.trim();
-  chrome.storage.sync.set({ enabled: $('enabled').checked, maxUnits, unitValue, currency }, () => {
+  const evCap = parseFloat(String($('evCap').value).replace(',', '.')) || 0;
+  const oddsWarn = parseFloat(String($('oddsWarn').value).replace(',', '.')) || 0;
+  if (evCap < 0 || oddsWarn < 0) { $('status').textContent = 'Valor no válido'; return; }
+  chrome.storage.sync.set({ enabled: $('enabled').checked, maxUnits, unitValue, currency, evCap, oddsWarn }, () => {
     $('status').textContent = 'Guardado';
     setTimeout(() => ($('status').textContent = ''), 1200);
   });
@@ -24,3 +29,5 @@ $('enabled').addEventListener('change', save);
 $('maxUnits').addEventListener('change', save);
 $('unitValue').addEventListener('change', save);
 $('currency').addEventListener('change', save);
+$('evCap').addEventListener('change', save);
+$('oddsWarn').addEventListener('change', save);
