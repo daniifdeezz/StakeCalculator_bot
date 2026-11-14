@@ -1,18 +1,38 @@
 {
   "manifest_version": 3,
   "name": "OddsHub Stake Cap",
-  "version": "1.4.0",
-  "description": "Sustituye el stake del terminal de oddshub.io por la cifra a apostar con tope (por defecto 2u).",
-  "permissions": ["storage"],
+  "version": "1.5.0",
+  "description": "Ajusta el stake del terminal de oddshub.io (tope 2u, EV máx. 20 %) y lleva los enlaces de Retabet a madrid.retabet.es.",
+  "permissions": [
+    "storage",
+    "declarativeNetRequest"
+  ],
   "content_scripts": [
     {
-      "matches": ["https://oddshub.io/*", "https://*.oddshub.io/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://oddshub.io/*",
+        "https://*.oddshub.io/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "action": {
     "default_title": "OddsHub Stake Cap",
     "default_popup": "popup.html"
+  },
+  "host_permissions": [
+    "*://apuestas.retabet.es/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "retabet_madrid",
+        "enabled": true,
+        "path": "rules_retabet.json"
+      }
+    ]
   }
 }

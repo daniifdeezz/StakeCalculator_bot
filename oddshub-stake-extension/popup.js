@@ -26,6 +26,22 @@ function save() {
 }
 
 $('enabled').addEventListener('change', save);
+
+// Retabet redirect: a static ruleset, switched on/off directly (Chrome keeps
+// the state across restarts).
+chrome.declarativeNetRequest.getEnabledRulesets((ids) => {
+  $('retabetMadrid').checked = ids.includes('retabet_madrid');
+});
+$('retabetMadrid').addEventListener('change', () => {
+  const on = $('retabetMadrid').checked;
+  chrome.declarativeNetRequest.updateEnabledRulesets(
+    on ? { enableRulesetIds: ['retabet_madrid'] } : { disableRulesetIds: ['retabet_madrid'] },
+    () => {
+      $('status').textContent = on ? 'Retabet → Madrid activado' : 'Retabet → Madrid desactivado';
+      setTimeout(() => ($('status').textContent = ''), 1500);
+    }
+  );
+});
 $('maxUnits').addEventListener('change', save);
 $('unitValue').addEventListener('change', save);
 $('currency').addEventListener('change', save);

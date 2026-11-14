@@ -22,6 +22,10 @@ hay que apostar.
 - Si escribes tú un stake, o el dinero en la casilla de debajo, se respeta tal
   cual aunque pase de 2u.
 
+## Enlaces de Retabet
+Los enlaces a `apuestas.retabet.es` se abren en `madrid.retabet.es`, con la
+misma ruta. Se puede desactivar desde el icono.
+
 ## Ajustes (icono de la extensión)
 Tope en unidades, valor de 1 unidad y moneda, EV máximo para el stake (0 =
 desactivado) y cuota a partir de la que avisa (0 = desactivado).

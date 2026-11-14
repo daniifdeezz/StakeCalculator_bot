@@ -1,0 +1,14 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": { "regexSubstitution": "https://madrid.retabet.es/\\1" }
+    },
+    "condition": {
+      "regexFilter": "^https?://apuestas\\.retabet\\.es/(.*)$",
+      "resourceTypes": ["main_frame", "sub_frame"]
+    }
+  }
+]
