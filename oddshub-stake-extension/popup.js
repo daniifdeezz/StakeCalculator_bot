@@ -1,9 +1,10 @@
-const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true };
+const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true };
 const $ = (id) => document.getElementById(id);
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
   $('enabled').checked = cfg.enabled;
   $('bookieCopy').checked = cfg.bookieCopy;
+  $('autoTrack').checked = cfg.autoTrack;
   $('maxUnits').value = cfg.maxUnits;
   $('unitValue').value = cfg.unitValue || '';
   $('currency').value = cfg.currency;
@@ -20,7 +21,7 @@ function save() {
   const evCap = parseFloat(String($('evCap').value).replace(',', '.')) || 0;
   const oddsWarn = parseFloat(String($('oddsWarn').value).replace(',', '.')) || 0;
   if (evCap < 0 || oddsWarn < 0) { $('status').textContent = 'Valor no válido'; return; }
-  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, maxUnits, unitValue, currency, evCap, oddsWarn }, () => {
+  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, maxUnits, unitValue, currency, evCap, oddsWarn }, () => {
     $('status').textContent = 'Guardado';
     setTimeout(() => ($('status').textContent = ''), 1200);
   });
@@ -28,6 +29,32 @@ function save() {
 
 $('enabled').addEventListener('change', save);
 $('bookieCopy').addEventListener('change', save);
+$('autoTrack').addEventListener('change', save);
+
+// ---- Diagnostics: what each step of the Retabet flow last did.
+function ago(ts) {
+  if (!ts) return '';
+  const s = Math.round((Date.now() - ts) / 1000);
+  return s < 60 ? `hace ${s} s` : `hace ${Math.round(s / 60)} min`;
+}
+let diagRaw = {};
+chrome.storage.local.get(['pendingBet', 'bookieStatus', 'bookieReading'], (o) => {
+  diagRaw = { version: chrome.runtime.getManifest().version, ...o };
+  const p = o.pendingBet, st = o.bookieStatus, r = o.bookieReading;
+  const lines = [];
+  lines.push('1. Enlace en OddsHub: ' + (p ? `${p.bookie}, fair ${p.fair}, cuota ${p.price} (${ago(p.ts)})` : 'ninguno guardado'));
+  if (!st) lines.push('2. En Retabet: la extensión no ha llegado a ejecutarse allí');
+  else if (st.state === 'leida') lines.push(`2. En Retabet: ${st.detail} (${ago(st.ts)})`);
+  else if (st.state === 'buscando') lines.push(`2. En Retabet: no encuentra la cuota en el boleto (${ago(st.ts)})`);
+  else lines.push(`2. En Retabet: ${st.detail} (${ago(st.ts)})`);
+  lines.push('3. Última lectura: ' + (r ? `${r.odds} → ${r.units}u → ${r.euros == null ? '¿valor unidad?' : r.euros + ' ' + r.currency} (${ago(r.ts)})` : 'ninguna'));
+  $('diagText').textContent = lines.join('\n');
+});
+$('diagCopy').addEventListener('click', () => {
+  navigator.clipboard.writeText(JSON.stringify(diagRaw, null, 1)).then(() => {
+    $('status').textContent = 'Diagnóstico copiado: pégalo en el chat';
+  });
+});
 
 // Retabet redirect: a static ruleset, switched on/off directly (Chrome keeps
 // the state across restarts).

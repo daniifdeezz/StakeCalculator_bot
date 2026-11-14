@@ -10,7 +10,9 @@
   };
   const KELLY_UNITS = 25;               // OddsHub plan: Kelly 25 % of a 100u bank
   const PENDING_MAX_AGE = 30 * 60 * 1000;
-  const ODDS_TOKEN = /^\s*@?\s*(\d{1,3}[.,]\d{1,3})\s*$/;
+  // Odds figure: a short text holding a decimal number ("2,62", "@ 2.62", "Cuota 2,62").
+  const ODDS_IN_TEXT = /(?:^|[\s@x:(])(\d{1,3}[.,]\d{1,3})(?=\s|$|\))/g;
+  const MONEY_RE = /€|eur|ganancia|importe|total|saldo|balance/i;
   const SKIP_INPUT = /buscar|search|usuario|user|email|correo|contrase|password|login|promo/i;
 
   const bookieKey = Object.keys(BOOKIES).find((k) => BOOKIES[k].host.test(location.hostname));
@@ -43,20 +45,56 @@
         const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
         let n;
         while ((n = w.nextNode())) {
-          const m = n.nodeValue.match(ODDS_TOKEN);
-          if (!m || !n.parentElement || !visible(n.parentElement)) continue;
-          const v = parseNum(m[1]);
-          if (v > 1 && v >= lo && v <= hi) found.push(v);
+          const t = n.nodeValue;
+          if (t.length > 24 || MONEY_RE.test(t) || !n.parentElement || !visible(n.parentElement)) continue;
+          for (const m of t.matchAll(ODDS_IN_TEXT)) {
+            const v = parseNum(m[1]);
+            if (v > 1 && v >= lo && v <= hi) found.push({ v, two: /[.,]\d{2}$/.test(m[1]) });
+          }
         }
         if (!found.length) continue;
+        // Odds come with two decimals; "2.5" is more likely a line (Más de 2.5).
+        const pool = found.some((f) => f.two) ? found.filter((f) => f.two).map((f) => f.v) : found.map((f) => f.v);
         const v = expected
-          ? found.reduce((a, b) => (Math.abs(b - expected) < Math.abs(a - expected) ? b : a))
-          : found[0];
+          ? pool.reduce((a, b) => (Math.abs(b - expected) < Math.abs(a - expected) ? b : a))
+          : pool[0];
         if (!best || level < best.level) best = { odds: v, level };
         break;
       }
     }
     return best && best.odds;
+  }
+
+  // What the extension sees here, for the popup's diagnostics.
+  let lastStatus = '';
+  function status(state, detail) {
+    const s = JSON.stringify({ state, detail });
+    if (s === lastStatus) return;
+    lastStatus = s;
+    chrome.storage.local.set({ bookieStatus: { state, detail, host: location.host, path: location.pathname, frame: window !== window.top, ts: Date.now() } });
+  }
+
+  // Short description of the page's inputs and odds-like figures near the
+  // expected price, so a failure can be diagnosed without devtools.
+  function survey(expected) {
+    const inputs = [...document.querySelectorAll('input')].filter(visible).slice(0, 8).map((i) =>
+      [i.type, i.placeholder, i.name, i.id, i.className].filter(Boolean).join(' / ').slice(0, 90));
+    const odds = [];
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode()) && odds.length < 8) {
+      const t = n.nodeValue.trim();
+      if (!t || t.length > 24 || !n.parentElement || !visible(n.parentElement)) continue;
+      for (const m of t.matchAll(ODDS_IN_TEXT)) {
+        const v = parseNum(m[1]);
+        if (expected && Math.abs(v - expected) / expected < 0.4) {
+          const p = n.parentElement;
+          odds.push(t + '  <' + p.tagName.toLowerCase() + ' class="' + String(p.className).slice(0, 60) + '">');
+          break;
+        }
+      }
+    }
+    return { inputs, odds };
   }
 
   function computeStake(odds) {
@@ -76,9 +114,16 @@
 
   function tick() {
     if (!cfg || !cfg.enabled || !cfg.bookieCopy || document.hidden) return;
-    if (!pending || pending.bookie !== bookieKey || Date.now() - pending.ts > PENDING_MAX_AGE) return;
+    if (!pending || pending.bookie !== bookieKey || Date.now() - pending.ts > PENDING_MAX_AGE) {
+      status('sin-enlace', pending ? 'enlace de hace más de 30 min o de otra casa' : 'no se ha pulsado ningún enlace de Retabet en OddsHub');
+      return;
+    }
     const odds = findSlipOdds(pending.price);
-    if (!odds) return;
+    if (!odds) {
+      if (window === window.top || document.querySelector('input')) status('buscando', survey(pending.price));
+      return;
+    }
+    status('leida', 'cuota ' + odds);
     const s = computeStake(odds);
     const key = odds + '|' + s.units + '|' + s.euros + '|' + pending.ts;
     if (key === lastSent) return;

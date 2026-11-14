@@ -13,7 +13,7 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true };
+  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true };
   let cfg = { ...DEFAULTS };
 
   // text node -> { original, written, key }
@@ -247,6 +247,17 @@
   // EV and odds inside the dialog. EV: the site's "+X% vs fair price", or
   // odds taken / "fair Y". Odds: the "Odds taken" input.
   function dialogContext(stakeInput) {
+    // OddsHub's Track bet uses fixed ids: track-odds / track-stake.
+    const byId = stakeInput.id === 'track-stake' && document.getElementById('track-odds');
+    if (byId) {
+      const box = byId.closest('[role=dialog]') || byId.parentElement.parentElement.parentElement;
+      const fair = dialogFair(byId.parentElement);
+      const odds = parseNum(byId.value);
+      const e = (box ? box.textContent : '').match(EV_VS_FAIR_RE);
+      let ev = e ? parseNum(e[1]) / 100 : NaN;
+      if (!isFinite(ev) && odds > 1 && fair > 1) ev = odds / fair - 1;
+      if (isFinite(ev)) return { ev, odds: odds > 1 ? odds : fair * (1 + ev), fair, oddsInput: byId };
+    }
     let el = stakeInput.parentElement;
     for (let i = 0; el && el !== document.body && i < 8; i++, el = el.parentElement) {
       const oddsLabel = findLabelText(el, ODDS_LABEL_RE);
@@ -266,7 +277,7 @@
 
   // "fair Y" of the dialog: usually in its header, above the fields block.
   function dialogFair(el) {
-    for (let i = 0; el && el !== document.body && i < 6; i++, el = el.parentElement) {
+    for (let i = 0; el && el !== document.body && i < 8; i++, el = el.parentElement) {
       const t = el.textContent;
       if ((t.match(/stake/gi) || []).length > 1) break;
       const f = t.match(FAIR_RE);
@@ -434,22 +445,41 @@
 
   // Clicking a bookmaker link remembers which bet is being placed.
   document.addEventListener('click', (e) => {
-    if (!cfg.enabled || !cfg.bookieCopy || !e.target.closest) return;
+    if (!cfg.enabled || !e.target.closest) return;
     const el = e.target.closest('a,button,[role=link],[role=button]');
     if (!el) return;
+    // Terminal row link: also press that row's "Track" button.
+    if (cfg.autoTrack && el.matches('a[data-testid="bet-at"]')) pressTrack(el);
+    if (!cfg.bookieCopy) return;
     const label = [el.textContent, el.getAttribute('href'), el.getAttribute('aria-label'), el.title].join(' ');
     const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(label));
     if (!bookie) return;
     const bc = betContext(el);
     if (!bc || !(bc.fair > 1)) return;
+    const priceEl = el.querySelector('[data-price]');
     const prices = (el.textContent.match(/\d+[.,]\d+/g) || []).map(parseNum).filter((x) => x > 1);
-    let price = prices.length ? prices[prices.length - 1] : NaN;
+    let price = priceEl ? parseNum(priceEl.getAttribute('data-price'))
+      : prices.length ? prices[prices.length - 1] : NaN;
     if (!(price > 1)) {
       const r = rowContext(el);
       price = r ? r.odds : NaN;
     }
-    chrome.storage.local.set({ pendingBet: { bookie, fair: bc.fair, price: price > 1 ? price : null, ts: Date.now() } });
+    chrome.storage.local.set({ pendingBet: { bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null, ts: Date.now() } });
   }, true);
+
+  // The "Track" button of the row a bet link belongs to (the "+" in the
+  // terminal; its label is hidden on narrow screens but still in the DOM).
+  function pressTrack(link) {
+    let row = link.parentElement;
+    for (let i = 0; row && row !== document.body && i < 10; i++, row = row.parentElement) {
+      if (row.querySelectorAll('a[data-testid="bet-at"]').length > 1) return; // left the row
+      const btn = [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Track');
+      if (btn) {
+        if (!btn.disabled) setTimeout(() => btn.click(), 50);
+        return;
+      }
+    }
+  }
 
   // Fill Track bet with the odds read on the bookmaker and the stake really
   // bet (the amount copied to the clipboard). Returns true while it is still

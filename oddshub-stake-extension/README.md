@@ -28,7 +28,8 @@ misma ruta. Se puede desactivar desde el icono.
 
 ## Retabet: cuota real y stake al portapapeles
 1. En OddsHub pulsa el enlace de Retabet (en la fila o en "Open Retabet ES" de
-   Track bet). La extensión recuerda la cuota justa de esa apuesta.
+   Track bet). La extensión recuerda la cuota justa de esa apuesta y, si es el
+   enlace de la fila, abre también su Track bet.
 2. En Retabet añade la selección al boleto. La extensión lee la cuota del
    boleto, calcula el stake (Kelly 25 % de 100u, EV máx. 20 %, tope 2u) y
    **copia el importe en euros enteros** al portapapeles. El icono muestra el
@@ -39,6 +40,9 @@ misma ruta. Se puede desactivar desde el icono.
 En Retabet la extensión solo **lee** la página: no escribe, no pulsa nada y no
 añade nada. Funciona durante 30 minutos desde que pulsas el enlace en OddsHub,
 y necesita el valor de la unidad para calcular el importe.
+
+Si algo no funciona, abre el icono → **Diagnóstico Retabet**: dice en qué
+paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al chat.
 
 ## Ajustes (icono de la extensión)
 Tope en unidades, valor de 1 unidad y moneda, EV máximo para el stake (0 =
