@@ -1,4 +1,4 @@
-// Runs on the bookmakers (Retabet, PokerStars). Only READS the page: when you arrive from
+// Runs on the bookmakers (Retabet, PokerStars, Betfair). Only READS the page: when you arrive from
 // an OddsHub link, it finds the odds in the bet slip, works out the stake and
 // hands it to the extension, which copies the amount to the clipboard and
 // fills OddsHub's Track bet. It never types, clicks or changes anything here.
@@ -80,6 +80,31 @@
     return sels;
   }
 
+  // Betfair Sportsbook bet slip (real markup; class names are hashed, so it
+  // goes by the inputs' labels):
+  //   article ...-single
+  //     span ...-title "Menos 3,5 Goles"   span ...-subtitle "... - Odense BK (W) - Koge (W)"
+  //     input[aria-label="Cuotas"][value="1.90"]           (read-only)
+  //     input#SIMPLE_SELECTION:[<market>-<selection>][aria-label="Cantidad apostada"]
+  // OddsHub links Betfair to its home page only, so there is no event key.
+  function betfairSelections() {
+    const sels = [];
+    for (const stake of document.querySelectorAll('input[aria-label="Cantidad apostada"], input[id^="SIMPLE_SELECTION"]')) {
+      let box = stake.parentElement;
+      for (let i = 0; box && i < 14 && !box.querySelector('input[aria-label="Cuotas"]'); i++) box = box.parentElement;
+      const oddsIn = box && box.querySelector('input[aria-label="Cuotas"]');
+      if (!oddsIn) continue;
+      const odds = parseNum(oddsIn.value);
+      if (!(odds > 1)) continue;
+      // The selection's card: the outer <article> (title and odds live in it).
+      const card = stake.closest('article') || box;
+      const txt = (sel) => { const el = card.querySelector(sel); return el ? el.textContent.trim() : ''; };
+      const event = [txt('[class*="-title"]'), txt('[class*="-subtitle"]')].filter(Boolean).join(' · ');
+      sels.push({ id: stake.id || event, odds, eventKey: null, event, active: !oddsIn.disabled });
+    }
+    return sels;
+  }
+
   // sels: slip selections; old: ids that were already in the slip when the
   // OddsHub link was opened (leftovers, never copied).
   function pickSelection(p, sels, old) {
@@ -92,12 +117,16 @@
     const pool = ofEvent(fresh);
     if (!pool.length) {
       const left = ofEvent(sels);
-      if (left.length) return { leftover: left[0].event };
+      if (left.length) return { leftover: left[0].event || 'selección sin nombre' };
       return { mismatch: sels.map((s) => s.event + ' @ ' + s.odds).join(' | ') };
     }
     const best = p.price
       ? pool.reduce((a, b) => (Math.abs(b.odds - p.price) < Math.abs(a.odds - p.price) ? b : a))
       : pool[0];
+    // Without an event to match, odds far from OddsHub's price mean another bet.
+    if (!key && p.price && Math.abs(best.odds - p.price) / p.price > 0.35) {
+      return { mismatch: best.event + ' @ ' + best.odds + ' (OddsHub ' + p.price + ')' };
+    }
     if (!best.active) return { suspended: best.event };
     return { odds: best.odds, event: best.event };
   }
@@ -117,6 +146,13 @@
       selections: pokerstarsSelections,
       eventKey: (p) => slugOf(p.href),
       slipWidget: '[data-qa="biglietto_singola"], .ticket-card-item-theme',
+    },
+    betfair: {
+      host: /(^|\.)betfair\.es$/i, name: 'Betfair', integer: false, decimal: '.',
+      selections: betfairSelections,
+      eventKey: () => null,
+      slipWidget: 'input[aria-label="Cantidad apostada"], [class*="singlesScrollable"], [class*="betslip" i]',
+      noGeneric: true, // the page gives nothing to tell the right figure apart
     },
   };
   const KELLY_UNITS = 25;               // OddsHub plan: Kelly 25 % of a 100u bank
@@ -297,7 +333,7 @@
         return;
       }
       known = pickSelection(pending, sels, base.ids);
-      if (known.none && document.querySelector(bookie.slipWidget)) known = { empty: true };
+      if (known.none && (bookie.noGeneric || document.querySelector(bookie.slipWidget))) known = { empty: true };
     }
     if (known.odds) {
       odds = known.odds;
@@ -308,12 +344,12 @@
       status('buscando', 'boleto vacío');
       return;
     } else if (known.mismatch) {
-      status('otro-evento', 'el boleto no tiene el partido del enlace: ' + known.mismatch);
+      status('otro-evento', 'el boleto no tiene la apuesta del enlace: ' + known.mismatch);
       return;
     } else if (known.suspended) {
       status('suspendida', 'selección suspendida en el boleto: ' + known.suspended);
       return;
-    } else {
+    } else if (!bookie.noGeneric) {
       odds = findSlipOdds(pending.price); // unknown layout: generic search
     }
     if (!odds) {

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "OddsHub Stake Cap",
-  "version": "1.11.0",
-  "description": "Ajusta el stake del terminal de oddshub.io (tope 2u, EV máx. 20 %), copia el importe en Retabet y PokerStars y lleva los enlaces de Retabet a madrid.retabet.es.",
+  "version": "1.12.0",
+  "description": "Ajusta el stake del terminal de oddshub.io (tope 2u, EV máx. 20 %), copia el importe en Retabet, PokerStars y Betfair y lleva los enlaces de Retabet a madrid.retabet.es.",
   "permissions": [
     "storage",
     "declarativeNetRequest",
@@ -23,7 +23,8 @@
     {
       "matches": [
         "*://*.retabet.es/*",
-        "*://*.pokerstars.es/*"
+        "*://*.pokerstars.es/*",
+        "*://*.betfair.es/*"
       ],
       "js": [
         "bookie.js"

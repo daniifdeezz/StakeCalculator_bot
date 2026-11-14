@@ -26,7 +26,7 @@ hay que apostar.
 Los enlaces a `apuestas.retabet.es` se abren en `madrid.retabet.es`, con la
 misma ruta. Se puede desactivar desde el icono.
 
-## Retabet y PokerStars: cuota real y stake al portapapeles
+## Retabet, PokerStars y Betfair: cuota real y stake al portapapeles
 1. En OddsHub pulsa el enlace de la casa (en la fila o en "Open … ES" de
    Track bet). La extensión recuerda la cuota justa de esa apuesta y, si es el
    enlace de la fila, abre también su Track bet.
@@ -34,9 +34,12 @@ misma ruta. Se puede desactivar desde el icono.
    selección de ese mismo partido (por el número de evento del enlace), lee su
    cuota, calcula el stake (Kelly 25 % de 100u, EV máx. 20 %, tope 2u) y
    **copia el importe** al portapapeles: en euros enteros en Retabet (no admite
-   decimales) y con dos decimales en PokerStars (`2.35`). El icono muestra el
+   decimales) y con dos decimales en PokerStars y Betfair (`2.35`). El icono muestra el
    importe (`9€`), `NO` si a esa cuota ya no hay valor, o `?` si el boleto no
    tiene ese partido o la selección está suspendida.
+   En Betfair el enlace de OddsHub solo lleva a la portada (sin partido), así
+   que se toma la selección que añades, la de cuota más parecida a la de
+   OddsHub si hay varias, y nada si la cuota se aleja más de un 35 %.
    Lo que ya hubiera en el boleto al abrir el enlace se ignora: solo cuenta lo
    que añades después. Si la selección del partido ya estaba, quítala y vuelve
    a añadirla para que se copie.
