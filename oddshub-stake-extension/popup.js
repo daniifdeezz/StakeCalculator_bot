@@ -48,7 +48,7 @@ chrome.storage.local.get(['pendingBet', 'bookieStatus', 'bookieReading', 'lastCl
   lines.push('1. Enlace en OddsHub: ' + (p ? `${p.bookie}, fair ${p.fair}, cuota ${p.price} (${ago(p.ts)})` : 'ninguno guardado'));
   if (!st) lines.push('2. En Retabet: la extensión no ha llegado a ejecutarse allí');
   else if (st.state === 'leida') lines.push(`2. En Retabet: ${st.detail} (${ago(st.ts)})`);
-  else if (st.state === 'buscando') lines.push(`2. En Retabet: no encuentra el boleto o está vacío (${ago(st.ts)})`);
+  else if (st.state === 'buscando') lines.push(`2. En Retabet: ${typeof st.detail === 'string' ? st.detail : 'no encuentra el boleto'} (${ago(st.ts)})`);
   else lines.push(`2. En Retabet: ${st.detail} (${ago(st.ts)})`);
   lines.push('3. Última lectura: ' + (r ? `${r.odds} → ${r.units}u → ${r.euros == null ? '¿valor unidad?' : r.euros + ' ' + r.currency} (${ago(r.ts)})` : 'ninguna'));
   $('diagText').textContent = lines.join('\n');

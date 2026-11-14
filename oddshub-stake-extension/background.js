@@ -89,5 +89,5 @@ chrome.storage.onChanged.addListener((ch, area) => {
   // Slip without the linked event, or with it suspended: the last figure no
   // longer applies.
   const st = ch.bookieStatus && ch.bookieStatus.newValue;
-  if (st && (st.state === 'otro-evento' || st.state === 'suspendida')) badge('?', '#f5a623', st.detail);
+  if (st && (st.state === 'otro-evento' || st.state === 'suspendida' || st.state === 'previa')) badge('?', '#f5a623', st.detail);
 });

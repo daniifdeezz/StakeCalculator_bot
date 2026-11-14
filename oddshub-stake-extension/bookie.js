@@ -13,7 +13,7 @@
   //     a.jt_bcEvento[href=".../<event id>"]
   //     li.ticket__option.jop[data-odd="1,27"][data-st="Active"]
   //     input.form__field_amount
-  function readRetabet(p) {
+  function retabetSelections() {
     const items = [...document.querySelectorAll('li.ticket__item.jsl, li.ticket__item--simple')];
     const sels = [];
     for (const it of items) {
@@ -22,18 +22,32 @@
       const odds = parseNum(opt.getAttribute('data-odd') || opt.getAttribute('data-pr'));
       if (!(odds > 1)) continue;
       const link = it.querySelector('a[href*="/deportes/"], a.jt_bcEvento, a[href]');
+      const eventId = eventIdOf(link && link.getAttribute('href'));
       sels.push({
+        id: opt.getAttribute('data-i') || eventId + '|' + it.textContent.replace(/\s+/g, ' ').trim().slice(0, 80),
         odds,
-        eventId: eventIdOf(link && link.getAttribute('href')),
+        eventId,
         event: link ? (link.title || link.textContent).trim() : '',
         active: !opt.getAttribute('data-st') || /active/i.test(opt.getAttribute('data-st')),
       });
     }
+    return sels;
+  }
+
+  // sels: slip selections; old: ids that were already in the slip when the
+  // OddsHub link was opened (leftovers, never copied).
+  function pickRetabet(p, sels, old) {
     if (!sels.length) return { none: true };
+    const fresh = sels.filter((s) => !old.has(s.id));
+    const ofEvent = (list) => (p.eventId ? list.filter((s) => s.eventId === p.eventId) : list);
     // The selection of the event OddsHub linked to; if the link had no id,
     // the one whose odds are closest to OddsHub's price.
-    let pool = p.eventId ? sels.filter((s) => s.eventId === p.eventId) : sels;
-    if (!pool.length) return { mismatch: sels.map((s) => s.event + ' @ ' + s.odds).join(' | ') };
+    const pool = ofEvent(fresh);
+    if (!pool.length) {
+      const left = ofEvent(sels);
+      if (left.length) return { leftover: left[0].event };
+      return { mismatch: sels.map((s) => s.event + ' @ ' + s.odds).join(' | ') };
+    }
     const best = p.price
       ? pool.reduce((a, b) => (Math.abs(b.odds - p.price) < Math.abs(a.odds - p.price) ? b : a))
       : pool[0];
@@ -43,7 +57,11 @@
 
   const BOOKIES = {
     // No decimals in Retabet stakes.
-    retabet: { host: /(^|\.)retabet\.es$/i, name: 'Retabet', integer: true, read: readRetabet },
+    retabet: {
+      host: /(^|\.)retabet\.es$/i, name: 'Retabet', integer: true,
+      selections: retabetSelections, pick: pickRetabet,
+      slipWidget: '.betslip__main, [data-sn="Betslip"], article.ticket',
+    },
   };
   const KELLY_UNITS = 25;               // OddsHub plan: Kelly 25 % of a 100u bank
   const PENDING_MAX_AGE = 30 * 60 * 1000;
@@ -132,6 +150,63 @@
     return { inputs, odds };
   }
 
+  // ---- Leftovers: what was already in the slip when the link was opened.
+  // Collected during the first seconds the slip is visible after a new link
+  // (shared across page loads through storage), then ignored. A leftover
+  // that is removed from the slip stops being one, so re-adding it counts.
+  const BASELINE_MS = 2500;
+  let base = null; // { pendingTs, ids: Set, start, loaded, missing: Map }
+
+  function ensureBase() {
+    if (base && base.pendingTs === pending.ts) return base.loaded;
+    const pts = pending.ts;
+    base = { pendingTs: pts, ids: new Set(), start: null, loaded: false, missing: new Map(), created: Date.now() };
+    chrome.storage.local.get('slipBaseline', (o) => {
+      if (!base || base.pendingTs !== pts) return;
+      const sb = o.slipBaseline;
+      if (sb && sb.pendingTs === pts) {
+        sb.ids.forEach((i) => base.ids.add(i));
+        base.start = sb.start;
+      }
+      base.loaded = true;
+    });
+    return false;
+  }
+
+  function saveBase() {
+    chrome.storage.local.set({ slipBaseline: { pendingTs: base.pendingTs, start: base.start, ids: [...base.ids] } });
+  }
+
+  // Returns true while still collecting (nothing is copied meanwhile).
+  function updateBase(sels) {
+    if (base.start == null) {
+      if (!sels.length && !document.querySelector(bookie.slipWidget)) {
+        // Slip not loaded yet; after a while assume an unknown layout and let
+        // the generic search run.
+        return Date.now() - base.created < 5000;
+      }
+      base.start = Date.now();
+      saveBase();
+    }
+    const present = new Set(sels.map((s) => s.id));
+    if (Date.now() - base.start <= BASELINE_MS) {
+      const before = base.ids.size;
+      present.forEach((i) => base.ids.add(i));
+      if (base.ids.size !== before) saveBase();
+      return true;
+    }
+    // Removed from the slip (missing twice in a row): no longer a leftover.
+    let changed = false;
+    for (const i of [...base.ids]) {
+      if (present.has(i)) { base.missing.delete(i); continue; }
+      const n = (base.missing.get(i) || 0) + 1;
+      base.missing.set(i, n);
+      if (n >= 2) { base.ids.delete(i); base.missing.delete(i); changed = true; }
+    }
+    if (changed) saveBase();
+    return false;
+  }
+
   function computeStake(odds) {
     const ev = odds / pending.fair - 1;
     const evCap = cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
@@ -154,9 +229,25 @@
       return;
     }
     let odds = null;
-    const known = bookie.read ? bookie.read(pending) : { none: true };
+    let known = { none: true };
+    if (bookie.selections) {
+      if (!ensureBase()) return;
+      const sels = bookie.selections();
+      if (updateBase(sels)) {
+        status('esperando', 'mirando qué había ya en el boleto');
+        return;
+      }
+      known = bookie.pick(pending, sels, base.ids);
+      if (known.none && document.querySelector(bookie.slipWidget)) known = { empty: true };
+    }
     if (known.odds) {
       odds = known.odds;
+    } else if (known.leftover) {
+      status('previa', 'ya estaba en el boleto antes de abrir el enlace: quítala y añádela de nuevo para copiar (' + known.leftover + ')');
+      return;
+    } else if (known.empty) {
+      status('buscando', 'boleto vacío');
+      return;
     } else if (known.mismatch) {
       status('otro-evento', 'el boleto no tiene el partido del enlace: ' + known.mismatch);
       return;

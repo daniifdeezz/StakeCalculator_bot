@@ -36,6 +36,9 @@ misma ruta. Se puede desactivar desde el icono.
    **copia el importe en euros enteros** al portapapeles. El icono muestra el
    importe (`9€`), `NO` si a esa cuota ya no hay valor, o `?` si el boleto no
    tiene ese partido o la selección está suspendida.
+   Lo que ya hubiera en el boleto al abrir el enlace se ignora: solo cuenta lo
+   que añades después. Si la selección del partido ya estaba, quítala y vuelve
+   a añadirla para que se copie.
 3. Pega con Ctrl+V en la casilla de importe de Retabet.
 4. Vuelve a OddsHub: Track bet ya tiene la cuota real y el stake apostado.
 
