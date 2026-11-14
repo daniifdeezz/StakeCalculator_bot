@@ -31,7 +31,7 @@ $('enabled').addEventListener('change', save);
 $('bookieCopy').addEventListener('change', save);
 $('autoTrack').addEventListener('change', save);
 
-// ---- Diagnostics: what each step of the Retabet flow last did.
+// ---- Diagnostics: what each step of the bookmaker flow last did.
 function ago(ts) {
   if (!ts) return '';
   const s = Math.round((Date.now() - ts) / 1000);
@@ -46,10 +46,10 @@ chrome.storage.local.get(['pendingBet', 'bookieStatus', 'bookieReading', 'lastCl
   lines.push('0. OddsHub: ' + (sc ? `versión ${sc.version} cargada ${ago(sc.ts)}` + (sc.version !== v ? ` ⚠ recarga el terminal (actual ${v})` : '') : 'el terminal no ha cargado la extensión'));
   lines.push('   Último clic en un enlace: ' + (c ? `${c.step}, Track: ${c.track || '-'}${c.error ? ', ' + c.error : ''} (${ago(c.ts)})` : 'ninguno registrado'));
   lines.push('1. Enlace en OddsHub: ' + (p ? `${p.bookie}, fair ${p.fair}, cuota ${p.price} (${ago(p.ts)})` : 'ninguno guardado'));
-  if (!st) lines.push('2. En Retabet: la extensión no ha llegado a ejecutarse allí');
-  else if (st.state === 'leida') lines.push(`2. En Retabet: ${st.detail} (${ago(st.ts)})`);
-  else if (st.state === 'buscando') lines.push(`2. En Retabet: ${typeof st.detail === 'string' ? st.detail : 'no encuentra el boleto'} (${ago(st.ts)})`);
-  else lines.push(`2. En Retabet: ${st.detail} (${ago(st.ts)})`);
+  const where = st ? `En ${st.host.replace(/^www\./, '')}` : 'En la casa';
+  if (!st) lines.push('2. En la casa: la extensión no ha llegado a ejecutarse allí');
+  else if (st.state === 'buscando') lines.push(`2. ${where}: ${typeof st.detail === 'string' ? st.detail : 'no encuentra el boleto'} (${ago(st.ts)})`);
+  else lines.push(`2. ${where}: ${st.detail} (${ago(st.ts)})`);
   lines.push('3. Última lectura: ' + (r ? `${r.odds} → ${r.units}u → ${r.euros == null ? '¿valor unidad?' : r.euros + ' ' + r.currency} (${ago(r.ts)})` : 'ninguna'));
   $('diagText').textContent = lines.join('\n');
 });

@@ -45,8 +45,8 @@ async function handleReading(r) {
   } else if (r.euros < 1) {
     badge('<1', '#f5a623', `${r.name} ${r.odds}: ${r.units}u, menos de 1 ${r.currency}`);
   } else {
-    const copied = await copyToClipboard(String(r.euros));
-    badge(r.euros + r.currency, copied ? '#1a8f3c' : '#f5a623',
+    const copied = await copyToClipboard(r.copyText || String(r.euros));
+    badge(String(r.euros >= 10 ? Math.round(r.euros) : parseFloat(r.euros.toFixed(1))) + r.currency, copied ? '#1a8f3c' : '#f5a623',
       `${r.name} ${r.odds} (EV ${evTxt}): ${r.units}u → ${r.euros} ${r.currency}` +
       (copied ? ' copiado' : ' (no se pudo copiar: haz clic en la página de la casa)'));
   }

@@ -426,7 +426,7 @@
   // ---------- bookmaker link → odds read on the bookmaker → Track bet ----------
 
   // Bookmakers whose bet slip the extension reads (bookie.js).
-  const BOOKIE_RE = { retabet: /retabet/i };
+  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i };
   const READING_MAX_AGE = 30 * 60 * 1000;
   let lastReading = null;   // { bookie, odds, fair, units, euros, ts }
   let appliedReading = '';  // a reading fills Track bet only once (re-sends included)
@@ -451,8 +451,10 @@
   function onBetClick(e) {
     if (dead || !cfg.enabled || !e.target.closest) return;
     if (e.type === 'auxclick' && e.button !== 1) return;
-    const el = e.target.closest('a,button,[role=link],[role=button]');
-    if (!el) return;
+    // Only real links to a bookmaker count: the row's "Track" button also
+    // names the bookmaker ("Track: … at PokerStars ES") and must not.
+    const el = e.target.closest('a[href]');
+    if (!el || !/^https?:/i.test(el.href) || el.host === location.host) return;
     try {
       handleBetClick(el);
     } catch (err) {
@@ -472,8 +474,7 @@
     // Terminal row link: also press that row's "Track" button.
     const track = cfg.autoTrack && isRowLink ? pressTrack(el) : 'off';
     if (!cfg.bookieCopy) return;
-    const label = [el.textContent, el.getAttribute('href'), el.getAttribute('aria-label'), el.title].join(' ');
-    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(label));
+    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(el.host));
     if (!bookie) {
       if (isRowLink) note({ step: 'otra casa', track });
       return;
@@ -494,7 +495,7 @@
     const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/);
     chrome.storage.local.set({ pendingBet: {
       bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null,
-      eventId: ev ? ev[1] : null, ts: Date.now(),
+      eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, ts: Date.now(),
     } });
     note({ step: 'guardado', track, bookie, fair: bc.fair });
   }

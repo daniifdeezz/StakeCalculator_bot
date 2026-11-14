@@ -1,4 +1,4 @@
-// Runs on the bookmaker (Retabet). Only READS the page: when you arrive from
+// Runs on the bookmakers (Retabet, PokerStars). Only READS the page: when you arrive from
 // an OddsHub link, it finds the odds in the bet slip, works out the stake and
 // hands it to the extension, which copies the amount to the clipboard and
 // fills OddsHub's Track bet. It never types, clicks or changes anything here.
@@ -7,6 +7,17 @@
 
   const parseNum = (s) => parseFloat(String(s).replace(',', '.'));
   const eventIdOf = (href) => ((href || '').match(/\/(\d{5,})\/?(?:[?#]|$)/) || [])[1] || null;
+  // Last path segment of a link, e.g. ".../suecia-division-2-femenina/ifk-goteborg-umea-ik"
+  // -> "ifk-goteborg-umea-ik".
+  function slugOf(href) {
+    if (!href) return null;
+    try {
+      const segs = new URL(href, location.origin).pathname.toLowerCase().split('/').filter(Boolean);
+      return segs.length ? decodeURIComponent(segs[segs.length - 1]) : null;
+    } catch (e) {
+      return null;
+    }
+  }
 
   // Retabet bet slip (real markup):
   //   li.ticket__item.jsl
@@ -26,7 +37,7 @@
       sels.push({
         id: opt.getAttribute('data-i') || eventId + '|' + it.textContent.replace(/\s+/g, ' ').trim().slice(0, 80),
         odds,
-        eventId,
+        eventKey: eventId,
         event: link ? (link.title || link.textContent).trim() : '',
         active: !opt.getAttribute('data-st') || /active/i.test(opt.getAttribute('data-st')),
       });
@@ -34,12 +45,48 @@
     return sels;
   }
 
+  // PokerStars bet slip (real markup):
+  //   div.ticket-card-item-theme
+  //     a[href="/apuestas-deportivas/eventos-deportivos/<sport>/<league>/<event slug>"]
+  //       div "Home"  div "Away"  span date
+  //     span "3.00 "  button[data-qa="ticket-delete-<selection id>"]
+  function pokerstarsSelections() {
+    const sels = [];
+    for (const del of document.querySelectorAll('button[data-qa^="ticket-delete-"]')) {
+      const id = del.getAttribute('data-qa').slice('ticket-delete-'.length);
+      // Odds: the figure right before the delete button.
+      let odds = NaN;
+      const cands = [del.previousElementSibling, ...(del.parentElement ? del.parentElement.querySelectorAll('span') : [])];
+      for (const c of cands) {
+        const m = c && c.textContent.trim().match(/^(\d{1,4}[.,]\d{1,3})$/);
+        if (m) { odds = parseNum(m[1]); break; }
+      }
+      if (!(odds > 1)) continue;
+      let card = del.closest('.ticket-card-item-theme');
+      for (let el = del.parentElement, i = 0; !card && el && i < 8; i++, el = el.parentElement) {
+        if (el.querySelector('a[href*="/apuestas-deportivas/"]')) card = el;
+      }
+      const link = card && card.querySelector('a[href*="/apuestas-deportivas/"], a[href]');
+      const names = link ? [...link.querySelectorAll('div')].filter((d) => !d.querySelector('div'))
+        .map((d) => d.textContent.trim()).filter(Boolean) : [];
+      sels.push({
+        id,
+        odds,
+        eventKey: slugOf(link && link.getAttribute('href')),
+        event: names.join(' - ') || (link ? link.textContent.trim() : ''),
+        active: !del.disabled,
+      });
+    }
+    return sels;
+  }
+
   // sels: slip selections; old: ids that were already in the slip when the
   // OddsHub link was opened (leftovers, never copied).
-  function pickRetabet(p, sels, old) {
+  function pickSelection(p, sels, old) {
     if (!sels.length) return { none: true };
     const fresh = sels.filter((s) => !old.has(s.id));
-    const ofEvent = (list) => (p.eventId ? list.filter((s) => s.eventId === p.eventId) : list);
+    const key = bookie.eventKey(p);
+    const ofEvent = (list) => (key ? list.filter((s) => s.eventKey === key) : list);
     // The selection of the event OddsHub linked to; if the link had no id,
     // the one whose odds are closest to OddsHub's price.
     const pool = ofEvent(fresh);
@@ -55,12 +102,21 @@
     return { odds: best.odds, event: best.event };
   }
 
+  // integer: the stake field takes no decimals. decimal: separator to copy.
+  // eventKey(pending): how the OddsHub link identifies the event, comparable
+  // with each slip selection's eventKey.
   const BOOKIES = {
-    // No decimals in Retabet stakes.
     retabet: {
       host: /(^|\.)retabet\.es$/i, name: 'Retabet', integer: true,
-      selections: retabetSelections, pick: pickRetabet,
+      selections: retabetSelections,
+      eventKey: (p) => p.eventId || eventIdOf(p.href),
       slipWidget: '.betslip__main, [data-sn="Betslip"], article.ticket',
+    },
+    pokerstars: {
+      host: /(^|\.)pokerstars\.es$/i, name: 'PokerStars', integer: false, decimal: '.',
+      selections: pokerstarsSelections,
+      eventKey: (p) => slugOf(p.href),
+      slipWidget: '[data-qa="biglietto_singola"], .ticket-card-item-theme',
     },
   };
   const KELLY_UNITS = 25;               // OddsHub plan: Kelly 25 % of a 100u bank
@@ -219,13 +275,16 @@
         ? Math.min(Math.round(raw), Math.floor(cfg.maxUnits * cfg.unitValue + 1e-9))
         : parseFloat(raw.toFixed(2));
     }
-    return { ev, units, euros };
+    // Text to paste in the stake field.
+    const copyText = euros == null ? null
+      : bookie.integer ? String(euros) : euros.toFixed(2).replace('.', bookie.decimal || ',');
+    return { ev, units, euros, copyText };
   }
 
   function tick() {
     if (!cfg || !cfg.enabled || !cfg.bookieCopy || document.hidden) return;
     if (!pending || pending.bookie !== bookieKey || Date.now() - pending.ts > PENDING_MAX_AGE) {
-      status('sin-enlace', pending ? 'enlace de hace más de 30 min o de otra casa' : 'no se ha pulsado ningún enlace de Retabet en OddsHub');
+      status('sin-enlace', pending ? 'enlace de hace más de 30 min o de otra casa' : 'no se ha pulsado ningún enlace de ' + bookie.name + ' en OddsHub');
       return;
     }
     let odds = null;
@@ -237,7 +296,7 @@
         status('esperando', 'mirando qué había ya en el boleto');
         return;
       }
-      known = bookie.pick(pending, sels, base.ids);
+      known = pickSelection(pending, sels, base.ids);
       if (known.none && document.querySelector(bookie.slipWidget)) known = { empty: true };
     }
     if (known.odds) {
@@ -270,7 +329,7 @@
       type: 'bookieReading',
       reading: {
         bookie: bookieKey, name: bookie.name, odds, fair: pending.fair,
-        ev: s.ev, units: s.units, euros: s.euros, currency: cfg.currency,
+        ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText, currency: cfg.currency,
         ts: Date.now(), pendingTs: pending.ts,
       },
     });
