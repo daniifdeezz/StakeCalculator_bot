@@ -5,8 +5,45 @@
 (() => {
   'use strict';
 
+  const parseNum = (s) => parseFloat(String(s).replace(',', '.'));
+  const eventIdOf = (href) => ((href || '').match(/\/(\d{5,})\/?(?:[?#]|$)/) || [])[1] || null;
+
+  // Retabet bet slip (real markup):
+  //   li.ticket__item.jsl
+  //     a.jt_bcEvento[href=".../<event id>"]
+  //     li.ticket__option.jop[data-odd="1,27"][data-st="Active"]
+  //     input.form__field_amount
+  function readRetabet(p) {
+    const items = [...document.querySelectorAll('li.ticket__item.jsl, li.ticket__item--simple')];
+    const sels = [];
+    for (const it of items) {
+      const opt = it.querySelector('.ticket__option[data-odd], [data-odd]');
+      if (!opt) continue;
+      const odds = parseNum(opt.getAttribute('data-odd') || opt.getAttribute('data-pr'));
+      if (!(odds > 1)) continue;
+      const link = it.querySelector('a[href*="/deportes/"], a.jt_bcEvento, a[href]');
+      sels.push({
+        odds,
+        eventId: eventIdOf(link && link.getAttribute('href')),
+        event: link ? (link.title || link.textContent).trim() : '',
+        active: !opt.getAttribute('data-st') || /active/i.test(opt.getAttribute('data-st')),
+      });
+    }
+    if (!sels.length) return { none: true };
+    // The selection of the event OddsHub linked to; if the link had no id,
+    // the one whose odds are closest to OddsHub's price.
+    let pool = p.eventId ? sels.filter((s) => s.eventId === p.eventId) : sels;
+    if (!pool.length) return { mismatch: sels.map((s) => s.event + ' @ ' + s.odds).join(' | ') };
+    const best = p.price
+      ? pool.reduce((a, b) => (Math.abs(b.odds - p.price) < Math.abs(a.odds - p.price) ? b : a))
+      : pool[0];
+    if (!best.active) return { suspended: best.event };
+    return { odds: best.odds, event: best.event };
+  }
+
   const BOOKIES = {
-    retabet: { host: /(^|\.)retabet\.es$/i, name: 'Retabet', integer: true }, // no decimals in stakes
+    // No decimals in Retabet stakes.
+    retabet: { host: /(^|\.)retabet\.es$/i, name: 'Retabet', integer: true, read: readRetabet },
   };
   const KELLY_UNITS = 25;               // OddsHub plan: Kelly 25 % of a 100u bank
   const PENDING_MAX_AGE = 30 * 60 * 1000;
@@ -22,8 +59,6 @@
   let cfg = null;
   let pending = null;
   let lastSent = '';
-
-  const parseNum = (s) => parseFloat(String(s).replace(',', '.'));
 
   function visible(el) {
     return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -118,12 +153,24 @@
       status('sin-enlace', pending ? 'enlace de hace más de 30 min o de otra casa' : 'no se ha pulsado ningún enlace de Retabet en OddsHub');
       return;
     }
-    const odds = findSlipOdds(pending.price);
+    let odds = null;
+    const known = bookie.read ? bookie.read(pending) : { none: true };
+    if (known.odds) {
+      odds = known.odds;
+    } else if (known.mismatch) {
+      status('otro-evento', 'el boleto no tiene el partido del enlace: ' + known.mismatch);
+      return;
+    } else if (known.suspended) {
+      status('suspendida', 'selección suspendida en el boleto: ' + known.suspended);
+      return;
+    } else {
+      odds = findSlipOdds(pending.price); // unknown layout: generic search
+    }
     if (!odds) {
       if (window === window.top || document.querySelector('input')) status('buscando', survey(pending.price));
       return;
     }
-    status('leida', 'cuota ' + odds);
+    status('leida', 'cuota ' + odds + (known.event ? ' (' + known.event + ')' : ''));
     const s = computeStake(odds);
     const key = odds + '|' + s.units + '|' + s.euros + '|' + pending.ts;
     if (key === lastSent) return;

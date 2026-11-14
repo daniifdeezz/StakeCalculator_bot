@@ -464,7 +464,11 @@
       const r = rowContext(el);
       price = r ? r.odds : NaN;
     }
-    chrome.storage.local.set({ pendingBet: { bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null, ts: Date.now() } });
+    const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/);
+    chrome.storage.local.set({ pendingBet: {
+      bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null,
+      eventId: ev ? ev[1] : null, ts: Date.now(),
+    } });
   }, true);
 
   // The "Track" button of the row a bet link belongs to (the "+" in the

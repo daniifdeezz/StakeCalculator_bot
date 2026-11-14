@@ -30,10 +30,12 @@ misma ruta. Se puede desactivar desde el icono.
 1. En OddsHub pulsa el enlace de Retabet (en la fila o en "Open Retabet ES" de
    Track bet). La extensión recuerda la cuota justa de esa apuesta y, si es el
    enlace de la fila, abre también su Track bet.
-2. En Retabet añade la selección al boleto. La extensión lee la cuota del
-   boleto, calcula el stake (Kelly 25 % de 100u, EV máx. 20 %, tope 2u) y
+2. En Retabet añade la selección al boleto. La extensión busca en el boleto la
+   selección de ese mismo partido (por el número de evento del enlace), lee su
+   cuota, calcula el stake (Kelly 25 % de 100u, EV máx. 20 %, tope 2u) y
    **copia el importe en euros enteros** al portapapeles. El icono muestra el
-   importe (`9€`), o `NO` si a esa cuota ya no hay valor.
+   importe (`9€`), `NO` si a esa cuota ya no hay valor, o `?` si el boleto no
+   tiene ese partido o la selección está suspendida.
 3. Pega con Ctrl+V en la casilla de importe de Retabet.
 4. Vuelve a OddsHub: Track bet ya tiene la cuota real y el stake apostado.
 

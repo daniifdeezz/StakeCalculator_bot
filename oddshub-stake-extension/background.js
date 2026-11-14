@@ -54,5 +54,10 @@ async function handleReading(r) {
 
 // A new bookmaker link was opened from OddsHub: clear the previous figure.
 chrome.storage.onChanged.addListener((ch, area) => {
-  if (area === 'local' && ch.pendingBet) chrome.action.setBadgeText({ text: '' });
+  if (area !== 'local') return;
+  if (ch.pendingBet) chrome.action.setBadgeText({ text: '' });
+  // Slip without the linked event, or with it suspended: the last figure no
+  // longer applies.
+  const st = ch.bookieStatus && ch.bookieStatus.newValue;
+  if (st && (st.state === 'otro-evento' || st.state === 'suspendida')) badge('?', '#f5a623', st.detail);
 });
