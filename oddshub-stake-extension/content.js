@@ -433,6 +433,9 @@
 
   // fair and price of the row (or Track bet dialog) a clicked element is in.
   function betContext(el) {
+    const tr = el.closest('tr');
+    const fr = tr && tr.textContent.match(FAIR_RE);
+    if (fr) return { fair: parseNum(fr[1]) };
     let a = el;
     for (let i = 0; a && a !== document.body && i < 12; i++, a = a.parentElement) {
       const t = a.textContent;
@@ -444,18 +447,42 @@
   }
 
   // Clicking a bookmaker link remembers which bet is being placed.
-  document.addEventListener('click', (e) => {
-    if (!cfg.enabled || !e.target.closest) return;
+  // (click covers left and Ctrl+click; auxclick covers the middle button.)
+  function onBetClick(e) {
+    if (dead || !cfg.enabled || !e.target.closest) return;
+    if (e.type === 'auxclick' && e.button !== 1) return;
     const el = e.target.closest('a,button,[role=link],[role=button]');
     if (!el) return;
+    try {
+      handleBetClick(el);
+    } catch (err) {
+      note({ step: 'error', error: String(err) });
+    }
+  }
+  document.addEventListener('click', onBetClick, true);
+  document.addEventListener('auxclick', onBetClick, true);
+
+  // Last bookmaker-link click, shown in the popup's diagnostics.
+  function note(info) {
+    try { chrome.storage.local.set({ lastClick: { ...info, ts: Date.now() } }); } catch (e) { /* orphaned */ }
+  }
+
+  function handleBetClick(el) {
+    const isRowLink = el.matches('a[data-testid="bet-at"]');
     // Terminal row link: also press that row's "Track" button.
-    if (cfg.autoTrack && el.matches('a[data-testid="bet-at"]')) pressTrack(el);
+    const track = cfg.autoTrack && isRowLink ? pressTrack(el) : 'off';
     if (!cfg.bookieCopy) return;
     const label = [el.textContent, el.getAttribute('href'), el.getAttribute('aria-label'), el.title].join(' ');
     const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(label));
-    if (!bookie) return;
+    if (!bookie) {
+      if (isRowLink) note({ step: 'otra casa', track });
+      return;
+    }
     const bc = betContext(el);
-    if (!bc || !(bc.fair > 1)) return;
+    if (!bc || !(bc.fair > 1)) {
+      note({ step: 'sin fair en la fila', track, bookie });
+      return;
+    }
     const priceEl = el.querySelector('[data-price]');
     const prices = (el.textContent.match(/\d+[.,]\d+/g) || []).map(parseNum).filter((x) => x > 1);
     let price = priceEl ? parseNum(priceEl.getAttribute('data-price'))
@@ -469,20 +496,30 @@
       bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null,
       eventId: ev ? ev[1] : null, ts: Date.now(),
     } });
-  }, true);
+    note({ step: 'guardado', track, bookie, fair: bc.fair });
+  }
 
   // The "Track" button of the row a bet link belongs to (the "+" in the
   // terminal; its label is hidden on narrow screens but still in the DOM).
+  function isTrackButton(b) {
+    const label = [b.textContent, b.getAttribute('aria-label'), b.title].map((x) => (x || '').trim());
+    return label.some((x) => /^track( (this )?bet)?$/i.test(x));
+  }
+
   function pressTrack(link) {
-    let row = link.parentElement;
+    const tr = link.closest('tr');
+    let row = tr || link.parentElement;
     for (let i = 0; row && row !== document.body && i < 10; i++, row = row.parentElement) {
-      if (row.querySelectorAll('a[data-testid="bet-at"]').length > 1) return; // left the row
-      const btn = [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Track');
+      if (!tr && row.querySelectorAll('a[data-testid="bet-at"]').length > 1) return 'fila no encontrada';
+      const btn = [...row.querySelectorAll('button')].find(isTrackButton);
       if (btn) {
-        if (!btn.disabled) setTimeout(() => btn.click(), 50);
-        return;
+        if (btn.disabled) return 'botón Track desactivado';
+        setTimeout(() => btn.click(), 50);
+        return 'pulsado';
       }
+      if (tr) break;
     }
+    return 'botón Track no encontrado';
   }
 
   // Fill Track bet with the odds read on the bookmaker and the stake really
@@ -514,6 +551,31 @@
 
   // ---------- lifecycle ----------
 
+  // After the extension is updated or reloaded, this copy of the script is
+  // cut off from it. Undo its changes and ask for a reload.
+  let dead = false;
+  function checkAlive() {
+    if (dead) return;
+    let ok = false;
+    try { ok = !!(chrome.runtime && chrome.runtime.id); } catch (e) { ok = false; }
+    if (ok) return;
+    dead = true;
+    try { restoreAll(); } catch (e) { /* best effort */ }
+    const bar = document.createElement('div');
+    bar.textContent = 'OddsHub Stake Cap se ha actualizado: recarga la página (F5).';
+    bar.style.cssText = 'position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);' +
+      'background:#f5a623;color:#111;font:600 13px sans-serif;padding:8px 14px;border-radius:6px;cursor:pointer;';
+    bar.onclick = () => location.reload();
+    document.documentElement.appendChild(bar);
+  }
+  setInterval(checkAlive, 2000);
+  // The background pings open tabs after an update to find orphaned scripts.
+  try {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.type === 'osc-ping') sendResponse('pong');
+    });
+  } catch (e) { /* orphaned */ }
+
   function restoreAll() {
     for (const input of [...moneyFields.keys()]) removeMoneyField(input);
     for (const [input, rec] of stakeRecs) {
@@ -544,6 +606,7 @@
     pending = true;
     setTimeout(() => {
       pending = false;
+      if (dead) return;
       prune();
       scan();
     }, 120);
@@ -574,6 +637,9 @@
   }
 
   injectStyle();
+  try {
+    chrome.storage.local.set({ ohScript: { version: chrome.runtime.getManifest().version, path: location.pathname, ts: Date.now() } });
+  } catch (e) { /* orphaned */ }
   // Typing in the Track bet dialog changes input values without DOM mutations.
   document.addEventListener('input', schedule, true);
   setInterval(() => { if (!document.hidden) schedule(); }, 800);

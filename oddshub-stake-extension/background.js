@@ -52,6 +52,36 @@ async function handleReading(r) {
   }
 }
 
+// After an update (or a reload in chrome://extensions) the scripts in open
+// OddsHub tabs are cut off from the extension. Each time the background
+// starts, ping those tabs and reload the ones whose script does not answer
+// (pinged twice, so a tab still loading is not reloaded by mistake).
+function ping(tabId) {
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.sendMessage(tabId, { type: 'osc-ping' }, (res) => {
+        void chrome.runtime.lastError;
+        resolve(res === 'pong');
+      });
+    } catch (e) {
+      resolve(false);
+    }
+  });
+}
+
+async function reloadOrphanedTabs() {
+  const tabs = await chrome.tabs.query({ url: ['*://oddshub.io/*', '*://*.oddshub.io/*'] });
+  for (const t of tabs) {
+    if (t.status !== 'complete' || t.discarded) continue;
+    if (await ping(t.id)) continue;
+    await new Promise((r) => setTimeout(r, 2500));
+    if (!(await ping(t.id))) chrome.tabs.reload(t.id);
+  }
+}
+reloadOrphanedTabs();
+// Make sure the background is started on install/update so the check runs.
+chrome.runtime.onInstalled.addListener(() => {});
+
 // A new bookmaker link was opened from OddsHub: clear the previous figure.
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'local') return;

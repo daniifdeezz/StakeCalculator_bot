@@ -43,6 +43,10 @@ En Retabet la extensión solo **lee** la página: no escribe, no pulsa nada y no
 añade nada. Funciona durante 30 minutos desde que pulsas el enlace en OddsHub,
 y necesita el valor de la unidad para calcular el importe.
 
+Al actualizar la extensión, las pestañas de OddsHub abiertas se recargan solas
+para usar la versión nueva. Si alguna no lo hace, sale un aviso naranja
+"recarga la página (F5)".
+
 Si algo no funciona, abre el icono → **Diagnóstico Retabet**: dice en qué
 paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al chat.
 

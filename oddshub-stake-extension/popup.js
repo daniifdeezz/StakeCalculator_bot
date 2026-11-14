@@ -38,10 +38,13 @@ function ago(ts) {
   return s < 60 ? `hace ${s} s` : `hace ${Math.round(s / 60)} min`;
 }
 let diagRaw = {};
-chrome.storage.local.get(['pendingBet', 'bookieStatus', 'bookieReading'], (o) => {
+chrome.storage.local.get(['pendingBet', 'bookieStatus', 'bookieReading', 'lastClick', 'ohScript'], (o) => {
   diagRaw = { version: chrome.runtime.getManifest().version, ...o };
-  const p = o.pendingBet, st = o.bookieStatus, r = o.bookieReading;
+  const p = o.pendingBet, st = o.bookieStatus, r = o.bookieReading, c = o.lastClick, sc = o.ohScript;
   const lines = [];
+  const v = chrome.runtime.getManifest().version;
+  lines.push('0. OddsHub: ' + (sc ? `versión ${sc.version} cargada ${ago(sc.ts)}` + (sc.version !== v ? ` ⚠ recarga el terminal (actual ${v})` : '') : 'el terminal no ha cargado la extensión'));
+  lines.push('   Último clic en un enlace: ' + (c ? `${c.step}, Track: ${c.track || '-'}${c.error ? ', ' + c.error : ''} (${ago(c.ts)})` : 'ninguno registrado'));
   lines.push('1. Enlace en OddsHub: ' + (p ? `${p.bookie}, fair ${p.fair}, cuota ${p.price} (${ago(p.ts)})` : 'ninguno guardado'));
   if (!st) lines.push('2. En Retabet: la extensión no ha llegado a ejecutarse allí');
   else if (st.state === 'leida') lines.push(`2. En Retabet: ${st.detail} (${ago(st.ts)})`);
