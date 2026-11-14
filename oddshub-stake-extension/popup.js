@@ -1,8 +1,9 @@
-const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5 };
+const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true };
 const $ = (id) => document.getElementById(id);
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
   $('enabled').checked = cfg.enabled;
+  $('bookieCopy').checked = cfg.bookieCopy;
   $('maxUnits').value = cfg.maxUnits;
   $('unitValue').value = cfg.unitValue || '';
   $('currency').value = cfg.currency;
@@ -19,13 +20,14 @@ function save() {
   const evCap = parseFloat(String($('evCap').value).replace(',', '.')) || 0;
   const oddsWarn = parseFloat(String($('oddsWarn').value).replace(',', '.')) || 0;
   if (evCap < 0 || oddsWarn < 0) { $('status').textContent = 'Valor no válido'; return; }
-  chrome.storage.sync.set({ enabled: $('enabled').checked, maxUnits, unitValue, currency, evCap, oddsWarn }, () => {
+  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, maxUnits, unitValue, currency, evCap, oddsWarn }, () => {
     $('status').textContent = 'Guardado';
     setTimeout(() => ($('status').textContent = ''), 1200);
   });
 }
 
 $('enabled').addEventListener('change', save);
+$('bookieCopy').addEventListener('change', save);
 
 // Retabet redirect: a static ruleset, switched on/off directly (Chrome keeps
 // the state across restarts).

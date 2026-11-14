@@ -13,7 +13,7 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5 };
+  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true };
   let cfg = { ...DEFAULTS };
 
   // text node -> { original, written, key }
@@ -255,14 +255,24 @@
       const odds = oddsInput && oddsInput !== stakeInput ? parseNum(oddsInput.value) : NaN;
       const t = el.textContent;
       const e = t.match(EV_VS_FAIR_RE);
-      const f = t.match(FAIR_RE);
-      const fair = f ? parseNum(f[1]) : NaN;
+      const fair = dialogFair(el);
       let ev = e ? parseNum(e[1]) / 100 : NaN;
       if (!isFinite(ev) && odds > 1 && fair > 1) ev = odds / fair - 1;
       if (!isFinite(ev)) return null;
-      return { ev, odds: odds > 1 ? odds : fair > 1 ? fair * (1 + ev) : 0 };
+      return { ev, odds: odds > 1 ? odds : fair > 1 ? fair * (1 + ev) : 0, fair, oddsInput };
     }
     return null;
+  }
+
+  // "fair Y" of the dialog: usually in its header, above the fields block.
+  function dialogFair(el) {
+    for (let i = 0; el && el !== document.body && i < 6; i++, el = el.parentElement) {
+      const t = el.textContent;
+      if ((t.match(/stake/gi) || []).length > 1) break;
+      const f = t.match(FAIR_RE);
+      if (f) return parseNum(f[1]);
+    }
+    return NaN;
   }
 
   // stake input -> { ours, user, site, ev, sizing }
@@ -322,8 +332,9 @@
     if (!input) return;
     const ctx = dialogContext(input);
     const rec = stakeRec(input);
-    manageStakeInput(input, rec, ctx);
     syncMoneyField(input);
+    if (applyReading(input, ctx)) return; // odds just filled: finish on the next pass
+    manageStakeInput(input, rec, ctx);
 
     const base = siteText(node).replace(/\s+$/, '');
     const cur = NUM_VALUE_RE.test(input.value) ? parseNum(input.value) : null;
@@ -401,6 +412,72 @@
     }
   }, true);
 
+  // ---------- bookmaker link → odds read on the bookmaker → Track bet ----------
+
+  // Bookmakers whose bet slip the extension reads (bookie.js).
+  const BOOKIE_RE = { retabet: /retabet/i };
+  const READING_MAX_AGE = 30 * 60 * 1000;
+  let lastReading = null;   // { bookie, odds, fair, units, euros, ts }
+  let appliedReading = '';  // a reading fills Track bet only once (re-sends included)
+
+  // fair and price of the row (or Track bet dialog) a clicked element is in.
+  function betContext(el) {
+    let a = el;
+    for (let i = 0; a && a !== document.body && i < 12; i++, a = a.parentElement) {
+      const t = a.textContent;
+      if ((t.match(/stake/gi) || []).length > 1) return null;
+      const f = t.match(FAIR_RE);
+      if (f) return { fair: parseNum(f[1]) };
+    }
+    return null;
+  }
+
+  // Clicking a bookmaker link remembers which bet is being placed.
+  document.addEventListener('click', (e) => {
+    if (!cfg.enabled || !cfg.bookieCopy || !e.target.closest) return;
+    const el = e.target.closest('a,button,[role=link],[role=button]');
+    if (!el) return;
+    const label = [el.textContent, el.getAttribute('href'), el.getAttribute('aria-label'), el.title].join(' ');
+    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(label));
+    if (!bookie) return;
+    const bc = betContext(el);
+    if (!bc || !(bc.fair > 1)) return;
+    const prices = (el.textContent.match(/\d+[.,]\d+/g) || []).map(parseNum).filter((x) => x > 1);
+    let price = prices.length ? prices[prices.length - 1] : NaN;
+    if (!(price > 1)) {
+      const r = rowContext(el);
+      price = r ? r.odds : NaN;
+    }
+    chrome.storage.local.set({ pendingBet: { bookie, fair: bc.fair, price: price > 1 ? price : null, ts: Date.now() } });
+  }, true);
+
+  // Fill Track bet with the odds read on the bookmaker and the stake really
+  // bet (the amount copied to the clipboard). Returns true while it is still
+  // filling, so the rest of the dialog logic waits for the next pass.
+  function applyReading(input, ctx) {
+    const r = lastReading;
+    const rKey = r && r.pendingTs + '|' + r.odds + '|' + r.units + '|' + r.euros;
+    if (!r || rKey === appliedReading || Date.now() - r.ts > READING_MAX_AGE) return false;
+    if (!ctx || !ctx.oddsInput || !(ctx.fair > 1) || Math.abs(ctx.fair - r.fair) > 0.006) return false;
+    if (Math.abs(parseNum(ctx.oddsInput.value) - r.odds) > 1e-9) {
+      setSiteInput(ctx.oddsInput, String(r.odds));
+      return true;
+    }
+    appliedReading = rKey;
+    if (r.units > 0) {
+      const units = r.euros != null && cfg.unitValue > 0 ? r.euros / cfg.unitValue : r.units;
+      const v = String(parseFloat(units.toFixed(2)));
+      const sr = stakeRec(input);
+      sr.user = v; // the amount really bet: never resized
+      sr.ours = null;
+      sr.sizing = null;
+      setSiteInput(input, v);
+      const mf = moneyFields.get(input);
+      if (mf && r.euros != null) { mf.field.value = String(r.euros); mf.lastUnits = v; }
+    }
+    return true;
+  }
+
   // ---------- lifecycle ----------
 
   function restoreAll() {
@@ -474,7 +551,12 @@
 
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
     chrome.storage.sync.get(DEFAULTS, applySettings);
+    chrome.storage.local.get('bookieReading', (o) => { lastReading = o.bookieReading || null; });
     chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes.bookieReading) {
+        lastReading = changes.bookieReading.newValue || null;
+        schedule();
+      }
       if (area !== 'sync') return;
       const next = { ...cfg };
       for (const k of Object.keys(changes)) next[k] = changes[k].newValue;
