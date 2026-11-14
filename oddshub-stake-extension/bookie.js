@@ -1,4 +1,4 @@
-// Runs on the bookmakers (Retabet, PokerStars, Betfair). Only READS the page: when you arrive from
+// Runs on the bookmakers (Retabet, PokerStars, Betfair, Luckia). Only READS the page: when you arrive from
 // an OddsHub link, it finds the odds in the bet slip, works out the stake and
 // hands it to the extension, which copies the amount to the clipboard and
 // fills OddsHub's Track bet. It never types, clicks or changes anything here.
@@ -105,6 +105,36 @@
     return sels;
   }
 
+  // Luckia bet slip (real markup):
+  //   div.lp-bs-pic
+  //     a.lp-bs-pic__content[href=".../<event id>/"][title="Home vs Away"]
+  //       .lp-bs-pic__market-name "Hándicap 0.5"   .lp-bs-pic__pic-name "América de Cali (-0.5)"
+  //       span.lp-bs-pic__pic-value "1,57"
+  //     span.lp-bs-pic__denied (hidden unless the pick is refused)
+  //   input.lp-field_input_amount (one amount for the ticket)
+  function luckiaSelections() {
+    const sels = [];
+    for (const pic of document.querySelectorAll('.lp-bs-pic')) {
+      const val = pic.querySelector('.lp-bs-pic__pic-value');
+      const odds = val ? parseNum(val.textContent.trim()) : NaN;
+      if (!(odds > 1)) continue;
+      const link = pic.querySelector('a.lp-bs-pic__content, a[href]');
+      const eventId = eventIdOf(link && link.getAttribute('href'));
+      const txt = (sel) => { const el = pic.querySelector(sel); return el ? el.textContent.trim() : ''; };
+      const market = txt('.lp-bs-pic__market-name');
+      const pick = txt('.lp-bs-pic__pic-name');
+      const denied = pic.querySelector('.lp-bs-pic__denied');
+      sels.push({
+        id: eventId + '|' + market + '|' + pick,
+        odds,
+        eventKey: eventId,
+        event: [link ? link.title || txt('.lp-bs-pic__team-name') : '', market, pick].filter(Boolean).join(' · '),
+        active: !(denied && !denied.classList.contains('hidden')),
+      });
+    }
+    return sels;
+  }
+
   // sels: slip selections; old: ids that were already in the slip when the
   // OddsHub link was opened (leftovers, never copied).
   function pickSelection(p, sels, old) {
@@ -123,8 +153,9 @@
     const best = p.price
       ? pool.reduce((a, b) => (Math.abs(b.odds - p.price) < Math.abs(a.odds - p.price) ? b : a))
       : pool[0];
-    // Without an event to match, odds far from OddsHub's price mean another bet.
-    if (!key && p.price && Math.abs(best.odds - p.price) / p.price > 0.35) {
+    // Odds far from OddsHub's price mean another bet (without an event to
+    // match) or another market of the same event.
+    if (p.price && Math.abs(best.odds - p.price) / p.price > 0.35) {
       return { mismatch: best.event + ' @ ' + best.odds + ' (OddsHub ' + p.price + ')' };
     }
     if (!best.active) return { suspended: best.event };
@@ -146,6 +177,12 @@
       selections: pokerstarsSelections,
       eventKey: (p) => slugOf(p.href),
       slipWidget: '[data-qa="biglietto_singola"], .ticket-card-item-theme',
+    },
+    luckia: {
+      host: /(^|\.)luckia\.es$/i, name: 'Luckia', integer: false, decimal: ',',
+      selections: luckiaSelections,
+      eventKey: (p) => p.eventId || eventIdOf(p.href),
+      slipWidget: '.lp-betslip__content, .lp-bs-pics',
     },
     betfair: {
       host: /(^|\.)betfair\.es$/i, name: 'Betfair', integer: false, decimal: '.',
