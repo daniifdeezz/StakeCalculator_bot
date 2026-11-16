@@ -607,6 +607,73 @@
     return true;
   }
 
+  // ---------- My Bets: pending stake per bookmaker ----------
+
+  // Above OddsHub's bets table (columns "Book", "Stake", "Result"), a bar with
+  // the stake still pending at each bookmaker, in units and money.
+  function renderBetsSummary() {
+    if (!cfg.enabled || !document.body) return;
+    for (const table of document.querySelectorAll('table')) {
+      const heads = [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim().toLowerCase());
+      const iBook = heads.indexOf('book');
+      const iStake = heads.indexOf('stake');
+      const iRes = heads.indexOf('result');
+      if (iBook < 0 || iStake < 0) continue;
+
+      const per = new Map();
+      let count = 0, total = 0;
+      for (const tr of table.querySelectorAll('tbody tr')) {
+        const cells = tr.children;
+        if (cells.length <= Math.max(iBook, iStake, iRes)) continue;
+        if (iRes >= 0 && !/pending|pendiente/i.test(cells[iRes].textContent)) continue;
+        const m = cells[iStake].textContent.match(/(\d+(?:[.,]\d+)?)\s*u\b/i);
+        if (!m) continue;
+        const units = parseNum(m[1]);
+        const book = cells[iBook].textContent.trim() || '?';
+        const b = per.get(book) || { units: 0, n: 0 };
+        b.units += units; b.n += 1; per.set(book, b);
+        total += units; count += 1;
+      }
+
+      let bar = table.previousElementSibling;
+      if (!bar || bar.getAttribute('data-osc') !== 'bets-summary') bar = null;
+      if (!count) { if (bar) bar.remove(); continue; }
+
+      const uv = unitValue();
+      const fmtLine = (units, n) => fmt(units, '.', 2) + 'u' + (uv > 0 ? ' · ' + fmt(units * uv, '.', 2) + currency() : '') + ' (' + n + ')';
+      const items = [...per.entries()].sort((a, b) => b[1].units - a[1].units)
+        .map(([book, b]) => [book, fmtLine(b.units, b.n)]);
+      const key = JSON.stringify([items, fmtLine(total, count)]);
+      if (bar && bar.dataset.key === key) continue;
+
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.setAttribute('data-osc', 'bets-summary');
+        bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 20px;' +
+          'font-size:12px;border-bottom:1px solid rgba(127,127,127,.25);';
+        table.insertAdjacentElement('beforebegin', bar);
+      }
+      bar.dataset.key = key;
+      bar.textContent = '';
+      const title = document.createElement('span');
+      title.textContent = 'Pendiente por casa:';
+      title.style.cssText = 'opacity:.6;text-transform:uppercase;letter-spacing:.08em;font-size:10.5px;';
+      bar.appendChild(title);
+      for (const [book, line] of items) {
+        const chip = document.createElement('span');
+        const name = document.createElement('span');
+        name.textContent = book + ' ';
+        name.style.opacity = '.7';
+        chip.append(name, line);
+        bar.appendChild(chip);
+      }
+      const tot = document.createElement('span');
+      tot.textContent = 'Total ' + fmtLine(total, count);
+      tot.style.cssText = 'font-weight:600;margin-left:auto;';
+      bar.appendChild(tot);
+    }
+  }
+
   // ---------- OddsHub's staking plan ----------
 
   // Reads Settings → Staking plan while it is open: "Bankroll (units)",
@@ -677,6 +744,7 @@
   } catch (e) { /* orphaned */ }
 
   function restoreAll() {
+    document.querySelectorAll('[data-osc="bets-summary"]').forEach((b) => b.remove());
     for (const input of [...moneyFields.keys()]) removeMoneyField(input);
     for (const [input, rec] of stakeRecs) {
       if (input.isConnected && rec.ours !== null && input.value.trim() === rec.ours && rec.site !== null) {
@@ -710,6 +778,7 @@
       prune();
       scan();
       readPlanPanel();
+      renderBetsSummary();
     }, 120);
   }
 
@@ -734,6 +803,7 @@
     cfg.oddsWarn = num(cfg.oddsWarn, DEFAULTS.oddsWarn);
     cfg.currency = String(cfg.currency || '').trim().slice(0, 4);
     scan();
+    renderBetsSummary();
   }
 
   injectStyle();
@@ -756,6 +826,7 @@
       setPlan(o.ohPlan);
       restoreAll();
       scan();
+      renderBetsSummary();
     });
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'local' && changes.ohPlan) {

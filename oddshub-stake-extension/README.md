@@ -28,6 +28,13 @@ el plan leído.
 - Si escribes tú un stake, o el dinero en la casilla de debajo, se respeta tal
   cual.
 
+## My Bets: pendiente por casa
+Encima de la tabla de apuestas de My Bets aparece lo que tienes pendiente en
+cada casa y el total, en unidades y en dinero:
+`Retabet ES 7.2u · 36€ (5) · Winamax ES 1.1u · 5.5€ (1) · Total 8.3u · 41.5€ (6)`.
+Se actualiza solo al resolverse o borrarse apuestas. Cuenta las filas que
+OddsHub tiene cargadas en la tabla.
+
 ## Enlaces de Retabet
 Los enlaces a `apuestas.retabet.es` se abren en `madrid.retabet.es`, con la
 misma ruta. Se puede desactivar desde el icono.
