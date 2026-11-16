@@ -516,12 +516,8 @@
     const isRowLink = el.matches('a[data-testid="bet-at"]');
     // Terminal row link: also press that row's "Track" button.
     const track = cfg.autoTrack && isRowLink ? pressTrack(el) : 'off';
-    if (!cfg.bookieCopy) return;
-    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(el.host));
-    if (!bookie) {
-      if (isRowLink) note({ step: 'otra casa', track });
-      return;
-    }
+    // Known bookmakers get their slip read; any bookmaker gets the bet card.
+    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(el.host)) || null;
     const bc = betContext(el);
     if (!bc || !(bc.fair > 1)) {
       note({ step: 'sin fair en la fila', track, bookie });
@@ -538,9 +534,50 @@
     const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/);
     chrome.storage.local.set({ pendingBet: {
       bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null,
-      eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, ts: Date.now(),
+      eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, host: el.host,
+      ...betInfo(el), ts: Date.now(),
     } });
-    note({ step: 'guardado', track, bookie, fair: bc.fair });
+    note({ step: 'guardado', track, bookie: bookie || el.host, fair: bc.fair });
+  }
+
+  // What the bet is, for the card shown on the bookmaker: selection, match
+  // and bookmaker name, from the row's own labels or the Track bet header.
+  function betInfo(el) {
+    const info = {};
+    const aria = el.getAttribute('aria-label') || '';
+    const bm = aria.match(/\bat\s+(.+?),\s*opens/i);
+    info.bookName = bm ? bm[1] : el.textContent.replace(/^\s*open\s+/i, '').replace(/[\d.,]+\s*$/, '').trim();
+    const tr = el.closest('tr');
+    if (tr) {
+      const labels = [...tr.querySelectorAll('[aria-label]')].map((b) => b.getAttribute('aria-label'));
+      const track = labels.find((l) => /^track:/i.test(l));
+      if (track) {
+        const t = track.replace(/^track:\s*/i, '');
+        const at = t.toLowerCase().lastIndexOf(' at ');
+        info.bet = at > 0 ? t.slice(0, at) : t;
+      }
+      const report = labels.map((l) => l.match(/price for (.+)$/i)).find(Boolean);
+      const fav = labels.map((l) => l.match(/^favorite (.+)$/i)).find(Boolean);
+      info.match = (report || fav || [])[1] || '';
+      if (!info.bet) {
+        const t = tr.querySelector('span[title][class*="line-clamp"]');
+        if (t) info.bet = t.getAttribute('title');
+      }
+      return info;
+    }
+    // Track bet dialog: header card with "match", "league · date", "selection market".
+    let box = el.parentElement;
+    for (let i = 0; box && i < 10 && !FAIR_RE.test(box.textContent); i++) box = box.parentElement;
+    const card = box && [...box.querySelectorAll('div')].find((d) => FAIR_RE.test(d.textContent) && d.querySelectorAll('p').length >= 3);
+    if (card) {
+      const ps = card.querySelectorAll('p');
+      info.match = ps[0].textContent.replace(/\s+/g, ' ').trim();
+      const sel = ps[2];
+      const span = sel.querySelector('span');
+      info.bet = [...sel.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join('').trim() +
+        (span ? ' · ' + span.textContent.trim() : '');
+    }
+    return info;
   }
 
   // The "Track" button of the row a bet link belongs to (the "+" in the

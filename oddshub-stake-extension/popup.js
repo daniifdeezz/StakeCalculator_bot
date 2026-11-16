@@ -1,10 +1,11 @@
-const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true };
+const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true, overlay: true };
 const $ = (id) => document.getElementById(id);
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
   $('enabled').checked = cfg.enabled;
   $('bookieCopy').checked = cfg.bookieCopy;
   $('autoTrack').checked = cfg.autoTrack;
+  $('overlay').checked = cfg.overlay;
   $('unitValue').value = cfg.unitValue || '';
   $('currency').value = cfg.currency;
   $('evCap').value = cfg.evCap || '';
@@ -18,7 +19,7 @@ function save() {
   const evCap = parseFloat(String($('evCap').value).replace(',', '.')) || 0;
   const oddsWarn = parseFloat(String($('oddsWarn').value).replace(',', '.')) || 0;
   if (evCap < 0 || oddsWarn < 0) { $('status').textContent = 'Valor no válido'; return; }
-  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, unitValue, currency, evCap, oddsWarn }, () => {
+  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, overlay: $('overlay').checked, unitValue, currency, evCap, oddsWarn }, () => {
     $('status').textContent = 'Guardado';
     setTimeout(() => ($('status').textContent = ''), 1200);
   });
@@ -35,6 +36,7 @@ chrome.storage.local.get('ohPlan', ({ ohPlan: p }) => {
 });
 $('bookieCopy').addEventListener('change', save);
 $('autoTrack').addEventListener('change', save);
+$('overlay').addEventListener('change', save);
 
 // ---- Diagnostics: what each step of the bookmaker flow last did.
 function ago(ts) {

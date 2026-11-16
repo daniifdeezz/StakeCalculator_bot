@@ -30,9 +30,13 @@ function badge(text, color, title) {
   chrome.action.setTitle({ title: 'OddsHub Stake Cap\n' + title });
 }
 
-chrome.runtime.onMessage.addListener((msg) => {
-  if (!msg || msg.type !== 'bookieReading') return;
-  handleReading(msg.reading);
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg) return;
+  if (msg.type === 'bookieReading') handleReading(msg.reading);
+  if (msg.type === 'copyText' && msg.text) {
+    copyToClipboard(String(msg.text)).then((ok) => sendResponse(ok));
+    return true; // async response
+  }
 });
 
 async function handleReading(r) {

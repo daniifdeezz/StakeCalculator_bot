@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OddsHub Stake Cap",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "description": "Vigilante para el terminal de oddshub.io: recalcula el stake con EV de más del 20 %, avisa de cuotas altas, copia el importe en Retabet, PokerStars, Betfair y Luckia y lleva los enlaces de Retabet a madrid.retabet.es.",
   "permissions": [
     "storage",
@@ -25,7 +25,25 @@
         "*://*.retabet.es/*",
         "*://*.pokerstars.es/*",
         "*://*.betfair.es/*",
-        "*://*.luckia.es/*"
+        "*://*.luckia.es/*",
+        "*://*.winamax.es/*",
+        "*://*.888sport.es/*",
+        "*://*.betsson.es/*",
+        "*://*.codere.es/*",
+        "*://*.leovegas.es/*",
+        "*://*.paf.es/*",
+        "*://*.speedybet.es/*",
+        "*://*.daznbet.es/*",
+        "*://*.bet365.es/*",
+        "*://*.sportium.es/*",
+        "*://*.bwin.es/*",
+        "*://*.williamhill.es/*",
+        "*://*.marcaapuestas.es/*",
+        "*://*.kirolbet.es/*",
+        "*://*.betway.es/*",
+        "*://*.versus.es/*",
+        "*://*.casumo.es/*",
+        "*://*.interwetten.es/*"
       ],
       "js": [
         "bookie.js"

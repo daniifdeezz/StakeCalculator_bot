@@ -35,6 +35,21 @@ cada casa y el total, en unidades y en dinero:
 Se actualiza solo al resolverse o borrarse apuestas. Cuenta las filas que
 OddsHub tiene cargadas en la tabla.
 
+## Tarjeta con la apuesta en la casa
+Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página
+de la casa aparece una tarjeta con la apuesta (selección, mercado y partido),
+la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
+- Se rellena con la cuota del boleto si la extensión la lee (Retabet,
+  PokerStars, Betfair, Luckia), o con la de OddsHub; puedes escribir la que ves.
+- Calcula al momento el stake en unidades y euros, o avisa de **Sin valor**
+  si la cuota está por debajo de la justa.
+- **Copiar importe** lo copia listo para pegar.
+- `–` la minimiza a una pastilla; `×` la cierra para esa apuesta.
+
+Funciona en las casas españolas habituales (Winamax, PAF, Betsson, Codere,
+888, LeoVegas, DAZN Bet, Speedybet…). La tarjeta va en un contenedor aislado y
+no lee ni cambia nada de la página de la casa. Se puede desactivar en el icono.
+
 ## Enlaces de Retabet
 Los enlaces a `apuestas.retabet.es` se abren en `madrid.retabet.es`, con la
 misma ruta. Se puede desactivar desde el icono.

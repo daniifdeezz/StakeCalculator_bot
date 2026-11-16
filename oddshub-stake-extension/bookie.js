@@ -201,9 +201,14 @@
   const MONEY_RE = /€|eur|ganancia|importe|total|saldo|balance/i;
   const SKIP_INPUT = /buscar|search|usuario|user|email|correo|contrase|password|login|promo/i;
 
-  const bookieKey = Object.keys(BOOKIES).find((k) => BOOKIES[k].host.test(location.hostname));
-  if (!bookieKey) return;
-  const bookie = BOOKIES[bookieKey];
+  // Bookmakers whose slip is read; on any other bookmaker opened from OddsHub
+  // only the bet card (overlay) is shown.
+  const bookieKey = Object.keys(BOOKIES).find((k) => BOOKIES[k].host.test(location.hostname)) || null;
+  const bookie = bookieKey ? BOOKIES[bookieKey] : { name: '', integer: false, decimal: ',' };
+  const baseDomain = (h) => String(h || '').toLowerCase().split('.').slice(-2).join('.');
+  // The OddsHub link is for this site (apuestas.retabet.es -> madrid.retabet.es counts).
+  const forThisSite = (p) => !!p && ((bookieKey && p.bookie === bookieKey) ||
+    (p.host && baseDomain(p.host) === baseDomain(location.hostname)));
 
   let cfg = null;
   let pending = null;
@@ -360,7 +365,9 @@
   }
 
   function tick() {
-    if (!cfg || !cfg.enabled || !cfg.bookieCopy || document.hidden) return;
+    if (!cfg || !cfg.enabled || document.hidden) return;
+    renderOverlay();
+    if (!bookieKey || !cfg.bookieCopy) return;
     if (!pending || pending.bookie !== bookieKey || Date.now() - pending.ts > PENDING_MAX_AGE) {
       status('sin-enlace', pending ? 'enlace de hace más de 30 min o de otra casa' : 'no se ha pulsado ningún enlace de ' + bookie.name + ' en OddsHub');
       return;
@@ -399,6 +406,8 @@
       return;
     }
     status('leida', 'cuota ' + odds + (known.event ? ' (' + known.event + ')' : ''));
+    slipOdds = odds;
+    renderOverlay();
     const s = computeStake(odds);
     const key = odds + '|' + s.units + '|' + s.euros + '|' + pending.ts;
     if (key === lastSent) return;
@@ -414,14 +423,173 @@
     });
   }
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, bookieCopy: true };
+  // ---------- bet card (overlay) ----------
+  // A small card in the corner with the bet opened from OddsHub, its prices
+  // and a stake calculator for the odds on offer here. It lives in a closed
+  // shadow root: nothing of the page is read or changed by it.
+  let slipOdds = null;      // odds read from the slip, if any
+  let ov = null;            // { host, root, el: {...}, pendingTs, edited }
+  let dismissedTs = 0;      // pending.ts of a card the user closed
+  let minimized = false;
+
+  const fmtN = (v, d = 2) => String(parseFloat(v.toFixed(d)));
+  const moneyText = (s) => (s.euros == null ? '' : ' · ' + (bookie.integer ? String(s.euros) : s.euros.toFixed(2).replace('.', bookie.decimal || ',')) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency));
+
+  function removeOverlay() {
+    if (ov) ov.host.remove();
+    ov = null;
+  }
+
+  function overlayWanted() {
+    return window === window.top && cfg && cfg.enabled && cfg.overlay !== false && forThisSite(pending) &&
+      pending.fair > 1 && Date.now() - pending.ts <= PENDING_MAX_AGE && dismissedTs !== pending.ts;
+  }
+
+  const CSS = `
+    :host { all: initial; }
+    .card { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; width: 270px;
+      background: #15171c; color: #e8e8e8; border: 1px solid #2c313a; border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.45); font: 13px/1.35 system-ui, -apple-system, Segoe UI, sans-serif; }
+    .hd { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid #2c313a; cursor: pointer; }
+    .hd .t { flex: 1; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #9aa3ad; }
+    .hd button { all: unset; cursor: pointer; color: #9aa3ad; padding: 0 4px; font-size: 15px; }
+    .hd button:hover { color: #fff; }
+    .bd { padding: 10px; display: grid; gap: 6px; }
+    .bet { font-weight: 600; font-size: 14px; color: #fff; }
+    .match { color: #9aa3ad; font-size: 12px; }
+    .ref { font-size: 12px; color: #c9ced6; }
+    .ref b { color: #fff; }
+    .row { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+    .row label { font-size: 12px; color: #9aa3ad; }
+    .row input { all: unset; width: 70px; padding: 4px 8px; border: 1px solid #3a414c; border-radius: 6px;
+      background: #0e1014; color: #fff; font-size: 14px; text-align: right; }
+    .res { font-size: 13px; }
+    .res b { font-size: 15px; color: #3ec5e0; }
+    .res.no b { color: #ff6b6b; }
+    .hint { font-size: 11px; color: #7d8691; }
+    .copy { all: unset; cursor: pointer; text-align: center; padding: 6px; border-radius: 6px;
+      background: #2563eb; color: #fff; font-weight: 600; font-size: 12px; }
+    .copy[disabled] { opacity: .4; cursor: default; }
+    .pill { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; cursor: pointer;
+      background: #15171c; color: #e8e8e8; border: 1px solid #2c313a; border-radius: 999px;
+      padding: 6px 12px; font: 12px system-ui, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+    .pill b { color: #3ec5e0; }
+  `;
+
+  function buildOverlay() {
+    const host = document.createElement('div');
+    const root = host.attachShadow({ mode: 'closed' });
+    root.innerHTML = `<style>${CSS}</style>
+      <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
+      <div class="bd"><div class="bet"></div><div class="match"></div><div class="ref"></div>
+      <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
+      <div class="res"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
+      <div class="pill"></div>`;
+    const q = (s) => root.querySelector(s);
+    const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'),
+      input: q('input'), res: q('.res'), hint: q('.hint'), copy: q('.copy'), pill: q('.pill') };
+    const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
+    el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
+    q('.min').addEventListener('click', (e) => { e.stopPropagation(); setMin(true); });
+    q('.hd').addEventListener('click', () => setMin(true));
+    el.pill.addEventListener('click', () => setMin(false));
+    q('.x').addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissedTs = pending.ts;
+      chrome.storage.local.set({ overlayDismissed: pending.ts });
+      removeOverlay();
+    });
+    el.copy.addEventListener('click', () => {
+      if (!o.copyText) return;
+      chrome.runtime.sendMessage({ type: 'copyText', text: o.copyText }, () => {
+        void chrome.runtime.lastError;
+        el.copy.textContent = 'Copiado ' + o.copyText;
+        setTimeout(() => { el.copy.textContent = 'Copiar importe'; }, 1500);
+      });
+    });
+    (document.body || document.documentElement).appendChild(host);
+    return o;
+  }
+
+  function setMin(v) {
+    minimized = v;
+    chrome.storage.local.set({ overlayMin: v });
+    renderOverlay();
+  }
+
+  function updateCalc() {
+    const o = ov;
+    const odds = parseNum(o.el.input.value);
+    o.copyText = null;
+    o.el.res.classList.remove('no');
+    if (!(odds > 1)) {
+      o.el.res.textContent = 'Escribe la cuota que ves aquí';
+      o.el.copy.setAttribute('disabled', '');
+      return;
+    }
+    const s = computeStake(odds);
+    if (!(s.units > 0)) {
+      o.el.res.classList.add('no');
+      o.el.res.innerHTML = '<b>Sin valor</b> a esta cuota (EV ' + fmtN(s.ev * 100, 1) + '%)';
+      o.el.copy.setAttribute('disabled', '');
+      return;
+    }
+    o.el.res.innerHTML = '→ <b></b> <span></span>';
+    o.el.res.querySelector('b').textContent = fmtN(s.units) + 'u' + moneyText(s);
+    o.el.res.querySelector('span').textContent = '(EV ' + (s.ev >= 0 ? '+' : '') + fmtN(s.ev * 100, 1) + '%)';
+    o.copyText = s.copyText;
+    if (o.copyText) o.el.copy.removeAttribute('disabled'); else o.el.copy.setAttribute('disabled', '');
+  }
+
+  function renderOverlay() {
+    if (!overlayWanted()) { removeOverlay(); return; }
+    if (!ov || !ov.host.isConnected) { removeOverlay(); ov = buildOverlay(); }
+    const p = pending;
+    if (ov.pendingTs !== p.ts) {
+      ov.pendingTs = p.ts;
+      ov.edited = false;
+      const name = p.bookName || bookie.name || location.hostname.replace(/^www\./, '');
+      ov.el.t.textContent = 'OddsHub · ' + name;
+      ov.el.bet.textContent = p.bet || '(apuesta sin nombre)';
+      ov.el.match.textContent = p.match || '';
+      const ev = p.price > 1 ? p.price / p.fair - 1 : null;
+      ov.el.ref.innerHTML = '';
+      ov.el.ref.append('OddsHub ');
+      const b = document.createElement('b'); b.textContent = p.price ? fmtN(p.price) : '—';
+      ov.el.ref.append(b, ' · fair ' + fmtN(p.fair) + (ev != null ? ' · EV ' + (ev >= 0 ? '+' : '') + fmtN(ev * 100, 1) + '%' : ''));
+      ov.el.hint.textContent = 'Hay valor por encima de ' + fmtN(p.fair) + '. Por debajo, no apuestes.';
+      ov.el.input.value = '';
+    }
+    // Odds field: the slip's odds if read, else OddsHub's price, until the user types.
+    if (!ov.edited) {
+      const want = slipOdds || pending.price;
+      if (want && parseNum(ov.el.input.value) !== want) ov.el.input.value = fmtN(want);
+    }
+    updateCalc();
+    ov.el.card.style.display = minimized ? 'none' : '';
+    ov.el.pill.style.display = minimized ? '' : 'none';
+    ov.el.pill.textContent = '';
+    ov.el.pill.append((p.bet || 'Apuesta') + ' · ');
+    const pb = document.createElement('b'); pb.textContent = '@' + (p.price ? fmtN(p.price) : '—');
+    ov.el.pill.append(pb);
+  }
+
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, bookieCopy: true, overlay: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
-  chrome.storage.local.get(['pendingBet', 'ohPlan'], (o) => { pending = o.pendingBet || null; setPlan(o.ohPlan); });
+  chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin'], (o) => {
+    pending = o.pendingBet || null;
+    setPlan(o.ohPlan);
+    dismissedTs = o.overlayDismissed || 0;
+    minimized = !!o.overlayMin;
+  });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area === 'sync') for (const k of Object.keys(ch)) cfg && (cfg[k] = ch[k].newValue);
     if (area === 'local' && ch.ohPlan) { setPlan(ch.ohPlan.newValue); lastSent = ''; }
-    if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; }
+    if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; slipOdds = null; }
+    if (area === 'local' && ch.overlayDismissed) dismissedTs = ch.overlayDismissed.newValue || 0;
+    if (area === 'local' && ch.overlayMin) minimized = !!ch.overlayMin.newValue;
+    if (cfg && !document.hidden) renderOverlay();
   });
   setInterval(tick, 700);
   // Copying needs a focused window: send the figure again when it gets focus.
