@@ -52,10 +52,19 @@
   }
 
   // site: stake in units as OddsHub computed it. ctx: { ev, odds } or null.
+  // OddsHub staking plan: Kelly 25 % of a 100u bankroll (Settings → Staking plan).
+  const KELLY_UNITS = 25;
+
   function sizeStake(site, ctx) {
     let target = site;
     const evCapped = !!(ctx && ctx.ev > evCapFrac());
-    if (evCapped) target = (site * evCapFrac()) / ctx.ev;
+    if (evCapped) {
+      // Kelly with EV capped, from the odds. Scaling OddsHub's stake instead
+      // would be wrong when OddsHub has already capped it ("Max per bet").
+      target = ctx.odds > 1
+        ? (KELLY_UNITS * evCapFrac()) / (ctx.odds - 1)
+        : (site * evCapFrac()) / ctx.ev;
+    }
     const capped = target > cfg.maxUnits;
     if (capped) target = cfg.maxUnits;
     target = parseFloat(target.toFixed(2));
