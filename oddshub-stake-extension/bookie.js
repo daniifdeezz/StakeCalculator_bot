@@ -192,7 +192,9 @@
       noGeneric: true, // the page gives nothing to tell the right figure apart
     },
   };
-  const KELLY_UNITS = 25;               // OddsHub plan: Kelly 25 % of a 100u bank
+  // OddsHub's staking plan, as read by content.js from its settings panel.
+  const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
+  let plan = { ...PLAN_DEFAULTS };
   const PENDING_MAX_AGE = 30 * 60 * 1000;
   // Odds figure: a short text holding a decimal number ("2,62", "@ 2.62", "Cuota 2,62").
   const ODDS_IN_TEXT = /(?:^|[\s@x:(])(\d{1,3}[.,]\d{1,3})(?=\s|$|\))/g;
@@ -339,13 +341,16 @@
   function computeStake(odds) {
     const ev = odds / pending.fair - 1;
     const evCap = cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
-    let units = ev > 0 ? (KELLY_UNITS * Math.min(ev, evCap)) / (odds - 1) : 0;
-    units = parseFloat(Math.min(units, cfg.maxUnits).toFixed(2));
+    const kellyUnits = (plan.bankroll * plan.kelly) / 100;
+    let units = ev > 0 ? (kellyUnits * Math.min(ev, evCap)) / (odds - 1) : 0;
+    units = parseFloat(Math.min(units, plan.maxUnits).toFixed(2));
+    // Unit value: OddsHub's "1 unit is worth", else the popup's (fallback).
+    const uv = plan.unitValue > 0 ? plan.unitValue : cfg.unitValue;
     let euros = null;
-    if (units > 0 && cfg.unitValue > 0) {
-      const raw = units * cfg.unitValue;
+    if (units > 0 && uv > 0) {
+      const raw = units * uv;
       euros = bookie.integer
-        ? Math.min(Math.round(raw), Math.floor(cfg.maxUnits * cfg.unitValue + 1e-9))
+        ? Math.min(Math.round(raw), Math.floor(plan.maxUnits * uv + 1e-9))
         : parseFloat(raw.toFixed(2));
     }
     // Text to paste in the stake field.
@@ -402,17 +407,20 @@
       type: 'bookieReading',
       reading: {
         bookie: bookieKey, name: bookie.name, odds, fair: pending.fair,
-        ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText, currency: cfg.currency,
+        ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText,
+        currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
         ts: Date.now(), pendingTs: pending.ts,
       },
     });
   }
 
-  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, bookieCopy: true };
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, bookieCopy: true };
+  const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
-  chrome.storage.local.get('pendingBet', (o) => { pending = o.pendingBet || null; });
+  chrome.storage.local.get(['pendingBet', 'ohPlan'], (o) => { pending = o.pendingBet || null; setPlan(o.ohPlan); });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area === 'sync') for (const k of Object.keys(ch)) cfg && (cfg[k] = ch[k].newValue);
+    if (area === 'local' && ch.ohPlan) { setPlan(ch.ohPlan.newValue); lastSent = ''; }
     if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; }
   });
   setInterval(tick, 700);

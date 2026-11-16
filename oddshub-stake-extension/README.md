@@ -1,26 +1,28 @@
 # OddsHub Stake Cap (extensión de Chrome/Edge/Brave)
 
-Ajusta el stake que calcula OddsHub (Kelly 25 % sobre 100 u) a lo que de verdad
-hay que apostar.
+Vigilante sobre el plan de stake de OddsHub. Todo lo que OddsHub ya sabe hacer
+(tope por apuesta, valor de la unidad, fracción de Kelly) se configura en
+OddsHub (Ajustes → Staking plan) y la extensión no lo repite. Así OddsHub
+funciona igual en el móvil, sin la extensión.
+
+La extensión **lee ese plan de OddsHub** cada vez que abres Ajustes → Staking
+plan (banca, Kelly, máximo por apuesta y "1 unit is worth"). El icono muestra
+el plan leído.
 
 ## En el terminal
-- **EV > 20 %:** el stake se recalcula como si el EV fuera del 20 %
-  (stake de OddsHub × 20 / EV), porque esos EV suelen estar inflados.
-- **Tope:** después se limita a 2u. Los stakes ajustados salen en naranja.
+- **EV > 20 %:** el stake se recalcula como Kelly con el EV limitado al 20 %,
+  a partir de la cuota, y nunca por encima del stake de OddsHub (así su tope
+  por apuesta se mantiene). Si OddsHub muestra el dinero, también se ajusta.
 - **Avisos:** `⚠ EV>20` y `⚠ cuota>5` en rojo. La cuota se deduce de
   `fair × (1 + EV)`.
-- **Dinero:** con el valor de la unidad puesto, `stake 2u · 25€`, redondeado a
-  un decimal.
 - Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
   ha cambiado.
 
 ## En la ventana Track bet
-- El campo **Stake** se ajusta solo con las mismas reglas (EV 20 % y tope 2u)
-  cada vez que OddsHub lo rellena, también al cambiar la cuota. Así se registra
-  lo que realmente apuestas.
-- La etiqueta muestra `STAKE → 2u · 25€ (OddsHub 4.29u)` y los avisos.
+- Con EV > 20 %, el campo **Stake** se ajusta solo con la misma regla cada vez
+  que OddsHub lo rellena. La etiqueta muestra `STAKE → 1.4u (OddsHub 2u)`.
 - Si escribes tú un stake, o el dinero en la casilla de debajo, se respeta tal
-  cual aunque pase de 2u.
+  cual.
 
 ## Enlaces de Retabet
 Los enlaces a `apuestas.retabet.es` se abren en `madrid.retabet.es`, con la
@@ -60,8 +62,10 @@ Si algo no funciona, abre el icono → **Diagnóstico casa de apuestas**: dice e
 paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al chat.
 
 ## Ajustes (icono de la extensión)
-Tope en unidades, valor de 1 unidad y moneda, EV máximo para el stake (0 =
-desactivado) y cuota a partir de la que avisa (0 = desactivado).
+EV máximo para el stake (0 = desactivado), cuota a partir de la que avisa
+(0 = desactivado), abrir Track al pulsar el enlace, copiar el stake en la casa
+y la redirección de Retabet. El valor de la unidad del icono solo se usa si no
+lo tienes puesto en OddsHub.
 
 ## Instalación
 1. Descarga esta carpeta (`oddshub-stake-extension/`).

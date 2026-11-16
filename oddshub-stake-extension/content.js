@@ -1,20 +1,30 @@
-// OddsHub Stake Cap
+// OddsHub Stake Cap — a watchdog on top of OddsHub's own staking plan.
 //
-// Terminal rows: rewrites "stake X.XXu" with the stake to actually bet:
-//   - if EV > evCap (20 %), the stake is resized as if EV were evCap
-//     (Kelly is linear in EV, so site stake * evCap / EV);
-//   - then capped at maxUnits (2u);
-//   - optional money figure and warnings for EV > evCap and odds > oddsWarn.
-// Track bet dialog: the same sizing is written into the Stake input itself,
-// plus a money box to enter what was really bet.
+// Everything OddsHub can do itself (max per bet, unit value, Kelly fraction)
+// is left to OddsHub, so the site behaves the same on the phone without the
+// extension. The extension only adds what OddsHub has no setting for:
+//   - EV > evCap (20 %): the stake is recalculated as Kelly with EV set to the
+//     cap, never above OddsHub's own stake (so its max per bet still holds);
+//   - warnings for EV > evCap and odds > oddsWarn;
+//   - Track bet: the same recalculation in the Stake input, and a money box.
+// The staking plan (bankroll, Kelly fraction, max per bet, unit value) is read
+// from OddsHub's Settings → Staking plan panel whenever it is open.
 //
 // Rows are handled through text nodes only, so nothing depends on the site's
 // class names and no elements are inserted into the table.
 (() => {
   'use strict';
 
-  const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true };
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true };
   let cfg = { ...DEFAULTS };
+
+  // OddsHub's staking plan, read from its settings panel (see readPlanPanel).
+  const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
+  let plan = { ...PLAN_DEFAULTS };
+  const kellyUnits = () => (plan.bankroll * plan.kelly) / 100;
+  // Unit value: OddsHub's "1 unit is worth", else the popup's (fallback).
+  const unitValue = () => (plan.unitValue > 0 ? plan.unitValue : cfg.unitValue);
+  const currency = () => (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency);
 
   // text node -> { original, written, key }
   const touched = new Map();
@@ -41,8 +51,20 @@
     return String(sample).includes(',') ? out.replace('.', ',') : out;
   }
 
-  function money(units, sample) {
-    return cfg.unitValue > 0 ? ' · ' + fmt(units * cfg.unitValue, sample, 1) + cfg.currency : '';
+  // Decimals OddsHub used for a stake ("1.5" -> 1, "2.95" or "2" -> 2).
+  function decimalsOf(numStr) {
+    const d = (String(numStr).split(/[.,]/)[1] || '').length;
+    return d === 1 ? 1 : 2;
+  }
+
+  // A money figure OddsHub may show next to the stake ("(€10)", "10 €").
+  const MONEY_RE = /([€$£])\s?(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s?([€$£])/;
+  function rescaleMoney(text, factor) {
+    return text.replace(MONEY_RE, (all, s1, n1, n2, s2) => {
+      const n = n1 || n2;
+      const v = fmt(parseNum(n) * factor, n, 2);
+      return s1 ? s1 + (all.includes(s1 + ' ') ? ' ' : '') + v : v + (all.includes(' ' + s2) ? ' ' : '') + s2;
+    });
   }
 
   // ---------- sizing ----------
@@ -51,24 +73,19 @@
     return cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
   }
 
-  // site: stake in units as OddsHub computed it. ctx: { ev, odds } or null.
-  // OddsHub staking plan: Kelly 25 % of a 100u bankroll (Settings → Staking plan).
-  const KELLY_UNITS = 25;
-
-  function sizeStake(site, ctx) {
+  // site: stake in units as OddsHub computed it (its max per bet already
+  // applied). ctx: { ev, odds } or null. Only EV above the cap changes it:
+  // Kelly with EV set to the cap, computed from the odds (scaling OddsHub's
+  // stake would be wrong once OddsHub has capped it), and never above
+  // OddsHub's own stake, so its max per bet still holds.
+  function sizeStake(site, ctx, decimals = 2) {
     let target = site;
     const evCapped = !!(ctx && ctx.ev > evCapFrac());
     if (evCapped) {
-      // Kelly with EV capped, from the odds. Scaling OddsHub's stake instead
-      // would be wrong when OddsHub has already capped it ("Max per bet").
-      target = ctx.odds > 1
-        ? (KELLY_UNITS * evCapFrac()) / (ctx.odds - 1)
-        : (site * evCapFrac()) / ctx.ev;
+      const k = ctx.odds > 1 ? (kellyUnits() * evCapFrac()) / (ctx.odds - 1) : (site * evCapFrac()) / ctx.ev;
+      target = Math.min(site, parseFloat(k.toFixed(decimals)));
     }
-    const capped = target > cfg.maxUnits;
-    if (capped) target = cfg.maxUnits;
-    target = parseFloat(target.toFixed(2));
-    return { site, target, evCapped, capped, adjusted: target < site - 0.005 };
+    return { site, target, evCapped, adjusted: target < site - 0.005 };
   }
 
   function warnings(ctx) {
@@ -81,8 +98,7 @@
 
   function describe(s, ctx) {
     const parts = ['OddsHub: ' + fmt(s.site) + 'u'];
-    if (s.evCapped) parts.push('EV ' + fmt(ctx.ev * 100, '.', 1) + '% → stake calculado con EV ' + cfg.evCap + '%');
-    if (s.capped) parts.push('tope ' + cfg.maxUnits + 'u');
+    if (s.evCapped) parts.push('EV ' + fmt(ctx.ev * 100, '.', 1) + '% → stake calculado con EV ' + cfg.evCap + '%: ' + fmt(s.target) + 'u');
     if (ctx && cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) parts.push('cuota ' + fmt(ctx.odds) + ' > ' + cfg.oddsWarn);
     return 'Stake ' + parts.join(' · ');
   }
@@ -180,10 +196,13 @@
         const ctx = rowContext(node);
         const key = ctxKey(ctx) + '|' + m[2];
         if (upToDate(node, key)) continue;
-        const s = sizeStake(parseNum(m[2]), ctx);
+        const s = sizeStake(parseNum(m[2]), ctx, decimalsOf(m[2]));
         if (!isFinite(s.site)) continue;
-        const text = m[1] + fmt(s.target, m[2]) + m[3] + money(s.target, m[2]) + warnings(ctx);
-        writeNode(node, src.replace(STAKE_INLINE_RE, text), key);
+        const at = src.search(STAKE_INLINE_RE) + m[0].length;
+        let rest = src.slice(at);
+        if (s.adjusted && s.site > 0) rest = rescaleMoney(rest, s.target / s.site);
+        const text = src.slice(0, at - m[0].length) + m[1] + fmt(s.target, m[2]) + m[3] + rest.replace(/\s+$/, '') + warnings(ctx);
+        writeNode(node, text, key);
         markParent(node, s, ctx);
         continue;
       }
@@ -199,7 +218,7 @@
   function rewriteAfterLabel(node) {
     const probe = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     probe.currentNode = node;
-    const [a, b] = nextTextNodes(probe, 2);
+    const [a, b, c] = nextTextNodes(probe, 3);
     if (!a) return false;
     const aSrc = siteText(a);
 
@@ -210,9 +229,15 @@
     const ctx = rowContext(node);
     const key = ctxKey(ctx) + '|' + mm[2];
     if (upToDate(a, key)) return true;
-    const s = sizeStake(parseNum(mm[2]), ctx);
+    const s = sizeStake(parseNum(mm[2]), ctx, decimalsOf(mm[2]));
     if (!isFinite(s.site)) return false;
-    const extra = money(s.target, mm[2]) + warnings(ctx);
+    const extra = warnings(ctx);
+    // OddsHub's money figure, if it sits in the next text node: rescale it too.
+    const moneyNode = split ? c : b;
+    if (moneyNode && MONEY_RE.test(siteText(moneyNode)) && siteText(moneyNode).length < 24) {
+      const src = siteText(moneyNode);
+      writeNode(moneyNode, s.adjusted && s.site > 0 ? rescaleMoney(src, s.target / s.site) : src, key);
+    }
     if (split) {
       // "2.95" + "u" in separate text nodes: extras go after the "u".
       writeNode(a, mm[1] + fmt(s.target, mm[2]) + mm[3], key);
@@ -314,8 +339,8 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  // Keep the Stake input at the sized value (EV cap + 2u cap) whenever the
-  // value comes from OddsHub. Values the user typed are left alone.
+  // Keep the Stake input at the EV-capped value whenever the value comes from
+  // OddsHub. Values the user typed are left alone.
   function manageStakeInput(input, rec, ctx) {
     const cur = input.value.trim();
     if (!NUM_VALUE_RE.test(cur)) { rec.sizing = null; return; }
@@ -331,7 +356,7 @@
       site = parseNum(cur); // fresh value from OddsHub
     }
 
-    const s = sizeStake(site, ctx);
+    const s = sizeStake(site, ctx, decimalsOf(cur));
     rec.user = null;
     rec.site = site;
     rec.ev = ctx ? ctx.ev : null;
@@ -360,13 +385,12 @@
     const cur = NUM_VALUE_RE.test(input.value) ? parseNum(input.value) : null;
     const s = rec.sizing;
     let suffix = '';
-    if (cur !== null && ((s && s.adjusted) || cfg.unitValue > 0)) suffix += ' → ' + fmt(cur) + 'u' + money(cur, '.');
-    if (s && s.adjusted) suffix += ' (OddsHub ' + fmt(s.site) + 'u)';
+    if (cur !== null && s && s.adjusted) suffix += ' → ' + fmt(cur) + 'u (OddsHub ' + fmt(s.site) + 'u)';
     suffix += warnings(ctx);
     const next = suffix ? base + suffix : siteText(node);
     if (next !== node.nodeValue) writeNode(node, next, 'dialog');
     // A stake typed by the user is shown as is: only warnings, no sizing marks.
-    const asIs = cur !== null ? { site: cur, target: cur, evCapped: false, capped: false, adjusted: false } : null;
+    const asIs = cur !== null ? { site: cur, target: cur, evCapped: false, adjusted: false } : null;
     markParent(node, s || asIs, ctx);
   }
 
@@ -382,7 +406,7 @@
 
   function syncMoneyField(input) {
     let rec = moneyFields.get(input);
-    if (!(cfg.unitValue > 0)) { if (rec) removeMoneyField(input); return; }
+    if (!(unitValue() > 0)) { if (rec) removeMoneyField(input); return; }
     if (rec && !rec.wrap.isConnected) { moneyFields.delete(input); rec = null; }
 
     if (!rec) {
@@ -402,8 +426,8 @@
       rec = { wrap, field, unit, lastUnits: null };
       field.addEventListener('input', () => {
         const amount = parseNum(field.value.trim());
-        if (!(cfg.unitValue > 0) || !isFinite(amount) || amount < 0) return;
-        rec.lastUnits = String(parseFloat((amount / cfg.unitValue).toFixed(2)));
+        if (!(unitValue() > 0) || !isFinite(amount) || amount < 0) return;
+        rec.lastUnits = String(parseFloat((amount / unitValue()).toFixed(2)));
         const sr = stakeRec(input);
         sr.user = rec.lastUnits; // what was really bet: never resized
         sr.ours = null;
@@ -413,7 +437,7 @@
       moneyFields.set(input, rec);
     }
 
-    rec.unit.textContent = cfg.currency + ' apostados';
+    rec.unit.textContent = currency() + ' apostados';
     rec.field.placeholder = 'dinero';
     // If the stake was changed by the site or by hand, the typed money is stale.
     if (document.activeElement !== rec.field && rec.lastUnits !== null &&
@@ -546,7 +570,7 @@
     }
     appliedReading = rKey;
     if (r.units > 0) {
-      const units = r.euros != null && cfg.unitValue > 0 ? r.euros / cfg.unitValue : r.units;
+      const units = r.euros != null && unitValue() > 0 ? r.euros / unitValue() : r.units;
       const v = String(parseFloat(units.toFixed(2)));
       const sr = stakeRec(input);
       sr.user = v; // the amount really bet: never resized
@@ -557,6 +581,48 @@
       if (mf && r.euros != null) { mf.field.value = String(r.euros); mf.lastUnits = v; }
     }
     return true;
+  }
+
+  // ---------- OddsHub's staking plan ----------
+
+  // Reads Settings → Staking plan while it is open: "Bankroll (units)",
+  // "Kelly fraction (%)", "Max per bet (units)" and "1 unit is worth"
+  // (amount + currency select). Stored for the bookmaker pages too.
+  let lastPlanCheck = 0;
+  function readPlanPanel() {
+    if (Date.now() - lastPlanCheck < 1500) return;
+    lastPlanCheck = Date.now();
+    const maxLab = findLabelText(document.body, /^\s*max per bet\s*\(units\)\s*$/i);
+    if (!maxLab) return;
+    const field = (re) => {
+      const l = findLabelText(document.body, re);
+      const i = l && findInputForLabel(l);
+      return i ? parseNum(i.value) : NaN;
+    };
+    const bankroll = field(/^\s*bankroll\s*\(units\)\s*$/i);
+    const kelly = field(/^\s*kelly fraction\s*\(%\)\s*$/i);
+    const maxUnits = field(/^\s*max per bet\s*\(units\)\s*$/i);
+    if (!(bankroll > 0 && kelly > 0 && kelly <= 100 && maxUnits > 0)) return;
+    let uv = 0, cur = '';
+    const unitLab = findLabelText(document.body, /^\s*1 unit is worth\s*$/i);
+    if (unitLab) {
+      const inp = findInputForLabel(unitLab);
+      uv = inp ? parseNum(inp.value) || 0 : 0;
+      let box = unitLab.parentElement;
+      for (let i = 0; box && i < 4 && !box.querySelector('select'); i++) box = box.parentElement;
+      const sel = box && box.querySelector('select');
+      const t = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].text + ' ' + sel.value : '';
+      cur = /€|eur/i.test(t) ? '€' : /\$|usd/i.test(t) ? '$' : /£|gbp/i.test(t) ? '£' : '';
+      if (!cur) uv = 0; // no currency chosen: OddsHub shows no money
+    }
+    const next = { bankroll, kelly, maxUnits, unitValue: uv, currency: cur };
+    if (JSON.stringify(next) === JSON.stringify(plan)) return;
+    try { chrome.storage.local.set({ ohPlan: { ...next, ts: Date.now() } }); } catch (e) { /* orphaned */ }
+  }
+
+  function setPlan(p) {
+    plan = { ...PLAN_DEFAULTS, ...(p || {}) };
+    delete plan.ts;
   }
 
   // ---------- lifecycle ----------
@@ -619,6 +685,7 @@
       if (dead) return;
       prune();
       scan();
+      readPlanPanel();
     }, 120);
   }
 
@@ -638,7 +705,6 @@
   function applySettings(next) {
     restoreAll();
     cfg = { ...DEFAULTS, ...next };
-    cfg.maxUnits = num(cfg.maxUnits, DEFAULTS.maxUnits) || DEFAULTS.maxUnits;
     cfg.unitValue = num(cfg.unitValue, 0);
     cfg.evCap = num(cfg.evCap, DEFAULTS.evCap);
     cfg.oddsWarn = num(cfg.oddsWarn, DEFAULTS.oddsWarn);
@@ -661,8 +727,18 @@
 
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
     chrome.storage.sync.get(DEFAULTS, applySettings);
-    chrome.storage.local.get('bookieReading', (o) => { lastReading = o.bookieReading || null; });
+    chrome.storage.local.get(['bookieReading', 'ohPlan'], (o) => {
+      lastReading = o.bookieReading || null;
+      setPlan(o.ohPlan);
+      restoreAll();
+      scan();
+    });
     chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes.ohPlan) {
+        setPlan(changes.ohPlan.newValue);
+        restoreAll();
+        schedule();
+      }
       if (area === 'local' && changes.bookieReading) {
         lastReading = changes.bookieReading.newValue || null;
         schedule();

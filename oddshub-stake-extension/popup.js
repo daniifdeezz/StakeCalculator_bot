@@ -1,11 +1,10 @@
-const DEFAULTS = { maxUnits: 2, unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true };
+const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true };
 const $ = (id) => document.getElementById(id);
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
   $('enabled').checked = cfg.enabled;
   $('bookieCopy').checked = cfg.bookieCopy;
   $('autoTrack').checked = cfg.autoTrack;
-  $('maxUnits').value = cfg.maxUnits;
   $('unitValue').value = cfg.unitValue || '';
   $('currency').value = cfg.currency;
   $('evCap').value = cfg.evCap || '';
@@ -13,21 +12,27 @@ chrome.storage.sync.get(DEFAULTS, (cfg) => {
 });
 
 function save() {
-  const maxUnits = parseFloat(String($('maxUnits').value).replace(',', '.'));
-  if (!(maxUnits > 0)) { $('status').textContent = 'Tope no válido'; return; }
   const unitValue = parseFloat(String($('unitValue').value).replace(',', '.')) || 0;
   if (unitValue < 0) { $('status').textContent = 'Valor de unidad no válido'; return; }
   const currency = $('currency').value.trim();
   const evCap = parseFloat(String($('evCap').value).replace(',', '.')) || 0;
   const oddsWarn = parseFloat(String($('oddsWarn').value).replace(',', '.')) || 0;
   if (evCap < 0 || oddsWarn < 0) { $('status').textContent = 'Valor no válido'; return; }
-  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, maxUnits, unitValue, currency, evCap, oddsWarn }, () => {
+  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, unitValue, currency, evCap, oddsWarn }, () => {
     $('status').textContent = 'Guardado';
     setTimeout(() => ($('status').textContent = ''), 1200);
   });
 }
 
 $('enabled').addEventListener('change', save);
+
+// OddsHub's staking plan, as last read from its settings panel.
+chrome.storage.local.get('ohPlan', ({ ohPlan: p }) => {
+  $('plan').textContent = p
+    ? `Plan de OddsHub: banca ${p.bankroll}u · Kelly ${p.kelly} % · máx. ${p.maxUnits}u` +
+      (p.unitValue > 0 ? ` · 1u = ${p.unitValue} ${p.currency}` : ' · sin valor de unidad')
+    : 'Plan de OddsHub sin leer: abre Ajustes → Staking plan en OddsHub (se usa 100u · Kelly 25 % · máx. 2u).';
+});
 $('bookieCopy').addEventListener('change', save);
 $('autoTrack').addEventListener('change', save);
 
@@ -74,7 +79,6 @@ $('retabetMadrid').addEventListener('change', () => {
     }
   );
 });
-$('maxUnits').addEventListener('change', save);
 $('unitValue').addEventListener('change', save);
 $('currency').addEventListener('change', save);
 $('evCap').addEventListener('change', save);

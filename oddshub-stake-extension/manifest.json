@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "OddsHub Stake Cap",
-  "version": "1.13.1",
-  "description": "Ajusta el stake del terminal de oddshub.io (tope 2u, EV máx. 20 %), copia el importe en Retabet, PokerStars, Betfair y Luckia y lleva los enlaces de Retabet a madrid.retabet.es.",
+  "version": "1.14.0",
+  "description": "Vigilante para el terminal de oddshub.io: recalcula el stake con EV de más del 20 %, avisa de cuotas altas, copia el importe en Retabet, PokerStars, Betfair y Luckia y lleva los enlaces de Retabet a madrid.retabet.es.",
   "permissions": [
     "storage",
     "declarativeNetRequest",
