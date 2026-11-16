@@ -51,6 +51,13 @@
     return String(sample).includes(',') ? out.replace('.', ',') : out;
   }
 
+  // Money next to the stake: OddsHub only shows it once a bet is tracked, so
+  // the extension adds it in the rows and in Track bet (rounded to 0.1).
+  function money(units, sample) {
+    const uv = unitValue();
+    return uv > 0 ? ' · ' + fmt(units * uv, sample, 1) + currency() : '';
+  }
+
   // Decimals OddsHub used for a stake ("1.5" -> 1, "2.95" or "2" -> 2).
   function decimalsOf(numStr) {
     const d = (String(numStr).split(/[.,]/)[1] || '').length;
@@ -201,7 +208,8 @@
         const at = src.search(STAKE_INLINE_RE) + m[0].length;
         let rest = src.slice(at);
         if (s.adjusted && s.site > 0) rest = rescaleMoney(rest, s.target / s.site);
-        const text = src.slice(0, at - m[0].length) + m[1] + fmt(s.target, m[2]) + m[3] + rest.replace(/\s+$/, '') + warnings(ctx);
+        const own = MONEY_RE.test(rest) ? '' : money(s.target, m[2]); // only if OddsHub shows none
+        const text = src.slice(0, at - m[0].length) + m[1] + fmt(s.target, m[2]) + m[3] + rest.replace(/\s+$/, '') + own + warnings(ctx);
         writeNode(node, text, key);
         markParent(node, s, ctx);
         continue;
@@ -231,10 +239,11 @@
     if (upToDate(a, key)) return true;
     const s = sizeStake(parseNum(mm[2]), ctx, decimalsOf(mm[2]));
     if (!isFinite(s.site)) return false;
-    const extra = warnings(ctx);
     // OddsHub's money figure, if it sits in the next text node: rescale it too.
     const moneyNode = split ? c : b;
-    if (moneyNode && MONEY_RE.test(siteText(moneyNode)) && siteText(moneyNode).length < 24) {
+    const siteMoney = !!(moneyNode && MONEY_RE.test(siteText(moneyNode)) && siteText(moneyNode).length < 24);
+    const extra = (siteMoney ? '' : money(s.target, mm[2])) + warnings(ctx);
+    if (siteMoney) {
       const src = siteText(moneyNode);
       writeNode(moneyNode, s.adjusted && s.site > 0 ? rescaleMoney(src, s.target / s.site) : src, key);
     }
@@ -385,7 +394,8 @@
     const cur = NUM_VALUE_RE.test(input.value) ? parseNum(input.value) : null;
     const s = rec.sizing;
     let suffix = '';
-    if (cur !== null && s && s.adjusted) suffix += ' → ' + fmt(cur) + 'u (OddsHub ' + fmt(s.site) + 'u)';
+    if (cur !== null && ((s && s.adjusted) || unitValue() > 0)) suffix += ' → ' + fmt(cur) + 'u' + money(cur, '.');
+    if (cur !== null && s && s.adjusted) suffix += ' (OddsHub ' + fmt(s.site) + 'u)';
     suffix += warnings(ctx);
     const next = suffix ? base + suffix : siteText(node);
     if (next !== node.nodeValue) writeNode(node, next, 'dialog');
@@ -559,16 +569,30 @@
   // Fill Track bet with the odds read on the bookmaker and the stake really
   // bet (the amount copied to the clipboard). Returns true while it is still
   // filling, so the rest of the dialog logic waits for the next pass.
+  // Why the last reading did (not) fill Track bet, for the diagnostics.
+  let lastFillNote = '';
+  function fillNote(state) {
+    if (state === lastFillNote) return;
+    lastFillNote = state;
+    try { chrome.storage.local.set({ trackFill: { state, ts: Date.now() } }); } catch (e) { /* orphaned */ }
+  }
+
   function applyReading(input, ctx) {
     const r = lastReading;
     const rKey = r && r.pendingTs + '|' + r.odds + '|' + r.units + '|' + r.euros;
     if (!r || rKey === appliedReading || Date.now() - r.ts > READING_MAX_AGE) return false;
-    if (!ctx || !ctx.oddsInput || !(ctx.fair > 1) || Math.abs(ctx.fair - r.fair) > 0.006) return false;
+    if (!ctx || !ctx.oddsInput) { fillNote('Track abierto pero sin campo de cuota reconocible'); return false; }
+    if (!(ctx.fair > 1)) { fillNote('Track abierto pero no encuentro su "fair"'); return false; }
+    if (Math.abs(ctx.fair - r.fair) > 0.006) {
+      fillNote('el Track abierto es de otra apuesta (fair ' + ctx.fair + ', la lectura es de fair ' + r.fair + ')');
+      return false;
+    }
     if (Math.abs(parseNum(ctx.oddsInput.value) - r.odds) > 1e-9) {
       setSiteInput(ctx.oddsInput, String(r.odds));
       return true;
     }
     appliedReading = rKey;
+    fillNote('rellenado: cuota ' + r.odds + (r.units > 0 ? ', ' + r.units + 'u' : ', sin valor'));
     if (r.units > 0) {
       const units = r.euros != null && unitValue() > 0 ? r.euros / unitValue() : r.units;
       const v = String(parseFloat(units.toFixed(2)));

@@ -13,6 +13,9 @@ el plan leído.
 - **EV > 20 %:** el stake se recalcula como Kelly con el EV limitado al 20 %,
   a partir de la cuota, y nunca por encima del stake de OddsHub (así su tope
   por apuesta se mantiene). Si OddsHub muestra el dinero, también se ajusta.
+- **Dinero:** `stake 1.4u · 7€`, con el valor de la unidad de OddsHub. OddsHub
+  solo lo muestra una vez registrada la apuesta; si algún día lo muestra en la
+  fila, la extensión no lo repite.
 - **Avisos:** `⚠ EV>20` y `⚠ cuota>5` en rojo. La cuota se deduce de
   `fair × (1 + EV)`.
 - Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
@@ -20,7 +23,8 @@ el plan leído.
 
 ## En la ventana Track bet
 - Con EV > 20 %, el campo **Stake** se ajusta solo con la misma regla cada vez
-  que OddsHub lo rellena. La etiqueta muestra `STAKE → 1.4u (OddsHub 2u)`.
+  que OddsHub lo rellena. La etiqueta muestra el stake y el dinero
+  (`STAKE → 1.4u · 7€`) y, si se ha ajustado, el de OddsHub (`(OddsHub 2u)`).
 - Si escribes tú un stake, o el dinero en la casilla de debajo, se respeta tal
   cual.
 

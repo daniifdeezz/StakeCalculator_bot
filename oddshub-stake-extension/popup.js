@@ -43,9 +43,10 @@ function ago(ts) {
   return s < 60 ? `hace ${s} s` : `hace ${Math.round(s / 60)} min`;
 }
 let diagRaw = {};
-chrome.storage.local.get(['pendingBet', 'bookieStatus', 'bookieReading', 'lastClick', 'ohScript'], (o) => {
+chrome.storage.local.get(['pendingBet', 'bookieStatus', 'bookieReading', 'lastClick', 'ohScript', 'ohPlan', 'trackFill'], (o) => {
   diagRaw = { version: chrome.runtime.getManifest().version, ...o };
-  const p = o.pendingBet, st = o.bookieStatus, r = o.bookieReading, c = o.lastClick, sc = o.ohScript;
+  chrome.storage.sync.get(null, (c) => { diagRaw.settings = c; });
+  const p = o.pendingBet, st = o.bookieStatus, r = o.bookieReading, c = o.lastClick, sc = o.ohScript, tf = o.trackFill;
   const lines = [];
   const v = chrome.runtime.getManifest().version;
   lines.push('0. OddsHub: ' + (sc ? `versión ${sc.version} cargada ${ago(sc.ts)}` + (sc.version !== v ? ` ⚠ recarga el terminal (actual ${v})` : '') : 'el terminal no ha cargado la extensión'));
@@ -55,7 +56,8 @@ chrome.storage.local.get(['pendingBet', 'bookieStatus', 'bookieReading', 'lastCl
   if (!st) lines.push('2. En la casa: la extensión no ha llegado a ejecutarse allí');
   else if (st.state === 'buscando') lines.push(`2. ${where}: ${typeof st.detail === 'string' ? st.detail : 'no encuentra el boleto'} (${ago(st.ts)})`);
   else lines.push(`2. ${where}: ${st.detail} (${ago(st.ts)})`);
-  lines.push('3. Última lectura: ' + (r ? `${r.odds} → ${r.units}u → ${r.euros == null ? '¿valor unidad?' : r.euros + ' ' + r.currency} (${ago(r.ts)})` : 'ninguna'));
+  lines.push('3. Última lectura: ' + (r ? `${r.odds} → ${r.units}u → ${r.euros == null ? 'sin valor de unidad: no se copia' : r.euros + ' ' + r.currency} (${ago(r.ts)})` : 'ninguna'));
+  lines.push('4. Track bet: ' + (tf ? `${tf.state} (${ago(tf.ts)})` : 'todavía no ha intentado rellenarlo'));
   $('diagText').textContent = lines.join('\n');
 });
 $('diagCopy').addEventListener('click', () => {
