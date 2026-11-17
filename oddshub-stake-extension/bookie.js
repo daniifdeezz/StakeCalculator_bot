@@ -444,6 +444,11 @@
   let ov = null;            // { host, root, el: {...}, pendingTs, edited }
   let dismissedTs = 0;      // pending.ts of a card the user closed
   let minimized = false;
+  // Card position for this bookmaker: distance to the right and bottom edges,
+  // stored per site so each bookmaker keeps its own spot.
+  const SITE = baseDomain(location.hostname);
+  const POS_DEFAULT = { right: 16, bottom: 16 };
+  let pos = { ...POS_DEFAULT };
 
   const fmtN = (v, d = 2) => String(parseFloat(v.toFixed(d)));
   const moneyText = (s) => (s.euros == null ? '' : ' · ' + (bookie.integer ? String(s.euros) : s.euros.toFixed(2).replace('.', bookie.decimal || ',')) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency));
@@ -463,7 +468,8 @@
     .card { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; width: 270px;
       background: #15171c; color: #e8e8e8; border: 1px solid #2c313a; border-radius: 10px;
       box-shadow: 0 8px 24px rgba(0,0,0,.45); font: 13px/1.35 system-ui, -apple-system, Segoe UI, sans-serif; }
-    .hd { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid #2c313a; cursor: pointer; }
+    .hd { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid #2c313a;
+      cursor: move; user-select: none; touch-action: none; }
     .hd .t { flex: 1; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #9aa3ad; }
     .hd button { all: unset; cursor: pointer; color: #9aa3ad; padding: 0 4px; font-size: 15px; }
     .hd button:hover { color: #fff; }
@@ -486,7 +492,7 @@
     .copy { all: unset; cursor: pointer; text-align: center; padding: 6px; border-radius: 6px;
       background: #2563eb; color: #fff; font-weight: 600; font-size: 12px; }
     .copy[disabled] { opacity: .4; cursor: default; }
-    .pill { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; cursor: pointer;
+    .pill { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; cursor: pointer; user-select: none; touch-action: none;
       background: #15171c; color: #e8e8e8; border: 1px solid #2c313a; border-radius: 999px;
       padding: 6px 12px; font: 12px system-ui, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
     .pill b { color: #3ec5e0; }
@@ -507,8 +513,12 @@
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
     el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
     q('.min').addEventListener('click', (e) => { e.stopPropagation(); setMin(true); });
-    q('.hd').addEventListener('click', () => setMin(true));
-    el.pill.addEventListener('click', () => setMin(false));
+    makeDraggable(q('.hd'), el.card, null);
+    makeDraggable(el.pill, el.pill, () => setMin(false)); // a click (no drag) on the pill expands it
+    q('.hd').addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      savePos({ ...POS_DEFAULT }); // double click on the bar: back to the corner
+    });
     q('.x').addEventListener('click', (e) => {
       e.stopPropagation();
       dismissedTs = pending.ts;
@@ -526,6 +536,73 @@
     (document.body || document.documentElement).appendChild(host);
     return o;
   }
+
+  // Keep the card on screen whatever the window size.
+  function clampPos(p, el) {
+    const w = (el && el.offsetWidth) || 270;
+    const h = (el && el.offsetHeight) || 40;
+    return {
+      right: Math.max(0, Math.min(p.right, window.innerWidth - w)),
+      bottom: Math.max(0, Math.min(p.bottom, window.innerHeight - Math.min(h, 60))),
+    };
+  }
+
+  function applyPos() {
+    if (!ov) return;
+    for (const el of [ov.el.card, ov.el.pill]) {
+      const p = clampPos(pos, el.style.display === 'none' ? null : el);
+      el.style.left = el.style.top = '';
+      el.style.right = p.right + 'px';
+      el.style.bottom = p.bottom + 'px';
+    }
+  }
+
+  function savePos(p) {
+    pos = p;
+    applyPos();
+    chrome.storage.local.get('cardPos', (o) => {
+      const all = o.cardPos || {};
+      all[SITE] = p;
+      chrome.storage.local.set({ cardPos: all });
+    });
+  }
+
+  // Drag `target` by `handle`; on release the new spot is saved for this site.
+  // `onClick` runs instead when the pointer did not really move.
+  function makeDraggable(handle, target, onClick) {
+    let start = null;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      const r = target.getBoundingClientRect();
+      start = { x: e.clientX, y: e.clientY, left: r.left, top: r.top, w: r.width, h: r.height, moved: false };
+      handle.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!start) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!start.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      start.moved = true;
+      const left = Math.max(0, Math.min(start.left + dx, window.innerWidth - start.w));
+      const top = Math.max(0, Math.min(start.top + dy, window.innerHeight - Math.min(start.h, 60)));
+      target.style.right = target.style.bottom = 'auto';
+      target.style.left = left + 'px';
+      target.style.top = top + 'px';
+    });
+    const end = (e) => {
+      if (!start) return;
+      const s = start;
+      start = null;
+      try { handle.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
+      if (!s.moved) { if (onClick) onClick(); return; }
+      const r = target.getBoundingClientRect();
+      savePos({ right: Math.round(window.innerWidth - r.right), bottom: Math.round(window.innerHeight - r.bottom) });
+    };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  }
+
+  window.addEventListener('resize', applyPos);
 
   function setMin(v) {
     minimized = v;
@@ -610,6 +687,7 @@
     updateCalc();
     ov.el.card.style.display = minimized ? 'none' : '';
     ov.el.pill.style.display = minimized ? '' : 'none';
+    applyPos();
     ov.el.pill.textContent = '';
     ov.el.pill.append((p.bet || 'Apuesta') + ' · ');
     const pb = document.createElement('b'); pb.textContent = '@' + (p.price ? fmtN(p.price) : '—');
@@ -619,7 +697,8 @@
   const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
-  chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin'], (o) => {
+  chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin', 'cardPos'], (o) => {
+    pos = { ...POS_DEFAULT, ...((o.cardPos || {})[SITE] || {}) };
     pending = o.pendingBet || null;
     setPlan(o.ohPlan);
     dismissedTs = o.overlayDismissed || 0;
@@ -631,6 +710,7 @@
     if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; slipOdds = null; }
     if (area === 'local' && ch.overlayDismissed) dismissedTs = ch.overlayDismissed.newValue || 0;
     if (area === 'local' && ch.overlayMin) minimized = !!ch.overlayMin.newValue;
+    if (area === 'local' && ch.cardPos) pos = { ...POS_DEFAULT, ...((ch.cardPos.newValue || {})[SITE] || {}) };
     if (cfg && !document.hidden) renderOverlay();
   });
   setInterval(tick, 700);

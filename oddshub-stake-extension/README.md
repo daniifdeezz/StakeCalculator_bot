@@ -49,7 +49,10 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
 - Calcula al momento el stake en unidades y euros, o avisa de **Sin valor**
   si la cuota está por debajo de la justa.
 - **Copiar importe** lo copia listo para pegar.
-- `–` la minimiza a una pastilla; `×` la cierra para esa apuesta.
+- Se mueve arrastrando la barra de arriba, y **cada casa recuerda su sitio**.
+  Doble clic en la barra la devuelve a la esquina.
+- `–` la minimiza a una pastilla (en el mismo sitio; también se arrastra);
+  `×` la cierra para esa apuesta.
 
 Funciona en las casas españolas habituales (Winamax, PAF, Betsson, Codere,
 888, LeoVegas, DAZN Bet, Speedybet…). La tarjeta va en un contenedor aislado y
