@@ -646,6 +646,78 @@
     return true;
   }
 
+  // ---------- My Bets: history and what is in play, for "Casas y saldos" ----------
+
+  const MONTHS = { jan: 1, ene: 1, feb: 2, mar: 3, apr: 4, abr: 4, may: 5, jun: 6, jul: 7, aug: 8, ago: 8,
+    sep: 9, set: 9, oct: 10, nov: 11, dec: 12, dic: 12 };
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  // "16 nov, 20:53" (OddsHub, local time, no year) -> "2026-11-16 20:53".
+  function placedKey(title) {
+    const m = String(title || '').match(/(\d{1,2})\s+([a-zá-ú]{3})[a-zá-ú.]*,?\s+(\d{1,2}):(\d{2})/i);
+    if (!m) return null;
+    const mon = MONTHS[m[2].toLowerCase().slice(0, 3)];
+    if (!mon) return null;
+    const now = new Date();
+    const year = mon > now.getMonth() + 1 ? now.getFullYear() - 1 : now.getFullYear();
+    return year + '-' + pad2(mon) + '-' + pad2(m[1]) + ' ' + pad2(m[3]) + ':' + m[4];
+  }
+
+  let liveHist = null;       // key -> { book, event, placed, units, result, pl }
+  let lastOpenSig = '';
+  try {
+    chrome.storage.local.get('liveHistory', (o) => { liveHist = o.liveHistory || {}; });
+  } catch (e) { /* orphaned */ }
+
+  // Every row of the bets table OddsHub shows is remembered (settled ones
+  // update their result), and on the "open" view the pending stake per
+  // bookmaker is stored as what is in play now.
+  function collectBets(table, heads) {
+    if (!liveHist) return;
+    const col = (name) => heads.indexOf(name);
+    const iMatch = col('match'), iBet = col('bet'), iBook = col('book'), iStake = col('stake'), iRes = col('result');
+    const iPL = heads.findIndex((h) => /^p\s*\/\s*l$/.test(h));
+    let changed = false;
+    const open = {};
+    let openN = 0, openU = 0;
+    for (const tr of table.querySelectorAll('tbody tr')) {
+      const cells = tr.children;
+      if (cells.length <= Math.max(iMatch, iBet, iBook, iStake, iRes)) continue;
+      const sm = cells[iStake].textContent.match(/(\d+(?:[.,]\d+)?)\s*u\b/i);
+      if (!sm) continue;
+      const units = parseNum(sm[1]);
+      const book = cells[iBook].textContent.trim();
+      const mb = cells[iMatch].querySelector('button');
+      const event = (mb ? mb.textContent : cells[iMatch].textContent).replace(/\s+/g, ' ').trim();
+      const placedEl = [...cells[iBet].querySelectorAll('[title]')].find((e) => /placed/i.test(e.textContent));
+      const placed = placedKey(placedEl && placedEl.getAttribute('title'));
+      const result = (cells[iRes].textContent || '').replace(/[▾\s]+/g, ' ').trim().toLowerCase();
+      if (/pending|pendiente/.test(result)) {
+        const b = open[book] || (open[book] = { units: 0, n: 0 });
+        b.units += units; b.n += 1; openN += 1; openU += units;
+      }
+      if (!book || !event || !placed) continue;
+      let pl = null;
+      if (iPL >= 0 && !/pending/.test(result)) {
+        const pm = cells[iPL].textContent.match(/([+\-−]?\d+(?:[.,]\d+)?)\s*u\b/i);
+        if (pm) pl = parseNum(pm[1].replace('−', '-'));
+      }
+      const key = book + '|' + event + '|' + placed;
+      const rec = { book, event, placed, units, result, pl };
+      if (JSON.stringify(liveHist[key]) !== JSON.stringify(rec)) { liveHist[key] = rec; changed = true; }
+    }
+    try {
+      if (changed) chrome.storage.local.set({ liveHistory: liveHist });
+      if (/[?&]seg=open\b/.test(location.search)) {
+        const sig = JSON.stringify(open);
+        if (sig !== lastOpenSig) {
+          lastOpenSig = sig;
+          chrome.storage.local.set({ openByBook: { books: open, n: openN, units: openU, ts: Date.now() } });
+        }
+      }
+    } catch (e) { /* orphaned */ }
+  }
+
   // ---------- My Bets: pending stake per bookmaker ----------
 
   // Above OddsHub's bets table (columns "Book", "Stake", "Result"), a bar with
@@ -658,6 +730,7 @@
       const iStake = heads.indexOf('stake');
       const iRes = heads.indexOf('result');
       if (iBook < 0 || iStake < 0) continue;
+      if (iRes >= 0 && heads.indexOf('match') >= 0 && heads.indexOf('bet') >= 0) collectBets(table, heads);
 
       const per = new Map();
       let count = 0, total = 0;

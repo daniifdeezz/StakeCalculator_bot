@@ -1,0 +1,320 @@
+// "Casas y saldos": where the stake has gone historically, what is in play now,
+// the balance at each bookmaker (entered by the user) and a proposal to move
+// money between bookmakers so none runs dry.
+//
+// Sources: the OddsHub CSV export (imported here) and the rows of My Bets the
+// content script saves as you browse (liveHistory, openByBook). Both are
+// merged by bookmaker + event + time the bet was placed (to the minute).
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const DAY = 24 * 3600 * 1000;
+const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
+const BUFFER_BETS = 5; // minimum balance in an active bookmaker: 5 bets at the max stake
+
+let st = {}; // everything loaded from storage
+
+const num = (s) => parseFloat(String(s).replace(',', '.'));
+const pad2 = (n) => String(n).padStart(2, '0');
+const r2 = (v) => Math.round(v * 100) / 100;
+const fmtU = (v) => r2(v).toFixed(2).replace(/\.?0+$/, '') + 'u';
+
+function unitValue() {
+  const p = { ...PLAN_DEFAULTS, ...(st.ohPlan || {}) };
+  return p.unitValue > 0 ? p.unitValue : (st.cfg && st.cfg.unitValue) || 0;
+}
+function currency() {
+  const p = st.ohPlan || {};
+  return p.unitValue > 0 ? p.currency || '€' : (st.cfg && st.cfg.currency) || '€';
+}
+function maxUnits() { return { ...PLAN_DEFAULTS, ...(st.ohPlan || {}) }.maxUnits; }
+const fmtM = (eur) => (Math.round(eur * 100) / 100).toFixed(2).replace(/\.00$/, '').replace('.', ',') + ' ' + currency();
+
+// Local "YYYY-MM-DD HH:MM" of a Date (same key the content script builds).
+function minuteKey(d) {
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+function keyDate(k) {
+  const m = String(k).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/);
+  return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) : null;
+}
+
+// ---------- CSV ----------
+
+function parseCSV(text) {
+  const rows = [];
+  let row = [], field = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') q = false;
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some((x) => x !== '')) rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+function importCSV(text) {
+  const rows = parseCSV(text);
+  if (rows.length < 2) throw new Error('El archivo está vacío');
+  const h = rows[0].map((x) => x.trim().toLowerCase());
+  const c = (name) => h.indexOf(name);
+  const iDate = c('date'), iEvent = c('event'), iBook = c('bookmaker'), iStake = c('stake'), iRes = c('result'), iPL = c('profit');
+  if ([iDate, iEvent, iBook, iStake].some((i) => i < 0)) throw new Error('No parece un CSV de OddsHub (faltan Date, Event, Bookmaker o Stake)');
+  const out = {};
+  for (const r of rows.slice(1)) {
+    const d = new Date(r[iDate]);
+    const units = num(r[iStake]);
+    if (isNaN(d) || !(units > 0)) continue;
+    const placed = minuteKey(d);
+    const book = r[iBook].trim();
+    const event = r[iEvent].trim();
+    const result = iRes >= 0 ? r[iRes].trim().toLowerCase() : '';
+    const pl = iPL >= 0 && r[iPL] !== '' ? num(r[iPL]) : null;
+    out[book + '|' + event + '|' + placed] = { book, event, placed, units, result, pl };
+  }
+  return out;
+}
+
+// ---------- model ----------
+
+function allBets() {
+  // CSV first; rows seen in My Bets add what the CSV does not have and update results.
+  const m = { ...(st.csvHistory || {}) };
+  for (const [k, v] of Object.entries(st.liveHistory || {})) {
+    m[k] = m[k] ? { ...m[k], result: v.result || m[k].result, pl: v.pl != null ? v.pl : m[k].pl } : v;
+  }
+  return Object.values(m).map((b) => ({ ...b, date: keyDate(b.placed) })).filter((b) => b.date);
+}
+
+function bookStats() {
+  const now = Date.now();
+  const bets = allBets();
+  const books = new Map();
+  const get = (name) => {
+    if (!books.has(name)) books.set(name, { name, u30: 0, n30: 0, uAll: 0, nAll: 0, u14: 0, pl: 0, plN: 0, pendingHist: 0 });
+    return books.get(name);
+  };
+  for (const b of bets) {
+    const s = get(b.book);
+    const age = now - b.date.getTime();
+    s.uAll += b.units; s.nAll += 1;
+    if (age <= 30 * DAY) { s.u30 += b.units; s.n30 += 1; }
+    if (age <= 14 * DAY) s.u14 += b.units;
+    if (b.pl != null && !/pending/.test(b.result)) { s.pl += b.pl; s.plN += 1; }
+    if (/pending/.test(b.result)) s.pendingHist += b.units;
+  }
+  for (const name of Object.keys(st.balances || {})) get(name);
+  for (const name of Object.keys(st.bookFlags || {})) get(name);
+  const open = st.openByBook && st.openByBook.books ? st.openByBook.books : {};
+  for (const name of Object.keys(open)) get(name);
+  for (const s of books.values()) {
+    s.open = open[s.name] ? open[s.name].units : st.openByBook ? 0 : s.pendingHist;
+    s.balance = (st.balances || {})[s.name];
+    s.active = !((st.bookFlags || {})[s.name] && st.bookFlags[s.name].active === false);
+  }
+  return { books: [...books.values()], nBets: bets.length };
+}
+
+// Target balance per bookmaker and the transfers to get there.
+function proposal(books) {
+  const uv = unitValue();
+  const withBal = books.filter((b) => b.balance != null);
+  if (!withBal.length) return { error: 'Escribe el saldo de tus casas para ver la propuesta.' };
+  const active = books.filter((b) => b.active && b.balance != null);
+  if (!active.length) return { error: 'Marca como activa al menos una casa con saldo.' };
+  const total = withBal.reduce((a, b) => a + b.balance, 0);
+  // Share: last 30 days of stake, else all time, else equal.
+  let w = active.map((b) => b.u30);
+  let basis = 'lo apostado en los últimos 30 días';
+  if (w.every((x) => x === 0)) { w = active.map((b) => b.uAll); basis = 'lo apostado en total'; }
+  if (w.every((x) => x === 0)) { w = active.map(() => 1); basis = 'partes iguales (sin historial)'; }
+  const wSum = w.reduce((a, b) => a + b, 0);
+  const buffer = uv > 0 ? Math.min(BUFFER_BETS * maxUnits() * uv, total / active.length) : 0;
+  const rest = Math.max(0, total - buffer * active.length);
+  const target = new Map();
+  active.forEach((b, i) => target.set(b.name, buffer + rest * (w[i] / wSum)));
+  for (const b of withBal) if (!target.has(b.name)) target.set(b.name, 0); // inactive: take it all out
+
+  const step = 5; // transfers rounded to 5 €
+  const minMove = Math.max(10, uv * 2);
+  const surplus = [], deficit = [];
+  for (const b of withBal) {
+    const d = b.balance - target.get(b.name);
+    if (d > 0) surplus.push({ name: b.name, amt: d });
+    else if (d < 0) deficit.push({ name: b.name, amt: -d });
+  }
+  surplus.sort((a, b) => b.amt - a.amt);
+  deficit.sort((a, b) => b.amt - a.amt);
+  // Largest surplus to largest deficit. Only the rounded amount is taken off
+  // both sides, so what rounding leaves over keeps being shared out.
+  const moves = [];
+  let i = 0, j = 0;
+  while (i < surplus.length && j < deficit.length) {
+    const rounded = Math.floor(Math.min(surplus[i].amt, deficit[j].amt) / step) * step;
+    if (rounded >= minMove) {
+      const prev = moves.find((m) => m.from === surplus[i].name && m.to === deficit[j].name);
+      if (prev) prev.amt += rounded; else moves.push({ from: surplus[i].name, to: deficit[j].name, amt: rounded });
+      surplus[i].amt -= rounded; deficit[j].amt -= rounded;
+    }
+    if (surplus[i].amt < minMove || rounded < minMove && surplus[i].amt <= deficit[j].amt) i++;
+    else j++;
+  }
+  // What is left in bookmakers marked as not active: out to the bank.
+  for (const sp of surplus) {
+    const b = withBal.find((x) => x.name === sp.name);
+    const rest = Math.floor(sp.amt / step) * step;
+    if (b && !b.active && rest >= step) moves.push({ from: sp.name, to: null, amt: rest });
+  }
+  return { total, target, moves, basis, buffer, minMove };
+}
+
+// ---------- view ----------
+
+function render() {
+  const uv = unitValue();
+  const unit = st.balanceUnit || 'eur';
+  $('balUnit').value = unit;
+  const { books, nBets } = bookStats();
+  books.sort((a, b) => b.u30 - a.u30 || b.uAll - a.uAll || a.name.localeCompare(b.name));
+  const tot30 = books.reduce((a, b) => a + b.u30, 0);
+
+  const o = st.openByBook;
+  $('sub').textContent = (uv > 0 ? '1u = ' + fmtM(uv) : 'Sin valor de unidad: pon "1 unit is worth" en OddsHub') +
+    ' · En juego leído de My Bets ' + (o ? ago(o.ts) : 'todavía no (abre My Bets → apuestas abiertas)');
+  const csvN = Object.keys(st.csvHistory || {}).length, liveN = Object.keys(st.liveHistory || {}).length;
+  $('dataInfo').textContent = nBets + ' apuestas en el historial (' + csvN + ' del CSV, ' + liveN + ' vistas en My Bets)';
+
+  const tbl = $('books');
+  if (!books.length) {
+    tbl.innerHTML = '<tr><td class="empty">Sin datos todavía: importa el CSV de OddsHub o abre My Bets.</td></tr>';
+  } else {
+    const head = '<tr><th>Casa</th><th>Apostado 30 días</th><th>Total</th><th>Apuestas</th><th>Resultado</th>' +
+      '<th>En juego</th><th>Saldo (' + (unit === 'u' ? 'u' : currency()) + ')</th><th>Aguanta</th><th>Activa</th></tr>';
+    const rows = books.map((b) => {
+      const pct = tot30 > 0 ? (b.u30 / tot30) * 100 : 0;
+      const daily = (b.u14 / 14) * (uv || 1);
+      const balEur = b.balance;
+      let lasts = '—';
+      if (balEur != null && b.u14 > 0 && uv > 0) {
+        const days = balEur / daily;
+        lasts = '<span class="' + (days < 2 ? 'neg' : days < 5 ? 'warn' : '') + '">' + (days >= 60 ? '+60' : days.toFixed(days < 10 ? 1 : 0)) + ' días</span>';
+      }
+      const balShown = balEur == null ? '' : unit === 'u' && uv > 0 ? r2(balEur / uv) : r2(balEur);
+      const res = b.plN ? '<span class="' + (b.pl >= 0 ? 'pos' : 'neg') + '">' + (b.pl >= 0 ? '+' : '') + fmtU(b.pl) + '</span>' : '—';
+      return '<tr class="' + (b.active ? '' : 'off') + '" data-book="' + esc(b.name) + '">' +
+        '<td>' + esc(b.name) + '</td>' +
+        '<td><span class="bar" style="width:' + Math.round(pct * 0.8) + 'px"></span>' + fmtU(b.u30) + ' · ' + pct.toFixed(0) + ' %</td>' +
+        '<td>' + fmtU(b.uAll) + '</td><td>' + b.nAll + '</td><td>' + res + '</td>' +
+        '<td>' + (b.open > 0 ? fmtU(b.open) + (uv > 0 ? ' · ' + fmtM(b.open * uv) : '') : '—') + '</td>' +
+        '<td><input type="number" min="0" step="any" class="bal" value="' + balShown + '" placeholder="—"></td>' +
+        '<td>' + lasts + '</td>' +
+        '<td><input type="checkbox" class="act"' + (b.active ? ' checked' : '') + '></td></tr>';
+    });
+    tbl.innerHTML = head + rows.join('');
+    tbl.querySelectorAll('input.bal').forEach((inp) => inp.addEventListener('change', onBalance));
+    tbl.querySelectorAll('input.act').forEach((inp) => inp.addEventListener('change', onActive));
+  }
+  renderPlan(books);
+}
+
+function renderPlan(books) {
+  const box = $('plan');
+  const uv = unitValue();
+  const p = proposal(books);
+  if (p.error) { box.innerHTML = '<p class="empty">' + p.error + '</p>'; return; }
+  const inPlay = books.reduce((a, b) => a + (b.open || 0), 0);
+  const kpi = (v, l) => '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + l + '</div></div>';
+  let html = '<div class="kpis">' +
+    kpi(fmtM(p.total), 'Saldo total disponible') +
+    (uv > 0 ? kpi(fmtM(inPlay * uv), 'En juego (vuelve al resolverse)') : '') +
+    (uv > 0 ? kpi(fmtM(p.buffer), 'Colchón mínimo por casa activa') : '') + '</div>';
+  html += '<p class="muted">Reparto según ' + p.basis + ', con un colchón de ' + BUFFER_BETS + ' apuestas de ' + maxUnits() +
+    'u en cada casa activa. Movimientos redondeados a 5 € y solo si superan ' + fmtM(p.minMove) + '.</p>';
+  if (!p.moves.length) {
+    html += '<p class="pos">El dinero ya está bien repartido: no hace falta mover nada.</p>';
+  } else {
+    html += '<ul class="moves">' + p.moves.map((m) =>
+      '<li>Retira <b>' + fmtM(m.amt) + '</b> de <b>' + esc(m.from) + '</b> → ' +
+      (m.to ? 'ingrésalos en <b>' + esc(m.to) + '</b>' : 'a tu banco (casa no activa)') + '</li>').join('') + '</ul>';
+  }
+  html += '<div class="wrap" style="margin-top:12px"><table><tr><th>Casa</th><th>Saldo</th><th>Objetivo</th><th>Diferencia</th></tr>' +
+    books.filter((b) => b.balance != null).map((b) => {
+      const t = p.target.get(b.name) || 0, d = b.balance - t;
+      return '<tr><td>' + esc(b.name) + (b.active ? '' : ' <span class="muted">(no activa)</span>') + '</td><td>' + fmtM(b.balance) +
+        '</td><td>' + fmtM(t) + '</td><td class="' + (d >= 0 ? 'pos' : 'neg') + '">' + (d >= 0 ? '+' : '') + fmtM(d) + '</td></tr>';
+    }).join('') + '</table></div>';
+  box.innerHTML = html;
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+function ago(ts) {
+  const s = Math.round((Date.now() - ts) / 1000);
+  return s < 90 ? 'hace ' + s + ' s' : s < 5400 ? 'hace ' + Math.round(s / 60) + ' min' : 'hace ' + Math.round(s / 3600) + ' h';
+}
+
+// ---------- events ----------
+
+function onBalance(e) {
+  const name = e.target.closest('tr').dataset.book;
+  const v = num(e.target.value);
+  const bal = { ...(st.balances || {}) };
+  if (e.target.value === '' || isNaN(v)) delete bal[name];
+  else bal[name] = (st.balanceUnit === 'u' && unitValue() > 0) ? v * unitValue() : v;
+  chrome.storage.local.set({ balances: bal });
+}
+
+function onActive(e) {
+  const name = e.target.closest('tr').dataset.book;
+  const flags = { ...(st.bookFlags || {}) };
+  flags[name] = { ...(flags[name] || {}), active: e.target.checked };
+  chrome.storage.local.set({ bookFlags: flags });
+}
+
+$('balUnit').addEventListener('change', () => chrome.storage.local.set({ balanceUnit: $('balUnit').value }));
+$('addBook').addEventListener('click', () => {
+  const name = $('newBook').value.trim();
+  if (!name) return;
+  const flags = { ...(st.bookFlags || {}) };
+  flags[name] = { ...(flags[name] || {}), active: true, custom: true };
+  $('newBook').value = '';
+  chrome.storage.local.set({ bookFlags: flags });
+});
+$('importBtn').addEventListener('click', () => $('csv').click());
+$('csv').addEventListener('change', async () => {
+  const f = $('csv').files[0];
+  if (!f) return;
+  try {
+    const bets = importCSV(await f.text());
+    await chrome.storage.local.set({ csvHistory: bets });
+    $('dataInfo').textContent = 'Importadas ' + Object.keys(bets).length + ' apuestas';
+  } catch (err) {
+    $('dataInfo').textContent = 'No se pudo importar: ' + err.message;
+  }
+  $('csv').value = '';
+});
+
+const KEYS = ['csvHistory', 'liveHistory', 'openByBook', 'balances', 'bookFlags', 'balanceUnit', 'ohPlan'];
+function load() {
+  chrome.storage.local.get(KEYS, (o) => {
+    chrome.storage.sync.get({ unitValue: 0, currency: '€' }, (cfg) => {
+      st = { ...o, cfg };
+      render();
+    });
+  });
+}
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'sync' || KEYS.some((k) => ch[k])) load();
+});
+load();

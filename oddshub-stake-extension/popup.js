@@ -28,6 +28,7 @@ function save() {
 }
 
 $('enabled').addEventListener('change', save);
+$('openCasas').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
 // OddsHub's staking plan, as last read from its settings panel.
 chrome.storage.local.get('ohPlan', ({ ohPlan: p }) => {
