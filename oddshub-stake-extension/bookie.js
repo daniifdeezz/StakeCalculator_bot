@@ -256,7 +256,10 @@
 
   // What the extension sees here, for the popup's diagnostics.
   let lastStatus = '';
+  let lastState = null; // { state, detail } of the slip reader, shown on the card
   function status(state, detail) {
+    lastState = { state, detail };
+    if (state !== 'leida') slipOdds = null; // the slip no longer gives this bet's odds
     const s = JSON.stringify({ state, detail });
     if (s === lastStatus) return;
     lastStatus = s;
@@ -347,7 +350,9 @@
     const ev = odds / pending.fair - 1;
     const evCap = cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
     const kellyUnits = (plan.bankroll * plan.kelly) / 100;
-    let units = ev > 0 ? (kellyUnits * Math.min(ev, evCap)) / (odds - 1) : 0;
+    const evMin = cfg.evMin > 0 ? cfg.evMin / 100 : 0;
+    // Below the minimum EV there is no bet (0 units: nothing is copied).
+    let units = ev > 0 && ev >= evMin - 1e-9 ? (kellyUnits * Math.min(ev, evCap)) / (odds - 1) : 0;
     units = parseFloat(Math.min(units, plan.maxUnits).toFixed(2));
     // Unit value: OddsHub's "1 unit is worth", else the popup's (fallback).
     const uv = plan.unitValue > 0 ? plan.unitValue : cfg.unitValue;
@@ -361,13 +366,21 @@
     // Text to paste in the stake field.
     const copyText = euros == null ? null
       : bookie.integer ? String(euros) : euros.toFixed(2).replace('.', bookie.decimal || ',');
-    return { ev, units, euros, copyText };
+    return { ev, units, euros, copyText, belowMin: ev > 0 && ev < evMin - 1e-9 };
   }
 
   function tick() {
     if (!cfg || !cfg.enabled || document.hidden) return;
     renderOverlay();
-    if (!bookieKey || !cfg.bookieCopy) return;
+    if (!bookieKey) {
+      // Bookmaker without a known slip: let the card try the generic search.
+      if (window === window.top && overlayWanted()) {
+        const g = findSlipOdds(pending.price);
+        if (g !== slipOdds) { slipOdds = g; renderOverlay(); }
+      }
+      return;
+    }
+    if (!cfg.bookieCopy) return;
     if (!pending || pending.bookie !== bookieKey || Date.now() - pending.ts > PENDING_MAX_AGE) {
       status('sin-enlace', pending ? 'enlace de hace más de 30 min o de otra casa' : 'no se ha pulsado ningún enlace de ' + bookie.name + ' en OddsHub');
       return;
@@ -467,6 +480,9 @@
     .res b { font-size: 15px; color: #3ec5e0; }
     .res.no b { color: #ff6b6b; }
     .hint { font-size: 11px; color: #7d8691; }
+    .src { font-size: 11px; color: #9aa3ad; margin-top: -2px; }
+    .src.ok { color: #3ecf8e; }
+    .src.warn { color: #f5a623; }
     .copy { all: unset; cursor: pointer; text-align: center; padding: 6px; border-radius: 6px;
       background: #2563eb; color: #fff; font-weight: 600; font-size: 12px; }
     .copy[disabled] { opacity: .4; cursor: default; }
@@ -483,11 +499,11 @@
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
       <div class="bd"><div class="bet"></div><div class="match"></div><div class="ref"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
-      <div class="res"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
+      <div class="src"></div><div class="res"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
       <div class="pill"></div>`;
     const q = (s) => root.querySelector(s);
     const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'),
-      input: q('input'), res: q('.res'), hint: q('.hint'), copy: q('.copy'), pill: q('.pill') };
+      input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill') };
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
     el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
     q('.min').addEventListener('click', (e) => { e.stopPropagation(); setMin(true); });
@@ -530,7 +546,9 @@
     const s = computeStake(odds);
     if (!(s.units > 0)) {
       o.el.res.classList.add('no');
-      o.el.res.innerHTML = '<b>Sin valor</b> a esta cuota (EV ' + fmtN(s.ev * 100, 1) + '%)';
+      o.el.res.innerHTML = s.belowMin
+        ? '<b>No apuestes:</b> EV +' + fmtN(s.ev * 100, 1) + '%, por debajo del ' + cfg.evMin + ' %'
+        : '<b>Sin valor</b> a esta cuota (EV ' + fmtN(s.ev * 100, 1) + '%)';
       o.el.copy.setAttribute('disabled', '');
       return;
     }
@@ -557,13 +575,37 @@
       ov.el.ref.append('OddsHub ');
       const b = document.createElement('b'); b.textContent = p.price ? fmtN(p.price) : '—';
       ov.el.ref.append(b, ' · fair ' + fmtN(p.fair) + (ev != null ? ' · EV ' + (ev >= 0 ? '+' : '') + fmtN(ev * 100, 1) + '%' : ''));
-      ov.el.hint.textContent = 'Hay valor por encima de ' + fmtN(p.fair) + '. Por debajo, no apuestes.';
+      const minOdds = p.fair * (1 + (cfg.evMin > 0 ? cfg.evMin / 100 : 0));
+      ov.el.hint.textContent = 'Cuota mínima para apostar: ' + fmtN(minOdds) +
+        (cfg.evMin > 0 ? ' (EV ' + cfg.evMin + ' %)' : '') + '.';
       ov.el.input.value = '';
     }
     // Odds field: the slip's odds if read, else OddsHub's price, until the user types.
     if (!ov.edited) {
       const want = slipOdds || pending.price;
       if (want && parseNum(ov.el.input.value) !== want) ov.el.input.value = fmtN(want);
+    }
+    // Where the odds come from, or why the slip could not be read.
+    const src = ov.el.src;
+    src.className = 'src';
+    if (ov.edited) {
+      src.textContent = 'Cuota escrita por ti';
+    } else if (slipOdds) {
+      src.textContent = bookieKey ? '✓ Cuota leída del boleto' : '✓ Cuota leída de la página (compruébala)';
+      src.classList.add('ok');
+    } else if (!bookieKey) {
+      src.textContent = 'Añade la apuesta al boleto o escribe la cuota que ves';
+    } else {
+      const st = lastState ? lastState.state : null;
+      const why = {
+        'esperando': 'Mirando lo que ya había en el boleto…',
+        'previa': 'Ya estaba en el boleto antes del enlace: quítala y vuelve a añadirla',
+        'otro-evento': 'El boleto no tiene esta apuesta (o la cuota es muy distinta)',
+        'suspendida': 'Selección suspendida en el boleto',
+        'buscando': 'Añade la apuesta al boleto',
+      }[st] || (cfg.bookieCopy === false ? 'Lectura del boleto desactivada en el icono' : 'Añade la apuesta al boleto');
+      src.textContent = why + ' · usando la cuota de OddsHub';
+      if (st === 'previa' || st === 'otro-evento' || st === 'suspendida') src.classList.add('warn');
     }
     updateCalc();
     ov.el.card.style.display = minimized ? 'none' : '';
@@ -574,7 +616,7 @@
     ov.el.pill.append(pb);
   }
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, bookieCopy: true, overlay: true };
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
   chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin'], (o) => {

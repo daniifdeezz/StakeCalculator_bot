@@ -15,7 +15,7 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true };
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true };
   let cfg = { ...DEFAULTS };
 
   // OddsHub's staking plan, read from its settings panel (see readPlanPanel).
@@ -99,6 +99,7 @@
     if (!ctx) return '';
     const w = [];
     if (ctx.ev > evCapFrac()) w.push('EV>' + cfg.evCap);
+    if (cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) w.push('EV<' + cfg.evMin);
     if (cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) w.push('cuota>' + cfg.oddsWarn);
     return w.length ? ' ⚠ ' + w.join(' ') : '';
   }
@@ -107,6 +108,7 @@
     const parts = ['OddsHub: ' + fmt(s.site) + 'u'];
     if (s.evCapped) parts.push('EV ' + fmt(ctx.ev * 100, '.', 1) + '% → stake calculado con EV ' + cfg.evCap + '%: ' + fmt(s.target) + 'u');
     if (ctx && cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) parts.push('cuota ' + fmt(ctx.odds) + ' > ' + cfg.oddsWarn);
+    if (ctx && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) parts.push('EV por debajo del mínimo (' + cfg.evMin + ')');
     return 'Stake ' + parts.join(' · ');
   }
 
@@ -837,6 +839,7 @@
     cfg = { ...DEFAULTS, ...next };
     cfg.unitValue = num(cfg.unitValue, 0);
     cfg.evCap = num(cfg.evCap, DEFAULTS.evCap);
+    cfg.evMin = num(cfg.evMin, DEFAULTS.evMin);
     cfg.oddsWarn = num(cfg.oddsWarn, DEFAULTS.oddsWarn);
     cfg.currency = String(cfg.currency || '').trim().slice(0, 4);
     scan();

@@ -16,7 +16,7 @@ el plan leído.
 - **Dinero:** `stake 1.4u · 7€`, con el valor de la unidad de OddsHub. OddsHub
   solo lo muestra una vez registrada la apuesta; si algún día lo muestra en la
   fila, la extensión no lo repite.
-- **Avisos:** `⚠ EV>20` y `⚠ cuota>5` en rojo. La cuota se deduce de
+- **Avisos:** `⚠ EV>20`, `⚠ EV<5` (por debajo del EV mínimo) y `⚠ cuota>5` en rojo. La cuota se deduce de
   `fair × (1 + EV)`.
 - Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
   ha cambiado.
@@ -39,8 +39,13 @@ OddsHub tiene cargadas en la tabla.
 Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página
 de la casa aparece una tarjeta con la apuesta (selección, mercado y partido),
 la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
-- Se rellena con la cuota del boleto si la extensión la lee (Retabet,
-  PokerStars, Betfair, Luckia), o con la de OddsHub; puedes escribir la que ves.
+- Lee la cuota: del boleto en Retabet, PokerStars, Betfair y Luckia, y de la
+  página en las demás casas (compruébala). Si no puede, usa la de OddsHub y
+  dice por qué (boleto vacío, la selección ya estaba, otra apuesta…). Puedes
+  escribir la que ves.
+- **EV mínimo (5 %):** por debajo dice **No apuestes** y no deja copiar. Muestra
+  la cuota mínima para apostar (fair × 1,05). También se aplica al importe que
+  se copia solo y al aviso `NO` del icono.
 - Calcula al momento el stake en unidades y euros, o avisa de **Sin valor**
   si la cuota está por debajo de la justa.
 - **Copiar importe** lo copia listo para pegar.
@@ -88,7 +93,7 @@ Si algo no funciona, abre el icono → **Diagnóstico casa de apuestas**: dice e
 paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al chat.
 
 ## Ajustes (icono de la extensión)
-EV máximo para el stake (0 = desactivado), cuota a partir de la que avisa
+EV mínimo para apostar (5 % por defecto, 0 = desactivado), EV máximo para el stake (0 = desactivado), cuota a partir de la que avisa
 (0 = desactivado), abrir Track al pulsar el enlace, copiar el stake en la casa
 y la redirección de Retabet. El valor de la unidad del icono solo se usa si no
 lo tienes puesto en OddsHub.

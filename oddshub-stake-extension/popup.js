@@ -1,4 +1,4 @@
-const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, oddsWarn: 5, bookieCopy: true, autoTrack: true, overlay: true };
+const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true, overlay: true };
 const $ = (id) => document.getElementById(id);
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
@@ -9,6 +9,7 @@ chrome.storage.sync.get(DEFAULTS, (cfg) => {
   $('unitValue').value = cfg.unitValue || '';
   $('currency').value = cfg.currency;
   $('evCap').value = cfg.evCap || '';
+  $('evMin').value = cfg.evMin || '';
   $('oddsWarn').value = cfg.oddsWarn || '';
 });
 
@@ -17,9 +18,10 @@ function save() {
   if (unitValue < 0) { $('status').textContent = 'Valor de unidad no válido'; return; }
   const currency = $('currency').value.trim();
   const evCap = parseFloat(String($('evCap').value).replace(',', '.')) || 0;
+  const evMin = parseFloat(String($('evMin').value).replace(',', '.')) || 0;
   const oddsWarn = parseFloat(String($('oddsWarn').value).replace(',', '.')) || 0;
-  if (evCap < 0 || oddsWarn < 0) { $('status').textContent = 'Valor no válido'; return; }
-  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, overlay: $('overlay').checked, unitValue, currency, evCap, oddsWarn }, () => {
+  if (evCap < 0 || evMin < 0 || oddsWarn < 0) { $('status').textContent = 'Valor no válido'; return; }
+  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, overlay: $('overlay').checked, unitValue, currency, evCap, evMin, oddsWarn }, () => {
     $('status').textContent = 'Guardado';
     setTimeout(() => ($('status').textContent = ''), 1200);
   });
@@ -86,4 +88,5 @@ $('retabetMadrid').addEventListener('change', () => {
 $('unitValue').addEventListener('change', save);
 $('currency').addEventListener('change', save);
 $('evCap').addEventListener('change', save);
+$('evMin').addEventListener('change', save);
 $('oddsWarn').addEventListener('change', save);

@@ -43,7 +43,7 @@ async function handleReading(r) {
   const evTxt = (r.ev * 100).toFixed(1) + '%';
   chrome.storage.local.set({ bookieReading: r });
   if (!(r.units > 0)) {
-    badge('NO', '#d93025', `${r.name} ${r.odds}: sin valor (EV ${evTxt}, fair ${r.fair})`);
+    badge('NO', '#d93025', `${r.name} ${r.odds}: no apostar (EV ${evTxt}, fair ${r.fair})`);
   } else if (r.euros == null) {
     badge(r.units + 'u', '#f5a623', `${r.name} ${r.odds}: ${r.units}u. Pon el valor de la unidad para copiar el importe.`);
   } else if (r.euros < 1) {
