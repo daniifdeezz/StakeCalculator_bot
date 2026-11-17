@@ -369,8 +369,68 @@
     return { ev, units, euros, copyText, belowMin: ev > 0 && ev < evMin - 1e-9 };
   }
 
+  // ---------- cash balance shown by the bookmaker ----------
+  // Read-only: the balance the site itself displays, saved for "Casas y saldos".
+  const DOMAIN_NAMES = {
+    'retabet.es': 'Retabet ES', 'pokerstars.es': 'PokerStars ES', 'betfair.es': 'Betfair ES', 'luckia.es': 'Luckia ES',
+    'winamax.es': 'Winamax ES', '888sport.es': '888Sport ES', 'betsson.es': 'Betsson', 'codere.es': 'Codere ES',
+    'leovegas.es': 'LeoVegas ES', 'paf.es': 'PAF ES', 'speedybet.es': 'Speedybet ES', 'daznbet.es': 'DAZN Bet ES',
+  };
+  const MONEY_FIG = /(\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})|\d+(?:[.,]\d{1,2})?)\s*€|€\s*(\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})|\d+(?:[.,]\d{1,2})?)/;
+  function parseMoney(t) {
+    let s = String(t).replace(/[^\d.,]/g, '');
+    if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');   // 1.234,56
+    else s = s.replace(/,/g, '');                                           // 1,234.56 / 1234.56
+    const v = parseFloat(s);
+    return isFinite(v) ? v : null;
+  }
+  // Retabet (real markup): the slip's "Usar saldo" button shows the whole balance.
+  function retabetBalance() {
+    const b = document.querySelector('#bsstallbal');
+    if (!b) return null;
+    const t = [...b.querySelectorAll('span')].map((x) => x.textContent).find((x) => /\d/.test(x)) || b.getAttribute('data-b');
+    return t ? parseMoney(t) : null;
+  }
+  // Any other bookmaker: a short "Saldo"/"Balance" label with a euro figure next to it.
+  function genericBalance() {
+    const labelRe = /^\s*(mi\s+)?(saldo|balance)(\s+(disponible|real|total))?\s*:?\s*/i;
+    const bad = /bono|bonus|freebet|gratis|promo|retirable/i;
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      const t = n.nodeValue;
+      if (t.length > 40 || !labelRe.test(t) || bad.test(t) || !n.parentElement || !visible(n.parentElement)) continue;
+      let el = n.parentElement;
+      for (let i = 0; el && i < 3; i++, el = el.parentElement) {
+        const txt = el.textContent;
+        if (txt.length > 80 || bad.test(txt)) break;
+        const m = txt.match(MONEY_FIG);
+        if (m) return parseMoney(m[1] || m[2]);
+      }
+    }
+    return null;
+  }
+  let lastCash = null, lastCashTs = 0;
+  function readCash() {
+    if (!document.body) return;
+    let eur = bookieKey === 'retabet' ? retabetBalance() : null;
+    const generic = eur == null;
+    if (generic) eur = genericBalance();
+    if (eur == null || eur < 0) return;
+    if (eur === lastCash && Date.now() - lastCashTs < 5 * 60 * 1000) return; // refresh the time every 5 min
+    lastCash = eur; lastCashTs = Date.now();
+    const domain = baseDomain(location.hostname);
+    const name = (pending && forThisSite(pending) && pending.bookName) || DOMAIN_NAMES[domain] || domain;
+    chrome.storage.local.get('autoCash', (o) => {
+      const all = o.autoCash || {};
+      all[domain] = { eur, name, generic, ts: Date.now() };
+      chrome.storage.local.set({ autoCash: all });
+    });
+  }
+
   function tick() {
     if (!cfg || !cfg.enabled || document.hidden) return;
+    if (cfg.autoCash !== false) readCash();
     renderOverlay();
     if (!bookieKey) {
       // Bookmaker without a known slip: let the card try the generic search.
@@ -694,7 +754,7 @@
     ov.el.pill.append(pb);
   }
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true };
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
   chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin', 'cardPos'], (o) => {

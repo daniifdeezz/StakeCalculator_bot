@@ -118,12 +118,22 @@ function bookStats() {
     if (/pending/.test(b.result)) s.pendingHist += b.units;
   }
   for (const name of Object.keys(st.balances || {})) get(name);
+  for (const a of Object.values(st.autoCash || {})) if (a && a.name) get(a.name);
   for (const name of Object.keys(st.bookFlags || {})) get(name);
   const open = st.openByBook && st.openByBook.books ? st.openByBook.books : {};
   for (const name of Object.keys(open)) get(name);
   for (const s of books.values()) {
     s.open = open[s.name] ? open[s.name].units : st.openByBook ? 0 : s.pendingHist;
-    s.balance = (st.balances || {})[s.name];   // cash available (EUR)
+    // Cash available (EUR): the most recent of what was typed and what the
+    // bookmaker's page showed (read by the extension).
+    const typed = (st.balances || {})[s.name];
+    const typedTs = (st.balancesMeta || {})[s.name] || (typed != null ? st.balancesTs || 0 : 0);
+    const auto = Object.values(st.autoCash || {}).find((a) => a && a.name === s.name);
+    if (auto && (typed == null || auto.ts > typedTs)) {
+      s.balance = auto.eur; s.balanceSrc = auto.generic ? 'leído (compruébalo)' : 'leído'; s.balanceTs = auto.ts;
+    } else {
+      s.balance = typed; s.balanceSrc = typed != null ? 'a mano' : ''; s.balanceTs = typedTs;
+    }
     s.inBets = (st.inBets || {})[s.name];      // stake pending at this bookmaker, all strategies (EUR)
     s.active = !((st.bookFlags || {})[s.name] && st.bookFlags[s.name].active === false);
   }
@@ -223,7 +233,8 @@ function render() {
         '<td><span class="bar" style="width:' + Math.round(pct * 0.8) + 'px"></span>' + fmtU(b.u30) + ' · ' + pct.toFixed(0) + ' %</td>' +
         '<td>' + fmtU(b.uAll) + '</td><td>' + b.nAll + '</td><td>' + res + '</td>' +
         '<td>' + (b.open > 0 ? fmtU(b.open) + (uv > 0 ? ' · ' + fmtM(b.open * uv) : '') : '—') + '</td>' +
-        '<td><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + balShown + '" placeholder="—"></td>' +
+        '<td><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + balShown + '" placeholder="—">' +
+          (b.balanceSrc ? '<div class="muted" style="font-size:11px;margin-top:2px">' + b.balanceSrc + (b.balanceTs ? ' · ' + ago(b.balanceTs) : '') + '</div>' : '') + '</td>' +
         '<td><input type="number" min="0" step="any" class="bal" data-field="inBets" value="' + shown(b.inBets) + '" placeholder="—"></td>' +
         '<td>' + lasts + '</td>' +
         '<td><input type="checkbox" class="act"' + (b.active ? ' checked' : '') + '></td></tr>';
@@ -337,7 +348,10 @@ function renderStake(books) {
     html += '<p class="muted">' + (ib.entered
       ? 'Banca = efectivo + lo que tienes en apuestas en cada casa (todas tus estrategias).'
       : '⚠ No has puesto "En apuestas": se usa solo lo pendiente de OddsHub. Si tienes otras apuestas abiertas (drops, etc.), rellénalo para que la banca sea la real.') +
-      (st.balancesTs ? ' Saldos actualizados ' + ago(st.balancesTs) + '.' : '') + '</p>';
+      (() => {
+        const ts = withBal.map((b) => b.balanceTs).filter(Boolean);
+        return ts.length ? ' El efectivo más antiguo es de ' + ago(Math.min(...ts)) + '.' : '';
+      })() + '</p>';
     if (cls === 'up' || cls === 'down') {
       html += '<p class="muted">Cámbialo en OddsHub → Staking plan → "1 unit is worth". La extensión lo recoge sola.</p>';
     }
@@ -380,7 +394,8 @@ function esc(s) {
 }
 function ago(ts) {
   const s = Math.round((Date.now() - ts) / 1000);
-  return s < 90 ? 'hace ' + s + ' s' : s < 5400 ? 'hace ' + Math.round(s / 60) + ' min' : 'hace ' + Math.round(s / 3600) + ' h';
+  return s < 90 ? 'hace ' + s + ' s' : s < 5400 ? 'hace ' + Math.round(s / 60) + ' min'
+    : s < 129600 ? 'hace ' + Math.round(s / 3600) + ' h' : 'hace ' + Math.round(s / 86400) + ' días';
 }
 
 // ---------- events ----------
@@ -392,7 +407,9 @@ function onBalance(e) {
   const map = { ...(st[field] || {}) };
   if (e.target.value === '' || isNaN(v)) delete map[name];
   else map[name] = (st.balanceUnit === 'u' && unitValue() > 0) ? v * unitValue() : v;
-  chrome.storage.local.set({ [field]: map, balancesTs: Date.now() });
+  const meta = { ...(st.balancesMeta || {}) };
+  if (field === 'balances') meta[name] = Date.now();
+  chrome.storage.local.set({ [field]: map, balancesMeta: meta, balancesTs: Date.now() });
 }
 
 function onActive(e) {
@@ -425,7 +442,7 @@ $('csv').addEventListener('change', async () => {
   $('csv').value = '';
 });
 
-const KEYS = ['csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
+const KEYS = ['csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get(KEYS, (o) => {
     chrome.storage.sync.get({ unitValue: 0, currency: '€' }, (cfg) => {
