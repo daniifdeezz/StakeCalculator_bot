@@ -34,6 +34,10 @@
   .kpi .v { font-size: 20px; font-weight: 600; }
   .kpi .l { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   .empty { color: var(--muted); padding: 8px 0; }
+  .verdict { font-size: 17px; font-weight: 600; margin: 0 0 8px; }
+  .verdict.up { color: var(--good); } .verdict.down { color: var(--bad); } .verdict.hold { color: var(--accent); }
+  .rules { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
+  .note { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #0d0f13; border: 1px solid var(--line); font-size: 13px; }
 </style>
 </head>
 <body>
@@ -62,6 +66,11 @@
     </div>
     <div class="wrap"><table id="books"></table></div>
     <p class="muted" style="margin:10px 0 0">"Saldo" es lo que te muestra cada casa como disponible (sin contar lo que tienes en juego). Desmarca "Activa" en las casas limitadas: la propuesta no les enviará dinero.</p>
+  </section>
+
+  <section>
+    <h2>¿Subo el stake?</h2>
+    <div id="stake"></div>
   </section>
 
   <section>

@@ -820,7 +820,17 @@
     }
     const next = { bankroll, kelly, maxUnits, unitValue: uv, currency: cur };
     if (JSON.stringify(next) === JSON.stringify(plan)) return;
-    try { chrome.storage.local.set({ ohPlan: { ...next, ts: Date.now() } }); } catch (e) { /* orphaned */ }
+    try {
+      chrome.storage.local.set({ ohPlan: { ...next, ts: Date.now() } });
+      // When the unit value changes, note it: "Casas y saldos" allows one rise a week.
+      if (uv > 0) {
+        chrome.storage.local.get('unitHistory', (o) => {
+          const h = o.unitHistory || [];
+          const last = h[h.length - 1];
+          if (!last || last.unit !== uv) chrome.storage.local.set({ unitHistory: [...h, { unit: uv, ts: Date.now() }].slice(-50) });
+        });
+      }
+    } catch (e) { /* orphaned */ }
   }
 
   function setPlan(p) {

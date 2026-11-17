@@ -72,6 +72,14 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   últimos 30 días, con un colchón de 5 apuestas al máximo en cada casa activa,
   y dice qué mover ("Retira 40 € de Winamax → ingrésalos en Luckia"),
   redondeado a 5 €. Lo que quede en casas no activas, a tu banco.
+- **¿Subo el stake?:** con tu banca real (saldos + en juego) te dice si subir,
+  mantener o bajar la unidad. El stake sigue a la banca, no a la racha:
+  sube solo cuando la banca está un 20 % por encima de la que corresponde a tu
+  unidad (unidad × 100), como mucho una vez por semana; baja en cuanto cae un
+  15 %. La nueva unidad es el 1 % de la banca, redondeada a 0,50 € hacia abajo.
+  Con el CSV importado compara lo ganado en 30 días con lo que predice el
+  cierre, para separar racha de ventaja, y frena la subida si tu valor frente
+  al cierre baja del 3 %.
 
 ## Enlaces de Retabet
 Los enlaces a `apuestas.retabet.es` se abren en `madrid.retabet.es`, con la

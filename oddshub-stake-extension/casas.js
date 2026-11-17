@@ -69,6 +69,7 @@ function importCSV(text) {
   const h = rows[0].map((x) => x.trim().toLowerCase());
   const c = (name) => h.indexOf(name);
   const iDate = c('date'), iEvent = c('event'), iBook = c('bookmaker'), iStake = c('stake'), iRes = c('result'), iPL = c('profit');
+  const iOdds = c('odds'), iCF = c('closing fair');
   if ([iDate, iEvent, iBook, iStake].some((i) => i < 0)) throw new Error('No parece un CSV de OddsHub (faltan Date, Event, Bookmaker o Stake)');
   const out = {};
   for (const r of rows.slice(1)) {
@@ -80,7 +81,10 @@ function importCSV(text) {
     const event = r[iEvent].trim();
     const result = iRes >= 0 ? r[iRes].trim().toLowerCase() : '';
     const pl = iPL >= 0 && r[iPL] !== '' ? num(r[iPL]) : null;
-    out[book + '|' + event + '|' + placed] = { book, event, placed, units, result, pl };
+    const odds = iOdds >= 0 ? num(r[iOdds]) : NaN;
+    const closeFair = iCF >= 0 && r[iCF] !== '' ? num(r[iCF]) : NaN;
+    out[book + '|' + event + '|' + placed] = { book, event, placed, units, result, pl,
+      odds: odds > 1 ? odds : null, closeFair: closeFair > 1 ? closeFair : null };
   }
   return out;
 }
@@ -224,6 +228,7 @@ function render() {
     tbl.querySelectorAll('input.bal').forEach((inp) => inp.addEventListener('change', onBalance));
     tbl.querySelectorAll('input.act').forEach((inp) => inp.addEventListener('change', onActive));
   }
+  renderStake(books);
   renderPlan(books);
 }
 
@@ -254,6 +259,100 @@ function renderPlan(books) {
         '</td><td>' + fmtM(t) + '</td><td class="' + (d >= 0 ? 'pos' : 'neg') + '">' + (d >= 0 ? '+' : '') + fmtM(d) + '</td></tr>';
     }).join('') + '</table></div>';
   box.innerHTML = html;
+}
+
+// ---------- stake size: follow the bankroll, not the streak ----------
+
+const RISE_AT = 1.20;   // raise the unit when the bankroll is 20 % above the current unit's
+const DROP_AT = 0.85;   // cut it at once when it is 15 % below
+const RISE_EVERY_DAYS = 7;
+
+// Last 30 days, settled bets with a closing fair price (from the CSV):
+// what was won against what the close says should have been won.
+function luckCheck() {
+  const since = Date.now() - 30 * DAY;
+  const bets = allBets().filter((b) => b.date.getTime() >= since && b.odds && b.closeFair &&
+    b.pl != null && /won|lost|win|loss|half/.test(b.result));
+  if (bets.length < 20) return null;
+  let staked = 0, expected = 0, actual = 0, varSum = 0;
+  for (const b of bets) {
+    const p = 1 / b.closeFair;
+    staked += b.units;
+    expected += b.units * (b.odds * p - 1);
+    actual += b.pl;
+    varSum += b.units * b.units * b.odds * b.odds * p * (1 - p);
+  }
+  const sd = Math.sqrt(varSum);
+  return { n: bets.length, staked, expected, actual, sd, z: sd > 0 ? (actual - expected) / sd : 0, clv: expected / staked };
+}
+
+function renderStake(books) {
+  const box = $('stake');
+  const plan = { ...PLAN_DEFAULTS, ...(st.ohPlan || {}) };
+  const uv = unitValue();
+  if (!(uv > 0)) { box.innerHTML = '<p class="empty">Pon el valor de la unidad en OddsHub (Staking plan) para calcularlo.</p>'; return; }
+  const withBal = books.filter((b) => b.balance != null);
+  const luck = luckCheck();
+  let html = '';
+  if (!withBal.length) {
+    html += '<p class="empty">Escribe el saldo de tus casas arriba: la decisión depende de tu banca real.</p>';
+  } else {
+    const balances = withBal.reduce((a, b) => a + b.balance, 0);
+    const inPlay = books.reduce((a, b) => a + (b.open || 0), 0) * uv;
+    const bank = balances + inPlay;
+    const ref = uv * plan.bankroll;                    // the bankroll the current unit stands for
+    const ratio = bank / ref;
+    const rec = Math.floor((bank / plan.bankroll) * 2) / 2; // 1 % of the bankroll, down to 0.50
+    const h = st.unitHistory || [];
+    // The first entry is just when the plan was first read, not a change.
+    const lastChange = [...h.slice(1)].reverse().find((x) => x.unit === uv);
+    const days = lastChange ? (Date.now() - lastChange.ts) / DAY : Infinity;
+    const clvLow = luck && luck.clv < 0.03;
+    let cls, verdict, why;
+    if (ratio <= DROP_AT) {
+      cls = 'down'; verdict = 'Baja la unidad a ' + fmtM(rec) + ' ya';
+      why = 'Tu banca (' + fmtM(bank) + ') está un ' + Math.round((1 - ratio) * 100) + ' % por debajo de la que corresponde a ' + fmtM(uv) + '/u (' + fmtM(ref) + '). Bajar rápido protege la banca.';
+    } else if (ratio >= RISE_AT && clvLow) {
+      cls = 'hold'; verdict = 'No subas todavía';
+      why = 'La banca da para subir, pero tu valor frente al cierre en 30 días es del ' + (luck.clv * 100).toFixed(1) + ' %: espera a que vuelva a estar por encima del 3 %.';
+    } else if (ratio >= RISE_AT && days < RISE_EVERY_DAYS) {
+      cls = 'hold'; verdict = 'Podrás subir a ' + fmtM(rec) + ' en ' + Math.ceil(RISE_EVERY_DAYS - days) + ' días';
+      why = 'La banca ya ha crecido lo suficiente, pero cambiaste la unidad hace ' + Math.floor(days) + ' días: como mucho una subida por semana.';
+    } else if (ratio >= RISE_AT) {
+      cls = 'up'; verdict = 'Sube la unidad a ' + fmtM(rec);
+      why = 'Tu banca (' + fmtM(bank) + ') está un ' + Math.round((ratio - 1) * 100) + ' % por encima de la que corresponde a ' + fmtM(uv) + '/u (' + fmtM(ref) + ').';
+    } else {
+      cls = 'hold'; verdict = 'Mantén ' + fmtM(uv) + ' por unidad';
+      why = 'Subirás cuando tu banca llegue a ' + fmtM(ref * RISE_AT) + ' (te faltan ' + fmtM(Math.max(0, ref * RISE_AT - bank)) + '). Bajarías si cae a ' + fmtM(ref * DROP_AT) + '.';
+    }
+    html += '<p class="verdict ' + cls + '">' + verdict + '</p><p style="margin:0">' + why + '</p>';
+    html += '<div class="kpis" style="margin-top:12px">' +
+      kpiBox(fmtM(bank), 'Banca real (saldos + en juego)') + kpiBox(fmtM(uv), 'Unidad actual') +
+      kpiBox(fmtM(rec), '1 % de la banca') + kpiBox(fmtM(rec * plan.maxUnits), 'Máximo por apuesta con ' + fmtM(rec) + '/u') + '</div>';
+    if (cls === 'up' || cls === 'down') {
+      html += '<p class="muted">Cámbialo en OddsHub → Staking plan → "1 unit is worth". La extensión lo recoge sola.</p>';
+    }
+  }
+  if (luck) {
+    const over = luck.actual - luck.expected;
+    html += '<div class="note"><b>¿Racha o ventaja?</b> Últimos 30 días (' + luck.n + ' apuestas con cierre): has ganado <b>' +
+      (luck.actual >= 0 ? '+' : '') + fmtU(luck.actual) + '</b>; según el cierre lo esperado era <b>' +
+      (luck.expected >= 0 ? '+' : '') + fmtU(luck.expected) + '</b> (valor frente al cierre ' + (luck.clv * 100).toFixed(1) + ' %). ' +
+      (Math.abs(luck.z) < 1 ? 'Vas en línea con lo esperado.'
+        : over > 0 ? 'Vas ' + fmtU(over) + ' por encima: eso es varianza a favor (' + luck.z.toFixed(1) + ' desviaciones) y tenderá a corregirse. No es motivo para subir; la banca sí lo es.'
+          : 'Vas ' + fmtU(-over) + ' por debajo: mala racha (' + luck.z.toFixed(1) + ' desviaciones). Si el valor frente al cierre sigue alto, la ventaja sigue ahí.') + '</div>';
+  } else {
+    html += '<p class="muted" style="margin-top:10px">Importa el CSV de OddsHub para comparar tus resultados con lo que predice el cierre.</p>';
+  }
+  html += '<ul class="rules"><li>El stake sigue a la banca, no a la racha: subir porque vas ganando es la forma típica de devolverlo todo.</li>' +
+    '<li>Sube solo cuando la banca esté un ' + Math.round((RISE_AT - 1) * 100) + ' % por encima, y como mucho una vez por semana.</li>' +
+    '<li>Baja en cuanto caiga un ' + Math.round((1 - DROP_AT) * 100) + ' %, sin esperar.</li>' +
+    '<li>Si sacas dinero de las casas, la banca baja: actualiza los saldos.</li></ul>';
+  box.innerHTML = html;
+}
+
+function kpiBox(v, l) {
+  return '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + l + '</div></div>';
 }
 
 function esc(s) {
@@ -305,7 +404,7 @@ $('csv').addEventListener('change', async () => {
   $('csv').value = '';
 });
 
-const KEYS = ['csvHistory', 'liveHistory', 'openByBook', 'balances', 'bookFlags', 'balanceUnit', 'ohPlan'];
+const KEYS = ['csvHistory', 'liveHistory', 'openByBook', 'balances', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get(KEYS, (o) => {
     chrome.storage.sync.get({ unitValue: 0, currency: '€' }, (cfg) => {
