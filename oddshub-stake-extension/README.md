@@ -64,15 +64,17 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   % del total y resultado. Sale del CSV de OddsHub (botón "Importar CSV") y de
   lo que vas viendo en My Bets, que se guarda solo.
 - **En juego:** lo pendiente en cada casa, leído al abrir My Bets → abiertas.
-- **Saldo:** escribe lo que tienes disponible en cada casa (en € o en u). Puedes
-  añadir casas o cuentas y desmarcar "Activa" en las limitadas.
-- **Aguanta:** días que te dura el saldo de cada casa a tu ritmo de las últimas
+- **Efectivo y En apuestas:** escribe en cada casa lo disponible y lo que
+  tienes apostado pendiente, de todas tus estrategias (OddsHub, drops…), en €
+  o en u. La banca real es la suma. "En juego OddsHub" es solo informativo.
+  Puedes añadir casas o cuentas y desmarcar "Activa" en las limitadas.
+- **Aguanta:** días que te dura el efectivo de cada casa a tu ritmo de las últimas
   2 semanas (rojo < 2 días, naranja < 5).
 - **Propuesta de reparto:** reparte el saldo total según dónde apuestas en los
   últimos 30 días, con un colchón de 5 apuestas al máximo en cada casa activa,
   y dice qué mover ("Retira 40 € de Winamax → ingrésalos en Luckia"),
   redondeado a 5 €. Lo que quede en casas no activas, a tu banco.
-- **¿Subo el stake?:** con tu banca real (saldos + en juego) te dice si subir,
+- **¿Subo el stake?:** con tu banca real (efectivo + en apuestas) te dice si subir,
   mantener o bajar la unidad. El stake sigue a la banca, no a la racha:
   sube solo cuando la banca está un 20 % por encima de la que corresponde a tu
   unidad (unidad × 100), como mucho una vez por semana; baja en cuanto cae un

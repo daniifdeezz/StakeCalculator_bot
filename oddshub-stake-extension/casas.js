@@ -123,7 +123,8 @@ function bookStats() {
   for (const name of Object.keys(open)) get(name);
   for (const s of books.values()) {
     s.open = open[s.name] ? open[s.name].units : st.openByBook ? 0 : s.pendingHist;
-    s.balance = (st.balances || {})[s.name];
+    s.balance = (st.balances || {})[s.name];   // cash available (EUR)
+    s.inBets = (st.inBets || {})[s.name];      // stake pending at this bookmaker, all strategies (EUR)
     s.active = !((st.bookFlags || {})[s.name] && st.bookFlags[s.name].active === false);
   }
   return { books: [...books.values()], nBets: bets.length };
@@ -133,7 +134,7 @@ function bookStats() {
 function proposal(books) {
   const uv = unitValue();
   const withBal = books.filter((b) => b.balance != null);
-  if (!withBal.length) return { error: 'Escribe el saldo de tus casas para ver la propuesta.' };
+  if (!withBal.length) return { error: 'Escribe el efectivo de tus casas para ver la propuesta.' };
   const active = books.filter((b) => b.active && b.balance != null);
   if (!active.length) return { error: 'Marca como activa al menos una casa con saldo.' };
   const total = withBal.reduce((a, b) => a + b.balance, 0);
@@ -203,7 +204,8 @@ function render() {
     tbl.innerHTML = '<tr><td class="empty">Sin datos todavía: importa el CSV de OddsHub o abre My Bets.</td></tr>';
   } else {
     const head = '<tr><th>Casa</th><th>Apostado 30 días</th><th>Total</th><th>Apuestas</th><th>Resultado</th>' +
-      '<th>En juego</th><th>Saldo (' + (unit === 'u' ? 'u' : currency()) + ')</th><th>Aguanta</th><th>Activa</th></tr>';
+      '<th>En juego OddsHub</th><th>Efectivo (' + (unit === 'u' ? 'u' : currency()) + ')</th>' +
+      '<th>En apuestas (' + (unit === 'u' ? 'u' : currency()) + ')</th><th>Aguanta</th><th>Activa</th></tr>';
     const rows = books.map((b) => {
       const pct = tot30 > 0 ? (b.u30 / tot30) * 100 : 0;
       const daily = (b.u14 / 14) * (uv || 1);
@@ -213,14 +215,16 @@ function render() {
         const days = balEur / daily;
         lasts = '<span class="' + (days < 2 ? 'neg' : days < 5 ? 'warn' : '') + '">' + (days >= 60 ? '+60' : days.toFixed(days < 10 ? 1 : 0)) + ' días</span>';
       }
-      const balShown = balEur == null ? '' : unit === 'u' && uv > 0 ? r2(balEur / uv) : r2(balEur);
+      const shown = (eur) => (eur == null ? '' : unit === 'u' && uv > 0 ? r2(eur / uv) : r2(eur));
+      const balShown = shown(balEur);
       const res = b.plN ? '<span class="' + (b.pl >= 0 ? 'pos' : 'neg') + '">' + (b.pl >= 0 ? '+' : '') + fmtU(b.pl) + '</span>' : '—';
       return '<tr class="' + (b.active ? '' : 'off') + '" data-book="' + esc(b.name) + '">' +
         '<td>' + esc(b.name) + '</td>' +
         '<td><span class="bar" style="width:' + Math.round(pct * 0.8) + 'px"></span>' + fmtU(b.u30) + ' · ' + pct.toFixed(0) + ' %</td>' +
         '<td>' + fmtU(b.uAll) + '</td><td>' + b.nAll + '</td><td>' + res + '</td>' +
         '<td>' + (b.open > 0 ? fmtU(b.open) + (uv > 0 ? ' · ' + fmtM(b.open * uv) : '') : '—') + '</td>' +
-        '<td><input type="number" min="0" step="any" class="bal" value="' + balShown + '" placeholder="—"></td>' +
+        '<td><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + balShown + '" placeholder="—"></td>' +
+        '<td><input type="number" min="0" step="any" class="bal" data-field="inBets" value="' + shown(b.inBets) + '" placeholder="—"></td>' +
         '<td>' + lasts + '</td>' +
         '<td><input type="checkbox" class="act"' + (b.active ? ' checked' : '') + '></td></tr>';
     });
@@ -237,11 +241,11 @@ function renderPlan(books) {
   const uv = unitValue();
   const p = proposal(books);
   if (p.error) { box.innerHTML = '<p class="empty">' + p.error + '</p>'; return; }
-  const inPlay = books.reduce((a, b) => a + (b.open || 0), 0);
+  const ib = inBetsTotal(books);
   const kpi = (v, l) => '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + l + '</div></div>';
   let html = '<div class="kpis">' +
-    kpi(fmtM(p.total), 'Saldo total disponible') +
-    (uv > 0 ? kpi(fmtM(inPlay * uv), 'En juego (vuelve al resolverse)') : '') +
+    kpi(fmtM(p.total), 'Efectivo total (lo que se puede mover)') +
+    (ib.eur > 0 ? kpi(fmtM(ib.eur), ib.entered ? 'En apuestas (vuelve al resolverse)' : 'En juego OddsHub (vuelve al resolverse)') : '') +
     (uv > 0 ? kpi(fmtM(p.buffer), 'Colchón mínimo por casa activa') : '') + '</div>';
   html += '<p class="muted">Reparto según ' + p.basis + ', con un colchón de ' + BUFFER_BETS + ' apuestas de ' + maxUnits() +
     'u en cada casa activa. Movimientos redondeados a 5 € y solo si superan ' + fmtM(p.minMove) + '.</p>';
@@ -252,7 +256,7 @@ function renderPlan(books) {
       '<li>Retira <b>' + fmtM(m.amt) + '</b> de <b>' + esc(m.from) + '</b> → ' +
       (m.to ? 'ingrésalos en <b>' + esc(m.to) + '</b>' : 'a tu banco (casa no activa)') + '</li>').join('') + '</ul>';
   }
-  html += '<div class="wrap" style="margin-top:12px"><table><tr><th>Casa</th><th>Saldo</th><th>Objetivo</th><th>Diferencia</th></tr>' +
+  html += '<div class="wrap" style="margin-top:12px"><table><tr><th>Casa</th><th>Efectivo</th><th>Objetivo</th><th>Diferencia</th></tr>' +
     books.filter((b) => b.balance != null).map((b) => {
       const t = p.target.get(b.name) || 0, d = b.balance - t;
       return '<tr><td>' + esc(b.name) + (b.active ? '' : ' <span class="muted">(no activa)</span>') + '</td><td>' + fmtM(b.balance) +
@@ -295,10 +299,11 @@ function renderStake(books) {
   const luck = luckCheck();
   let html = '';
   if (!withBal.length) {
-    html += '<p class="empty">Escribe el saldo de tus casas arriba: la decisión depende de tu banca real.</p>';
+    html += '<p class="empty">Escribe el efectivo y lo que tienes en apuestas en cada casa: la decisión depende de tu banca real.</p>';
   } else {
     const balances = withBal.reduce((a, b) => a + b.balance, 0);
-    const inPlay = books.reduce((a, b) => a + (b.open || 0), 0) * uv;
+    const ib = inBetsTotal(books);
+    const inPlay = ib.eur;
     const bank = balances + inPlay;
     const ref = uv * plan.bankroll;                    // the bankroll the current unit stands for
     const ratio = bank / ref;
@@ -327,15 +332,19 @@ function renderStake(books) {
     }
     html += '<p class="verdict ' + cls + '">' + verdict + '</p><p style="margin:0">' + why + '</p>';
     html += '<div class="kpis" style="margin-top:12px">' +
-      kpiBox(fmtM(bank), 'Banca real (saldos + en juego)') + kpiBox(fmtM(uv), 'Unidad actual') +
+      kpiBox(fmtM(bank), 'Banca real (efectivo + en apuestas)') + kpiBox(fmtM(uv), 'Unidad actual') +
       kpiBox(fmtM(rec), '1 % de la banca') + kpiBox(fmtM(rec * plan.maxUnits), 'Máximo por apuesta con ' + fmtM(rec) + '/u') + '</div>';
+    html += '<p class="muted">' + (ib.entered
+      ? 'Banca = efectivo + lo que tienes en apuestas en cada casa (todas tus estrategias).'
+      : '⚠ No has puesto "En apuestas": se usa solo lo pendiente de OddsHub. Si tienes otras apuestas abiertas (drops, etc.), rellénalo para que la banca sea la real.') +
+      (st.balancesTs ? ' Saldos actualizados ' + ago(st.balancesTs) + '.' : '') + '</p>';
     if (cls === 'up' || cls === 'down') {
       html += '<p class="muted">Cámbialo en OddsHub → Staking plan → "1 unit is worth". La extensión lo recoge sola.</p>';
     }
   }
   if (luck) {
     const over = luck.actual - luck.expected;
-    html += '<div class="note"><b>¿Racha o ventaja?</b> Últimos 30 días (' + luck.n + ' apuestas con cierre): has ganado <b>' +
+    html += '<div class="note"><b>¿Racha o ventaja?</b> Solo apuestas de OddsHub, últimos 30 días (' + luck.n + ' con cierre): has ganado <b>' +
       (luck.actual >= 0 ? '+' : '') + fmtU(luck.actual) + '</b>; según el cierre lo esperado era <b>' +
       (luck.expected >= 0 ? '+' : '') + fmtU(luck.expected) + '</b> (valor frente al cierre ' + (luck.clv * 100).toFixed(1) + ' %). ' +
       (Math.abs(luck.z) < 1 ? 'Vas en línea con lo esperado.'
@@ -349,6 +358,17 @@ function renderStake(books) {
     '<li>Baja en cuanto caiga un ' + Math.round((1 - DROP_AT) * 100) + ' %, sin esperar.</li>' +
     '<li>Si sacas dinero de las casas, la banca baja: actualiza los saldos.</li></ul>';
   box.innerHTML = html;
+}
+
+// Stake pending at the bookmakers: what was entered in "En apuestas" (all
+// strategies), or, if nothing was entered, OddsHub's own pending bets.
+function inBetsTotal(books) {
+  const entered = books.some((b) => b.inBets != null);
+  const uv = unitValue();
+  const eur = entered
+    ? books.reduce((a, b) => a + (b.inBets || 0), 0)
+    : books.reduce((a, b) => a + (b.open || 0), 0) * uv;
+  return { entered, eur };
 }
 
 function kpiBox(v, l) {
@@ -367,11 +387,12 @@ function ago(ts) {
 
 function onBalance(e) {
   const name = e.target.closest('tr').dataset.book;
+  const field = e.target.dataset.field; // 'balances' (cash) or 'inBets'
   const v = num(e.target.value);
-  const bal = { ...(st.balances || {}) };
-  if (e.target.value === '' || isNaN(v)) delete bal[name];
-  else bal[name] = (st.balanceUnit === 'u' && unitValue() > 0) ? v * unitValue() : v;
-  chrome.storage.local.set({ balances: bal });
+  const map = { ...(st[field] || {}) };
+  if (e.target.value === '' || isNaN(v)) delete map[name];
+  else map[name] = (st.balanceUnit === 'u' && unitValue() > 0) ? v * unitValue() : v;
+  chrome.storage.local.set({ [field]: map, balancesTs: Date.now() });
 }
 
 function onActive(e) {
@@ -404,7 +425,7 @@ $('csv').addEventListener('change', async () => {
   $('csv').value = '';
 });
 
-const KEYS = ['csvHistory', 'liveHistory', 'openByBook', 'balances', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
+const KEYS = ['csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get(KEYS, (o) => {
     chrome.storage.sync.get({ unitValue: 0, currency: '€' }, (cfg) => {
