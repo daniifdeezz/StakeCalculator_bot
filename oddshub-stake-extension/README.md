@@ -88,9 +88,11 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   cierre, para separar racha de ventaja, y frena la subida si tu valor frente
   al cierre baja del 3 %.
 
-## Enlaces de Retabet
-Los enlaces a `apuestas.retabet.es` se abren en `madrid.retabet.es`, con la
-misma ruta. Se puede desactivar desde el icono.
+## Enlaces de Retabet y Luckia
+- `apuestas.retabet.es/...` se abre en `madrid.retabet.es/...`.
+- `apuestas.luckia.es/...` (donde no se puede iniciar sesión) se abre en
+  `www.luckia.es/...`.
+Se mantiene la ruta del partido. Cada redirección se puede desactivar en el icono.
 
 ## Retabet, PokerStars, Betfair y Luckia: cuota real y stake al portapapeles
 1. En OddsHub pulsa el enlace de la casa (en la fila o en "Open … ES" de

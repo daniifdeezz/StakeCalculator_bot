@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OddsHub Stake Cap",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "description": "Vigilante para el terminal de oddshub.io: recalcula el stake con EV de más del 20 %, avisa de cuotas altas, copia el importe en Retabet, PokerStars, Betfair y Luckia y lleva los enlaces de Retabet a madrid.retabet.es.",
   "permissions": [
     "storage",
@@ -59,7 +59,8 @@
   "host_permissions": [
     "*://apuestas.retabet.es/*",
     "*://oddshub.io/*",
-    "*://*.oddshub.io/*"
+    "*://*.oddshub.io/*",
+    "*://apuestas.luckia.es/*"
   ],
   "declarative_net_request": {
     "rule_resources": [
@@ -67,6 +68,11 @@
         "id": "retabet_madrid",
         "enabled": true,
         "path": "rules_retabet.json"
+      },
+      {
+        "id": "luckia_www",
+        "enabled": true,
+        "path": "rules_luckia.json"
       }
     ]
   },

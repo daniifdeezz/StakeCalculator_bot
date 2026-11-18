@@ -73,21 +73,23 @@ $('diagCopy').addEventListener('click', () => {
   });
 });
 
-// Retabet redirect: a static ruleset, switched on/off directly (Chrome keeps
-// the state across restarts).
+// Redirects: static rulesets, switched on/off directly (Chrome keeps the state).
+const REDIRECTS = { retabetMadrid: ['retabet_madrid', 'Retabet → Madrid'], luckiaWww: ['luckia_www', 'Luckia → www.luckia.es'] };
 chrome.declarativeNetRequest.getEnabledRulesets((ids) => {
-  $('retabetMadrid').checked = ids.includes('retabet_madrid');
+  for (const [el, [id]] of Object.entries(REDIRECTS)) $(el).checked = ids.includes(id);
 });
-$('retabetMadrid').addEventListener('change', () => {
-  const on = $('retabetMadrid').checked;
-  chrome.declarativeNetRequest.updateEnabledRulesets(
-    on ? { enableRulesetIds: ['retabet_madrid'] } : { disableRulesetIds: ['retabet_madrid'] },
-    () => {
-      $('status').textContent = on ? 'Retabet → Madrid activado' : 'Retabet → Madrid desactivado';
-      setTimeout(() => ($('status').textContent = ''), 1500);
-    }
-  );
-});
+for (const [el, [id, label]] of Object.entries(REDIRECTS)) {
+  $(el).addEventListener('change', () => {
+    const on = $(el).checked;
+    chrome.declarativeNetRequest.updateEnabledRulesets(
+      on ? { enableRulesetIds: [id] } : { disableRulesetIds: [id] },
+      () => {
+        $('status').textContent = label + (on ? ' activado' : ' desactivado');
+        setTimeout(() => ($('status').textContent = ''), 1500);
+      }
+    );
+  });
+}
 $('unitValue').addEventListener('change', save);
 $('currency').addEventListener('change', save);
 $('evCap').addEventListener('change', save);
