@@ -562,6 +562,9 @@
     .src { font-size: 11px; color: #9aa3ad; margin-top: -2px; }
     .src.ok { color: #3ecf8e; }
     .src.warn { color: #f5a623; }
+    .find { font-size: 12px; color: #9aa3ad; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .find button { all: unset; cursor: pointer; padding: 2px 8px; border-radius: 999px; background: #232833; color: #fff; font-weight: 600; }
+    .find button:hover { background: #2f3644; }
     .copy { all: unset; cursor: pointer; text-align: center; padding: 6px; border-radius: 6px;
       background: #2563eb; color: #fff; font-weight: 600; font-size: 12px; }
     .copy[disabled] { opacity: .4; cursor: default; }
@@ -576,13 +579,13 @@
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `<style>${CSS}</style>
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
-      <div class="bd"><div class="bet"></div><div class="match"></div><div class="ref"></div>
+      <div class="bd"><div class="bet"></div><div class="match"></div><div class="find"></div><div class="ref"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
       <div class="src"></div><div class="res"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
       <div class="pill"></div>`;
     const q = (s) => root.querySelector(s);
     const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'),
-      input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill') };
+      input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find') };
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
     el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
     q('.min').addEventListener('click', (e) => { e.stopPropagation(); setMin(true); });
@@ -720,6 +723,25 @@
       ov.el.t.textContent = 'OddsHub · ' + name;
       ov.el.bet.textContent = p.bet || '(apuesta sin nombre)';
       ov.el.match.textContent = p.match || '';
+      // Betfair: search terms to find the event (the first one is already copied).
+      ov.el.find.textContent = '';
+      ov.el.find.style.display = p.searchTerms && p.searchTerms.length ? '' : 'none';
+      if (p.searchTerms && p.searchTerms.length) {
+        ov.el.find.append('Buscar:');
+        for (const term of p.searchTerms) {
+          const b = document.createElement('button');
+          b.textContent = term;
+          b.title = 'Copiar para pegar en el buscador';
+          b.addEventListener('click', () => {
+            chrome.runtime.sendMessage({ type: 'copyText', text: term }, () => {
+              void chrome.runtime.lastError;
+              b.textContent = 'Copiado';
+              setTimeout(() => { b.textContent = term; }, 1200);
+            });
+          });
+          ov.el.find.append(b);
+        }
+      }
       const ev = p.price > 1 ? p.price / p.fair - 1 : null;
       ov.el.ref.innerHTML = '';
       ov.el.ref.append('OddsHub ');

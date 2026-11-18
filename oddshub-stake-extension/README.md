@@ -105,6 +105,9 @@ misma ruta. Se puede desactivar desde el icono.
    por otra apuesta (otro mercado) y no se copia. El icono muestra el
    importe (`9€`), `NO` si a esa cuota ya no hay valor, o `?` si el boleto no
    tiene ese partido o la selección está suspendida.
+   En Betfair, al pulsar el enlace se copia un trozo del nombre del equipo local
+   (su primera palabra característica, 5 letras: "Odense", "Perei") para pegarlo
+   en el buscador; la tarjeta muestra los dos equipos para copiarlos.
    En Betfair el enlace de OddsHub solo lleva a la portada (sin partido), así
    que se toma la selección que añades, la de cuota más parecida a la de
    OddsHub si hay varias, y nada si la cuota se aleja más de un 35 %.

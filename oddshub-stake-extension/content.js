@@ -534,12 +534,42 @@
       price = r ? r.odds : NaN;
     }
     const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/);
+    const info = betInfo(el);
+    // Betfair: OddsHub links to its home page only, so copy a bit of a team's
+    // name to paste into Betfair's search.
+    const searchTerms = bookie === 'betfair' && info.match ? searchTermsFor(info.match) : null;
+    if (searchTerms && searchTerms.length) {
+      try { chrome.runtime.sendMessage({ type: 'copyText', text: searchTerms[0] }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
+    }
     chrome.storage.local.set({ pendingBet: {
       bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null,
       eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, host: el.host,
-      ...betInfo(el), ts: Date.now(),
+      ...info, searchTerms, ts: Date.now(),
     } });
     note({ step: 'guardado', track, bookie: bookie || el.host, fair: bc.fair });
+  }
+
+  // "Deportivo Pereira FC SA v America de Cali" -> ["Perei", "Ameri"]: per team,
+  // its first distinctive word (generic club words skipped, accents removed),
+  // cut to 5 letters so a slightly different spelling at the bookmaker still
+  // matches. Home team first.
+  const GENERIC_WORDS = new Set(('fc sc cf cd ud sd ac as afc bk fk sk nk hk if ik bc kk hc rk cb vfl vfb tsv sv ssc us cs gd ca se ec sl ' +
+    'club united utd city real deportivo sporting athletic atletico atletic women woman ladies femenino reserves reserve ' +
+    'ii iii b u17 u18 u19 u20 u21 u23 de del la las los el the and team basket basketball volley handball hockey ' +
+    'calcio fussball futbol football union olympique olympic dinamo dynamo').split(' '));
+  function searchTermsFor(match) {
+    const teams = String(match).split(/\s+(?:v|vs\.?|-)\s+/i);
+    const out = [];
+    for (const team of teams.slice(0, 2)) {
+      const words = team.normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/)
+        .filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w.toLowerCase()) && !/^[A-Z0-9]{2,4}$/.test(w)); // no acronyms (IFK, HBW)
+      if (!words.length) continue;
+      // First distinctive word, preferring 4+ letters: "Real Sociedad San Sebastian B" -> Sociedad,
+      // "Kks Lech Poznan" -> Lech.
+      const best = words.find((w) => w.length >= 4) || words[0];
+      out.push(best.length <= 6 ? best : best.slice(0, 5));
+    }
+    return out;
   }
 
   // What the bet is, for the card shown on the bookmaker: selection, match
