@@ -65,8 +65,9 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   lo que vas viendo en My Bets, que se guarda solo.
 - **En juego:** lo pendiente en cada casa, leído al abrir My Bets → abiertas.
 - **Efectivo leído solo:** cada vez que estás en una casa, la extensión lee el
-  saldo que muestra (en Retabet, el botón "Usar saldo" del boleto; en las demás,
-  un "Saldo" con su cifra, marcado "compruébalo"). Vale la cifra más reciente,
+  saldo que muestra: exacto en Retabet, Betfair (sin bonos), Luckia y
+  PokerStars, desde su cabecera; en las demás, un "Saldo" con su cifra, marcado
+  "compruébalo". Vale la cifra más reciente,
   leída o escrita a mano. Se desactiva en el icono ("Leer el efectivo de las casas").
 - **Efectivo y En apuestas:** escribe en cada casa lo disponible y lo que
   tienes apostado pendiente, de todas tus estrategias (OddsHub, drops…), en €

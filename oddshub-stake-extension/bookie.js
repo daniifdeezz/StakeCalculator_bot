@@ -384,12 +384,24 @@
     const v = parseFloat(s);
     return isFinite(v) ? v : null;
   }
-  // Retabet (real markup): the slip's "Usar saldo" button shows the whole balance.
-  function retabetBalance() {
-    const b = document.querySelector('#bsstallbal');
-    if (!b) return null;
-    const t = [...b.querySelectorAll('span')].map((x) => x.textContent).find((x) => /\d/.test(x)) || b.getAttribute('data-b');
-    return t ? parseMoney(t) : null;
+  // Where each known bookmaker shows the cash balance (real markup):
+  //   Retabet:    <li class="jbalance ..." data-ak="headerRefreshSaldo"><span class="jbal">79,56 €</span>
+  //   Betfair:    <tr rel="main-wallet"><td class="ssc-wla" rel="main">€106,73</td>   (not the bonus row)
+  //   Luckia:     <li id="walletLi_id" ...>77,64 €</li>
+  //   PokerStars: <span data-qa="user-toolbar-balance" id="Header_Saldo">130,83 €</span>
+  const BALANCE_SEL = {
+    retabet: ['.jbalance .jbal', '[data-ak="headerRefreshSaldo"] .jbal'],
+    betfair: ['tr[rel="main-wallet"] td[rel="main"]', 'td.ssc-wla[rel="main"]'],
+    luckia: ['#walletLi_id'],
+    pokerstars: ['[data-qa="user-toolbar-balance"]', '#Header_Saldo'],
+  };
+  function knownBalance() {
+    for (const sel of BALANCE_SEL[bookieKey] || []) {
+      const el = document.querySelector(sel);
+      const v = el && /\d/.test(el.textContent) ? parseMoney(el.textContent) : null;
+      if (v != null) return v;
+    }
+    return null;
   }
   // Any other bookmaker: a short "Saldo"/"Balance" label with a euro figure next to it.
   function genericBalance() {
@@ -413,9 +425,10 @@
   let lastCash = null, lastCashTs = 0;
   function readCash() {
     if (!document.body) return;
-    let eur = bookieKey === 'retabet' ? retabetBalance() : null;
-    const generic = eur == null;
-    if (generic) eur = genericBalance();
+    // Known bookmakers: their own balance element only (logged out: nothing).
+    // Others: the generic "Saldo" search, marked to be checked.
+    const generic = !BALANCE_SEL[bookieKey];
+    const eur = generic ? genericBalance() : knownBalance();
     if (eur == null || eur < 0) return;
     if (eur === lastCash && Date.now() - lastCashTs < 5 * 60 * 1000) return; // refresh the time every 5 min
     lastCash = eur; lastCashTs = Date.now();
