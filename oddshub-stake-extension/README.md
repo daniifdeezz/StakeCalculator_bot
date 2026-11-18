@@ -48,7 +48,11 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
   se copia solo y al aviso `NO` del icono.
 - Calcula al momento el stake en unidades y euros, o avisa de **Sin valor**
   si la cuota está por debajo de la justa.
-- **Copiar importe** lo copia listo para pegar.
+- En Retabet, PokerStars, Betfair y Luckia, en cuanto lee la cuota del boleto
+  **copia el importe solo** y la tarjeta lo confirma ("✓ Copiado 5,40 € — pega
+  con Ctrl+V"), o dice por qué no (sin valor de unidad, no se pudo copiar…).
+- **Copiar importe** lo copia listo para pegar (en las demás casas, siempre con
+  el botón).
 - Se mueve arrastrando la barra de arriba, y **cada casa recuerda su sitio**.
   Doble clic en la barra la devuelve a la esquina.
 - `–` la minimiza a una pastilla (en el mismo sitio; también se arrastra);
@@ -88,9 +92,14 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   cierre, para separar racha de ventaja, y frena la subida si tu valor frente
   al cierre baja del 3 %.
 
-## Enlaces de Retabet
-`apuestas.retabet.es/...` se abre en `madrid.retabet.es/...`, con la misma ruta
-del partido. Se puede desactivar en el icono.
+## Enlaces de Retabet y Luckia
+- `apuestas.retabet.es/...` se abre en `madrid.retabet.es/...`, con la misma
+  ruta del partido.
+- `apuestas.luckia.es/...` (donde no se puede iniciar sesión) se abre en
+  `www.luckia.es/apuestas/`, que no tiene páginas por partido: al pulsar el
+  enlace se copia un trozo del nombre del equipo para pegarlo en el buscador,
+  como en Betfair.
+Cada redirección se puede desactivar en el icono.
 
 ## Retabet, PokerStars, Betfair y Luckia: cuota real y stake al portapapeles
 1. En OddsHub pulsa el enlace de la casa (en la fila o en "Open … ES" de
@@ -105,7 +114,7 @@ del partido. Se puede desactivar en el icono.
    por otra apuesta (otro mercado) y no se copia. El icono muestra el
    importe (`9€`), `NO` si a esa cuota ya no hay valor, o `?` si el boleto no
    tiene ese partido o la selección está suspendida.
-   En Betfair, al pulsar el enlace se copia un trozo del nombre del equipo local
+   En Betfair y Luckia, al pulsar el enlace se copia un trozo del nombre del equipo local
    (su primera palabra característica, 5 letras: "Odense", "Perei") para pegarlo
    en el buscador; la tarjeta muestra los dos equipos para copiarlos.
    En Betfair el enlace de OddsHub solo lleva a la portada (sin partido), así

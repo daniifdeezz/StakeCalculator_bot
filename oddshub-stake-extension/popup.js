@@ -74,7 +74,7 @@ $('diagCopy').addEventListener('click', () => {
 });
 
 // Redirects: static rulesets, switched on/off directly (Chrome keeps the state).
-const REDIRECTS = { retabetMadrid: ['retabet_madrid', 'Retabet → Madrid'] };
+const REDIRECTS = { retabetMadrid: ['retabet_madrid', 'Retabet → Madrid'], luckiaWww: ['luckia_www', 'Luckia → www.luckia.es'] };
 chrome.declarativeNetRequest.getEnabledRulesets((ids) => {
   for (const [el, [id]] of Object.entries(REDIRECTS)) $(el).checked = ids.includes(id);
 });

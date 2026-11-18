@@ -140,7 +140,8 @@
   function pickSelection(p, sels, old) {
     if (!sels.length) return { none: true };
     const fresh = sels.filter((s) => !old.has(s.id));
-    const key = bookie.eventKey(p);
+    // Match by event only if the slip says which event each pick is from.
+    const key = sels.some((s) => s.eventKey) ? bookie.eventKey(p) : null;
     const ofEvent = (list) => (key ? list.filter((s) => s.eventKey === key) : list);
     // The selection of the event OddsHub linked to; if the link had no id,
     // the one whose odds are closest to OddsHub's price.
@@ -562,6 +563,9 @@
     .src { font-size: 11px; color: #9aa3ad; margin-top: -2px; }
     .src.ok { color: #3ecf8e; }
     .src.warn { color: #f5a623; }
+    .cp { font-size: 12px; font-weight: 600; }
+    .cp.ok { color: #3ecf8e; } .cp.bad { color: #f5a623; }
+    .cp:empty { display: none; }
     .find { font-size: 12px; color: #9aa3ad; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .find button { all: unset; cursor: pointer; padding: 2px 8px; border-radius: 999px; background: #232833; color: #fff; font-weight: 600; }
     .find button:hover { background: #2f3644; }
@@ -581,11 +585,12 @@
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
       <div class="bd"><div class="bet"></div><div class="match"></div><div class="find"></div><div class="ref"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
-      <div class="src"></div><div class="res"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
+      <div class="src"></div><div class="res"></div><div class="cp"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
       <div class="pill"></div>`;
     const q = (s) => root.querySelector(s);
     const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'),
-      input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find') };
+      input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find'),
+      cp: q('.cp') };
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
     el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
     q('.min').addEventListener('click', (e) => { e.stopPropagation(); setMin(true); });
@@ -710,6 +715,30 @@
     o.el.res.querySelector('span').textContent = '(EV ' + (s.ev >= 0 ? '+' : '') + fmtN(s.ev * 100, 1) + '%)';
     o.copyText = s.copyText;
     if (o.copyText) o.el.copy.removeAttribute('disabled'); else o.el.copy.setAttribute('disabled', '');
+    copyLine(odds, s);
+  }
+
+  // Whether the amount for the odds read from the slip was copied on its own.
+  let lastCopy = null;
+  function copyLine(odds, s) {
+    const cp = ov.el.cp;
+    cp.className = 'cp';
+    cp.textContent = '';
+    if (s.units > 0 && s.euros == null) {
+      cp.classList.add('bad');
+      cp.textContent = 'Pon "1 unit is worth" en OddsHub (Staking plan) para calcular y copiar el importe';
+      return;
+    }
+    // Only for odds read from the slip of a known bookmaker (copied automatically).
+    if (!bookieKey || ov.edited || !slipOdds || Math.abs(odds - slipOdds) > 1e-9) return;
+    const c = lastCopy;
+    if (!c || c.pendingTs !== pending.ts || Math.abs(c.odds - slipOdds) > 1e-9) {
+      cp.textContent = 'Copiando el importe…';
+      return;
+    }
+    if (c.state === 'ok') { cp.classList.add('ok'); cp.textContent = '✓ Copiado ' + c.text + ' — pega con Ctrl+V'; }
+    else if (c.state === 'failed') { cp.classList.add('bad'); cp.textContent = 'No se pudo copiar solo: pulsa "Copiar importe"'; }
+    else if (c.state === 'tiny') { cp.classList.add('bad'); cp.textContent = 'Importe menor de 1: no se copia'; }
   }
 
   function renderOverlay() {
@@ -805,6 +834,7 @@
     if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; slipOdds = null; }
     if (area === 'local' && ch.overlayDismissed) dismissedTs = ch.overlayDismissed.newValue || 0;
     if (area === 'local' && ch.overlayMin) minimized = !!ch.overlayMin.newValue;
+    if (area === 'local' && ch.lastCopy) lastCopy = ch.lastCopy.newValue || null;
     if (area === 'local' && ch.cardPos) pos = { ...POS_DEFAULT, ...((ch.cardPos.newValue || {})[SITE] || {}) };
     if (cfg && !document.hidden) renderOverlay();
   });

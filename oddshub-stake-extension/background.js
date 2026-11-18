@@ -42,14 +42,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 async function handleReading(r) {
   const evTxt = (r.ev * 100).toFixed(1) + '%';
   chrome.storage.local.set({ bookieReading: r });
+  // What happened with the automatic copy, shown on the bet card.
+  const copyNote = (state, text) => chrome.storage.local.set({ lastCopy: { state, text: text || null, odds: r.odds, pendingTs: r.pendingTs, ts: Date.now() } });
   if (!(r.units > 0)) {
     badge('NO', '#d93025', `${r.name} ${r.odds}: no apostar (EV ${evTxt}, fair ${r.fair})`);
+    copyNote('novalue');
   } else if (r.euros == null) {
     badge(r.units + 'u', '#f5a623', `${r.name} ${r.odds}: ${r.units}u. Pon el valor de la unidad para copiar el importe.`);
+    copyNote('nounit');
   } else if (r.euros < 1) {
     badge('<1', '#f5a623', `${r.name} ${r.odds}: ${r.units}u, menos de 1 ${r.currency}`);
+    copyNote('tiny');
   } else {
     const copied = await copyToClipboard(r.copyText || String(r.euros));
+    copyNote(copied ? 'ok' : 'failed', (r.copyText || String(r.euros)) + ' ' + r.currency);
     badge(String(r.euros >= 10 ? Math.round(r.euros) : parseFloat(r.euros.toFixed(1))) + r.currency, copied ? '#1a8f3c' : '#f5a623',
       `${r.name} ${r.odds} (EV ${evTxt}): ${r.units}u → ${r.euros} ${r.currency}` +
       (copied ? ' copiado' : ' (no se pudo copiar: haz clic en la página de la casa)'));

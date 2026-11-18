@@ -535,9 +535,9 @@
     }
     const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/);
     const info = betInfo(el);
-    // Betfair: OddsHub links to its home page only, so copy a bit of a team's
-    // name to paste into Betfair's search.
-    const searchTerms = bookie === 'betfair' && info.match ? searchTermsFor(info.match) : null;
+    // Betfair (links to its home page) and Luckia (its betting page has no
+    // per-event links): copy a bit of a team's name to paste into the search.
+    const searchTerms = (bookie === 'betfair' || bookie === 'luckia') && info.match ? searchTermsFor(info.match) : null;
     if (searchTerms && searchTerms.length) {
       try { chrome.runtime.sendMessage({ type: 'copyText', text: searchTerms[0] }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
     }

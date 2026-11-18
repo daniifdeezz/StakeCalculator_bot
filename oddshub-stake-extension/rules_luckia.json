@@ -1,0 +1,14 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": { "url": "https://www.luckia.es/apuestas/" }
+    },
+    "condition": {
+      "regexFilter": "^https?://apuestas\\.luckia\\.es/",
+      "resourceTypes": ["main_frame"]
+    }
+  }
+]
