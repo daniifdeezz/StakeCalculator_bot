@@ -132,6 +132,9 @@
   function clearMarks(el) {
     el.removeAttribute('data-osc-capped');
     el.removeAttribute('data-osc-warn');
+    el.removeAttribute('data-osc-money');
+    el.removeAttribute('data-osc-warntext');
+    if (el.parentElement) el.parentElement.removeAttribute('data-osc-warntext');
     if (el.title && el.title.startsWith('Stake OddsHub:')) el.removeAttribute('title');
   }
 
@@ -143,6 +146,26 @@
     if (s.adjusted) el.setAttribute('data-osc-capped', '1');
     if (warnings(ctx)) el.setAttribute('data-osc-warn', '1');
     if (s.adjusted || warnings(ctx)) el.title = describe(s, ctx);
+  }
+
+  // Terminal rows: the money to bet is shown bigger, and the warnings after it,
+  // through CSS (::after with the text in an attribute), so no element is
+  // added to OddsHub's table. Money on the stake's element, warnings on the
+  // element around it (so they come after the money).
+  function decorateRow(node, moneyStr, ctx) {
+    const el = node.parentElement;
+    if (!el) return;
+    const warn = warnings(ctx).replace(/^\s+/, '');
+    const gp = el.parentElement;
+    const host = gp && gp !== document.body && !/^(TR|TBODY|TABLE)$/.test(gp.tagName) ? gp : null;
+    if (moneyStr || (warn && !host)) el.setAttribute('data-osc-money', [moneyStr, host ? '' : warn].filter(Boolean).join(' '));
+    if (warn && host) host.setAttribute('data-osc-warntext', warn);
+  }
+
+  // Money to bet for a row ("7€"), or '' without a unit value.
+  function moneyAttr(units, sample) {
+    const uv = unitValue();
+    return uv > 0 ? fmt(units * uv, sample, 1) + currency() : '';
   }
 
   function isOurs(node) {
@@ -210,10 +233,11 @@
         const at = src.search(STAKE_INLINE_RE) + m[0].length;
         let rest = src.slice(at);
         if (s.adjusted && s.site > 0) rest = rescaleMoney(rest, s.target / s.site);
-        const own = MONEY_RE.test(rest) ? '' : money(s.target, m[2]); // only if OddsHub shows none
-        const text = src.slice(0, at - m[0].length) + m[1] + fmt(s.target, m[2]) + m[3] + rest.replace(/\s+$/, '') + own + warnings(ctx);
+        const own = MONEY_RE.test(rest) ? '' : moneyAttr(s.target, m[2]); // only if OddsHub shows none
+        const text = src.slice(0, at - m[0].length) + m[1] + fmt(s.target, m[2]) + m[3] + rest.replace(/\s+$/, '');
         writeNode(node, text, key);
         markParent(node, s, ctx);
+        decorateRow(node, own, ctx);
         continue;
       }
 
@@ -244,7 +268,7 @@
     // OddsHub's money figure, if it sits in the next text node: rescale it too.
     const moneyNode = split ? c : b;
     const siteMoney = !!(moneyNode && MONEY_RE.test(siteText(moneyNode)) && siteText(moneyNode).length < 24);
-    const extra = (siteMoney ? '' : money(s.target, mm[2])) + warnings(ctx);
+    const own = siteMoney ? '' : moneyAttr(s.target, mm[2]);
     if (siteMoney) {
       const src = siteText(moneyNode);
       writeNode(moneyNode, s.adjusted && s.site > 0 ? rescaleMoney(src, s.target / s.site) : src, key);
@@ -252,11 +276,12 @@
     if (split) {
       // "2.95" + "u" in separate text nodes: extras go after the "u".
       writeNode(a, mm[1] + fmt(s.target, mm[2]) + mm[3], key);
-      writeNode(b, siteText(b).replace(/\s+$/, '') + extra, key);
+      writeNode(b, siteText(b), key);
     } else {
-      writeNode(a, mm[1] + fmt(s.target, mm[2]) + mm[3].replace(/\s+$/, '') + extra, key);
+      writeNode(a, mm[1] + fmt(s.target, mm[2]) + mm[3].replace(/\s+$/, ''), key);
     }
     markParent(a, s, ctx);
+    decorateRow(a, own, ctx);
     return true;
   }
 
@@ -938,6 +963,8 @@
     const style = document.createElement('style');
     style.textContent =
       '[data-osc-capped="1"]{color:#f5a623 !important;font-weight:600;}' +
+      '[data-osc-money]::after{content:" · " attr(data-osc-money);font-size:14px;font-weight:700;letter-spacing:0;white-space:nowrap;}' +
+      '[data-osc-warntext]::after{content:" " attr(data-osc-warntext);color:#ff5c5c;font-weight:600;white-space:nowrap;}' +
       '[data-osc-warn="1"]{color:#ff5c5c !important;font-weight:600;}';
     (document.head || document.documentElement).appendChild(style);
   }
