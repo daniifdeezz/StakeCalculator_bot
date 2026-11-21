@@ -83,6 +83,11 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   últimos 30 días, con un colchón de 5 apuestas al máximo en cada casa activa,
   y dice qué mover ("Retira 40 € de Winamax → ingrésalos en Luckia"),
   redondeado a 5 €. Lo que quede en casas no activas, a tu banco.
+- **Valor de la unidad por fechas:** OddsHub solo guarda unidades, así que aquí
+  queda apuntado cuánto valía la unidad en cada momento (5 € desde el 10/11/2026,
+  6 € desde el 21/11/2026 por la mañana). Cada apuesta se pasa a euros con el
+  valor de su fecha (resultado por casa y total). Los cambios de "1 unit is
+  worth" en OddsHub se apuntan solos; se pueden añadir o corregir a mano.
 - **¿Subo el stake?:** con tu banca real (efectivo + en apuestas) te dice si subir,
   mantener o bajar la unidad. El stake sigue a la banca, no a la racha:
   sube solo cuando la banca está un 20 % por encima de la que corresponde a tu

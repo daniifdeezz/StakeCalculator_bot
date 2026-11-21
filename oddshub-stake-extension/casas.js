@@ -64,7 +64,7 @@ function parseCSV(text) {
 }
 
 function importCSV(text) {
-  const rows = parseCSV(text);
+  const rows = parseCSV(text.replace(/^\uFEFF/, '')); // newer exports start with a BOM
   if (rows.length < 2) throw new Error('El archivo está vacío');
   const h = rows[0].map((x) => x.trim().toLowerCase());
   const c = (name) => h.indexOf(name);
@@ -100,12 +100,63 @@ function allBets() {
   return Object.values(m).map((b) => ({ ...b, date: keyDate(b.placed) })).filter((b) => b.date);
 }
 
+// ---------- unit value over time ----------
+// OddsHub keeps bets in units only. This timeline says what a unit was worth
+// from each date, so each bet is converted to money at its own value.
+// Entries typed here are kept in 'unitTimeline'; unit changes the extension
+// saw in OddsHub's plan after the last typed entry are added on top.
+const DEFAULT_TIMELINE = [
+  { from: '2026-11-10 00:00', eur: 5 },
+  { from: '2026-11-21 08:00', eur: 6 }, // raised to 6 EUR on the morning of 21/11/2026
+];
+
+function timeline() {
+  const manual = [...(st.unitTimeline || DEFAULT_TIMELINE)].sort((a, b) => a.from.localeCompare(b.from));
+  const lastFrom = manual.length ? manual[manual.length - 1].from : '';
+  const seen = (st.unitHistory || []).slice(1) // the first entry is the first read, not a change
+    .map((x) => ({ from: minuteKey(new Date(x.ts)), eur: x.unit, auto: true }))
+    .filter((x) => x.from > lastFrom);
+  const out = [];
+  for (const e of [...manual, ...seen]) {
+    if (out.length && out[out.length - 1].eur === e.eur) continue; // no change
+    out.push(e);
+  }
+  return out;
+}
+
+function unitAt(date) {
+  const k = minuteKey(date);
+  const tl = timeline();
+  let v = tl.length ? tl[0].eur : unitValue();
+  for (const e of tl) if (e.from <= k) v = e.eur;
+  return v;
+}
+
+function renderUnits() {
+  const tl = timeline();
+  const manual = st.unitTimeline || DEFAULT_TIMELINE;
+  const rows = tl.map((e, i) => {
+    const until = tl[i + 1] ? tl[i + 1].from : 'ahora';
+    const idx = manual.findIndex((m) => m.from === e.from && m.eur === e.eur);
+    return '<tr><td>' + esc(e.from) + '</td><td>' + esc(until) + '</td><td>' + fmtM(e.eur) + '</td><td class="muted">' +
+      (e.auto ? 'leído de OddsHub' : 'apuntado') + '</td><td>' +
+      (idx >= 0 ? '<button type="button" class="tlDel" data-i="' + idx + '">Quitar</button>' : '') + '</td></tr>';
+  });
+  $('units').innerHTML = '<div class="wrap"><table><tr><th>Desde</th><th>Hasta</th><th>1 unidad</th><th></th><th></th></tr>' +
+    rows.join('') + '</table></div>';
+  $('units').querySelectorAll('.tlDel').forEach((b) => b.addEventListener('click', () => {
+    const list = [...(st.unitTimeline || DEFAULT_TIMELINE)];
+    list.splice(+b.dataset.i, 1);
+    chrome.storage.local.set({ unitTimeline: list });
+  }));
+}
+
 function bookStats() {
   const now = Date.now();
   const bets = allBets();
   const books = new Map();
   const get = (name) => {
-    if (!books.has(name)) books.set(name, { name, u30: 0, n30: 0, uAll: 0, nAll: 0, u14: 0, pl: 0, plN: 0, pendingHist: 0 });
+    if (!books.has(name)) books.set(name, { name, u30: 0, n30: 0, uAll: 0, nAll: 0, u14: 0, pl: 0, plEur: 0, plN: 0, pendingHist: 0 });
     return books.get(name);
   };
   for (const b of bets) {
@@ -114,7 +165,7 @@ function bookStats() {
     s.uAll += b.units; s.nAll += 1;
     if (age <= 30 * DAY) { s.u30 += b.units; s.n30 += 1; }
     if (age <= 14 * DAY) s.u14 += b.units;
-    if (b.pl != null && !/pending/.test(b.result)) { s.pl += b.pl; s.plN += 1; }
+    if (b.pl != null && !/pending/.test(b.result)) { s.pl += b.pl; s.plEur += b.pl * unitAt(b.date); s.plN += 1; }
     if (/pending/.test(b.result)) s.pendingHist += b.units;
   }
   for (const name of Object.keys(st.balances || {})) get(name);
@@ -227,7 +278,8 @@ function render() {
       }
       const shown = (eur) => (eur == null ? '' : unit === 'u' && uv > 0 ? r2(eur / uv) : r2(eur));
       const balShown = shown(balEur);
-      const res = b.plN ? '<span class="' + (b.pl >= 0 ? 'pos' : 'neg') + '">' + (b.pl >= 0 ? '+' : '') + fmtU(b.pl) + '</span>' : '—';
+      const res = b.plN ? '<span class="' + (b.pl >= 0 ? 'pos' : 'neg') + '">' + (b.pl >= 0 ? '+' : '') + fmtU(b.pl) +
+        ' · ' + (b.plEur >= 0 ? '+' : '') + fmtM(b.plEur) + '</span>' : '—';
       return '<tr class="' + (b.active ? '' : 'off') + '" data-book="' + esc(b.name) + '">' +
         '<td>' + esc(b.name) + '</td>' +
         '<td><span class="bar" style="width:' + Math.round(pct * 0.8) + 'px"></span>' + fmtU(b.u30) + ' · ' + pct.toFixed(0) + ' %</td>' +
@@ -242,6 +294,12 @@ function render() {
     tbl.innerHTML = head + rows.join('');
     tbl.querySelectorAll('input.bal').forEach((inp) => inp.addEventListener('change', onBalance));
     tbl.querySelectorAll('input.act').forEach((inp) => inp.addEventListener('change', onActive));
+  }
+  renderUnits();
+  // Overall result in money, each bet at the unit value of its date.
+  const plU = books.reduce((a, b) => a + b.pl, 0), plE = books.reduce((a, b) => a + b.plEur, 0);
+  if (books.some((b) => b.plN)) {
+    $('dataInfo').textContent += ' · Resultado: ' + (plU >= 0 ? '+' : '') + fmtU(plU) + ' = ' + (plE >= 0 ? '+' : '') + fmtM(plE);
   }
   renderStake(books);
   renderPlan(books);
@@ -442,7 +500,17 @@ $('csv').addEventListener('change', async () => {
   $('csv').value = '';
 });
 
-const KEYS = ['csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
+$('tlAdd').addEventListener('click', () => {
+  const from = $('tlFrom').value; // "YYYY-MM-DDTHH:MM"
+  const eur = num($('tlEur').value);
+  if (!from || !(eur > 0)) return;
+  const list = [...(st.unitTimeline || DEFAULT_TIMELINE)].filter((e) => e.from !== from.replace('T', ' '));
+  list.push({ from: from.replace('T', ' '), eur });
+  $('tlFrom').value = ''; $('tlEur').value = '';
+  chrome.storage.local.set({ unitTimeline: list });
+});
+
+const KEYS = ['unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get(KEYS, (o) => {
     chrome.storage.sync.get({ unitValue: 0, currency: '€' }, (cfg) => {

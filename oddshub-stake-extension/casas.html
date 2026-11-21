@@ -69,6 +69,17 @@
   </section>
 
   <section>
+    <h2>Valor de la unidad por fechas</h2>
+    <p class="muted" style="margin:0 0 10px">OddsHub solo guarda unidades: aquí queda apuntado cuánto valía la unidad en cada momento, para pasar cada apuesta a euros con el valor de su fecha. Los cambios de "1 unit is worth" en OddsHub se apuntan solos; también puedes añadir o corregir.</p>
+    <div id="units"></div>
+    <div class="row" style="margin-top:10px">
+      <span class="muted">Desde</span><input type="datetime-local" id="tlFrom">
+      <input type="number" id="tlEur" min="0.5" step="0.5" placeholder="€/u">
+      <button type="button" id="tlAdd">Añadir</button>
+    </div>
+  </section>
+
+  <section>
     <h2>¿Subo el stake?</h2>
     <div id="stake"></div>
   </section>
