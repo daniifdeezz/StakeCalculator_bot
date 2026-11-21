@@ -33,6 +33,10 @@ function badge(text, color, title) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return;
   if (msg.type === 'bookieReading') handleReading(msg.reading);
+  // Open-bets sum read inside an iframe: hand it to the page's main frame.
+  if (msg.type === 'pendFrame' && sender.tab && sender.frameId) {
+    chrome.tabs.sendMessage(sender.tab.id, { type: 'pendTop', r: msg.r }, { frameId: 0 }, () => void chrome.runtime.lastError);
+  }
   if (msg.type === 'copyText' && msg.text) {
     copyToClipboard(String(msg.text)).then((ok) => sendResponse(ok));
     return true; // async response

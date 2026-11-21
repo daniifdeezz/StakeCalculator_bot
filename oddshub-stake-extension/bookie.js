@@ -569,6 +569,23 @@
   let lastPend = null, lastPendTs = 0;
 
   // Small summary on the open-bets page: cash + stake in play = total.
+  // When the list lives in an iframe (Luckia), the frame sends its sum to the
+  // main page through the background, and the box is drawn there.
+  let frameSum = null, frameSumTs = 0, lastFrameMsg = '', lastFrameMsgTs = 0;
+  function sendToTop(r) {
+    const msg = { ...r, domain: baseDomain(location.hostname) };
+    const key = JSON.stringify(msg);
+    if (key === lastFrameMsg && Date.now() - lastFrameMsgTs < 2000) return;
+    lastFrameMsg = key; lastFrameMsgTs = Date.now();
+    try { chrome.runtime.sendMessage({ type: 'pendFrame', r: msg }, () => void chrome.runtime.lastError); } catch (e) { /* extension reloaded */ }
+  }
+  if (window === window.top) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (!msg || msg.type !== 'pendTop' || !msg.r) return;
+      frameSum = msg.r; frameSumTs = Date.now();
+      renderSummary(frameSum);
+    });
+  }
   let sumBox = null, sumHidden = false;
   function renderSummary(r) {
     if (window !== window.top || !r || sumHidden) { if (sumBox) { sumBox.host.remove(); sumBox = null; } return; }
@@ -584,7 +601,7 @@
       (document.body || document.documentElement).appendChild(host);
       sumBox = { host, c: root.querySelector('.c'), key: '' };
     }
-    const domain = baseDomain(location.hostname);
+    const domain = r.domain || baseDomain(location.hostname);
     chrome.storage.local.get('autoCash', (o) => {
       if (!sumBox) return;
       const cash = (o.autoCash || {})[domain];
@@ -623,7 +640,9 @@
     if (!cfg || !cfg.enabled || document.hidden) return;
     if (cfg.autoCash !== false) {
       readCash();
-      renderSummary(readPending());
+      const r = readPending();
+      if (window === window.top) renderSummary(r || (Date.now() - frameSumTs < 4000 ? frameSum : null));
+      else if (r) sendToTop(r);
     }
     renderOverlay();
     if (!bookieKey) {
