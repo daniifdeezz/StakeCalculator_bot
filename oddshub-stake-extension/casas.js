@@ -185,7 +185,16 @@ function bookStats() {
     } else {
       s.balance = typed; s.balanceSrc = typed != null ? 'a mano' : ''; s.balanceTs = typedTs;
     }
-    s.inBets = (st.inBets || {})[s.name];      // stake pending at this bookmaker, all strategies (EUR)
+    // Stake pending at this bookmaker, all strategies (EUR): the most recent of
+    // what was typed and what its open-bets page showed.
+    const typedIB = (st.inBets || {})[s.name];
+    const typedIBTs = (st.inBetsMeta || {})[s.name] || (typedIB != null ? st.balancesTs || 0 : 0);
+    const autoIB = Object.values(st.autoInBets || {}).find((a) => a && a.name === s.name);
+    if (autoIB && (typedIB == null || autoIB.ts > typedIBTs)) {
+      s.inBets = autoIB.eur; s.inBetsSrc = 'leído' + (autoIB.partial ? ' (parcial)' : '') + ' · ' + autoIB.n + ' apuestas'; s.inBetsTs = autoIB.ts;
+    } else {
+      s.inBets = typedIB; s.inBetsSrc = typedIB != null ? 'a mano' : ''; s.inBetsTs = typedIBTs;
+    }
     s.active = !((st.bookFlags || {})[s.name] && st.bookFlags[s.name].active === false);
   }
   return { books: [...books.values()], nBets: bets.length };
@@ -287,7 +296,8 @@ function render() {
         '<td>' + (b.open > 0 ? fmtU(b.open) + (uv > 0 ? ' · ' + fmtM(b.open * uv) : '') : '—') + '</td>' +
         '<td><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + balShown + '" placeholder="—">' +
           (b.balanceSrc ? '<div class="muted" style="font-size:11px;margin-top:2px">' + b.balanceSrc + (b.balanceTs ? ' · ' + ago(b.balanceTs) : '') + '</div>' : '') + '</td>' +
-        '<td><input type="number" min="0" step="any" class="bal" data-field="inBets" value="' + shown(b.inBets) + '" placeholder="—"></td>' +
+        '<td><input type="number" min="0" step="any" class="bal" data-field="inBets" value="' + shown(b.inBets) + '" placeholder="—">' +
+          (b.inBetsSrc ? '<div class="muted" style="font-size:11px;margin-top:2px">' + b.inBetsSrc + (b.inBetsTs ? ' · ' + ago(b.inBetsTs) : '') + '</div>' : '') + '</td>' +
         '<td>' + lasts + '</td>' +
         '<td><input type="checkbox" class="act"' + (b.active ? ' checked' : '') + '></td></tr>';
     });
@@ -467,7 +477,9 @@ function onBalance(e) {
   else map[name] = (st.balanceUnit === 'u' && unitValue() > 0) ? v * unitValue() : v;
   const meta = { ...(st.balancesMeta || {}) };
   if (field === 'balances') meta[name] = Date.now();
-  chrome.storage.local.set({ [field]: map, balancesMeta: meta, balancesTs: Date.now() });
+  const ibMeta = { ...(st.inBetsMeta || {}) };
+  if (field === 'inBets') ibMeta[name] = Date.now();
+  chrome.storage.local.set({ [field]: map, balancesMeta: meta, inBetsMeta: ibMeta, balancesTs: Date.now() });
 }
 
 function onActive(e) {
@@ -510,7 +522,7 @@ $('tlAdd').addEventListener('click', () => {
   chrome.storage.local.set({ unitTimeline: list });
 });
 
-const KEYS = ['unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
+const KEYS = ['autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get(KEYS, (o) => {
     chrome.storage.sync.get({ unitValue: 0, currency: '€' }, (cfg) => {

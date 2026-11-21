@@ -73,6 +73,16 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   PokerStars, desde su cabecera; en las demás, un "Saldo" con su cifra, marcado
   "compruébalo". Vale la cifra más reciente,
   leída o escrita a mano. Se desactiva en el icono ("Leer el efectivo de las casas").
+- **En apuestas leído solo:** en la página de apuestas abiertas de cada casa la
+  extensión suma lo apostado pendiente (de todas tus estrategias) y muestra
+  abajo a la izquierda "En juego X € · Saldo Y € · Total Z €":
+  - Betfair (Mis apuestas → Abiertas) y Retabet (Mis apuestas → Activas): desliza
+    hasta el final; va sumando cada apuesta según aparece.
+  - Winamax (historial, en curso): pasa por todas las páginas; las suma.
+  - PokerStars: el panel lateral de Mis apuestas → Abiertas.
+  - Luckia: el panel de tickets, con el filtro en "todas".
+  Las que se resuelven se quitan solas. La cifra pasa a "En apuestas" en Casas y
+  saldos (vale la más reciente, leída o escrita a mano).
 - **Efectivo y En apuestas:** escribe en cada casa lo disponible y lo que
   tienes apostado pendiente, de todas tus estrategias (OddsHub, drops…), en €
   o en u. La banca real es la suma. "En juego OddsHub" es solo informativo.

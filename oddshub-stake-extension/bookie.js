@@ -423,6 +423,183 @@
     }
     return null;
   }
+  // ---------- stake pending at the bookmaker (its "my bets" page) ----------
+  // Read-only: the sum of what was staked on the bets still open, from each
+  // bookmaker's own list (real markup). Returns { eur, n, partial } or null
+  // when the open-bets list is not on screen. partial: the bookmaker says
+  // there are more open bets than the ones loaded.
+  const textOf = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  // Value next to a label inside a card: ("Cantidad apostada" -> "15,00 €").
+  function labelled(card, labelRe, rowSel, valueSel) {
+    for (const row of card.querySelectorAll(rowSel)) {
+      const kids = [...row.children];
+      if (!kids.length || !labelRe.test(textOf(kids[0]))) continue;
+      const v = valueSel ? row.querySelector(valueSel) : kids[kids.length - 1];
+      const m = v ? parseMoney(textOf(v)) : null;
+      if (m != null) return m;
+    }
+    return null;
+  }
+  // Each reader returns { items: [{ id, eur, open }], more, hint } or null when
+  // the open-bets list is not on screen. Lists that load as you scroll
+  // (Betfair, Retabet) or come in pages (Winamax) are added up by bet id
+  // across the visit (see readPending); the others are read whole.
+  const PENDING_READERS = {
+    // Betfair: Mis apuestas → Abiertas (/apuestas/mis-apuestas/abiertas/...), loads on scroll.
+    'betfair.es': () => {
+      const view = document.querySelector('[data-testid="my-bets-view"]');
+      if (!view || !/:open$/.test(view.getAttribute('data-urn') || '')) return null;
+      const items = [];
+      view.querySelectorAll('[data-testid="my-bets-view-item"]').forEach((item, i) => {
+        const g = item.querySelector('[data-urn*=":card:bet:group:"]');
+        const id = (g && (g.getAttribute('data-urn').match(/group:([^|:]+)/) || [])[1]) || 't' + textOf(item).slice(0, 160);
+        const v = labelled(item, /^cantidad apostada$/i, 'dl', 'dd');
+        if (v != null) items.push({ id, eur: v, open: true });
+      });
+      return { items, accumulate: true, hint: 'desliza hasta el final para sumar todas' };
+    },
+    // Retabet: /area-privada/mis-apuestas, tab "Activas"; bets labelled "Activo"; loads on scroll.
+    'retabet.es': () => {
+      const list = document.querySelector('#userBetsList');
+      const tab = document.querySelector('#userBetsCarousel .jita.active');
+      if (!list || !tab || tab.getAttribute('data-t') !== 'Activas') return null;
+      const items = [];
+      list.querySelectorAll('.userbets.jbet').forEach((bet, i) => {
+        const v = labelled(bet, /^importe apostado$/i, '.userbets__footer-item', '.userbets__stake-price');
+        if (v != null) items.push({ id: bet.getAttribute('data-id') || 'i' + i, eur: v, open: !!bet.querySelector('.userbets__label--active') });
+      });
+      return { items, accumulate: true, hint: 'desliza hasta el final para sumar todas' };
+    },
+    // Luckia: tickets panel; cards with status "PENDIENTE".
+    'luckia.es': () => {
+      const box = document.querySelector('.c-tickets-betscontainer-content');
+      if (!box) return null;
+      const items = [];
+      box.querySelectorAll('.c-tickets-betscontainer-content-card').forEach((card, i) => {
+        const v = parseMoney(textOf(card.querySelector('.c-tickets-betscontainer-content-card__amounts-payin .u-text-20')));
+        if (v != null) items.push({ id: card.getAttribute('data-pin') || 'i' + i, eur: v,
+          open: !!card.querySelector('.c-tickets-betscontainer-content-card__status--pending') });
+      });
+      // Any filter other than "all dates" may hide open bets.
+      const period = document.querySelector('input[name="Filter.PeriodType"]:checked');
+      const status = document.querySelector('input[name="Filter.WinningStatus"]:checked');
+      return { items, accumulate: true, hint: 'si tienes más, desliza hasta el final',
+        more: !!(period && period.value !== 'All') || !!(status && status.value !== '4') };
+    },
+    // PokerStars: "Mis apuestas" side widget, tab "Abiertas"; "Todas(8)" says how many there are.
+    'pokerstars.es': () => {
+      const tab = document.querySelector('button[data-active-tab="true"]');
+      if (!tab || !/^abiertas$/i.test(textOf(tab))) return null;
+      const scope = tab.closest('[class*="ticketAsideWrapper"]') || tab.parentElement.parentElement.parentElement || document;
+      const items = [];
+      scope.querySelectorAll('[data-qa="mybets-card"]').forEach((card, i) => {
+        const v = parseMoney(textOf(card.querySelector('[data-qa="mybets-stake"] b')));
+        if (v != null) items.push({ id: 'i' + i, eur: v, open: true });
+      });
+      const total = textOf(scope.querySelector('[data-qa="mybets-dropfilter-toggle"]')).match(/\((\d+)\)/);
+      return { items, accumulate: false, more: !!(total && +total[1] > items.length), hint: 'desliza el panel hasta el final' };
+    },
+    // Winamax: /apuestas-deportivas/history/...; bets "En curso"; several pages.
+    'winamax.es': () => {
+      if (!/\/history\b/.test(location.pathname)) return null;
+      const box = document.querySelector('[data-testid="history-content"]');
+      if (!box) return null;
+      const items = [];
+      box.querySelectorAll('[data-testid^="history-item-"]').forEach((item) => {
+        const m = item.getAttribute('data-testid').match(/^history-item-(\d+)$/);
+        if (!m) return;
+        const v = labelled(item, /^importe$/i, '[data-testid="history-item-betslip-summary"] > div', '.history-summary-row-value');
+        if (v != null) items.push({ id: m[1], eur: v, open: /en curso|en directo|pendiente/i.test(textOf(item)) });
+      });
+      if (!items.length) return null;
+      const pageButtons = [...box.querySelectorAll('button')].filter((b) => /^\d+$/.test(textOf(b))).length;
+      return { items, accumulate: true, hint: pageButtons > 1 ? 'pasa por todas las páginas para sumarlas' : '' };
+    },
+  };
+
+  // Bets seen open during this visit, by id (scrolled-in or on other pages
+  // included). One seen settled is dropped; one not seen again for 15 min too.
+  const ACC_TTL = 15 * 60 * 1000;
+  // Kept in storage too, so pages that reload (Winamax pages, F5) still add up.
+  let acc = null; // { id: { eur, ts } }
+  let accLoaded = false;
+  try {
+    chrome.storage.local.get('pendAcc', (o) => {
+      const saved = ((o && o.pendAcc) || {})[baseDomain(location.hostname)] || {};
+      acc = Object.assign({}, saved, acc || {});
+      accLoaded = true;
+    });
+  } catch (e) { accLoaded = true; }
+  function readPending() {
+    const domain = baseDomain(location.hostname);
+    const reader = PENDING_READERS[domain];
+    if (!reader || !document.body) return null;
+    let r = null;
+    try { r = reader(); } catch (e) { r = null; }
+    if (!r) return null;
+    const now = Date.now();
+    let open;
+    if (r.accumulate) {
+      acc = acc || {};
+      for (const it of r.items) {
+        if (it.open) acc[it.id] = { eur: it.eur, ts: now };
+        else delete acc[it.id];
+      }
+      for (const [id, v] of Object.entries(acc)) if (now - v.ts > ACC_TTL) delete acc[id];
+      open = Object.values(acc);
+    } else {
+      open = r.items.filter((it) => it.open);
+    }
+    const out = { eur: Math.round(open.reduce((a, b) => a + b.eur, 0) * 100) / 100, n: open.length,
+      partial: !!r.more, hint: r.hint || '' };
+    const key = JSON.stringify(out);
+    if (accLoaded && (key !== lastPend || now - lastPendTs > 5 * 60 * 1000)) {
+      lastPend = key; lastPendTs = now;
+      const name = DOMAIN_NAMES[domain] || domain;
+      chrome.storage.local.get(['autoInBets', 'pendAcc'], (o) => {
+        const all = o.autoInBets || {};
+        all[domain] = { ...out, name, ts: Date.now() };
+        const pa = o.pendAcc || {};
+        if (r.accumulate) pa[domain] = acc; else delete pa[domain];
+        chrome.storage.local.set({ autoInBets: all, pendAcc: pa });
+      });
+    }
+    return out;
+  }
+  let lastPend = null, lastPendTs = 0;
+
+  // Small summary on the open-bets page: cash + stake in play = total.
+  let sumBox = null, sumHidden = false;
+  function renderSummary(r) {
+    if (window !== window.top || !r || sumHidden) { if (sumBox) { sumBox.host.remove(); sumBox = null; } return; }
+    if (!sumBox || !sumBox.host.isConnected) {
+      const host = document.createElement('div');
+      const root = host.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<style>:host{all:initial}.b{position:fixed;left:16px;bottom:16px;z-index:2147483647;background:#15171c;' +
+        'color:#e8e8e8;border:1px solid #2c313a;border-radius:10px;padding:8px 12px;font:13px/1.4 system-ui,sans-serif;' +
+        'box-shadow:0 8px 24px rgba(0,0,0,.45);display:flex;gap:12px;align-items:center}.b b{color:#fff;font-size:15px}' +
+        '.t{color:#3ec5e0}.p{color:#f5a623;font-size:11px}.h{color:#9aa3ad;font-size:11px}.x{all:unset;cursor:pointer;color:#9aa3ad;padding:0 2px}</style>' +
+        '<div class="b"><span class="c"></span><button class="x" title="Ocultar">×</button></div>';
+      root.querySelector('.x').addEventListener('click', () => { sumHidden = true; renderSummary(null); });
+      (document.body || document.documentElement).appendChild(host);
+      sumBox = { host, c: root.querySelector('.c'), key: '' };
+    }
+    const domain = baseDomain(location.hostname);
+    chrome.storage.local.get('autoCash', (o) => {
+      if (!sumBox) return;
+      const cash = (o.autoCash || {})[domain];
+      const m = (v) => v.toFixed(2).replace('.', ',') + ' €';
+      const key = JSON.stringify([r, cash && cash.eur]);
+      if (key === sumBox.key) return;
+      sumBox.key = key;
+      let html = 'En juego <b>' + m(r.eur) + '</b> (' + r.n + ')';
+      if (cash) html += ' · Saldo <b>' + m(cash.eur) + '</b> · Total <b class="t">' + m(cash.eur + r.eur) + '</b>';
+      if (r.partial) html += ' <span class="p">parcial: carga todas las apuestas</span>';
+      else if (r.hint) html += ' <span class="h">' + r.hint + '</span>';
+      sumBox.c.innerHTML = html;
+    });
+  }
+
   let lastCash = null, lastCashTs = 0;
   function readCash() {
     if (!document.body) return;
@@ -444,7 +621,10 @@
 
   function tick() {
     if (!cfg || !cfg.enabled || document.hidden) return;
-    if (cfg.autoCash !== false) readCash();
+    if (cfg.autoCash !== false) {
+      readCash();
+      renderSummary(readPending());
+    }
     renderOverlay();
     if (!bookieKey) {
       // Bookmaker without a known slip: let the card try the generic search.
