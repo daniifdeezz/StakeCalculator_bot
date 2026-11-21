@@ -389,15 +389,22 @@
   //   Retabet:    <li class="jbalance ..." data-ak="headerRefreshSaldo"><span class="jbal">79,56 €</span>
   //   Betfair:    <tr rel="main-wallet"><td class="ssc-wla" rel="main">€106,73</td>   (not the bonus row)
   //   Luckia:     <li id="walletLi_id" ...>77,64 €</li>
-  //   PokerStars: <span data-qa="user-toolbar-balance" id="Header_Saldo">130,83 €</span>
+  //   PokerStars: <div class="your-bonus"><p>Balance</p><div class="js-balance">6,53 €</div></div>
   const BALANCE_SEL = {
     retabet: ['.jbalance .jbal', '[data-ak="headerRefreshSaldo"] .jbal'],
     betfair: ['tr[rel="main-wallet"] td[rel="main"]', 'td.ssc-wla[rel="main"]'],
     luckia: ['#walletLi_id'],
-    pokerstars: ['[data-qa="user-toolbar-balance"]', '#Header_Saldo'],
+    // Not the toolbar "Balance" (Header_Saldo): it does not match the sports cash.
+    pokerstars: ['.your-bonus .js-balance', '.js-balance'],
   };
+  // Bookmakers without slip reading, by domain.
+  const BALANCE_SEL_DOMAIN = {
+    // <div id="money-block"><div class="value">113,44 €</div> (not #freebet-block)
+    'winamax.es': ['#money-block .value'],
+  };
+  const balanceSel = () => BALANCE_SEL[bookieKey] || BALANCE_SEL_DOMAIN[baseDomain(location.hostname)];
   function knownBalance() {
-    for (const sel of BALANCE_SEL[bookieKey] || []) {
+    for (const sel of balanceSel() || []) {
       const el = document.querySelector(sel);
       const v = el && /\d/.test(el.textContent) ? parseMoney(el.textContent) : null;
       if (v != null) return v;
@@ -622,7 +629,7 @@
     if (!document.body) return;
     // Known bookmakers: their own balance element only (logged out: nothing).
     // Others: the generic "Saldo" search, marked to be checked.
-    const generic = !BALANCE_SEL[bookieKey];
+    const generic = !balanceSel();
     const eur = generic ? genericBalance() : knownBalance();
     if (eur == null || eur < 0) return;
     if (eur === lastCash && Date.now() - lastCashTs < 5 * 60 * 1000) return; // refresh the time every 5 min
