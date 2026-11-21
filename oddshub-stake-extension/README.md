@@ -125,7 +125,7 @@ Cada redirección se puede desactivar en el icono.
    selección de ese mismo partido (por el número de evento del enlace), lee su
    cuota, calcula el stake (Kelly 25 % de 100u, EV máx. 20 %, tope 2u) y
    **copia el importe** al portapapeles: en euros enteros en Retabet (no admite
-   decimales) y con dos decimales en PokerStars y Betfair (`2.35`) y Luckia (`2,35`).
+   decimales) y con un decimal en PokerStars y Betfair (`12.3`) y Luckia (`12,3`).
    Si la cuota del boleto se aleja más de un 35 % de la de OddsHub, se toma
    por otra apuesta (otro mercado) y no se copia. El icono muestra el
    importe (`9€`), `NO` si a esa cuota ya no hay valor, o `?` si el boleto no

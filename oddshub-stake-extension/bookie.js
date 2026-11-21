@@ -362,11 +362,11 @@
       const raw = units * uv;
       euros = bookie.integer
         ? Math.min(Math.round(raw), Math.floor(plan.maxUnits * uv + 1e-9))
-        : parseFloat(raw.toFixed(2));
+        : Math.min(Math.round(raw * 10) / 10, Math.floor(plan.maxUnits * uv * 10 + 1e-9) / 10); // one decimal
     }
     // Text to paste in the stake field.
     const copyText = euros == null ? null
-      : bookie.integer ? String(euros) : euros.toFixed(2).replace('.', bookie.decimal || ',');
+      : bookie.integer ? String(euros) : euros.toFixed(1).replace('.', bookie.decimal || ',');
     return { ev, units, euros, copyText, belowMin: ev > 0 && ev < evMin - 1e-9 };
   }
 
@@ -731,7 +731,7 @@
   let pos = { ...POS_DEFAULT };
 
   const fmtN = (v, d = 2) => String(parseFloat(v.toFixed(d)));
-  const moneyText = (s) => (s.euros == null ? '' : ' · ' + (bookie.integer ? String(s.euros) : s.euros.toFixed(2).replace('.', bookie.decimal || ',')) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency));
+  const moneyText = (s) => (s.euros == null ? '' : ' · ' + (bookie.integer ? String(s.euros) : s.euros.toFixed(1).replace('.', bookie.decimal || ',')) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency));
 
   function removeOverlay() {
     if (ov) ov.host.remove();
