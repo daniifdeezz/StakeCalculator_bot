@@ -516,6 +516,22 @@
     return null;
   }
 
+  // Links OddsHub gives for a foreign version of a bookmaker, sent to the
+  // Spanish site (same event id). LeoVegas without suffix links to
+  // leovegas.com/de-at/sportwetten#event/<id>; the Spanish account lives on
+  // leovegas.es/apuestas-deportivas#event/<id> (same Kambi event ids).
+  const LINK_FIXES = [
+    { re: /^https?:\/\/(?:www\.)?leovegas\.com\/[^#]*(?:#event\/(\d+))?/i,
+      to: (m) => 'https://www.leovegas.es/apuestas-deportivas' + (m[1] ? '#event/' + m[1] : '') },
+  ];
+  function fixLink(el) {
+    for (const f of LINK_FIXES) {
+      const m = el.href.match(f.re);
+      if (m) { el.href = f.to(m); return true; }
+    }
+    return false;
+  }
+
   // Clicking a bookmaker link remembers which bet is being placed.
   // (click covers left and Ctrl+click; auxclick covers the middle button.)
   function onBetClick(e) {
@@ -526,6 +542,7 @@
     const el = e.target.closest('a[href]');
     if (!el || !/^https?:/i.test(el.href) || el.host === location.host) return;
     try {
+      fixLink(el); // before the browser follows it
       handleBetClick(el);
     } catch (err) {
       note({ step: 'error', error: String(err) });
