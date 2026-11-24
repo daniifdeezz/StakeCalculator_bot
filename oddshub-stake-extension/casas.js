@@ -10,7 +10,10 @@
 const $ = (id) => document.getElementById(id);
 const DAY = 24 * 3600 * 1000;
 const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
+// Same bookmaker whatever the suffix OddsHub gives it ("PAF" / "PAF ES").
+const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '');
 const BUFFER_BETS = 5; // minimum balance in an active bookmaker: 5 bets at the max stake
+const MIN_BUFFER_BETS = 2; // when money is short, down to 2
 
 let st = {}; // everything loaded from storage
 
@@ -155,9 +158,15 @@ function bookStats() {
   const now = Date.now();
   const bets = allBets();
   const books = new Map();
+  // One row per bookmaker: "PAF" and "PAF ES", "LeoVegas" and "LeoVegas ES"
+  // are the same Spanish account (OddsHub lists both versions).
   const get = (name) => {
-    if (!books.has(name)) books.set(name, { name, u30: 0, n30: 0, uAll: 0, nAll: 0, u14: 0, pl: 0, plEur: 0, plN: 0, pendingHist: 0 });
-    return books.get(name);
+    const key = bookKey(name);
+    if (!books.has(key)) books.set(key, { name, aliases: new Set(), u30: 0, n30: 0, uAll: 0, nAll: 0, u14: 0, pl: 0, plEur: 0, plN: 0, pendingHist: 0 });
+    const b = books.get(key);
+    b.aliases.add(name);
+    if (/\sES$/i.test(name) && !/\sES$/i.test(b.name)) b.name = name; // show the Spanish name
+    return b;
   };
   for (const b of bets) {
     const s = get(b.book);
@@ -174,12 +183,26 @@ function bookStats() {
   const open = st.openByBook && st.openByBook.books ? st.openByBook.books : {};
   for (const name of Object.keys(open)) get(name);
   for (const s of books.values()) {
-    s.open = open[s.name] ? open[s.name].units : st.openByBook ? 0 : s.pendingHist;
+    const names = [...s.aliases];
+    const openName = names.find((n) => open[n]);
+    s.open = openName ? names.reduce((a, n) => a + (open[n] ? open[n].units : 0), 0) : st.openByBook ? 0 : s.pendingHist;
+    // Value typed under any of the row's names: the most recent one.
+    const typedOf = (vals, meta) => {
+      let best = null;
+      for (const n of names) {
+        const v = (vals || {})[n];
+        if (v == null) continue;
+        const ts = (meta || {})[n] || st.balancesTs || 0;
+        if (!best || ts > best.ts) best = { v, ts };
+      }
+      return best || { v: undefined, ts: 0 };
+    };
+    const newest = (all) => Object.values(all || {}).filter((a) => a && names.includes(a.name)).sort((a, b) => b.ts - a.ts)[0];
     // Cash available (EUR): the most recent of what was typed and what the
     // bookmaker's page showed (read by the extension).
-    const typed = (st.balances || {})[s.name];
-    const typedTs = (st.balancesMeta || {})[s.name] || (typed != null ? st.balancesTs || 0 : 0);
-    const auto = Object.values(st.autoCash || {}).find((a) => a && a.name === s.name);
+    const tc = typedOf(st.balances, st.balancesMeta);
+    const typed = tc.v, typedTs = tc.ts;
+    const auto = newest(st.autoCash);
     if (auto && (typed == null || auto.ts > typedTs)) {
       s.balance = auto.eur; s.balanceSrc = auto.generic ? 'leído (compruébalo)' : 'leído'; s.balanceTs = auto.ts;
     } else {
@@ -187,34 +210,46 @@ function bookStats() {
     }
     // Stake pending at this bookmaker, all strategies (EUR): the most recent of
     // what was typed and what its open-bets page showed.
-    const typedIB = (st.inBets || {})[s.name];
-    const typedIBTs = (st.inBetsMeta || {})[s.name] || (typedIB != null ? st.balancesTs || 0 : 0);
-    const autoIB = Object.values(st.autoInBets || {}).find((a) => a && a.name === s.name);
+    const ti = typedOf(st.inBets, st.inBetsMeta);
+    const typedIB = ti.v, typedIBTs = ti.ts;
+    const autoIB = newest(st.autoInBets);
     if (autoIB && (typedIB == null || autoIB.ts > typedIBTs)) {
       s.inBets = autoIB.eur; s.inBetsSrc = 'leído' + (autoIB.partial ? ' (parcial)' : '') + ' · ' + autoIB.n + ' apuestas'; s.inBetsTs = autoIB.ts;
     } else {
       s.inBets = typedIB; s.inBetsSrc = typedIB != null ? 'a mano' : ''; s.inBetsTs = typedIBTs;
     }
-    s.active = !((st.bookFlags || {})[s.name] && st.bookFlags[s.name].active === false);
+    // Not active only if every name of the row was unticked.
+    s.active = !names.every((n) => (st.bookFlags || {})[n] && st.bookFlags[n].active === false);
+    // Ticking or unticking writes under the shown name; keep the others in step.
+    s.aliasNames = names;
   }
   return { books: [...books.values()], nBets: bets.length };
 }
 
 // Target balance per bookmaker and the transfers to get there.
+// Each casa holds its cash plus what it has in open bets (that money comes back
+// there when the bets settle), but only cash can be moved.
 function proposal(books) {
   const uv = unitValue();
   const withBal = books.filter((b) => b.balance != null);
   if (!withBal.length) return { error: 'Escribe el efectivo de tus casas para ver la propuesta.' };
   const active = books.filter((b) => b.active && b.balance != null);
   if (!active.length) return { error: 'Marca como activa al menos una casa con saldo.' };
-  const total = withBal.reduce((a, b) => a + b.balance, 0);
+  const held = (b) => b.balance + (b.inBets || 0);
+  const cash = withBal.reduce((a, b) => a + b.balance, 0);
+  const total = withBal.reduce((a, b) => a + held(b), 0);
   // Share: last 30 days of stake, else all time, else equal.
   let w = active.map((b) => b.u30);
   let basis = 'lo apostado en los últimos 30 días';
   if (w.every((x) => x === 0)) { w = active.map((b) => b.uAll); basis = 'lo apostado en total'; }
   if (w.every((x) => x === 0)) { w = active.map(() => 1); basis = 'partes iguales (sin historial)'; }
   const wSum = w.reduce((a, b) => a + b, 0);
-  const buffer = uv > 0 ? Math.min(BUFFER_BETS * maxUnits() * uv, total / active.length) : 0;
+  // Cushion: 5 max bets per casa when there is money for it. When there is
+  // not, a smaller one (down to 2 max bets) so most of the money still follows
+  // where the bets are, instead of being split in equal parts.
+  const maxBet = maxUnits() * uv;
+  const fullBuffer = BUFFER_BETS * maxBet;
+  const buffer = uv > 0 ? Math.min(fullBuffer, Math.max(MIN_BUFFER_BETS * maxBet, 0.3 * total / active.length), total / active.length) : 0;
   const rest = Math.max(0, total - buffer * active.length);
   const target = new Map();
   active.forEach((b, i) => target.set(b.name, buffer + rest * (w[i] / wSum)));
@@ -224,8 +259,8 @@ function proposal(books) {
   const minMove = Math.max(10, uv * 2);
   const surplus = [], deficit = [];
   for (const b of withBal) {
-    const d = b.balance - target.get(b.name);
-    if (d > 0) surplus.push({ name: b.name, amt: d });
+    const d = held(b) - target.get(b.name);
+    if (d > 0) { const amt = Math.min(d, b.balance); if (amt > 0) surplus.push({ name: b.name, amt }); }
     else if (d < 0) deficit.push({ name: b.name, amt: -d });
   }
   surplus.sort((a, b) => b.amt - a.amt);
@@ -250,7 +285,7 @@ function proposal(books) {
     const rest = Math.floor(sp.amt / step) * step;
     if (b && !b.active && rest >= step) moves.push({ from: sp.name, to: null, amt: rest });
   }
-  return { total, target, moves, basis, buffer, minMove };
+  return { total, cash, target, moves, basis, buffer, reduced: uv > 0 && buffer < fullBuffer - 0.005, minMove };
 }
 
 // ---------- view ----------
@@ -320,14 +355,17 @@ function renderPlan(books) {
   const uv = unitValue();
   const p = proposal(books);
   if (p.error) { box.innerHTML = '<p class="empty">' + p.error + '</p>'; return; }
-  const ib = inBetsTotal(books);
   const kpi = (v, l) => '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + l + '</div></div>';
+  const ib = p.total - p.cash;
   let html = '<div class="kpis">' +
-    kpi(fmtM(p.total), 'Efectivo total (lo que se puede mover)') +
-    (ib.eur > 0 ? kpi(fmtM(ib.eur), ib.entered ? 'En apuestas (vuelve al resolverse)' : 'En juego OddsHub (vuelve al resolverse)') : '') +
+    kpi(fmtM(p.cash), 'Efectivo total (lo que se puede mover)') +
+    (ib > 0.005 ? kpi(fmtM(ib), 'En apuestas (vuelve a su casa al resolverse)') : '') +
+    kpi(fmtM(p.total), 'Total en casas') +
     (uv > 0 ? kpi(fmtM(p.buffer), 'Colchón mínimo por casa activa') : '') + '</div>';
-  html += '<p class="muted">Reparto según ' + p.basis + ', con un colchón de ' + BUFFER_BETS + ' apuestas de ' + maxUnits() +
-    'u en cada casa activa. Movimientos redondeados a 5 € y solo si superan ' + fmtM(p.minMove) + '.</p>';
+  html += '<p class="muted">Reparto del total en casas (efectivo + en apuestas) según ' + p.basis + ', con un colchón de ' +
+    (p.reduced ? fmtM(p.buffer) + ' en cada casa activa (no llega para ' + BUFFER_BETS + ' apuestas de ' + maxUnits() + 'u en todas: el resto sigue al volumen)'
+      : BUFFER_BETS + ' apuestas de ' + maxUnits() + 'u en cada casa activa') +
+    '. Solo se mueve efectivo. Movimientos redondeados a 5 € y solo si superan ' + fmtM(p.minMove) + '.</p>';
   if (!p.moves.length) {
     html += '<p class="pos">El dinero ya está bien repartido: no hace falta mover nada.</p>';
   } else {
@@ -335,11 +373,11 @@ function renderPlan(books) {
       '<li>Retira <b>' + fmtM(m.amt) + '</b> de <b>' + esc(m.from) + '</b> → ' +
       (m.to ? 'ingrésalos en <b>' + esc(m.to) + '</b>' : 'a tu banco (casa no activa)') + '</li>').join('') + '</ul>';
   }
-  html += '<div class="wrap" style="margin-top:12px"><table><tr><th>Casa</th><th>Efectivo</th><th>Objetivo</th><th>Diferencia</th></tr>' +
+  html += '<div class="wrap" style="margin-top:12px"><table><tr><th>Casa</th><th>Efectivo</th><th>En apuestas</th><th>Objetivo</th><th>Diferencia</th></tr>' +
     books.filter((b) => b.balance != null).map((b) => {
-      const t = p.target.get(b.name) || 0, d = b.balance - t;
+      const t = p.target.get(b.name) || 0, h = b.balance + (b.inBets || 0), d = h - t;
       return '<tr><td>' + esc(b.name) + (b.active ? '' : ' <span class="muted">(no activa)</span>') + '</td><td>' + fmtM(b.balance) +
-        '</td><td>' + fmtM(t) + '</td><td class="' + (d >= 0 ? 'pos' : 'neg') + '">' + (d >= 0 ? '+' : '') + fmtM(d) + '</td></tr>';
+        '</td><td>' + (b.inBets ? fmtM(b.inBets) : '—') + '</td><td>' + fmtM(t) + '</td><td class="' + (d >= 0 ? 'pos' : 'neg') + '">' + (d >= 0 ? '+' : '') + fmtM(d) + '</td></tr>';
     }).join('') + '</table></div>';
   box.innerHTML = html;
 }
@@ -473,6 +511,8 @@ function onBalance(e) {
   const field = e.target.dataset.field; // 'balances' (cash) or 'inBets'
   const v = num(e.target.value);
   const map = { ...(st[field] || {}) };
+  // Typed under one name of the casa: drop what the other names had.
+  for (const n of Object.keys(map)) if (n !== name && bookKey(n) === bookKey(name)) delete map[n];
   if (e.target.value === '' || isNaN(v)) delete map[name];
   else map[name] = (st.balanceUnit === 'u' && unitValue() > 0) ? v * unitValue() : v;
   const meta = { ...(st.balancesMeta || {}) };
@@ -485,7 +525,9 @@ function onBalance(e) {
 function onActive(e) {
   const name = e.target.closest('tr').dataset.book;
   const flags = { ...(st.bookFlags || {}) };
-  flags[name] = { ...(flags[name] || {}), active: e.target.checked };
+  // Same casa under another name ("PAF" / "PAF ES"): keep both in step.
+  const names = new Set([name, ...Object.keys(flags).filter((n) => bookKey(n) === bookKey(name))]);
+  for (const n of names) flags[n] = { ...(flags[n] || {}), active: e.target.checked };
   chrome.storage.local.set({ bookFlags: flags });
 }
 

@@ -90,10 +90,16 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   Puedes añadir casas o cuentas y desmarcar "Activa" en las limitadas.
 - **Aguanta:** días que te dura el efectivo de cada casa a tu ritmo de las últimas
   2 semanas (rojo < 2 días, naranja < 5).
-- **Propuesta de reparto:** reparte el saldo total según dónde apuestas en los
-  últimos 30 días, con un colchón de 5 apuestas al máximo en cada casa activa,
-  y dice qué mover ("Retira 40 € de Winamax → ingrésalos en Luckia"),
-  redondeado a 5 €. Lo que quede en casas no activas, a tu banco.
+- **Propuesta de reparto:** reparte lo que hay en cada casa (efectivo + en
+  apuestas, que vuelve ahí al resolverse) según dónde apuestas en los últimos 30
+  días, con un colchón de 5 apuestas al máximo en cada casa activa. Si no hay
+  dinero para ese colchón en todas, baja (hasta 2 apuestas al máximo) y el resto
+  sigue al volumen, en vez de repartirse a partes iguales. Solo propone mover
+  efectivo ("Retira 40 € de Winamax → ingrésalos en Luckia"), redondeado a 5 €.
+  Lo que quede en casas no activas, a tu banco.
+- **Una fila por casa:** "PAF" y "PAF ES", o "LeoVegas" y "LeoVegas ES", son la
+  misma cuenta y salen juntas (con el nombre ES). Solo cuenta como no activa si
+  las desmarcas todas; al marcar o desmarcar se cambian a la vez.
 - **Valor de la unidad por fechas:** OddsHub solo guarda unidades, así que aquí
   queda apuntado cuánto valía la unidad en cada momento (5 € desde el 10/11/2026,
   6 € desde el 21/11/2026 por la mañana). Cada apuesta se pasa a euros con el
