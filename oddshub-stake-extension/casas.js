@@ -202,22 +202,13 @@ function bookStats() {
     // bookmaker's page showed (read by the extension).
     const tc = typedOf(st.balances, st.balancesMeta);
     const typed = tc.v, typedTs = tc.ts;
-    const auto = newest(st.autoCash);
-    if (auto && (typed == null || auto.ts > typedTs)) {
-      s.balance = auto.eur; s.balanceSrc = auto.generic ? 'leído (compruébalo)' : 'leído'; s.balanceTs = auto.ts;
-    } else {
-      s.balance = typed; s.balanceSrc = typed != null ? 'a mano' : ''; s.balanceTs = typedTs;
-    }
-    // Stake pending at this bookmaker, all strategies (EUR): the most recent of
-    // what was typed and what its open-bets page showed.
+    // Only what the user typed counts. What the extension read on the
+    // bookmaker's page is shown next to it, to copy with one click.
+    s.balance = typed; s.balanceTs = typedTs;
+    s.autoBal = newest(st.autoCash) || null;
     const ti = typedOf(st.inBets, st.inBetsMeta);
-    const typedIB = ti.v, typedIBTs = ti.ts;
-    const autoIB = newest(st.autoInBets);
-    if (autoIB && (typedIB == null || autoIB.ts > typedIBTs)) {
-      s.inBets = autoIB.eur; s.inBetsSrc = 'leído' + (autoIB.partial ? ' (parcial)' : '') + ' · ' + autoIB.n + ' apuestas'; s.inBetsTs = autoIB.ts;
-    } else {
-      s.inBets = typedIB; s.inBetsSrc = typedIB != null ? 'a mano' : ''; s.inBetsTs = typedIBTs;
-    }
+    s.inBets = ti.v; s.inBetsTs = ti.ts;
+    s.autoIB = newest(st.autoInBets) || null;
     // Not active only if every name of the row was unticked.
     s.active = !names.every((n) => (st.bookFlags || {})[n] && st.bookFlags[n].active === false);
     // Ticking or unticking writes under the shown name; keep the others in step.
@@ -290,7 +281,24 @@ function proposal(books) {
 
 // ---------- view ----------
 
+// Under a cash / in-bets box: what the bookmaker's page showed, if it differs
+// from what is typed, with a button to take it. Nothing changes on its own.
+function readHint(a, typed, typedTs, field, extra) {
+  const mine = typed != null && typedTs ? '<div class="muted" style="font-size:11px;margin-top:2px">a mano · ' + ago(typedTs) + '</div>' : '';
+  if (!a || a.eur == null) return mine;
+  const uv = unitValue();
+  const same = typed != null && Math.abs(typed - a.eur) < 0.005;
+  const val = st.balanceUnit === 'u' && uv > 0 ? r2(a.eur / uv) + 'u' : fmtM(a.eur);
+  return mine + '<div class="muted" style="font-size:11px;margin-top:2px">' + (same ? 'coincide con lo leído' : 'leído' + (a.generic ? ' (compruébalo)' : '') + ': ' + val + extra(a)) +
+    ' · ' + ago(a.ts) + (same ? '' : ' <button class="use" data-field="' + field + '" data-eur="' + a.eur + '" title="Poner este valor">usar</button>') + '</div>';
+}
+
+let renderPending = false;
 function render() {
+  // Never redraw while a box is being typed in: it would lose what you write.
+  const f = document.activeElement;
+  if (f && f.matches && f.matches('#books input')) { renderPending = true; return; }
+  renderPending = false;
   const uv = unitValue();
   const unit = st.balanceUnit || 'eur';
   $('balUnit').value = unit;
@@ -330,13 +338,14 @@ function render() {
         '<td>' + fmtU(b.uAll) + '</td><td>' + b.nAll + '</td><td>' + res + '</td>' +
         '<td>' + (b.open > 0 ? fmtU(b.open) + (uv > 0 ? ' · ' + fmtM(b.open * uv) : '') : '—') + '</td>' +
         '<td><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + balShown + '" placeholder="—">' +
-          (b.balanceSrc ? '<div class="muted" style="font-size:11px;margin-top:2px">' + b.balanceSrc + (b.balanceTs ? ' · ' + ago(b.balanceTs) : '') + '</div>' : '') + '</td>' +
+          readHint(b.autoBal, b.balance, b.balanceTs, 'balances', (a) => '') + '</td>' +
         '<td><input type="number" min="0" step="any" class="bal" data-field="inBets" value="' + shown(b.inBets) + '" placeholder="—">' +
-          (b.inBetsSrc ? '<div class="muted" style="font-size:11px;margin-top:2px">' + b.inBetsSrc + (b.inBetsTs ? ' · ' + ago(b.inBetsTs) : '') + '</div>' : '') + '</td>' +
+          readHint(b.autoIB, b.inBets, b.inBetsTs, 'inBets', (a) => (a.partial ? ' (parcial)' : '') + (a.n != null ? ' · ' + a.n + ' apuestas' : '')) + '</td>' +
         '<td>' + lasts + '</td>' +
         '<td><input type="checkbox" class="act"' + (b.active ? ' checked' : '') + '></td></tr>';
     });
     tbl.innerHTML = head + rows.join('');
+    tbl.querySelectorAll('button.use').forEach((btn) => btn.addEventListener('click', onUseRead));
     tbl.querySelectorAll('input.bal').forEach((inp) => inp.addEventListener('change', onBalance));
     tbl.querySelectorAll('input.act').forEach((inp) => inp.addEventListener('change', onActive));
   }
@@ -506,15 +515,23 @@ function ago(ts) {
 
 // ---------- events ----------
 
+function onUseRead(e) {
+  const btn = e.target;
+  saveTyped(btn.closest('tr').dataset.book, btn.dataset.field, parseFloat(btn.dataset.eur));
+}
+
 function onBalance(e) {
-  const name = e.target.closest('tr').dataset.book;
-  const field = e.target.dataset.field; // 'balances' (cash) or 'inBets'
   const v = num(e.target.value);
+  const eur = e.target.value === '' || isNaN(v) ? null : (st.balanceUnit === 'u' && unitValue() > 0) ? v * unitValue() : v;
+  saveTyped(e.target.closest('tr').dataset.book, e.target.dataset.field, eur);
+}
+
+function saveTyped(name, field, eur) {
   const map = { ...(st[field] || {}) };
   // Typed under one name of the casa: drop what the other names had.
   for (const n of Object.keys(map)) if (n !== name && bookKey(n) === bookKey(name)) delete map[n];
-  if (e.target.value === '' || isNaN(v)) delete map[name];
-  else map[name] = (st.balanceUnit === 'u' && unitValue() > 0) ? v * unitValue() : v;
+  if (eur == null) delete map[name];
+  else map[name] = eur;
   const meta = { ...(st.balancesMeta || {}) };
   if (field === 'balances') meta[name] = Date.now();
   const ibMeta = { ...(st.inBetsMeta || {}) };
@@ -566,13 +583,37 @@ $('tlAdd').addEventListener('click', () => {
 
 const KEYS = ['autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
-  chrome.storage.local.get(KEYS, (o) => {
+  chrome.storage.local.get([...KEYS, 'manualOnly'], (o) => {
+    if (!o.manualOnly) return migrateToManual(o);
     chrome.storage.sync.get({ unitValue: 0, currency: '€' }, (cfg) => {
       st = { ...o, cfg };
       render();
     });
   });
 }
+
+// Up to 1.33.1 a value read on the bookmaker's page replaced the typed one
+// when it was newer. From now on only typed values count, so once, keep what
+// was being shown: a read value newer than the typed one becomes the typed one.
+function migrateToManual(o) {
+  const out = { manualOnly: true };
+  for (const [field, metaKey, autoKey] of [['balances', 'balancesMeta', 'autoCash'], ['inBets', 'inBetsMeta', 'autoInBets']]) {
+    const map = { ...(o[field] || {}) }, meta = { ...(o[metaKey] || {}) };
+    for (const a of Object.values(o[autoKey] || {})) {
+      if (!a || !a.name || a.eur == null) continue;
+      const typedNames = Object.keys(map).filter((n) => bookKey(n) === bookKey(a.name));
+      const typedTs = Math.max(0, ...typedNames.map((n) => meta[n] || o.balancesTs || 0));
+      if (typedNames.length && typedTs >= a.ts) continue;
+      for (const n of typedNames) delete map[n];
+      map[a.name] = a.eur; meta[a.name] = a.ts;
+    }
+    out[field] = map; out[metaKey] = meta;
+  }
+  chrome.storage.local.set(out, load);
+}
+
+// A redraw put off while typing happens when you leave the box.
+document.addEventListener('focusout', () => setTimeout(() => { if (renderPending) render(); }, 0));
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area === 'sync' || KEYS.some((k) => ch[k])) load();
 });

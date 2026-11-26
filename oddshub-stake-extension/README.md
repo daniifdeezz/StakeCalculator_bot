@@ -72,8 +72,8 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   saldo que muestra: exacto en Retabet, Betfair (sin bonos) y Luckia, desde su
   cabecera, y en PokerStars del bloque "Balance" (`js-balance`), no de la barra
   de arriba, y en Winamax del saldo de la cabecera (sin freebets); en las demás, un "Saldo" con su cifra, marcado
-  "compruébalo". Vale la cifra más reciente,
-  leída o escrita a mano. Se desactiva en el icono ("Leer el efectivo de las casas").
+  "compruébalo". En Casas y saldos sale debajo de la casilla ("leído: 67,12 €
+  · usar"); no cambia nada solo. Se desactiva en el icono ("Leer el efectivo de las casas").
 - **En apuestas leído solo:** en la página de apuestas abiertas de cada casa la
   extensión suma lo apostado pendiente (de todas tus estrategias) y muestra
   abajo a la izquierda "En juego X € · Saldo Y € · Total Z €":
@@ -82,11 +82,12 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   - Winamax (historial, en curso): pasa por todas las páginas; las suma.
   - PokerStars: el panel lateral de Mis apuestas → Abiertas.
   - Luckia: el panel de tickets, con el filtro en "todas".
-  Las que se resuelven se quitan solas. La cifra pasa a "En apuestas" en Casas y
-  saldos (vale la más reciente, leída o escrita a mano).
+  Las que se resuelven se quitan solas. La cifra sale debajo de "En apuestas" en
+  Casas y saldos, con un botón "usar" para ponerla.
 - **Efectivo y En apuestas:** escribe en cada casa lo disponible y lo que
   tienes apostado pendiente, de todas tus estrategias (OddsHub, drops…), en €
-  o en u. La banca real es la suma. "En juego OddsHub" es solo informativo.
+  o en u. Solo cuenta lo que escribes tú (o lo que pones con "usar"): lo leído
+  en las casas nunca lo cambia solo, y la tabla no se redibuja mientras escribes. La banca real es la suma. "En juego OddsHub" es solo informativo.
   Puedes añadir casas o cuentas y desmarcar "Activa" en las limitadas.
 - **Aguanta:** días que te dura el efectivo de cada casa a tu ritmo de las últimas
   2 semanas (rojo < 2 días, naranja < 5).
