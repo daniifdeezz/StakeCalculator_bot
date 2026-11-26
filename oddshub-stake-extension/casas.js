@@ -712,7 +712,12 @@ function renderStake(books) {
     const h = st.unitHistory || [];
     // The first entry is just when the plan was first read, not a change.
     const lastChange = [...h.slice(1)].reverse().find((x) => x.unit === uv);
-    const days = lastChange ? (Date.now() - lastChange.ts) / DAY : Infinity;
+    // Changes made before the extension saw them (e.g. 5 -> 6 € on 21/11) are
+    // only in the unit timeline: take the latest of both.
+    const tl = timeline();
+    const tlLast = tl.length && tl[tl.length - 1].eur === uv ? keyDate(tl[tl.length - 1].from) : null;
+    const changedTs = Math.max(lastChange ? lastChange.ts : 0, tlLast ? tlLast.getTime() : 0);
+    const days = changedTs ? (Date.now() - changedTs) / DAY : Infinity;
     const clvLow = luck && luck.clv < 0.03;
     let cls, verdict, why;
     if (ratio <= DROP_AT) {
