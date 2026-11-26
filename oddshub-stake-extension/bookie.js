@@ -2,6 +2,8 @@
 // an OddsHub link, it finds the odds in the bet slip, works out the stake and
 // hands it to the extension, which copies the amount to the clipboard and
 // fills OddsHub's Track bet. It never types, clicks or changes anything here.
+// It may scroll to a market and frame it (PokerStars cards) and, right after an
+// OddsHub link, reopen the bet's page (PAF / LeoVegas after logging in).
 (() => {
   'use strict';
 
@@ -651,6 +653,7 @@
       if (window === window.top) renderSummary(r || (Date.now() - frameSumTs < 4000 ? frameSum : null));
       else if (r) sendToTop(r);
     }
+    if (bookieKey === 'pokerstars') findCardsMarket();
     renderOverlay();
     if (!bookieKey) {
       // Bookmaker without a known slip: let the card try the generic search.
@@ -775,6 +778,12 @@
     .find { font-size: 12px; color: #9aa3ad; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .find button { all: unset; cursor: pointer; padding: 2px 8px; border-radius: 999px; background: #232833; color: #fff; font-weight: 600; }
     .find button:hover { background: #2f3644; }
+    .go button { all: unset; cursor: pointer; display: block; text-align: center; padding: 6px 8px; border-radius: 6px; background: #2563eb; color: #fff; font-weight: 600; }
+    .go button:hover { background: #1d4ed8; }
+    .cards { font-size: 12px; color: #9aa3ad; }
+    .cards b { color: #e8e8e8; font-weight: 600; }
+    .cards .ok { color: #3ecf8e; }
+    .cards button { all: unset; cursor: pointer; margin-left: 4px; padding: 1px 8px; border-radius: 999px; background: #232833; color: #fff; font-weight: 600; }
     .copy { all: unset; cursor: pointer; text-align: center; padding: 6px; border-radius: 6px;
       background: #2563eb; color: #fff; font-weight: 600; font-size: 12px; }
     .copy[disabled] { opacity: .4; cursor: default; }
@@ -789,13 +798,13 @@
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `<style>${CSS}</style>
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
-      <div class="bd"><div class="bet"></div><div class="match"></div><div class="find"></div><div class="ref"></div>
+      <div class="bd"><div class="bet"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
       <div class="src"></div><div class="res"></div><div class="cp"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
       <div class="pill"></div>`;
     const q = (s) => root.querySelector(s);
     const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'),
-      input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find'),
+      input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find'), go: q('.go'), cards: q('.cards'),
       cp: q('.cp') };
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
     el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
@@ -1014,6 +1023,43 @@
       src.textContent = why + ' · usando la cuota de OddsHub';
       if (st === 'previa' || st === 'otro-evento' || st === 'suspendida') src.classList.add('warn');
     }
+    // PAF / LeoVegas: back to the bet's page after logging in.
+    const back = betUrlFor(p) && !onBetPage(p) ? betUrlFor(p) : null;
+    if ((ov.el.go.dataset.url || '') !== (back || '')) {
+      ov.el.go.dataset.url = back || '';
+      ov.el.go.textContent = '';
+      if (back) {
+        const b = document.createElement('button');
+        b.textContent = '↩ Volver a la apuesta';
+        b.title = 'Abre otra vez el partido del enlace de OddsHub';
+        b.addEventListener('click', () => { location.href = back; });
+        ov.el.go.append(b);
+      }
+    }
+    ov.el.go.style.display = back ? '' : 'none';
+    // PokerStars card points markets: what to look for, and whether it is found.
+    const ct = cardsTarget(p);
+    ov.el.cards.style.display = ct ? '' : 'none';
+    if (ct) {
+      const found = Date.now() - cardsFoundTs < 3000;
+      const key = ct.label + '|' + ct.side + '|' + found;
+      if (ov.el.cards.dataset.key !== key) {
+        ov.el.cards.dataset.key = key;
+        ov.el.cards.textContent = '';
+        const b1 = document.createElement('b'); b1.textContent = ct.label;
+        const b2 = document.createElement('b'); b2.textContent = ct.side === 'over' ? 'Más' : 'Menos';
+        if (found) {
+          const ok = document.createElement('span'); ok.className = 'ok'; ok.textContent = '✓ Marcado en la página: ';
+          ov.el.cards.append(ok, b1, ' → ', b2);
+          const again = document.createElement('button'); again.textContent = 'Ir';
+          again.title = 'Volver a llevarte al mercado';
+          again.addEventListener('click', () => { cardsScrolledFor = null; });
+          ov.el.cards.append(again);
+        } else {
+          ov.el.cards.append('Escribe «tarjetas» en el buscador del partido y te llevo a ', b1, ' → ', b2);
+        }
+      }
+    }
     updateCalc();
     ov.el.card.style.display = minimized ? 'none' : '';
     ov.el.pill.style.display = minimized ? '' : 'none';
@@ -1023,6 +1069,130 @@
     const pb = document.createElement('b'); pb.textContent = '@' + (p.price ? fmtN(p.price) : '—');
     ov.el.pill.append(pb);
   }
+
+  // ---------- PAF / LeoVegas / Speedybet: back to the bet after logging in ----------
+  // Logging in on these sites lands on the home page and the event the OddsHub
+  // link opened is lost. When a page loads here within 10 minutes of opening
+  // the link and it is not the bet's page, go back to it: at most twice per
+  // bet and never twice within 5 s, so it can never loop. Not if the card was
+  // closed. The card also has a "Volver a la apuesta" button.
+  const RETURN_SITES = new Set(['paf.es', 'leovegas.es', 'speedybet.es']);
+  const RETURN_WINDOW = 10 * 60 * 1000;
+  function betUrlFor(p) {
+    if (!p || !p.href || !RETURN_SITES.has(SITE)) return null;
+    try {
+      const u = new URL(p.href, location.origin);
+      return baseDomain(u.hostname) === SITE ? u.href : null;
+    } catch (e) { return null; }
+  }
+  const sameUrl = (a, b) => String(a).replace(/\/+(?=[?#]|$)/, '') === String(b).replace(/\/+(?=[?#]|$)/, '');
+  const onBetPage = (p) => (p.eventId && location.href.includes(p.eventId)) || sameUrl(location.href, betUrlFor(p));
+  if (window === window.top && RETURN_SITES.has(SITE)) {
+    chrome.storage.local.get(['pendingBet', 'betReturn', 'overlayDismissed'], (o) => {
+      const p = o.pendingBet, url = betUrlFor(p);
+      if (!url || Date.now() - p.ts > RETURN_WINDOW || onBetPage(p) || o.overlayDismissed === p.ts) return;
+      const r = o.betReturn && o.betReturn.ts === p.ts ? o.betReturn : { ts: p.ts, n: 0, last: 0 };
+      if (r.n >= 2 || Date.now() - r.last < 5000) return;
+      chrome.storage.local.set({ betReturn: { ts: p.ts, n: r.n + 1, last: Date.now() } }, () => location.replace(url));
+    });
+  }
+
+  // ---------- PokerStars: find the card points market ----------
+  // OddsHub "Over 5.5 Bookings" is PokerStars' "MÁS/MENOS DE 5.5 PUNTOS POR
+  // TARJETAS (MÁX. 2 POR JUGADOR)"; for one team, "EQUIPO 1: MÁS/MENOS DE …"
+  // (home) or "EQUIPO 2: …" (away). Once you search "tarjetas" in the event,
+  // the market is framed in blue and scrolled into view, with the Más/Menos
+  // option framed too. Nothing on the page is clicked or changed.
+  const plain = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  function cardsTarget(p) {
+    if (bookieKey !== 'pokerstars' || !p || !p.bet) return null;
+    const t = p.bet;
+    if (!/booking|card|tarjeta/i.test(t)) return null;
+    const m = t.match(/\b(over|under|m[aá]s de|menos de)\s*(\d+(?:[.,]\d+)?)/i);
+    if (!m) return null;
+    const side = /^(over|m)/i.test(m[1]) && !/^menos/i.test(m[1]) ? 'over' : 'under';
+    const line = m[2].replace(',', '.');
+    let team = /\bhome\b|\blocal\b/i.test(t) ? 1 : /\baway\b|\bvisitante\b/i.test(t) ? 2 : 0;
+    if (!team && p.match) {
+      // "Stoke City Over 2.5 Bookings": the team named before the line.
+      const before = plain(t.slice(0, m.index));
+      const teams = String(p.match).split(/\s+(?:v|vs\.?|-)\s+/i).map(plain);
+      if (before.length >= 3) teams.forEach((name, i) => { if (!team && i < 2 && (name.startsWith(before) || before.startsWith(name.slice(0, 5)))) team = i + 1; });
+    }
+    const lineRe = line.replace('.', '[.,]');
+    return {
+      side, line, team,
+      label: (team ? 'EQUIPO ' + team + ': ' : '') + 'MÁS/MENOS DE ' + line + ' PUNTOS POR TARJETAS',
+      re: new RegExp('^' + (team ? 'EQUIPO ' + team + ' ?: ?' : '') + 'MAS ?/ ?MENOS DE ' + lineRe + ' PUNTOS POR TARJETAS'),
+    };
+  }
+  let cardsFoundTs = 0, cardsScrolledFor = null, cardsFrame = null, cardsEls = null;
+  function findCardsMarket() {
+    const ct = cardsTarget(pending);
+    if (!ct || !forThisSite(pending) || Date.now() - pending.ts > PENDING_MAX_AGE) { hideCardsFrame(); return; }
+    let head = null;
+    const w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT,
+      { acceptNode: (n) => /TARJETAS/i.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP });
+    for (let n = w.nextNode(); n && !head; n = w.nextNode()) {
+      for (let el = n.parentElement, i = 0; el && i < 3; el = el.parentElement, i++) {
+        const tx = plain(el.textContent);
+        if (tx.length > 140) break;
+        if (ct.re.test(tx)) { head = el; break; }
+      }
+    }
+    if (!head) { hideCardsFrame(); return; }
+    // The option: inside the market's block, the smallest element starting
+    // with "Más" / "Menos" (not the title itself).
+    let opt = null;
+    const want = ct.side === 'over' ? /^(MAS|OVER)\b/ : /^(MENOS|UNDER)\b/;
+    for (let box = head.parentElement, i = 0; box && i < 6 && !opt; box = box.parentElement, i++) {
+      if (plain(box.textContent).length > 600) break;
+      const c = [...box.querySelectorAll('button, [role="button"], span, div')]
+        .filter((e) => !head.contains(e) && !e.contains(head) && want.test(plain(e.textContent)) && plain(e.textContent).length < 40);
+      c.sort((a, b) => a.textContent.length - b.textContent.length);
+      opt = c[0] || null;
+    }
+    cardsEls = { head, opt };
+    if (!cardsFoundTs || Date.now() - cardsFoundTs > 1000) {
+      cardsFoundTs = Date.now();
+      if (window !== window.top) chrome.runtime.sendMessage({ type: 'cardsFound' }, () => void chrome.runtime.lastError);
+    }
+    if (cardsScrolledFor !== pending.ts) {
+      cardsScrolledFor = pending.ts;
+      head.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    drawCardsFrame();
+  }
+  function hideCardsFrame() {
+    cardsEls = null;
+    if (cardsFrame) cardsFrame.host.style.display = 'none';
+  }
+  function drawCardsFrame() {
+    if (!cardsEls || !cardsEls.head.isConnected) { hideCardsFrame(); return; }
+    if (!cardsFrame) {
+      const host = document.createElement('div');
+      host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483646';
+      const root = host.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<style>.f{position:fixed;border:2px solid #3b82f6;border-radius:6px;box-shadow:0 0 0 4px rgba(59,130,246,.25);pointer-events:none}.f.o{border-color:#3ecf8e;box-shadow:0 0 0 4px rgba(62,207,142,.3)}</style><div class="f h"></div><div class="f o"></div>';
+      cardsFrame = { host, h: root.querySelector('.h'), o: root.querySelector('.o') };
+      document.documentElement.append(host);
+      const loop = () => { if (cardsEls) place(); requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    }
+    if (!cardsFrame.host.isConnected) document.documentElement.append(cardsFrame.host);
+    cardsFrame.host.style.display = '';
+    place();
+    function place() {
+      if (!cardsEls || !cardsEls.head.isConnected) return;
+      for (const [box, el] of [[cardsFrame.h, cardsEls.head], [cardsFrame.o, cardsEls.opt]]) {
+        const r = el && el.isConnected ? el.getBoundingClientRect() : null;
+        if (!r || !r.width) { box.style.display = 'none'; continue; }
+        box.style.display = '';
+        Object.assign(box.style, { left: (r.left - 4) + 'px', top: (r.top - 4) + 'px', width: (r.width + 8) + 'px', height: (r.height + 8) + 'px' });
+      }
+    }
+  }
+  if (window === window.top) chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'cardsTop') { cardsFoundTs = Date.now(); renderOverlay(); } });
 
   const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };

@@ -67,6 +67,11 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
 - **Historial por casa:** unidades apostadas (30 días y total), nº de apuestas,
   % del total y resultado. Sale del CSV de OddsHub (botón "Importar CSV") y de
   lo que vas viendo en My Bets, que se guarda solo.
+- **Beneficio por casa:** gráfica del resultado acumulado de cada casa, apuesta
+  a apuesta (las resueltas del CSV y de My Bets), en unidades o en € (cada
+  apuesta al valor de la unidad de su fecha), de todo, 30 o 7 días. Pasa el
+  ratón para ver cómo iba cada casa en ese momento; pulsa una casa en la
+  leyenda para ocultarla. La línea discontinua es el total.
 - **En juego:** lo pendiente en cada casa, leído al abrir My Bets → abiertas.
 - **Efectivo leído solo:** cada vez que estás en una casa, la extensión lee el
   saldo que muestra: exacto en Retabet, Betfair (sin bonos) y Luckia, desde su
@@ -126,6 +131,23 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   se abre en `www.leovegas.es/apuestas-deportivas#event/<id>`: mismo partido
   en la web española. Se cambia al pulsar el enlace en OddsHub.
 Las de Retabet y Luckia se pueden desactivar en el icono.
+
+## PAF, LeoVegas y Speedybet: volver a la apuesta tras iniciar sesión
+Al iniciar sesión te llevan a la portada y pierdes el partido del enlace. Si en
+los 10 minutos siguientes a pulsar el enlace en OddsHub se carga una página de
+la casa que no es la del partido, la extensión te devuelve a él (como mucho dos
+veces por apuesta y nunca dos veces en 5 s, para que no pueda entrar en bucle;
+no lo hace si cerraste la tarjeta). Si aun así acabas en otra página, la
+tarjeta tiene el botón **↩ Volver a la apuesta**.
+
+## PokerStars: mercados de tarjetas
+Para "Over 5.5 Bookings" PokerStars usa "MÁS/MENOS DE 5.5 PUNTOS POR TARJETAS
+(MÁX. 2 POR JUGADOR)", y para un equipo "EQUIPO 1: …" (local) o "EQUIPO 2: …"
+(visitante). Al llegar desde OddsHub con una apuesta de tarjetas, la tarjeta te
+dice qué mercado buscar; escribe «tarjetas» en el buscador del partido y la
+extensión baja hasta ese mercado y lo marca en azul, con la opción Más o Menos
+en verde. No pulsa ni cambia nada de la página; el botón **Ir** te vuelve a
+llevar.
 
 ## Retabet, PokerStars, Betfair y Luckia: cuota real y stake al portapapeles
 1. En OddsHub pulsa el enlace de la casa (en la fila o en "Open … ES" de

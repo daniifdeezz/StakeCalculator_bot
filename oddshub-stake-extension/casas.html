@@ -39,6 +39,17 @@
   .verdict.up { color: var(--good); } .verdict.down { color: var(--bad); } .verdict.hold { color: var(--accent); }
   .rules { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
   .note { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #0d0f13; border: 1px solid var(--line); font-size: 13px; }
+  .chart { position: relative; height: 300px; }
+  .chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .chart .tip { position: absolute; pointer-events: none; background: #0d0f13; border: 1px solid #3a414c; border-radius: 8px; padding: 8px 10px; font-size: 12px; white-space: nowrap; display: none; z-index: 2; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+  .chart .tip .r { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .chart .tip .r span:last-child { font-variant-numeric: tabular-nums; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .sw.line { height: 2px; border-radius: 1px; width: 14px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 13px; }
+  .legend button { background: none; border: 0; padding: 2px 0; display: inline-flex; gap: 6px; align-items: center; color: var(--text); font: inherit; cursor: pointer; }
+  .legend button.off { opacity: .35; }
+  .legend .v { font-variant-numeric: tabular-nums; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -67,6 +78,19 @@
     </div>
     <div class="wrap"><table id="books"></table></div>
     <p class="muted" style="margin:10px 0 0">"Efectivo" es lo que cada casa te muestra como disponible. "En apuestas" es lo que tienes apostado y pendiente en esa casa, de todas tus estrategias (OddsHub, drops…): la banca real es la suma de los dos. "En juego OddsHub" es solo informativo. Desmarca "Activa" en las casas limitadas: la propuesta no les enviará dinero.</p>
+  </section>
+
+  <section>
+    <h2>Beneficio por casa</h2>
+    <div class="row" style="margin-bottom:10px">
+      <span class="muted">En</span>
+      <select id="chartUnit"><option value="u">unidades</option><option value="eur">€</option></select>
+      <span class="muted">Periodo</span>
+      <select id="chartRange"><option value="0">Todo</option><option value="30">30 días</option><option value="7">7 días</option></select>
+      <span class="muted" style="font-size:12px">Pulsa una casa en la leyenda para ocultarla o mostrarla.</span>
+    </div>
+    <div id="chart" class="chart"></div>
+    <div id="chartLegend" class="legend"></div>
   </section>
 
   <section>

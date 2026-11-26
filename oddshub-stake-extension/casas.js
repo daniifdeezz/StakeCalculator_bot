@@ -357,6 +357,7 @@ function render() {
   }
   renderStake(books);
   renderPlan(books);
+  renderChart();
 }
 
 function renderPlan(books) {
@@ -390,6 +391,123 @@ function renderPlan(books) {
     }).join('') + '</table></div>';
   box.innerHTML = html;
 }
+
+// ---------- profit per bookmaker over time ----------
+// Cumulative result of each casa, bet by bet, from the settled bets of the
+// history (CSV + My Bets). Colours follow the casa (by volume), not its rank.
+const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+const chartHidden = new Set();
+let chartData = null;
+
+function renderChart() {
+  const box = $('chart'), leg = $('chartLegend');
+  const unit = $('chartUnit').value, range = +$('chartRange').value;
+  const uv = unitValue();
+  const val = (b) => unit === 'eur' ? b.pl * unitAt(b.date) : b.pl;
+  const all = allBets().filter((b) => b.pl != null && !/pending/.test(b.result)).sort((a, b) => a.date - b.date);
+  if (!all.length) { box.innerHTML = '<p class="empty">Sin apuestas resueltas todavía: importa el CSV de OddsHub.</p>'; leg.innerHTML = ''; chartData = null; return; }
+  // One colour per casa, by all-time stake, same names merged as in the table.
+  const vol = new Map(), names = new Map();
+  for (const b of all) {
+    const k = bookKey(b.book);
+    vol.set(k, (vol.get(k) || 0) + (b.units || 0));
+    if (!names.has(k) || /\sES$/i.test(b.book)) names.set(k, b.book);
+  }
+  const order = [...vol.keys()].sort((a, b) => vol.get(b) - vol.get(a));
+  const keyOf = (k) => order.indexOf(k) < SERIES.length - 1 || order.length <= SERIES.length ? k : 'otras';
+  const series = new Map();
+  for (const k of order) {
+    const kk = keyOf(k);
+    if (!series.has(kk)) series.set(kk, { key: kk, name: kk === 'otras' ? 'Otras' : names.get(k), color: SERIES[series.size], pts: [], sum: 0, n: 0 });
+  }
+  const from = range ? Date.now() - range * DAY : 0;
+  const bets = all.filter((b) => b.date.getTime() >= from);
+  if (!bets.length) { box.innerHTML = '<p class="empty">Sin apuestas resueltas en este periodo.</p>'; leg.innerHTML = ''; chartData = null; return; }
+  const t0 = bets[0].date.getTime(), t1 = Math.max(bets[bets.length - 1].date.getTime(), t0 + 3600e3);
+  for (const s of series.values()) s.pts.push([t0, 0]);
+  let tot = 0; const total = { key: 'total', name: 'Total', pts: [[t0, 0]], sum: 0, n: 0 };
+  for (const b of bets) {
+    const s = series.get(keyOf(bookKey(b.book)));
+    const v = val(b);
+    s.sum += v; s.n++; s.pts.push([b.date.getTime(), s.sum]);
+    tot += v; total.sum = tot; total.n++; total.pts.push([b.date.getTime(), tot]);
+  }
+  const shown = [...series.values()].filter((s) => s.n);
+  chartData = { shown, total, t0, t1, unit, uv };
+  drawChart();
+  const fmt = (v) => (v >= 0 ? '+' : '') + (unit === 'eur' ? fmtM(v) : fmtU(v));
+  leg.innerHTML = [...shown, total].map((s) =>
+    '<button type="button" data-k="' + esc(s.key) + '" class="' + (chartHidden.has(s.key) ? 'off' : '') + '" aria-pressed="' + !chartHidden.has(s.key) + '">' +
+    '<span class="sw line" style="background:' + (s.color || '#9c9c9c') + (s.key === 'total' ? ';background:repeating-linear-gradient(90deg,#9c9c9c 0 4px,transparent 4px 7px)' : '') + '"></span>' +
+    esc(s.name) + ' <span class="v">' + fmt(s.sum) + ' · ' + s.n + '</span></button>').join('');
+  leg.querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => {
+    const k = btn.dataset.k;
+    if (chartHidden.has(k)) chartHidden.delete(k); else chartHidden.add(k);
+    renderChart();
+  }));
+}
+
+function drawChart() {
+  const box = $('chart');
+  const d = chartData; if (!d) return;
+  const W = box.clientWidth || 800, H = box.clientHeight || 300;
+  const m = { l: 52, r: 12, t: 10, b: 26 };
+  const vis = [...d.shown.filter((s) => !chartHidden.has(s.key)), ...(chartHidden.has('total') ? [] : [d.total])];
+  let lo = 0, hi = 0;
+  for (const s of vis) for (const p of s.pts) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
+  if (hi - lo < 1) { hi += 0.5; lo -= 0.5; }
+  // Round grid steps (1, 2, 5 × 10^n).
+  const raw = (hi - lo) / 5, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const stepY = [1, 2, 5, 10].map((f) => f * mag).find((x) => x >= raw);
+  lo = Math.floor(lo / stepY) * stepY; hi = Math.ceil(hi / stepY) * stepY;
+  const X = (t) => m.l + (t - d.t0) / (d.t1 - d.t0) * (W - m.l - m.r);
+  const Y = (v) => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+  const fmtAxis = (v) => (v > 0 ? '+' : '') + (d.unit === 'eur' ? Math.round(v) + '€' : (Math.round(v * 10) / 10) + 'u');
+  let g = '';
+  for (let v = lo; v <= hi + 1e-9; v += stepY) {
+    g += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="' + (Math.abs(v) < 1e-9 ? '#4a515c' : '#252a32') + '" stroke-width="1"/>' +
+      '<text x="' + (m.l - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end" fill="#8b949e" font-size="11">' + fmtAxis(v) + '</text>';
+  }
+  // Day ticks, at most ~8.
+  const days = Math.max(1, Math.ceil((d.t1 - d.t0) / DAY));
+  const every = Math.ceil(days / Math.max(2, Math.floor((W - m.l - m.r) / 70)));
+  const first = new Date(d.t0); first.setHours(0, 0, 0, 0);
+  for (let t = first.getTime() + DAY, i = 0; t <= d.t1; t += DAY, i++) {
+    if (i % every) continue;
+    const dt = new Date(t);
+    g += '<text x="' + X(t) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#8b949e" font-size="11">' + dt.getDate() + '/' + (dt.getMonth() + 1) + '</text>';
+  }
+  // Steps: the result only changes when a bet is settled; flat until the end.
+  const path = (s) => s.pts.map((p, i) => i ? 'H' + X(p[0]).toFixed(1) + 'V' + Y(p[1]).toFixed(1) : 'M' + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('') + 'H' + X(d.t1).toFixed(1);
+  const lines = vis.map((s) => s.key === 'total'
+    ? '<path d="' + path(s) + '" fill="none" stroke="#9c9c9c" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/>'
+    : '<path d="' + path(s) + '" fill="none" stroke="' + s.color + '" stroke-width="2" stroke-linejoin="round"/>').join('');
+  box.innerHTML = '<svg role="img" aria-label="Beneficio acumulado por casa"><g>' + g + '</g>' + lines +
+    '<line class="xh" y1="' + m.t + '" y2="' + (H - m.b) + '" stroke="#5a616c" stroke-width="1" visibility="hidden"/><g class="dots"></g>' +
+    '<rect x="' + m.l + '" y="0" width="' + (W - m.l - m.r) + '" height="' + H + '" fill="transparent"/></svg><div class="tip"></div>';
+  const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), xh = svg.querySelector('.xh'), dots = svg.querySelector('.dots');
+  const at = (s, t) => { let v = 0; for (const p of s.pts) { if (p[0] > t) break; v = p[1]; } return v; };
+  const fmt = (v) => (v >= 0 ? '+' : '') + (d.unit === 'eur' ? fmtM(v) : fmtU(v));
+  svg.addEventListener('mousemove', (e) => {
+    const r = svg.getBoundingClientRect();
+    const x = Math.min(Math.max(e.clientX - r.left, m.l), W - m.r);
+    const t = d.t0 + (x - m.l) / (W - m.l - m.r) * (d.t1 - d.t0);
+    xh.setAttribute('x1', x); xh.setAttribute('x2', x); xh.setAttribute('visibility', 'visible');
+    const rows = vis.map((s) => ({ s, v: at(s, t) })).sort((a, b) => b.v - a.v);
+    dots.innerHTML = rows.map(({ s, v }) => '<circle cx="' + x + '" cy="' + Y(v) + '" r="4" fill="' + (s.color || '#9c9c9c') + '" stroke="#181b21" stroke-width="2"/>').join('');
+    const dt = new Date(t);
+    tip.innerHTML = '<div class="muted" style="margin-bottom:4px">' + dt.getDate() + '/' + (dt.getMonth() + 1) + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()) + '</div>' +
+      rows.map(({ s, v }) => '<div class="r"><span style="display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:' + (s.color || '#9c9c9c') + '"></span>' + esc(s.name) + '</span><span>' + fmt(v) + '</span></div>').join('');
+    tip.style.display = 'block';
+    const tw = tip.offsetWidth;
+    tip.style.left = (x + 14 + tw > W ? x - 14 - tw : x + 14) + 'px';
+    tip.style.top = Math.max(0, e.clientY - r.top - tip.offsetHeight / 2) + 'px';
+  });
+  svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; xh.setAttribute('visibility', 'hidden'); dots.innerHTML = ''; });
+}
+$('chartUnit').addEventListener('change', renderChart);
+$('chartRange').addEventListener('change', renderChart);
+window.addEventListener('resize', () => drawChart());
 
 // ---------- stake size: follow the bankroll, not the streak ----------
 
