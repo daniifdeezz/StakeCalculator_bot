@@ -214,7 +214,8 @@ function bookStats() {
     // Ticking or unticking writes under the shown name; keep the others in step.
     s.aliasNames = names;
   }
-  return { books: [...books.values()], nBets: bets.length };
+  const removed = st.removedBooks || {};
+  return { books: [...books.values()].filter((b) => !removed[bookKey(b.name)]), nBets: bets.length };
 }
 
 // Target balance per bookmaker and the transfers to get there.
@@ -284,13 +285,15 @@ function proposal(books) {
 // Under a cash / in-bets box: what the bookmaker's page showed, if it differs
 // from what is typed, with a button to take it. Nothing changes on its own.
 function readHint(a, typed, typedTs, field, extra) {
-  const mine = typed != null && typedTs ? '<div class="muted" style="font-size:11px;margin-top:2px">a mano · ' + ago(typedTs) + '</div>' : '';
-  if (!a || a.eur == null) return mine;
+  const mine = typed != null && typedTs ? 'a mano · ' + ago(typedTs) : '';
+  if (!a || a.eur == null) return mine ? '<span class="small">' + mine + '</span>' : '';
   const uv = unitValue();
   const same = typed != null && Math.abs(typed - a.eur) < 0.005;
+  if (same) return '<span class="small">✓ coincide con la casa · ' + ago(a.ts) + '</span>';
   const val = st.balanceUnit === 'u' && uv > 0 ? r2(a.eur / uv) + 'u' : fmtM(a.eur);
-  return mine + '<div class="muted" style="font-size:11px;margin-top:2px">' + (same ? 'coincide con lo leído' : 'leído' + (a.generic ? ' (compruébalo)' : '') + ': ' + val + extra(a)) +
-    ' · ' + ago(a.ts) + (same ? '' : ' <button class="use" data-field="' + field + '" data-eur="' + a.eur + '" title="Poner este valor">usar</button>') + '</div>';
+  return (mine ? '<span class="small">' + mine + '</span>' : '') +
+    '<span class="small" title="' + (a.generic ? 'Lectura genérica: compruébalo. ' : '') + 'Leído en la casa ' + ago(a.ts) + '">casa: ' + val + extra(a) +
+    ' <button class="use" data-field="' + field + '" data-eur="' + a.eur + '" title="Poner este valor">usar</button></span>';
 }
 
 let renderPending = false;
@@ -308,52 +311,63 @@ function render() {
 
   const o = st.openByBook;
   $('sub').textContent = (uv > 0 ? '1u = ' + fmtM(uv) : 'Sin valor de unidad: pon "1 unit is worth" en OddsHub') +
-    ' · En juego leído de My Bets ' + (o ? ago(o.ts) : 'todavía no (abre My Bets → apuestas abiertas)');
-  const csvN = Object.keys(st.csvHistory || {}).length, liveN = Object.keys(st.liveHistory || {}).length;
-  $('dataInfo').textContent = nBets + ' apuestas en el historial (' + csvN + ' del CSV, ' + liveN + ' vistas en My Bets)';
+    ' · My Bets leído ' + (o ? ago(o.ts) : 'todavía no');
+  $('dataInfo').textContent = nBets + ' apuestas';
+  $('dataInfo').title = Object.keys(st.csvHistory || {}).length + ' del CSV, ' + Object.keys(st.liveHistory || {}).length + ' vistas en My Bets';
 
   const tbl = $('books');
   if (!books.length) {
     tbl.innerHTML = '<tr><td class="empty">Sin datos todavía: importa el CSV de OddsHub o abre My Bets.</td></tr>';
   } else {
-    const head = '<tr><th>Casa</th><th>Apostado 30 días</th><th>Total</th><th>Apuestas</th><th>Resultado</th>' +
-      '<th>En juego OddsHub</th><th>Efectivo (' + (unit === 'u' ? 'u' : currency()) + ')</th>' +
-      '<th>En apuestas (' + (unit === 'u' ? 'u' : currency()) + ')</th><th>Aguanta</th><th>Activa</th></tr>';
+    const cur = unit === 'u' ? 'u' : currency();
+    const head = '<tr><th>Casa</th><th>Últimos 30 días</th><th>Resultado</th><th>Efectivo (' + cur + ')</th>' +
+      '<th>En apuestas (' + cur + ')</th><th>Aguanta</th><th>Activa</th><th></th></tr>';
     const rows = books.map((b) => {
       const pct = tot30 > 0 ? (b.u30 / tot30) * 100 : 0;
       const daily = (b.u14 / 14) * (uv || 1);
       const balEur = b.balance;
-      let lasts = '—';
+      let lasts = '<span class="small">—</span>';
       if (balEur != null && b.u14 > 0 && uv > 0) {
         const days = balEur / daily;
         lasts = '<span class="' + (days < 2 ? 'neg' : days < 5 ? 'warn' : '') + '">' + (days >= 60 ? '+60' : days.toFixed(days < 10 ? 1 : 0)) + ' días</span>';
       }
       const shown = (eur) => (eur == null ? '' : unit === 'u' && uv > 0 ? r2(eur / uv) : r2(eur));
-      const balShown = shown(balEur);
-      const res = b.plN ? '<span class="' + (b.pl >= 0 ? 'pos' : 'neg') + '">' + (b.pl >= 0 ? '+' : '') + fmtU(b.pl) +
-        ' · ' + (b.plEur >= 0 ? '+' : '') + fmtM(b.plEur) + '</span>' : '—';
-      return '<tr class="' + (b.active ? '' : 'off') + '" data-book="' + esc(b.name) + '">' +
-        '<td>' + esc(b.name) + '</td>' +
-        '<td><span class="bar" style="width:' + Math.round(pct * 0.8) + 'px"></span>' + fmtU(b.u30) + ' · ' + pct.toFixed(0) + ' %</td>' +
-        '<td>' + fmtU(b.uAll) + '</td><td>' + b.nAll + '</td><td>' + res + '</td>' +
-        '<td>' + (b.open > 0 ? fmtU(b.open) + (uv > 0 ? ' · ' + fmtM(b.open * uv) : '') : '—') + '</td>' +
-        '<td><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + balShown + '" placeholder="—">' +
-          readHint(b.autoBal, b.balance, b.balanceTs, 'balances', (a) => '') + '</td>' +
-        '<td><input type="number" min="0" step="any" class="bal" data-field="inBets" value="' + shown(b.inBets) + '" placeholder="—">' +
-          readHint(b.autoIB, b.inBets, b.inBetsTs, 'inBets', (a) => (a.partial ? ' (parcial)' : '') + (a.n != null ? ' · ' + a.n + ' apuestas' : '')) + '</td>' +
+      const res = b.plN ? '<div class="' + (b.pl >= 0 ? 'pos' : 'neg') + '">' + (b.pl >= 0 ? '+' : '') + fmtU(b.pl) + '</div>' +
+        '<div class="small">' + (b.plEur >= 0 ? '+' : '') + fmtM(b.plEur) + ' · ' + b.nAll + (b.nAll === 1 ? ' apuesta' : ' apuestas') + '</div>' : '<span class="small">—</span>';
+      const open = b.open > 0 ? ' · ' + fmtU(b.open) + ' en juego' : '';
+      return '<tr class="' + (b.active ? '' : 'off') + '" data-book="' + esc(b.name) + '" data-key="' + esc(bookKey(b.name)) + '">' +
+        '<td><div class="bk">' + esc(b.name) + '</div><div class="small">' + fmtU(b.uAll) + ' en total' + open + '</div></td>' +
+        '<td><span class="bar" style="width:' + Math.max(2, Math.round(pct * 0.9)) + 'px"></span>' + fmtU(b.u30) + ' <span class="small">· ' + pct.toFixed(0) + ' %</span></td>' +
+        '<td>' + res + '</td>' +
+        '<td class="keep"><div class="cell"><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + shown(balEur) + '" placeholder="—">' +
+          readHint(b.autoBal, b.balance, b.balanceTs, 'balances', () => '') + '</div></td>' +
+        '<td class="keep"><div class="cell"><input type="number" min="0" step="any" class="bal" data-field="inBets" value="' + shown(b.inBets) + '" placeholder="—">' +
+          readHint(b.autoIB, b.inBets, b.inBetsTs, 'inBets', (a) => (a.partial ? ' (parcial)' : '') + (a.n != null ? ' · ' + a.n + ' ap.' : '')) + '</div></td>' +
         '<td>' + lasts + '</td>' +
-        '<td><input type="checkbox" class="act"' + (b.active ? ' checked' : '') + '></td></tr>';
+        '<td class="keep"><input type="checkbox" class="sw-act act" title="Activa"' + (b.active ? ' checked' : '') + '></td>' +
+        '<td class="keep"><button type="button" class="del" title="Eliminar ' + esc(b.name) + '">×</button></td></tr>';
     });
     tbl.innerHTML = head + rows.join('');
     tbl.querySelectorAll('button.use').forEach((btn) => btn.addEventListener('click', onUseRead));
     tbl.querySelectorAll('input.bal').forEach((inp) => inp.addEventListener('change', onBalance));
     tbl.querySelectorAll('input.act').forEach((inp) => inp.addEventListener('change', onActive));
+    tbl.querySelectorAll('button.del').forEach((btn) => btn.addEventListener('click', onDelete));
   }
+  // Deleted casas, to bring back.
+  const gone = st.removedBooks || {};
+  const goneKeys = Object.keys(gone);
+  $('gone').innerHTML = goneKeys.length ? '<span>Eliminadas:</span>' + goneKeys.map((k) =>
+    '<button type="button" data-key="' + esc(k) + '" title="Recuperar">↺ ' + esc(gone[k].name || k) + '</button>').join('') : '';
+  $('gone').querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => {
+    const next = { ...(st.removedBooks || {}) };
+    delete next[btn.dataset.key];
+    chrome.storage.local.set({ removedBooks: next });
+  }));
   renderUnits();
   // Overall result in money, each bet at the unit value of its date.
   const plU = books.reduce((a, b) => a + b.pl, 0), plE = books.reduce((a, b) => a + b.plEur, 0);
   if (books.some((b) => b.plN)) {
-    $('dataInfo').textContent += ' · Resultado: ' + (plU >= 0 ? '+' : '') + fmtU(plU) + ' = ' + (plE >= 0 ? '+' : '') + fmtM(plE);
+    $('sub').textContent += ' · Resultado ' + (plU >= 0 ? '+' : '') + fmtU(plU) + ' (' + (plE >= 0 ? '+' : '') + fmtM(plE) + ')';
   }
   renderStake(books);
   renderPlan(books);
@@ -372,7 +386,7 @@ function renderPlan(books) {
     (ib > 0.005 ? kpi(fmtM(ib), 'En apuestas (vuelve a su casa al resolverse)') : '') +
     kpi(fmtM(p.total), 'Total en casas') +
     (uv > 0 ? kpi(fmtM(p.buffer), 'Colchón mínimo por casa activa') : '') + '</div>';
-  html += '<p class="muted">Reparto del total en casas (efectivo + en apuestas) según ' + p.basis + ', con un colchón de ' +
+  const explain = '<p class="muted" style="margin:0">Reparto del total en casas (efectivo + en apuestas) según ' + p.basis + ', con un colchón de ' +
     (p.reduced ? fmtM(p.buffer) + ' en cada casa activa (no llega para ' + BUFFER_BETS + ' apuestas de ' + maxUnits() + 'u en todas: el resto sigue al volumen)'
       : BUFFER_BETS + ' apuestas de ' + maxUnits() + 'u en cada casa activa') +
     '. Solo se mueve efectivo. Movimientos redondeados a 5 € y solo si superan ' + fmtM(p.minMove) + '.</p>';
@@ -383,29 +397,37 @@ function renderPlan(books) {
       '<li>Retira <b>' + fmtM(m.amt) + '</b> de <b>' + esc(m.from) + '</b> → ' +
       (m.to ? 'ingrésalos en <b>' + esc(m.to) + '</b>' : 'a tu banco (casa no activa)') + '</li>').join('') + '</ul>';
   }
-  html += '<div class="wrap" style="margin-top:12px"><table><tr><th>Casa</th><th>Efectivo</th><th>En apuestas</th><th>Objetivo</th><th>Diferencia</th></tr>' +
+  html += '<details class="help"><summary>Objetivo por casa y cómo se calcula</summary>' + explain + '<div class="wrap" style="margin-top:10px"><table><tr><th>Casa</th><th>Efectivo</th><th>En apuestas</th><th>Objetivo</th><th>Diferencia</th></tr>' +
     books.filter((b) => b.balance != null).map((b) => {
       const t = p.target.get(b.name) || 0, h = b.balance + (b.inBets || 0), d = h - t;
       return '<tr><td>' + esc(b.name) + (b.active ? '' : ' <span class="muted">(no activa)</span>') + '</td><td>' + fmtM(b.balance) +
         '</td><td>' + (b.inBets ? fmtM(b.inBets) : '—') + '</td><td>' + fmtM(t) + '</td><td class="' + (d >= 0 ? 'pos' : 'neg') + '">' + (d >= 0 ? '+' : '') + fmtM(d) + '</td></tr>';
-    }).join('') + '</table></div>';
+    }).join('') + '</table></div></details>';
   box.innerHTML = html;
 }
 
 // ---------- profit per bookmaker over time ----------
-// Cumulative result of each casa, bet by bet, from the settled bets of the
-// history (CSV + My Bets). Colours follow the casa (by volume), not its rank.
+// Cumulative result of each casa from the settled bets of the history (CSV +
+// My Bets), drawn as a smooth curve. Colours follow the casa (by volume), not
+// its rank. Lines can be hidden; the vertical range fits the visible ones.
 const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
-const chartHidden = new Set();
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } };
+const chartHidden = new Set(lsGet('chartHidden', []));
+let chartUnit = lsGet('chartUnit', 'u'), chartRange = lsGet('chartRange', 0);
 let chartData = null;
 
 function renderChart() {
   const box = $('chart'), leg = $('chartLegend');
-  const unit = $('chartUnit').value, range = +$('chartRange').value;
-  const uv = unitValue();
+  for (const [id, v] of [['chartUnitSeg', chartUnit], ['chartRangeSeg', chartRange]]) {
+    $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === String(v)));
+  }
+  const unit = chartUnit, range = +chartRange;
   const val = (b) => unit === 'eur' ? b.pl * unitAt(b.date) : b.pl;
-  const all = allBets().filter((b) => b.pl != null && !/pending/.test(b.result)).sort((a, b) => a.date - b.date);
-  if (!all.length) { box.innerHTML = '<p class="empty">Sin apuestas resueltas todavía: importa el CSV de OddsHub.</p>'; leg.innerHTML = ''; chartData = null; return; }
+  const removed = st.removedBooks || {};
+  const all = allBets().filter((b) => b.pl != null && !/pending/.test(b.result) && !removed[bookKey(b.book)]).sort((a, b) => a.date - b.date);
+  const none = (msg) => { box.innerHTML = '<p class="empty">' + msg + '</p>'; leg.innerHTML = ''; chartData = null; };
+  if (!all.length) return none('Sin apuestas resueltas todavía: importa el CSV de OddsHub.');
   // One colour per casa, by all-time stake, same names merged as in the table.
   const vol = new Map(), names = new Map();
   for (const b of all) {
@@ -414,7 +436,7 @@ function renderChart() {
     if (!names.has(k) || /\sES$/i.test(b.book)) names.set(k, b.book);
   }
   const order = [...vol.keys()].sort((a, b) => vol.get(b) - vol.get(a));
-  const keyOf = (k) => order.indexOf(k) < SERIES.length - 1 || order.length <= SERIES.length ? k : 'otras';
+  const keyOf = (k) => order.length <= SERIES.length || order.indexOf(k) < SERIES.length - 1 ? k : 'otras';
   const series = new Map();
   for (const k of order) {
     const kk = keyOf(k);
@@ -422,92 +444,157 @@ function renderChart() {
   }
   const from = range ? Date.now() - range * DAY : 0;
   const bets = all.filter((b) => b.date.getTime() >= from);
-  if (!bets.length) { box.innerHTML = '<p class="empty">Sin apuestas resueltas en este periodo.</p>'; leg.innerHTML = ''; chartData = null; return; }
+  if (!bets.length) return none('Sin apuestas resueltas en este periodo.');
   const t0 = bets[0].date.getTime(), t1 = Math.max(bets[bets.length - 1].date.getTime(), t0 + 3600e3);
-  for (const s of series.values()) s.pts.push([t0, 0]);
-  let tot = 0; const total = { key: 'total', name: 'Total', pts: [[t0, 0]], sum: 0, n: 0 };
+  for (const sr of series.values()) sr.pts.push([t0, 0]);
+  const total = { key: 'total', name: 'Total', color: '#c9ced6', pts: [[t0, 0]], sum: 0, n: 0 };
   for (const b of bets) {
-    const s = series.get(keyOf(bookKey(b.book)));
+    const sr = series.get(keyOf(bookKey(b.book)));
     const v = val(b);
-    s.sum += v; s.n++; s.pts.push([b.date.getTime(), s.sum]);
-    tot += v; total.sum = tot; total.n++; total.pts.push([b.date.getTime(), tot]);
+    sr.sum += v; sr.n++; sr.pts.push([b.date.getTime(), sr.sum]);
+    total.sum += v; total.n++; total.pts.push([b.date.getTime(), total.sum]);
   }
-  const shown = [...series.values()].filter((s) => s.n);
-  chartData = { shown, total, t0, t1, unit, uv };
+  const shown = [...series.values()].filter((x) => x.n);
+  chartData = { shown, total, t0, t1, unit };
   drawChart();
   const fmt = (v) => (v >= 0 ? '+' : '') + (unit === 'eur' ? fmtM(v) : fmtU(v));
-  leg.innerHTML = [...shown, total].map((s) =>
-    '<button type="button" data-k="' + esc(s.key) + '" class="' + (chartHidden.has(s.key) ? 'off' : '') + '" aria-pressed="' + !chartHidden.has(s.key) + '">' +
-    '<span class="sw line" style="background:' + (s.color || '#9c9c9c') + (s.key === 'total' ? ';background:repeating-linear-gradient(90deg,#9c9c9c 0 4px,transparent 4px 7px)' : '') + '"></span>' +
-    esc(s.name) + ' <span class="v">' + fmt(s.sum) + ' · ' + s.n + '</span></button>').join('');
+  leg.innerHTML = [total, ...shown].map((x) =>
+    '<button type="button" data-k="' + esc(x.key) + '" class="' + (chartHidden.has(x.key) ? 'off' : '') + '" aria-pressed="' + !chartHidden.has(x.key) + '">' +
+    '<span class="sw" style="background:' + x.color + '"></span>' + esc(x.name) + ' <span class="v">' + fmt(x.sum) + '</span></button>').join('');
   leg.querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => {
     const k = btn.dataset.k;
     if (chartHidden.has(k)) chartHidden.delete(k); else chartHidden.add(k);
+    lsSet('chartHidden', [...chartHidden]);
     renderChart();
   }));
+}
+
+// Last value of each time slot (about one slot per 8 px), so the curve shows
+// the trend and not every single bet.
+function bucketed(pts, t0, t1, n) {
+  const out = [pts[0]];
+  const w = (t1 - t0) / n;
+  let slot = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const sl = Math.min(n - 1, Math.floor((pts[i][0] - t0) / w));
+    if (sl === slot && out.length > 1) { out[out.length - 1] = [t0 + (sl + 1) * w, pts[i][1]]; continue; }
+    // A long stretch with no bets: the line stays flat until shortly before
+    // this one (short gaps are just smoothed over).
+    if (sl - slot > 6) out.push([t0 + (sl - 2) * w, out[out.length - 1][1]]);
+    out.push([t0 + (sl + 1) * w, pts[i][1]]); slot = sl;
+  }
+  return out;
+}
+
+// Smooth path through the points without overshooting them (monotone cubic,
+// Fritsch–Carlson): a curve never bulges above a peak or below a dip.
+function smoothPath(p) {
+  if (p.length < 3) return p.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('');
+  const n = p.length, d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d.push((p[i + 1][1] - p[i][1]) / ((p[i + 1][0] - p[i][0]) || 1e-6));
+  m.push(d[0]);
+  for (let i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2);
+  m.push(d[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  let out = 'M' + p[0][0].toFixed(1) + ' ' + p[0][1].toFixed(1);
+  for (let i = 0; i < n - 1; i++) {
+    const dx = (p[i + 1][0] - p[i][0]) / 3;
+    out += 'C' + (p[i][0] + dx).toFixed(1) + ' ' + (p[i][1] + m[i] * dx).toFixed(1) + ' ' +
+      (p[i + 1][0] - dx).toFixed(1) + ' ' + (p[i + 1][1] - m[i + 1] * dx).toFixed(1) + ' ' +
+      p[i + 1][0].toFixed(1) + ' ' + p[i + 1][1].toFixed(1);
+  }
+  return out;
 }
 
 function drawChart() {
   const box = $('chart');
   const d = chartData; if (!d) return;
   const W = box.clientWidth || 800, H = box.clientHeight || 300;
-  const m = { l: 52, r: 12, t: 10, b: 26 };
-  const vis = [...d.shown.filter((s) => !chartHidden.has(s.key)), ...(chartHidden.has('total') ? [] : [d.total])];
-  let lo = 0, hi = 0;
-  for (const s of vis) for (const p of s.pts) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
-  if (hi - lo < 1) { hi += 0.5; lo -= 0.5; }
-  // Round grid steps (1, 2, 5 × 10^n).
-  const raw = (hi - lo) / 5, mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  const stepY = [1, 2, 5, 10].map((f) => f * mag).find((x) => x >= raw);
+  const m = { l: 50, r: 14, t: 12, b: 26 };
+  const vis = [...(chartHidden.has('total') ? [] : [d.total]), ...d.shown.filter((x) => !chartHidden.has(x.key))];
+  if (!vis.length) {
+    box.innerHTML = '<p class="empty" style="padding-top:110px;text-align:center">Ninguna línea seleccionada: elige alguna abajo.</p>';
+    return;
+  }
+  const slots = Math.max(20, Math.round((W - m.l - m.r) / 8));
+  const curves = vis.map((x) => ({ x, pts: bucketed(x.pts, d.t0, d.t1, slots) }));
+  // Vertical range: fitted to the visible lines (with a margin); 0 is kept in
+  // only when it is close to them.
+  let lo = Infinity, hi = -Infinity;
+  for (const c of curves) for (const q of c.pts) { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); }
+  const span0 = Math.max(hi - lo, 0.5);
+  if (lo > 0 && lo < span0 * 0.35) lo = 0;
+  if (hi < 0 && -hi < span0 * 0.35) hi = 0;
+  const pad = Math.max(hi - lo, 0.5) * 0.08;
+  lo -= pad; hi += pad;
+  const raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const stepY = [1, 2, 2.5, 5, 10].map((f) => f * mag).find((x) => x >= raw);
   lo = Math.floor(lo / stepY) * stepY; hi = Math.ceil(hi / stepY) * stepY;
   const X = (t) => m.l + (t - d.t0) / (d.t1 - d.t0) * (W - m.l - m.r);
   const Y = (v) => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
   const fmtAxis = (v) => (v > 0 ? '+' : '') + (d.unit === 'eur' ? Math.round(v) + '€' : (Math.round(v * 10) / 10) + 'u');
   let g = '';
   for (let v = lo; v <= hi + 1e-9; v += stepY) {
-    g += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="' + (Math.abs(v) < 1e-9 ? '#4a515c' : '#252a32') + '" stroke-width="1"/>' +
-      '<text x="' + (m.l - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end" fill="#8b949e" font-size="11">' + fmtAxis(v) + '</text>';
+    const zero = Math.abs(v) < 1e-9;
+    g += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="' + (zero ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.05)') + '" stroke-width="1"/>' +
+      '<text x="' + (m.l - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end" fill="#6e7681" font-size="11">' + fmtAxis(v) + '</text>';
   }
-  // Day ticks, at most ~8.
   const days = Math.max(1, Math.ceil((d.t1 - d.t0) / DAY));
   const every = Math.ceil(days / Math.max(2, Math.floor((W - m.l - m.r) / 70)));
   const first = new Date(d.t0); first.setHours(0, 0, 0, 0);
   for (let t = first.getTime() + DAY, i = 0; t <= d.t1; t += DAY, i++) {
     if (i % every) continue;
     const dt = new Date(t);
-    g += '<text x="' + X(t) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#8b949e" font-size="11">' + dt.getDate() + '/' + (dt.getMonth() + 1) + '</text>';
+    g += '<text x="' + X(t) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#6e7681" font-size="11">' + dt.getDate() + '/' + (dt.getMonth() + 1) + '</text>';
   }
-  // Steps: the result only changes when a bet is settled; flat until the end.
-  const path = (s) => s.pts.map((p, i) => i ? 'H' + X(p[0]).toFixed(1) + 'V' + Y(p[1]).toFixed(1) : 'M' + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('') + 'H' + X(d.t1).toFixed(1);
-  const lines = vis.map((s) => s.key === 'total'
-    ? '<path d="' + path(s) + '" fill="none" stroke="#9c9c9c" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/>'
-    : '<path d="' + path(s) + '" fill="none" stroke="' + s.color + '" stroke-width="2" stroke-linejoin="round"/>').join('');
+  const lines = curves.map(({ x, pts }) => {
+    const path = smoothPath(pts.map((q) => [X(q[0]), Y(q[1])]));
+    return x.key === 'total'
+      ? '<path d="' + path + '" fill="none" stroke="' + x.color + '" stroke-width="2.5" stroke-dasharray="6 4" stroke-linecap="round" opacity=".85"/>'
+      : '<path d="' + path + '" fill="none" stroke="' + x.color + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+  }).join('');
   box.innerHTML = '<svg role="img" aria-label="Beneficio acumulado por casa"><g>' + g + '</g>' + lines +
-    '<line class="xh" y1="' + m.t + '" y2="' + (H - m.b) + '" stroke="#5a616c" stroke-width="1" visibility="hidden"/><g class="dots"></g>' +
+    '<line class="xh" y1="' + m.t + '" y2="' + (H - m.b) + '" stroke="rgba(255,255,255,.25)" stroke-width="1" visibility="hidden"/><g class="dots"></g>' +
     '<rect x="' + m.l + '" y="0" width="' + (W - m.l - m.r) + '" height="' + H + '" fill="transparent"/></svg><div class="tip"></div>';
   const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), xh = svg.querySelector('.xh'), dots = svg.querySelector('.dots');
-  const at = (s, t) => { let v = 0; for (const p of s.pts) { if (p[0] > t) break; v = p[1]; } return v; };
+  // Hover: exact values at that moment (from every bet, not the smoothed curve).
+  const at = (x, t) => { let v = 0; for (const q of x.pts) { if (q[0] > t) break; v = q[1]; } return v; };
   const fmt = (v) => (v >= 0 ? '+' : '') + (d.unit === 'eur' ? fmtM(v) : fmtU(v));
-  svg.addEventListener('mousemove', (e) => {
+  const move = (clientX, clientY) => {
     const r = svg.getBoundingClientRect();
-    const x = Math.min(Math.max(e.clientX - r.left, m.l), W - m.r);
+    const x = Math.min(Math.max(clientX - r.left, m.l), W - m.r);
     const t = d.t0 + (x - m.l) / (W - m.l - m.r) * (d.t1 - d.t0);
     xh.setAttribute('x1', x); xh.setAttribute('x2', x); xh.setAttribute('visibility', 'visible');
     const rows = vis.map((s) => ({ s, v: at(s, t) })).sort((a, b) => b.v - a.v);
-    dots.innerHTML = rows.map(({ s, v }) => '<circle cx="' + x + '" cy="' + Y(v) + '" r="4" fill="' + (s.color || '#9c9c9c') + '" stroke="#181b21" stroke-width="2"/>').join('');
+    dots.innerHTML = rows.map(({ s, v }) => '<circle cx="' + x + '" cy="' + Math.min(Math.max(Y(v), m.t), H - m.b) + '" r="4" fill="' + s.color + '" stroke="#161a1f" stroke-width="2"/>').join('');
     const dt = new Date(t);
     tip.innerHTML = '<div class="muted" style="margin-bottom:4px">' + dt.getDate() + '/' + (dt.getMonth() + 1) + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()) + '</div>' +
-      rows.map(({ s, v }) => '<div class="r"><span style="display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:' + (s.color || '#9c9c9c') + '"></span>' + esc(s.name) + '</span><span>' + fmt(v) + '</span></div>').join('');
+      rows.map(({ s, v }) => '<div class="r"><span style="display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:' + s.color + '"></span>' + esc(s.name) + '</span><span>' + fmt(v) + '</span></div>').join('');
     tip.style.display = 'block';
     const tw = tip.offsetWidth;
     tip.style.left = (x + 14 + tw > W ? x - 14 - tw : x + 14) + 'px';
-    tip.style.top = Math.max(0, e.clientY - r.top - tip.offsetHeight / 2) + 'px';
-  });
-  svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; xh.setAttribute('visibility', 'hidden'); dots.innerHTML = ''; });
+    tip.style.top = Math.max(0, Math.min(H - tip.offsetHeight, clientY - r.top - tip.offsetHeight / 2)) + 'px';
+  };
+  const leave = () => { tip.style.display = 'none'; xh.setAttribute('visibility', 'hidden'); dots.innerHTML = ''; };
+  svg.addEventListener('mousemove', (e) => move(e.clientX, e.clientY));
+  svg.addEventListener('mouseleave', leave);
+  svg.addEventListener('touchstart', (e) => move(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+  svg.addEventListener('touchmove', (e) => move(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+  svg.addEventListener('touchend', leave);
 }
-$('chartUnit').addEventListener('change', renderChart);
-$('chartRange').addEventListener('change', renderChart);
-window.addEventListener('resize', () => drawChart());
+for (const [id, set] of [['chartUnitSeg', (v) => { chartUnit = v; lsSet('chartUnit', v); }], ['chartRangeSeg', (v) => { chartRange = +v; lsSet('chartRange', +v); }]]) {
+  $(id).querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => { set(btn.dataset.v); renderChart(); }));
+}
+const chartKeys = () => chartData ? ['total', ...chartData.shown.map((x) => x.key)] : [];
+$('chartAll').addEventListener('click', () => { chartHidden.clear(); lsSet('chartHidden', []); renderChart(); });
+$('chartNone').addEventListener('click', () => { chartKeys().forEach((k) => chartHidden.add(k)); lsSet('chartHidden', [...chartHidden]); renderChart(); });
+$('chartTotal').addEventListener('click', () => { chartKeys().forEach((k) => chartHidden.add(k)); chartHidden.delete('total'); lsSet('chartHidden', [...chartHidden]); renderChart(); });
+let resizeT = 0;
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(drawChart, 100); });
 
 // ---------- stake size: follow the bankroll, not the streak ----------
 
@@ -600,10 +687,10 @@ function renderStake(books) {
   } else {
     html += '<p class="muted" style="margin-top:10px">Importa el CSV de OddsHub para comparar tus resultados con lo que predice el cierre.</p>';
   }
-  html += '<ul class="rules"><li>El stake sigue a la banca, no a la racha: subir porque vas ganando es la forma típica de devolverlo todo.</li>' +
+  html += '<details class="help"><summary>Reglas</summary><ul class="rules"><li>El stake sigue a la banca, no a la racha: subir porque vas ganando es la forma típica de devolverlo todo.</li>' +
     '<li>Sube solo cuando la banca esté un ' + Math.round((RISE_AT - 1) * 100) + ' % por encima, y como mucho una vez por semana.</li>' +
     '<li>Baja en cuanto caiga un ' + Math.round((1 - DROP_AT) * 100) + ' %, sin esperar.</li>' +
-    '<li>Si sacas dinero de las casas, la banca baja: actualiza los saldos.</li></ul>';
+    '<li>Si sacas dinero de las casas, la banca baja: actualiza los saldos.</li></ul></details>';
   box.innerHTML = html;
 }
 
@@ -657,6 +744,19 @@ function saveTyped(name, field, eur) {
   chrome.storage.local.set({ [field]: map, balancesMeta: meta, inBetsMeta: ibMeta, balancesTs: Date.now() });
 }
 
+// Remove a casa from this page (table, chart, proposal). Its typed values go;
+// its bets stay in the history, so it can be brought back.
+function onDelete(e) {
+  const tr = e.target.closest('tr');
+  const name = tr.dataset.book, key = tr.dataset.key;
+  if (!confirm('¿Eliminar ' + name + ' de Casas y saldos?\n\nDeja de salir en la tabla, la gráfica y la propuesta, y se borran el efectivo y lo en apuestas que escribiste. Se puede recuperar abajo.')) return;
+  const drop = (m) => { const o = { ...(m || {}) }; for (const n of Object.keys(o)) if (bookKey(n) === key) delete o[n]; return o; };
+  chrome.storage.local.set({
+    removedBooks: { ...(st.removedBooks || {}), [key]: { name, ts: Date.now() } },
+    balances: drop(st.balances), inBets: drop(st.inBets), bookFlags: drop(st.bookFlags),
+  });
+}
+
 function onActive(e) {
   const name = e.target.closest('tr').dataset.book;
   const flags = { ...(st.bookFlags || {}) };
@@ -699,7 +799,7 @@ $('tlAdd').addEventListener('click', () => {
   chrome.storage.local.set({ unitTimeline: list });
 });
 
-const KEYS = ['autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
+const KEYS = ['removedBooks', 'autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get([...KEYS, 'manualOnly'], (o) => {
     if (!o.manualOnly) return migrateToManual(o);

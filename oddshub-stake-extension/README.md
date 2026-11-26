@@ -67,11 +67,17 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
 - **Historial por casa:** unidades apostadas (30 días y total), nº de apuestas,
   % del total y resultado. Sale del CSV de OddsHub (botón "Importar CSV") y de
   lo que vas viendo en My Bets, que se guarda solo.
-- **Beneficio por casa:** gráfica del resultado acumulado de cada casa, apuesta
-  a apuesta (las resueltas del CSV y de My Bets), en unidades o en € (cada
-  apuesta al valor de la unidad de su fecha), de todo, 30 o 7 días. Pasa el
-  ratón para ver cómo iba cada casa en ese momento; pulsa una casa en la
-  leyenda para ocultarla. La línea discontinua es el total.
+- **Beneficio por casa:** gráfica del resultado acumulado de cada casa (las
+  apuestas resueltas del CSV y de My Bets), en unidades o en € (cada apuesta al
+  valor de la unidad de su fecha), de todo, 30 o 7 días. Las curvas están
+  suavizadas pero se quedan planas cuando no apuestas en esa casa; al pasar el
+  ratón (o el dedo) ves el valor exacto de cada casa en ese momento. Pulsa una
+  casa en la leyenda para quitar o poner su línea ("todas", "ninguna", "solo
+  total"); el eje vertical se ajusta a las líneas que se ven. La línea
+  discontinua es el total. Se acuerda de lo elegido.
+- **Eliminar casas:** la × al final de cada fila la quita de la tabla, la gráfica
+  y la propuesta, y borra su efectivo y lo en apuestas escritos. Sus apuestas
+  siguen en el historial: se recupera con "↺" debajo de la tabla.
 - **En juego:** lo pendiente en cada casa, leído al abrir My Bets → abiertas.
 - **Efectivo leído solo:** cada vez que estás en una casa, la extensión lee el
   saldo que muestra: exacto en Retabet, Betfair (sin bonos) y Luckia, desde su
