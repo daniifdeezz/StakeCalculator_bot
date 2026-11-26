@@ -90,26 +90,25 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   y la propuesta, y borra su efectivo y lo en apuestas escritos. Sus apuestas
   siguen en el historial: se recupera con "↺" debajo de la tabla.
 - **En juego:** lo pendiente en cada casa, leído al abrir My Bets → abiertas.
-- **Efectivo leído solo:** cada vez que estás en una casa, la extensión lee el
-  saldo que muestra: exacto en Retabet, Betfair (sin bonos) y Luckia, desde su
-  cabecera, y en PokerStars del bloque "Balance" (`js-balance`), no de la barra
-  de arriba, y en Winamax del saldo de la cabecera (sin freebets); en las demás, un "Saldo" con su cifra, marcado
-  "compruébalo". En Casas y saldos sale debajo de la casilla ("leído: 67,12 €
-  · usar"); no cambia nada solo. Se desactiva en el icono ("Leer el efectivo de las casas").
-- **En apuestas leído solo:** en la página de apuestas abiertas de cada casa la
-  extensión suma lo apostado pendiente (de todas tus estrategias) y muestra
-  abajo a la izquierda "En juego X € · Saldo Y € · Total Z €":
-  - Betfair (Mis apuestas → Abiertas) y Retabet (Mis apuestas → Activas): desliza
-    hasta el final; va sumando cada apuesta según aparece.
-  - Winamax (historial, en curso): pasa por todas las páginas; las suma.
-  - PokerStars: el panel lateral de Mis apuestas → Abiertas.
-  - Luckia: el panel de tickets, con el filtro en "todas".
-  Las que se resuelven se quitan solas. La cifra sale debajo de "En apuestas" en
-  Casas y saldos, con un botón "usar" para ponerla.
+- **Leer saldos (nada se lee solo):** el botón **Leer** de cada fila abre la
+  página de apuestas abiertas de esa casa, y **Leer todas** abre a la vez las de
+  todas las casas activas. En esas páginas sale abajo a la izquierda "En juego
+  X € · Saldo Y € · Total Z € [Leer]", y la extensión guarda solo el efectivo y
+  lo que hay en juego en cuanto la página se queda quieta (y otra vez si cambia,
+  durante 10 minutos). Si entras por tu cuenta, el cuadro sale igual pero solo
+  guarda al pulsar su botón **Leer**.
+  - Efectivo: exacto en Retabet, Betfair (sin bonos), Luckia, PokerStars (bloque
+    "Balance") y Winamax (sin freebets); en las demás, un "Saldo" con su cifra,
+    marcado "compruébalo".
+  - En juego: Betfair (Mis apuestas → Abiertas) y Retabet (Mis apuestas →
+    Activas): desliza hasta el final, va sumando según aparecen. Winamax
+    (historial): pasa por todas las páginas. PokerStars: panel Mis apuestas →
+    Abiertas. Luckia: panel de tickets, filtro "todas".
+  - PAF, LeoVegas y Speedybet (Kambi): abre "Mis apuestas"; lectura genérica
+    (apuestas con "Apuesta/Importe" que no pone ganada/perdida), compruébala.
 - **Efectivo y En apuestas:** escribe en cada casa lo disponible y lo que
   tienes apostado pendiente, de todas tus estrategias (OddsHub, drops…), en €
-  o en u. Solo cuenta lo que escribes tú (o lo que pones con "usar"): lo leído
-  en las casas nunca lo cambia solo, y la tabla no se redibuja mientras escribes. La banca real es la suma. "En juego OddsHub" es solo informativo.
+  o en u, o usa Leer. La tabla no se redibuja mientras escribes. La banca real es la suma. "En juego OddsHub" es solo informativo.
   Puedes añadir casas o cuentas y desmarcar "Activa" en las limitadas.
 - **Aguanta:** días que te dura el efectivo de cada casa a tu ritmo de las últimas
   2 semanas (rojo < 2 días, naranja < 5).

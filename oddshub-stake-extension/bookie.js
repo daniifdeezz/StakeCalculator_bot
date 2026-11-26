@@ -373,7 +373,8 @@
   }
 
   // ---------- cash balance shown by the bookmaker ----------
-  // Read-only: the balance the site itself displays, saved for "Casas y saldos".
+  // Read-only: the balance the site itself displays. Saved for "Casas y saldos"
+  // only when "Leer" is pressed in the open-bets box (see saveRead).
   const DOMAIN_NAMES = {
     'retabet.es': 'Retabet ES', 'pokerstars.es': 'PokerStars ES', 'betfair.es': 'Betfair ES', 'luckia.es': 'Luckia ES',
     'winamax.es': 'Winamax ES', '888sport.es': '888Sport ES', 'betsson.es': 'Betsson', 'codere.es': 'Codere ES',
@@ -508,6 +509,10 @@
       const total = textOf(scope.querySelector('[data-qa="mybets-dropfilter-toggle"]')).match(/\((\d+)\)/);
       return { items, accumulate: false, more: !!(total && +total[1] > items.length), hint: 'desliza el panel hasta el final' };
     },
+    // PAF, LeoVegas, Speedybet (Kambi): "Mis apuestas" / bet history.
+    'paf.es': () => kambiPending(),
+    'leovegas.es': () => kambiPending(),
+    'speedybet.es': () => kambiPending(),
     // Winamax: /apuestas-deportivas/history/...; bets "En curso"; several pages.
     'winamax.es': () => {
       if (!/\/history\b/.test(location.pathname)) return null;
@@ -525,6 +530,33 @@
       return { items, accumulate: true, hint: pageButtons > 1 ? 'pasa por todas las páginas para sumarlas' : '' };
     },
   };
+
+  // Kambi (PAF, LeoVegas, Speedybet) bet history. Markup not checked against
+  // the real sites yet: looks for Kambi's my-bets / bet-history block, takes
+  // each coupon in it and the money next to a stake label ("Apuesta",
+  // "Importe"…). Open = not marked won / lost / void / cashed out.
+  const STAKE_LABEL = /^(apuesta|apostado|importe|importe apostado|cantidad apostada|apuesta total|stake|total stake)\s*:?$/i;
+  const SETTLED = /\b(ganad[ao]|perdid[ao]|anulad[ao]|devuelt[ao]|cobrad[ao]|reembolsad[ao]|won|lost|void|cashed out)\b/i;
+  function kambiPending() {
+    const root = document.querySelector('[class*="KambiBC-my-bets"], [class*="KambiBC-bethistory"], [class*="KambiBC-bet-history"], [class*="my-bets"], [class*="bethistory"]');
+    if (!root) return null;
+    let coupons = [...root.querySelectorAll('[class*="coupon"], [class*="Coupon"], li[class*="bet"]')];
+    coupons = coupons.filter((c) => !coupons.some((o) => o !== c && o.contains(c))); // outermost only
+    const items = [];
+    coupons.forEach((c, i) => {
+      let eur = null;
+      for (const el of c.querySelectorAll('*')) {
+        if (el.children.length > 2 || !STAKE_LABEL.test(textOf(el))) continue;
+        for (let up = el, k = 0; up && up !== c && k < 3 && eur == null; up = up.parentElement, k++) {
+          const m = textOf(up).replace(textOf(el), '').match(MONEY_FIG);
+          if (m) eur = parseMoney(m[1] || m[2]);
+        }
+        if (eur != null) break;
+      }
+      if (eur != null) items.push({ id: c.getAttribute('data-coupon-id') || c.id || 'k' + i + '|' + textOf(c).slice(0, 120), eur, open: !SETTLED.test(textOf(c)) });
+    });
+    return { items, accumulate: true, generic: true, hint: 'lectura genérica: compruébala' };
+  }
 
   // Bets seen open during this visit, by id (scrolled-in or on other pages
   // included). One seen settled is dropped; one not seen again for 15 min too.
@@ -560,17 +592,16 @@
       open = r.items.filter((it) => it.open);
     }
     const out = { eur: Math.round(open.reduce((a, b) => a + b.eur, 0) * 100) / 100, n: open.length,
-      partial: !!r.more, hint: r.hint || '' };
+      partial: !!r.more, hint: r.hint || '', generic: !!r.generic };
+    // Only the running sum is kept (so pages that reload still add up);
+    // nothing goes to Casas y saldos until "Leer" is pressed.
     const key = JSON.stringify(out);
-    if (accLoaded && (key !== lastPend || now - lastPendTs > 5 * 60 * 1000)) {
+    if (accLoaded && r.accumulate && (key !== lastPend || now - lastPendTs > 5 * 60 * 1000)) {
       lastPend = key; lastPendTs = now;
-      const name = DOMAIN_NAMES[domain] || domain;
-      chrome.storage.local.get(['autoInBets', 'pendAcc'], (o) => {
-        const all = o.autoInBets || {};
-        all[domain] = { ...out, name, ts: Date.now() };
+      chrome.storage.local.get('pendAcc', (o) => {
         const pa = o.pendAcc || {};
-        if (r.accumulate) pa[domain] = acc; else delete pa[domain];
-        chrome.storage.local.set({ autoInBets: all, pendAcc: pa });
+        pa[domain] = acc;
+        chrome.storage.local.set({ pendAcc: pa });
       });
     }
     return out;
@@ -596,61 +627,98 @@
     });
   }
   let sumBox = null, sumHidden = false;
+  const bkKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '');
+  // Cash shown by the page now (top frame): known element, else a "Saldo" label.
+  function currentCash() {
+    if (!document.body) return null;
+    const generic = !balanceSel();
+    const eur = generic ? genericBalance() : knownBalance();
+    return eur == null || eur < 0 ? null : { eur, generic };
+  }
+  // "Leer": what the box shows becomes this casa's Efectivo and En apuestas in
+  // Casas y saldos, as if typed there. The only way anything read here is saved.
+  function saveRead(r, cash, done) {
+    const domain = r.domain || baseDomain(location.hostname);
+    const name = DOMAIN_NAMES[domain] || domain;
+    chrome.storage.local.get(['balances', 'inBets', 'balancesMeta', 'inBetsMeta'], (o) => {
+      const now = Date.now();
+      const put = (vals, meta, v) => {
+        for (const n of Object.keys(vals)) if (bkKey(n) === bkKey(name)) { delete vals[n]; delete meta[n]; }
+        vals[name] = Math.round(v * 100) / 100; meta[name] = now;
+      };
+      const balances = { ...(o.balances || {}) }, balancesMeta = { ...(o.balancesMeta || {}) };
+      const inBets = { ...(o.inBets || {}) }, inBetsMeta = { ...(o.inBetsMeta || {}) };
+      if (cash) put(balances, balancesMeta, cash.eur);
+      put(inBets, inBetsMeta, r.eur);
+      chrome.storage.local.set({ balances, balancesMeta, inBets, inBetsMeta, balancesTs: now }, done);
+    });
+  }
+  // Opened from "Leer" in Casas y saldos: save what is read here without
+  // pressing anything, each time it settles (2.5 s unchanged), for 10 minutes.
+  const READ_WINDOW = 10 * 60 * 1000;
+  let readReqTs = 0, autoKey = '', autoKeyTs = 0, autoSavedKey = '';
+  if (window === window.top) {
+    chrome.storage.local.get('readRequest', (o) => { readReqTs = ((o && o.readRequest) || {})[baseDomain(location.hostname)] || 0; });
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area === 'local' && ch.readRequest) readReqTs = (ch.readRequest.newValue || {})[baseDomain(location.hostname)] || 0;
+    });
+  }
+  function autoSave() {
+    if (!sumBox || !sumBox.last || Date.now() - readReqTs > READ_WINDOW) return;
+    const k = sumBox.key;
+    if (k !== autoKey) { autoKey = k; autoKeyTs = Date.now(); return; }
+    if (Date.now() - autoKeyTs < 2500 || k === autoSavedKey) return;
+    autoSavedKey = k;
+    const cur = sumBox.last;
+    saveRead(cur.r, cur.cash, () => {
+      if (!sumBox) return;
+      sumBox.ok.textContent = '✓ Guardado' + (cur.cash ? '' : ' (sin saldo)');
+    });
+  }
   function renderSummary(r) {
     if (window !== window.top || !r || sumHidden) { if (sumBox) { sumBox.host.remove(); sumBox = null; } return; }
     if (!sumBox || !sumBox.host.isConnected) {
       const host = document.createElement('div');
       const root = host.attachShadow({ mode: 'closed' });
       root.innerHTML = '<style>:host{all:initial}.b{position:fixed;left:16px;bottom:16px;z-index:2147483647;background:#15171c;' +
-        'color:#e8e8e8;border:1px solid #2c313a;border-radius:10px;padding:8px 12px;font:13px/1.4 system-ui,sans-serif;' +
-        'box-shadow:0 8px 24px rgba(0,0,0,.45);display:flex;gap:12px;align-items:center}.b b{color:#fff;font-size:15px}' +
-        '.t{color:#3ec5e0}.p{color:#f5a623;font-size:11px}.h{color:#9aa3ad;font-size:11px}.x{all:unset;cursor:pointer;color:#9aa3ad;padding:0 2px}</style>' +
-        '<div class="b"><span class="c"></span><button class="x" title="Ocultar">×</button></div>';
+        'color:#e8e8e8;border:1px solid #2c313a;border-radius:10px;padding:8px 10px 8px 12px;font:13px/1.4 system-ui,sans-serif;' +
+        'box-shadow:0 8px 24px rgba(0,0,0,.45);display:flex;gap:10px;align-items:center}.b b{color:#fff;font-size:15px}' +
+        '.t{color:#3ec5e0}.p{color:#f5a623;font-size:11px}.h{color:#9aa3ad;font-size:11px}.x{all:unset;cursor:pointer;color:#9aa3ad;padding:0 2px}' +
+        '.go{all:unset;cursor:pointer;background:#2563eb;color:#fff;font-weight:600;padding:5px 12px;border-radius:7px}.go:hover{background:#1d4ed8}' +
+        '.ok{color:#3ecf8e;font-size:12px}</style>' +
+        '<div class="b"><span class="c"></span><button class="go" title="Guardar en Casas y saldos">Leer</button><span class="ok"></span><button class="x" title="Ocultar">×</button></div>';
       root.querySelector('.x').addEventListener('click', () => { sumHidden = true; renderSummary(null); });
+      const go = root.querySelector('.go'), ok = root.querySelector('.ok');
+      go.addEventListener('click', () => {
+        const cur = sumBox && sumBox.last;
+        if (!cur) return;
+        saveRead(cur.r, cur.cash, () => {
+          ok.textContent = '✓ Guardado en Casas y saldos' + (cur.cash ? '' : ' (sin saldo: escríbelo allí)');
+          setTimeout(() => { ok.textContent = ''; }, 4000);
+        });
+      });
       (document.body || document.documentElement).appendChild(host);
-      sumBox = { host, c: root.querySelector('.c'), key: '' };
+      sumBox = { host, c: root.querySelector('.c'), ok, key: '', last: null };
     }
-    const domain = r.domain || baseDomain(location.hostname);
-    chrome.storage.local.get('autoCash', (o) => {
-      if (!sumBox) return;
-      const cash = (o.autoCash || {})[domain];
-      const m = (v) => v.toFixed(2).replace('.', ',') + ' €';
-      const key = JSON.stringify([r, cash && cash.eur]);
-      if (key === sumBox.key) return;
-      sumBox.key = key;
-      let html = 'En juego <b>' + m(r.eur) + '</b> (' + r.n + ')';
-      if (cash) html += ' · Saldo <b>' + m(cash.eur) + '</b> · Total <b class="t">' + m(cash.eur + r.eur) + '</b>';
-      if (r.partial) html += ' <span class="p">parcial: carga todas las apuestas</span>';
-      else if (r.hint) html += ' <span class="h">' + r.hint + '</span>';
-      sumBox.c.innerHTML = html;
-    });
-  }
-
-  let lastCash = null, lastCashTs = 0;
-  function readCash() {
-    if (!document.body) return;
-    // Known bookmakers: their own balance element only (logged out: nothing).
-    // Others: the generic "Saldo" search, marked to be checked.
-    const generic = !balanceSel();
-    const eur = generic ? genericBalance() : knownBalance();
-    if (eur == null || eur < 0) return;
-    if (eur === lastCash && Date.now() - lastCashTs < 5 * 60 * 1000) return; // refresh the time every 5 min
-    lastCash = eur; lastCashTs = Date.now();
-    const domain = baseDomain(location.hostname);
-    const name = (pending && forThisSite(pending) && pending.bookName) || DOMAIN_NAMES[domain] || domain;
-    chrome.storage.local.get('autoCash', (o) => {
-      const all = o.autoCash || {};
-      all[domain] = { eur, name, generic, ts: Date.now() };
-      chrome.storage.local.set({ autoCash: all });
-    });
+    const cash = currentCash();
+    sumBox.last = { r, cash };
+    const m = (v) => v.toFixed(2).replace('.', ',') + ' €';
+    const key = JSON.stringify([r, cash]);
+    if (key === sumBox.key) return;
+    sumBox.key = key;
+    let html = 'En juego <b>' + m(r.eur) + '</b> (' + r.n + ')';
+    html += cash ? ' · Saldo <b>' + m(cash.eur) + '</b>' + (cash.generic ? '<span class="h"> (compruébalo)</span>' : '') + ' · Total <b class="t">' + m(cash.eur + r.eur) + '</b>'
+      : ' · <span class="h">saldo no encontrado</span>';
+    if (r.partial) html += ' <span class="p">parcial: carga todas las apuestas</span>';
+    else if (r.hint) html += ' <span class="h">' + r.hint + '</span>';
+    sumBox.c.innerHTML = html;
   }
 
   function tick() {
     if (!cfg || !cfg.enabled || document.hidden) return;
     if (cfg.autoCash !== false) {
-      readCash();
       const r = readPending();
-      if (window === window.top) renderSummary(r || (Date.now() - frameSumTs < 4000 ? frameSum : null));
+      if (window === window.top) { renderSummary(r || (Date.now() - frameSumTs < 4000 ? frameSum : null)); autoSave(); }
       else if (r) sendToTop(r);
     }
     if (bookieKey === 'pokerstars') findCardsMarket();

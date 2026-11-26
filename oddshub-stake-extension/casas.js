@@ -12,6 +12,18 @@ const DAY = 24 * 3600 * 1000;
 const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
 // Same bookmaker whatever the suffix OddsHub gives it ("PAF" / "PAF ES").
 const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '');
+// Each casa's open-bets page, where the extension shows "En juego · Saldo" and
+// reads both (by bookKey).
+const OPEN_BETS_URL = {
+  'retabet': 'https://madrid.retabet.es/area-privada/mis-apuestas',
+  'betfair': 'https://www.betfair.es/apuestas/mis-apuestas/abiertas/mb-6f70656e',
+  'winamax': 'https://www.winamax.es/apuestas-deportivas/history',
+  'pokerstars': 'https://www.pokerstars.es/apuestas-deportivas/',
+  'luckia': 'https://www.luckia.es/apuestas/',
+  'paf': 'https://www.paf.es/',
+  'leovegas': 'https://www.leovegas.es/apuestas-deportivas',
+  'speedybet': 'https://www.speedybet.es/',
+};
 const BUFFER_BETS = 5; // minimum balance in an active bookmaker: 5 bets at the max stake
 const MIN_BUFFER_BETS = 2; // when money is short, down to 2
 
@@ -285,7 +297,7 @@ function proposal(books) {
 // Under a cash / in-bets box: what the bookmaker's page showed, if it differs
 // from what is typed, with a button to take it. Nothing changes on its own.
 function readHint(a, typed, typedTs, field, extra) {
-  const mine = typed != null && typedTs ? 'a mano · ' + ago(typedTs) : '';
+  const mine = typed != null && typedTs ? 'actualizado ' + ago(typedTs) : '';
   if (!a || a.eur == null) return mine ? '<span class="small">' + mine + '</span>' : '';
   const uv = unitValue();
   const same = typed != null && Math.abs(typed - a.eur) < 0.005;
@@ -321,7 +333,7 @@ function render() {
   } else {
     const cur = unit === 'u' ? 'u' : currency();
     const head = '<tr><th>Casa</th><th>Últimos 30 días</th><th>Resultado</th><th>Efectivo (' + cur + ')</th>' +
-      '<th>En apuestas (' + cur + ')</th><th>Aguanta</th><th>Activa</th><th></th></tr>';
+      '<th>En apuestas (' + cur + ')</th><th>Aguanta</th><th>Activa</th><th></th><th></th></tr>';
     const rows = books.map((b) => {
       const pct = tot30 > 0 ? (b.u30 / tot30) * 100 : 0;
       const daily = (b.u14 / 14) * (uv || 1);
@@ -345,6 +357,7 @@ function render() {
           readHint(b.autoIB, b.inBets, b.inBetsTs, 'inBets', (a) => (a.partial ? ' (parcial)' : '') + (a.n != null ? ' · ' + a.n + ' ap.' : '')) + '</div></td>' +
         '<td>' + lasts + '</td>' +
         '<td class="keep"><input type="checkbox" class="sw-act act" title="Activa"' + (b.active ? ' checked' : '') + '></td>' +
+        '<td class="keep">' + (OPEN_BETS_URL[bookKey(b.name)] ? '<button type="button" class="read" title="Abre sus apuestas abiertas y guarda efectivo y en apuestas">Leer</button>' : '') + '</td>' +
         '<td class="keep"><button type="button" class="del" title="Eliminar ' + esc(b.name) + '">×</button></td></tr>';
     });
     tbl.innerHTML = head + rows.join('');
@@ -352,6 +365,10 @@ function render() {
     tbl.querySelectorAll('input.bal').forEach((inp) => inp.addEventListener('change', onBalance));
     tbl.querySelectorAll('input.act').forEach((inp) => inp.addEventListener('change', onActive));
     tbl.querySelectorAll('button.del').forEach((btn) => btn.addEventListener('click', onDelete));
+    tbl.querySelectorAll('button.read').forEach((btn) => btn.addEventListener('click', () => openToRead([btn.closest('tr').dataset.key], true)));
+    const readable = books.filter((b) => b.active && OPEN_BETS_URL[bookKey(b.name)]);
+    $('readAll').disabled = !readable.length;
+    $('readAll').dataset.keys = JSON.stringify(readable.map((b) => bookKey(b.name)));
   }
   // Deleted casas, to bring back.
   const gone = st.removedBooks || {};
@@ -747,6 +764,18 @@ function saveTyped(name, field, eur) {
 
 // Remove a casa from this page (table, chart, proposal). Its typed values go;
 // its bets stay in the history, so it can be brought back.
+// Open the casas' open-bets pages; there the extension saves what it reads
+// (cash and stake in play) as soon as the page settles.
+function openToRead(keys, focus) {
+  const req = { ...(st.readRequest || {}) };
+  const urls = keys.map((k) => OPEN_BETS_URL[k]).filter(Boolean);
+  for (const u of urls) req[new URL(u).hostname.split('.').slice(-2).join('.')] = Date.now();
+  chrome.storage.local.set({ readRequest: req }, () => {
+    urls.forEach((url, i) => chrome.tabs.create({ url, active: !!focus && i === 0 }));
+  });
+}
+$('readAll').addEventListener('click', () => openToRead(JSON.parse($('readAll').dataset.keys || '[]'), false));
+
 function onDelete(e) {
   const tr = e.target.closest('tr');
   const name = tr.dataset.book, key = tr.dataset.key;
@@ -800,10 +829,12 @@ $('tlAdd').addEventListener('click', () => {
   chrome.storage.local.set({ unitTimeline: list });
 });
 
-const KEYS = ['baDone', 'removedBooks', 'autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
+const KEYS = ['readRequest', 'baDone', 'removedBooks', 'autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
-  chrome.storage.local.get([...KEYS, 'manualOnly'], (o) => {
+  chrome.storage.local.get([...KEYS, 'manualOnly', 'readOnClick'], (o) => {
     if (!o.manualOnly) return migrateToManual(o);
+    // From 1.38 nothing is read on its own: forget what was read before.
+    if (!o.readOnClick) { chrome.storage.local.set({ readOnClick: true, autoCash: {}, autoInBets: {} }, load); return; }
     chrome.storage.sync.get({ unitValue: 0, currency: '€' }, (cfg) => {
       st = { ...o, cfg };
       render();

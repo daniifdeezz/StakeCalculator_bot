@@ -44,6 +44,7 @@
   button.use { padding: 0 7px; font-size: 11px; border-radius: 999px; margin-left: 4px; }
   button.del { background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; padding: 4px 6px; border-radius: 6px; opacity: .5; }
   tr:hover button.del { opacity: 1; }
+  button.read { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
   button.del:hover { color: var(--bad); background: rgba(255,107,107,.1); }
   /* switch for "Activa" */
   .sw-act { appearance: none; width: 34px; height: 20px; border-radius: 999px; background: #2a3038; position: relative; cursor: pointer; transition: background .15s; vertical-align: middle; margin: 0; }
@@ -114,6 +115,7 @@
   <section>
     <div class="sh">
       <h2>Por casa</h2>
+      <button type="button" class="primary" id="readAll" title="Abre las apuestas abiertas de cada casa activa y guarda su efectivo y lo que tiene en juego">Leer todas</button>
       <span class="muted">Saldo en</span>
       <select id="balUnit"><option value="eur">€</option><option value="u">unidades</option></select>
       <input type="text" id="newBook" placeholder="Añadir casa o cuenta" style="width:190px">
@@ -122,7 +124,7 @@
     <div class="wrap"><table id="books"></table></div>
     <div class="gone" id="gone"></div>
     <details class="help"><summary>Cómo funciona</summary>
-      "Efectivo" es lo que la casa te muestra como disponible y "En apuestas" lo que tienes apostado pendiente allí, de todas tus estrategias: la banca real es la suma. Solo cuenta lo que escribes; lo que la extensión lee en la casa sale debajo con "usar". "Aguanta" son los días que te dura el efectivo a tu ritmo de las últimas 2 semanas. Desactiva las casas limitadas (la propuesta no les envía dinero) y elimina con × las que ya no uses: dejan de salir aquí, en la gráfica y en la propuesta, y se pueden recuperar.
+      "Efectivo" es lo que la casa te muestra como disponible y "En apuestas" lo que tienes apostado pendiente allí, de todas tus estrategias: la banca real es la suma. Nada se lee solo: "Leer" en una fila abre las apuestas abiertas de esa casa y "Leer todas" abre las de todas las activas; en cada una la extensión guarda el efectivo y lo que hay en juego en cuanto la página termina de cargar (en Betfair y Retabet desliza hasta el final para sumar todas). También puedes pulsar "Leer" en el cuadro de abajo a la izquierda de esas páginas, o escribir los valores a mano. "Aguanta" son los días que te dura el efectivo a tu ritmo de las últimas 2 semanas. Desactiva las casas limitadas (la propuesta no les envía dinero) y elimina con × las que ya no uses: dejan de salir aquí, en la gráfica y en la propuesta, y se pueden recuperar.
     </details>
   </section>
 
