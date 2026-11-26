@@ -75,6 +75,13 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   casa en la leyenda para quitar o poner su línea ("todas", "ninguna", "solo
   total"); el eje vertical se ajusta a las líneas que se ven. La línea
   discontinua es el total. Se acuerda de lo elegido.
+- **Valor frente al cierre:** debajo de la gráfica, por casa y en el mismo
+  periodo y unidad: apuestas con cierre, CLV (tu cuota frente al "Closing Fair"
+  sin margen, por unidad apostada; verde desde 3 %), lo esperado según el
+  cierre, lo real y la diferencia (suerte).
+- **Saldos sin actualizar:** encima de la tabla salen en naranja las casas
+  activas cuyo efectivo o en apuestas lleva más de 24 h sin leerse ni
+  escribirse, y bajo cada casilla el "actualizado hace…" se pone naranja.
 - **Exportar a Bet-Analytix:** eliges el CSV de OddsHub y salen botones para
   descargarlo todo (`betanalytix-AAAA-MM-DD.csv`) o un mes
   (`betanalytix-AAAA-MM.csv`), cada uno con cuántas apuestas lleva. Usa la plantilla de importación de Bet-Analytix

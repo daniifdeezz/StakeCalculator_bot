@@ -24,6 +24,7 @@ const OPEN_BETS_URL = {
   'leovegas': 'https://www.leovegas.es/apuestas-deportivas#bethistory',
   'speedybet': 'https://www.speedybet.es/',
 };
+const STALE_MS = 24 * 3600 * 1000; // a balance not read or typed for a day is marked
 const BUFFER_BETS = 5; // minimum balance in an active bookmaker: 5 bets at the max stake
 const MIN_BUFFER_BETS = 2; // when money is short, down to 2
 
@@ -298,12 +299,14 @@ function proposal(books) {
 // from what is typed, with a button to take it. Nothing changes on its own.
 function readHint(a, typed, typedTs, field, extra) {
   const mine = typed != null && typedTs ? 'actualizado ' + ago(typedTs) : '';
-  if (!a || a.eur == null) return mine ? '<span class="small">' + mine + '</span>' : '';
+  // More than a day old: in orange, it may no longer be true.
+  const cls = typedTs && Date.now() - typedTs > STALE_MS ? 'small warn' : 'small';
+  if (!a || a.eur == null) return mine ? '<span class="' + cls + '">' + mine + '</span>' : '';
   const uv = unitValue();
   const same = typed != null && Math.abs(typed - a.eur) < 0.005;
   if (same) return '<span class="small">✓ coincide con la casa · ' + ago(a.ts) + '</span>';
   const val = st.balanceUnit === 'u' && uv > 0 ? r2(a.eur / uv) + 'u' : fmtM(a.eur);
-  return (mine ? '<span class="small">' + mine + '</span>' : '') +
+  return (mine ? '<span class="' + cls + '">' + mine + '</span>' : '') +
     '<span class="small" title="' + (a.generic ? 'Lectura genérica: compruébalo. ' : '') + 'Leído en la casa ' + ago(a.ts) + '">casa: ' + val + extra(a) +
     ' <button class="use" data-field="' + field + '" data-eur="' + a.eur + '" title="Poner este valor">usar</button></span>';
 }
@@ -369,6 +372,15 @@ function render() {
     const readable = books.filter((b) => b.active && OPEN_BETS_URL[bookKey(b.name)]);
     $('readAll').disabled = !readable.length;
     $('readAll').dataset.keys = JSON.stringify(readable.map((b) => bookKey(b.name)));
+    // Active casas whose cash or stake in play is more than a day old (or never set).
+    const now = Date.now();
+    const stale = books.filter((b) => b.active).map((b) => {
+      const t = [b.balance != null && (b.balanceTs || 0), b.inBets != null && (b.inBetsTs || 0)].filter((x) => x !== false);
+      const ts = t.length ? Math.min(...t) : 0;
+      return { name: b.name, ts, empty: !t.length };
+    }).filter((x) => now - x.ts > STALE_MS).sort((a, b) => a.ts - b.ts);
+    $('stale').innerHTML = stale.length ? 'Sin actualizar en más de 24 h: ' + stale.map((x) =>
+      esc(x.name) + ' <span class="small">(' + (x.ts ? ago(x.ts).replace('hace ', '') : x.empty ? 'sin datos' : 'sin fecha') + ')</span>').join(', ') : '';
   }
   // Deleted casas, to bring back.
   const gone = st.removedBooks || {};
@@ -485,6 +497,46 @@ function renderChart() {
     lsSet('chartHidden', [...chartHidden]);
     renderChart();
   }));
+  renderClv(bets, val, (k) => series.get(keyOf(k)), names, unit);
+}
+
+// Value against the close per casa, same period and units as the chart.
+// CLV: how much better your odds were than the closing no-vig price, per unit
+// staked. Expected: what the close says you should have won; the gap to what
+// you did win is luck.
+function renderClv(bets, val, seriesOf, names, unit) {
+  const box = $('clv');
+  const by = new Map();
+  const add = (k, b) => {
+    if (!by.has(k)) by.set(k, { k, n: 0, nc: 0, staked: 0, stakedC: 0, exp: 0, act: 0, actC: 0 });
+    const x = by.get(k);
+    const per = unit === 'eur' ? unitAt(b.date) : 1; // money of one unit at that date
+    x.n++; x.staked += b.units * per;
+    if (b.odds && b.closeFair) {
+      x.nc++; x.stakedC += b.units * per;
+      x.exp += b.units * per * (b.odds / b.closeFair - 1);
+      x.actC += val(b);
+    }
+  };
+  for (const b of bets) { add(bookKey(b.book), b); add('', b); }
+  const total = by.get(''); by.delete('');
+  if (!total || !total.nc) { box.innerHTML = '<p class="small">Sin cuotas de cierre en este periodo (vienen en el CSV de OddsHub, "Closing Fair").</p>'; return; }
+  const fmt = (v) => (v >= 0 ? '+' : '') + (unit === 'eur' ? fmtM(v) : fmtU(v));
+  const pct = (x) => x.stakedC > 0 ? (x.exp / x.stakedC) * 100 : null;
+  const row = (x, name, color) => {
+    const c = pct(x), luck = x.actC - x.exp;
+    return '<tr' + (color ? '' : ' class="tot"') + '><td>' + (color ? '<span class="sw" style="background:' + color + '"></span>' : '') + esc(name) + '</td>' +
+      '<td>' + x.nc + (x.nc < x.n ? ' <span class="small">de ' + x.n + '</span>' : '') + '</td>' +
+      '<td class="' + (c == null ? '' : c >= 3 ? 'pos' : c < 0 ? 'neg' : 'warn') + '"><b>' + (c == null ? '—' : (c >= 0 ? '+' : '') + c.toFixed(1) + ' %') + '</b></td>' +
+      '<td>' + fmt(x.exp) + '</td><td>' + fmt(x.actC) + '</td>' +
+      '<td class="' + (luck >= 0 ? 'pos' : 'neg') + '">' + fmt(luck) + '</td></tr>';
+  };
+  const rows = [...by.values()].filter((x) => x.nc).sort((a, b) => b.stakedC - a.stakedC).map((x) => {
+    const sr = seriesOf(x.k);
+    return row(x, names.get(x.k) || x.k, sr ? sr.color : '#8b949e');
+  });
+  box.innerHTML = '<div class="wrap"><table class="clv"><tr><th>Casa</th><th>Apuestas</th><th>CLV</th><th>Esperado</th><th>Real</th><th>Suerte</th></tr>' +
+    rows.join('') + row(total, 'Total', null) + '</table></div>';
 }
 
 // Last value of each time slot (about one slot per 8 px), so the curve shows

@@ -1821,7 +1821,8 @@ def parse_betanalytix_export(text):
 
     state_map = {
         "Won": "Win", "Half Won": "Win", "Lost": "Loss", "Half Lost": "Loss",
-        "Void": "Void", "Canceled": "Void", "Cancelled": "Void",
+        "Void": "Void", "Refunded": "Void", "Refund": "Void",
+        "Canceled": "Void", "Cancelled": "Void",
         "Withdrawal": "Void", "Cashout": "Cashout", "Pending": "Pending",
     }
     for row in reader:
@@ -5949,7 +5950,9 @@ async def on_bets_nav(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _safe_edit(query, text, reply_markup=kb)
 
 
-BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "C", "Pending": "P", "Cashout": "CASH"}
+# Void is "R" (Refunded: stake returned). "C" is Cancelled, which Bet-Analytix
+# does not count as refunded, so voids showed up wrong in its stats.
+BETANALYTIX_STATE = {"Win": "W", "Loss": "L", "Void": "R", "Pending": "P", "Cashout": "CASH"}
 
 def build_betanalytix_csv(bets):
     output = io.StringIO()
