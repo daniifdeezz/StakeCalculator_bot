@@ -98,7 +98,8 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   durante 10 minutos). Si entras por tu cuenta, el cuadro sale igual pero solo
   guarda al pulsar su botón **Leer**.
   - Efectivo: exacto en Retabet, Betfair (sin bonos), Luckia, PokerStars (bloque
-    "Balance") y Winamax (sin freebets); en las demás, un "Saldo" con su cifra,
+    "Balance"), Winamax (sin freebets), PAF (botón del perfil) y LeoVegas (botón
+    del saldo); en las demás, un "Saldo" con su cifra,
     marcado "compruébalo".
   - En juego: Betfair (Mis apuestas → Abiertas) y Retabet (Mis apuestas →
     Activas): desliza hasta el final, va sumando según aparecen. Winamax

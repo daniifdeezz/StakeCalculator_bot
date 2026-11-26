@@ -404,6 +404,10 @@
   const BALANCE_SEL_DOMAIN = {
     // <div id="money-block"><div class="value">113,44 €</div> (not #freebet-block)
     'winamax.es': ['#money-block .value'],
+    // <button data-name="profile-tray-button"><div class="…">60,62 €</div>…
+    'paf.es': ['button[data-name="profile-tray-button"] > div:first-child'],
+    // <a data-testid="balance-button" data-value="38.2">…<span>38,20 €</span></a>
+    'leovegas.es': ['a[data-testid="balance-button"]'],
   };
   const balanceSel = () => BALANCE_SEL[bookieKey] || BALANCE_SEL_DOMAIN[baseDomain(location.hostname)];
   function knownBalance() {
