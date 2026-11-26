@@ -159,13 +159,14 @@
       <select id="baUnit"><option value="eur">€ (valor de la unidad de cada fecha)</option><option value="u">unidades</option></select>
     </div>
     <div class="row">
-      <button type="button" class="primary" id="baBtn">Elegir CSV de OddsHub y convertir</button>
+      <button type="button" id="baBtn">Elegir CSV de OddsHub</button>
       <input type="file" id="baCsv" accept=".csv,text/csv" hidden>
       <label class="muted"><input type="checkbox" id="baNew" checked> Solo las no exportadas</label>
       <label class="muted"><input type="checkbox" id="baPending"> Incluir pendientes</label>
     </div>
     <p class="muted" style="margin:10px 0 0"><span id="baDoneInfo"></span> <button type="button" class="link" id="baForget" hidden>olvidar</button></p>
-    <p id="baInfo" style="margin:6px 0 0"></p>
+    <div id="baMonths" style="margin-top:12px"></div>
+    <p id="baInfo" style="margin:8px 0 0"></p>
     <details class="help"><summary>Cómo sale</summary>
       Mismo formato que el bot: plantilla de importación de Bet-Analytix (separado por ";", 20 columnas). Apuesta "Simple", deporte con el nombre de Bet-Analytix (Football si no se conoce), selección legible ("Over 2.5 (Stoke City vs Millwall FC)", "Stoke City -1.5"), cuota, stake, estado (W/L/C, P si incluyes pendientes), cuota de cierre y probabilidad justa de OddsHub. La casa y la liga van en el comentario, con el EV y la hora del partido; las columnas Bookmaker, Competition, Tipster y BetType quedan vacías porque Bet-Analytix rechaza la fila si el nombre no existe ya en tu cuenta. Las pendientes no cuentan como exportadas: cuando se resuelvan saldrán en la siguiente conversión (en Bet-Analytix borra antes la pendiente, o no las incluyas).
     </details>

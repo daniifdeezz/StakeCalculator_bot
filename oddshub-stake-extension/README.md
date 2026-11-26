@@ -75,8 +75,9 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   casa en la leyenda para quitar o poner su línea ("todas", "ninguna", "solo
   total"); el eje vertical se ajusta a las líneas que se ven. La línea
   discontinua es el total. Se acuerda de lo elegido.
-- **Exportar a Bet-Analytix:** "Elegir CSV de OddsHub y convertir" descarga
-  `betanalytix-AAAA-MM-DD.csv` con la plantilla de importación de Bet-Analytix
+- **Exportar a Bet-Analytix:** eliges el CSV de OddsHub y salen botones para
+  descargarlo todo (`betanalytix-AAAA-MM-DD.csv`) o un mes
+  (`betanalytix-AAAA-MM.csv`), cada uno con cuántas apuestas lleva. Usa la plantilla de importación de Bet-Analytix
   (el mismo formato que el bot): fecha, deporte, selección legible ("Over 2.5
   (Stoke City vs Millwall FC)", "Stoke City -1.5", "Czechia Over 2.5 bookings"),
   cuota, stake en € (al valor de la unidad de cada fecha) o en u, estado W/L/C,

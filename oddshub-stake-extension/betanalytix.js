@@ -31,6 +31,7 @@ const baQuote = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"
 const baDate = (d) => pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
 const baLine = (l) => (l === '' || l == null || isNaN(num(l)) ? '' : String(num(l)));
 const baSigned = (l) => { const v = num(l); return isNaN(v) ? '' : (v > 0 ? '+' : '') + v; };
+const baMonth = (d) => d.getFullYear() + '-' + pad2(d.getMonth() + 1); // local time, as shown
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // "Over 2.5", "Stoke City -1.5", "Millwall FC Over 1.5 Bookings"… from
@@ -82,6 +83,7 @@ function toBetAnalytix(text, opts) {
   for (const { r, d } of bets) {
     const units = num(get(r, 'stake')), odds = num(get(r, 'odds'));
     if (isNaN(d) || !(units > 0) || !(odds > 1)) { skipped.bad++; continue; }
+    if (opts.month && baMonth(d) !== opts.month) continue;
     const res = get(r, 'result').toLowerCase();
     const state = BA_STATE[res];
     if (!state) { skipped.unknown++; continue; }
@@ -122,23 +124,37 @@ function toBetAnalytix(text, opts) {
 }
 
 // ---------- page ----------
+// Pick the OddsHub CSV once; then download everything or one month at a time.
+const BA_MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+let baFile = null; // { name, text, months: ['2026-11', …] }
+
+const baOpts = (month) => ({
+  unit: $('baUnit').value, pending: $('baPending').checked, month,
+  done: $('baNew').checked ? new Set(st.baDone || []) : null,
+});
+
 function baRender() {
   const n = (st.baDone || []).length;
   $('baDoneInfo').textContent = n ? n + ' apuestas ya exportadas: no se repiten.' : 'Todavía no has exportado ninguna.';
   $('baForget').hidden = !n;
+  const box = $('baMonths');
+  if (!baFile) { box.innerHTML = ''; return; }
+  let html = '<div class="muted" style="margin-bottom:8px">' + esc(baFile.name) + ' · descarga:</div><div class="row">';
+  for (const m of [null, ...baFile.months]) {
+    let r;
+    try { r = toBetAnalytix(baFile.text, baOpts(m)); } catch (e) { continue; }
+    const label = m ? cap(BA_MONTHS[+m.slice(5) - 1]) + ' ' + m.slice(0, 4) : 'Todo';
+    html += '<button type="button" class="' + (m ? '' : 'primary') + '" data-m="' + (m || '') + '"' + (r.n ? '' : ' disabled style="opacity:.45;cursor:default"') +
+      '>' + label + ' <span class="' + (m ? 'muted' : '') + '">' + r.n + '</span></button>';
+  }
+  box.innerHTML = html + '</div>';
+  box.querySelectorAll('button[data-m]').forEach((b) => b.addEventListener('click', () => baDownload(b.dataset.m || null)));
 }
-$('baForget').addEventListener('click', () => {
-  if (confirm('¿Olvidar las apuestas ya exportadas? La próxima conversión las incluirá todas otra vez.')) chrome.storage.local.set({ baDone: [] });
-});
-$('baBtn').addEventListener('click', () => $('baCsv').click());
-$('baCsv').addEventListener('change', async () => {
-  const f = $('baCsv').files[0];
-  $('baCsv').value = '';
-  if (!f) return;
+
+function baDownload(month) {
   const info = $('baInfo');
   try {
-    const onlyNew = $('baNew').checked;
-    const r = toBetAnalytix(await f.text(), { unit: $('baUnit').value, pending: $('baPending').checked, done: onlyNew ? new Set(st.baDone || []) : null });
+    const r = toBetAnalytix(baFile.text, baOpts(month));
     const sk = r.skipped;
     const notes = [
       sk.done ? sk.done + ' ya exportadas' : '',
@@ -151,7 +167,7 @@ $('baCsv').addEventListener('change', async () => {
       return;
     }
     const d = new Date();
-    const name = 'betanalytix-' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '.csv';
+    const name = 'betanalytix-' + (month || d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())) + '.csv';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([r.csv], { type: 'text/csv;charset=utf-8' }));
     a.download = name;
@@ -161,5 +177,29 @@ $('baCsv').addEventListener('change', async () => {
     chrome.storage.local.set({ baDone: [...new Set([...(st.baDone || []), ...r.keys])] });
   } catch (err) {
     info.innerHTML = '<span class="neg">No se pudo convertir: ' + esc(err.message) + '</span>';
+  }
+}
+
+$('baForget').addEventListener('click', () => {
+  if (confirm('¿Olvidar las apuestas ya exportadas? La próxima conversión las incluirá todas otra vez.')) chrome.storage.local.set({ baDone: [] });
+});
+for (const id of ['baUnit', 'baNew', 'baPending']) $(id).addEventListener('change', baRender);
+$('baBtn').addEventListener('click', () => $('baCsv').click());
+$('baCsv').addEventListener('change', async () => {
+  const f = $('baCsv').files[0];
+  $('baCsv').value = '';
+  if (!f) return;
+  $('baInfo').textContent = '';
+  try {
+    const text = await f.text();
+    toBetAnalytix(text, { unit: 'u' }); // checks it is an OddsHub CSV
+    const rows = parseCSV(text.replace(/^﻿/, ''));
+    const iDate = rows[0].map((x) => x.trim().toLowerCase()).indexOf('date');
+    const months = [...new Set(rows.slice(1).map((r) => new Date(r[iDate])).filter((d) => !isNaN(d)).map(baMonth))].sort().reverse();
+    baFile = { name: f.name, text, months };
+    baRender();
+  } catch (err) {
+    baFile = null; baRender();
+    $('baInfo').innerHTML = '<span class="neg">No se pudo leer: ' + esc(err.message) + '</span>';
   }
 });
