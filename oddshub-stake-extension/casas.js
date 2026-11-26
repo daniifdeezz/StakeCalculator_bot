@@ -20,8 +20,8 @@ const OPEN_BETS_URL = {
   'winamax': 'https://www.winamax.es/apuestas-deportivas/history',
   'pokerstars': 'https://www.pokerstars.es/apuestas-deportivas/',
   'luckia': 'https://www.luckia.es/apuestas/',
-  'paf': 'https://www.paf.es/',
-  'leovegas': 'https://www.leovegas.es/apuestas-deportivas',
+  'paf': 'https://www.paf.es/apuestas#/bethistory/{hoy}/open',
+  'leovegas': 'https://www.leovegas.es/apuestas-deportivas#bethistory',
   'speedybet': 'https://www.speedybet.es/',
 };
 const BUFFER_BETS = 5; // minimum balance in an active bookmaker: 5 bets at the max stake
@@ -768,7 +768,8 @@ function saveTyped(name, field, eur) {
 // (cash and stake in play) as soon as the page settles.
 function openToRead(keys, focus) {
   const req = { ...(st.readRequest || {}) };
-  const urls = keys.map((k) => OPEN_BETS_URL[k]).filter(Boolean);
+  const d = new Date(), hoy = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const urls = keys.map((k) => OPEN_BETS_URL[k]).filter(Boolean).map((u) => u.replace('{hoy}', hoy));
   for (const u of urls) req[new URL(u).hostname.split('.').slice(-2).join('.')] = Date.now();
   chrome.storage.local.set({ readRequest: req }, () => {
     urls.forEach((url, i) => chrome.tabs.create({ url, active: !!focus && i === 0 }));

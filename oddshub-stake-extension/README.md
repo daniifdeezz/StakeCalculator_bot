@@ -104,7 +104,10 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
     Activas): desliza hasta el final, va sumando según aparecen. Winamax
     (historial): pasa por todas las páginas. PokerStars: panel Mis apuestas →
     Abiertas. Luckia: panel de tickets, filtro "todas".
-  - PAF, LeoVegas y Speedybet (Kambi): abre "Mis apuestas"; lectura genérica
+  - PAF y LeoVegas: abre directamente "Mis apuestas" (#bethistory) y suma el
+    importe "Apuesta" de los cupones "Pendiente" / "0 de 3 finalizadas", por ID
+    de cupón (si sale "Mostrar más", púlsalo hasta el final). Si te pide iniciar
+    sesión, al entrar te devuelve a "Mis apuestas". Speedybet: lectura genérica
     (apuestas con "Apuesta/Importe" que no pone ganada/perdida), compruébala.
 - **Efectivo y En apuestas:** escribe en cada casa lo disponible y lo que
   tienes apostado pendiente, de todas tus estrategias (OddsHub, drops…), en €
@@ -154,7 +157,8 @@ los 10 minutos siguientes a pulsar el enlace en OddsHub se carga una página de
 la casa que no es la del partido, la extensión te devuelve a él (como mucho dos
 veces por apuesta y nunca dos veces en 5 s, para que no pueda entrar en bucle;
 no lo hace si cerraste la tarjeta). Si aun así acabas en otra página, la
-tarjeta tiene el botón **↩ Volver a la apuesta**.
+tarjeta tiene el botón **↩ Volver a la apuesta**. Si después pulsas **Leer** en
+Casas y saldos, lo que manda es eso: te devuelve a "Mis apuestas".
 
 ## PokerStars: mercados de tarjetas
 Para "Over 5.5 Bookings" PokerStars usa "MÁS/MENOS DE 5.5 PUNTOS POR TARJETAS

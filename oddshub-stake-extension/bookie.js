@@ -531,13 +531,40 @@
     },
   };
 
-  // Kambi (PAF, LeoVegas, Speedybet) bet history. Markup not checked against
-  // the real sites yet: looks for Kambi's my-bets / bet-history block, takes
-  // each coupon in it and the money next to a stake label ("Apuesta",
-  // "Importe"…). Open = not marked won / lost / void / cashed out.
+  // Kambi (PAF, LeoVegas) "Mis apuestas" (#/bethistory), real markup:
+  //   <div class="KambiBC-my-bets-summary__coupon …__item--pending">
+  //     … <span class="KambiBC-my-bets-summary__coupon-status--pending">Pendiente</span>
+  //     … ID del cupón: <span class="KambiBC-my-bets-summary__value">13398119368</span>
+  //     … Apuesta: <span class="KambiBC-my-bets-summary__stake-value">3.50€</span>
+  // Open = status "--pending" ("Pendiente", "0 de 3 finalizadas"). The list may
+  // come with "Mostrar más": what is seen is added up by coupon id.
+  function kambiPending() {
+    const coupons = document.querySelectorAll('.KambiBC-my-bets-summary__coupon');
+    const onPage = /bethistory/i.test(location.hash + location.pathname) || document.querySelector('.KambiBC-my-bets-summary__coupons-list');
+    if (!coupons.length) return onPage ? { items: [], accumulate: false } : kambiGeneric();
+    const items = [], seen = new Set();
+    coupons.forEach((c, i) => {
+      const eur = parseMoney(textOf(c.querySelector('.KambiBC-my-bets-summary__stake-value')));
+      if (eur == null || !(eur > 0)) return;
+      const ref = textOf(c.querySelector('.KambiBC-my-bets-summary__coupon-ref .KambiBC-my-bets-summary__value'));
+      const id = ref || 'k' + i + '|' + textOf(c).slice(0, 120);
+      if (seen.has(id)) return; // the same coupon in two lists (side panel + page)
+      seen.add(id);
+      const open = /--pending\b/.test(c.className) || !!c.querySelector('[class*="coupon-status--pending"]');
+      items.push({ id, eur, open });
+    });
+    const more = [...document.querySelectorAll('button, [role="button"]')].some((b) =>
+      /^(mostrar|ver|cargar) m[aá]s$|^(show|load) more$/i.test(textOf(b)) && visible(b));
+    // Without "Mostrar más" the whole list is on screen: it replaces what was added up.
+    return { items, accumulate: true, complete: !more, hint: more ? 'pulsa «Mostrar más» hasta el final' : '' };
+  }
+
+  // Other Kambi-like sites (Speedybet): looks for a my-bets / bet-history
+  // block, takes each coupon in it and the money next to a stake label
+  // ("Apuesta", "Importe"…). Open = not marked won / lost / void / cashed out.
   const STAKE_LABEL = /^(apuesta|apostado|importe|importe apostado|cantidad apostada|apuesta total|stake|total stake)\s*:?$/i;
   const SETTLED = /\b(ganad[ao]|perdid[ao]|anulad[ao]|devuelt[ao]|cobrad[ao]|reembolsad[ao]|won|lost|void|cashed out)\b/i;
-  function kambiPending() {
+  function kambiGeneric() {
     const root = document.querySelector('[class*="KambiBC-my-bets"], [class*="KambiBC-bethistory"], [class*="KambiBC-bet-history"], [class*="my-bets"], [class*="bethistory"]');
     if (!root) return null;
     let coupons = [...root.querySelectorAll('[class*="coupon"], [class*="Coupon"], li[class*="bet"]')];
@@ -581,7 +608,7 @@
     const now = Date.now();
     let open;
     if (r.accumulate) {
-      acc = acc || {};
+      acc = r.complete ? {} : (acc || {});
       for (const it of r.items) {
         if (it.open) acc[it.id] = { eur: it.eur, ts: now };
         else delete acc[it.id];
@@ -1155,13 +1182,30 @@
   }
   const sameUrl = (a, b) => String(a).replace(/\/+(?=[?#]|$)/, '') === String(b).replace(/\/+(?=[?#]|$)/, '');
   const onBetPage = (p) => (p.eventId && location.href.includes(p.eventId)) || sameUrl(location.href, betUrlFor(p));
+  // Same for "Leer" in Casas y saldos: back to "Mis apuestas" after logging in.
+  const kambiDay = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const READ_PAGE = {
+    'paf.es': () => 'https://www.paf.es/apuestas#/bethistory/' + kambiDay() + '/open',
+    'leovegas.es': () => 'https://www.leovegas.es/apuestas-deportivas#bethistory',
+  };
   if (window === window.top && RETURN_SITES.has(SITE)) {
-    chrome.storage.local.get(['pendingBet', 'betReturn', 'overlayDismissed'], (o) => {
+    chrome.storage.local.get(['pendingBet', 'betReturn', 'overlayDismissed', 'readRequest'], (o) => {
+      const now = Date.now();
       const p = o.pendingBet, url = betUrlFor(p);
-      if (!url || Date.now() - p.ts > RETURN_WINDOW || onBetPage(p) || o.overlayDismissed === p.ts) return;
+      const readTs = (o.readRequest || {})[SITE] || 0;
+      // The latest of the two wins: a "Leer" after opening the bet goes to Mis apuestas.
+      if (readTs > ((p && p.ts) || 0)) {
+        const read = READ_PAGE[SITE] && READ_PAGE[SITE]();
+        if (!read || now - readTs > RETURN_WINDOW || /bethistory/i.test(location.hash + location.pathname)) return;
+        const r = o.betReturn && o.betReturn.ts === readTs ? o.betReturn : { ts: readTs, n: 0, last: 0 };
+        if (r.n >= 2 || now - r.last < 5000) return;
+        chrome.storage.local.set({ betReturn: { ts: readTs, n: r.n + 1, last: now } }, () => location.replace(read));
+        return;
+      }
+      if (!url || now - p.ts > RETURN_WINDOW || onBetPage(p) || o.overlayDismissed === p.ts) return;
       const r = o.betReturn && o.betReturn.ts === p.ts ? o.betReturn : { ts: p.ts, n: 0, last: 0 };
-      if (r.n >= 2 || Date.now() - r.last < 5000) return;
-      chrome.storage.local.set({ betReturn: { ts: p.ts, n: r.n + 1, last: Date.now() } }, () => location.replace(url));
+      if (r.n >= 2 || now - r.last < 5000) return;
+      chrome.storage.local.set({ betReturn: { ts: p.ts, n: r.n + 1, last: now } }, () => location.replace(url));
     });
   }
 
