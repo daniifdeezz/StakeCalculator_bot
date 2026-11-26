@@ -13,7 +13,10 @@ const BA_HEADER = ['Date', 'Type', 'Sport', 'Label', 'Odds', 'Stake', 'State',
   'Bookmaker', 'Tipster', 'Category', 'Competition', 'BetType',
   'Closing', 'EstimatedProbability', 'Commission', 'Live',
   'Freebet', 'Cashout', 'EachWay', 'Comment'];
-const BA_STATE = { won: 'W', lost: 'L', void: 'C', refund: 'C', push: 'C', pending: 'P' };
+// R = refunded (stake back). "C" is "cancelled" in Bet-Analytix and is not
+// counted as refunded, so voids must go as R.
+const BA_STATE = { won: 'W', lost: 'L', void: 'R', refund: 'R', refunded: 'R', push: 'R',
+  'half-won': 'HW', 'half won': 'HW', 'half-lost': 'HL', 'half lost': 'HL', pending: 'P' };
 // OddsHub sport -> exact Bet-Analytix name (as in the bot); unknown -> Football.
 const BA_SPORTS = {
   'football': 'Football', 'soccer': 'Football', 'tennis': 'Tennis', 'basketball': 'Basketball',
@@ -96,7 +99,10 @@ function toBetAnalytix(text, opts) {
     const fixture = home && away ? home + ' vs ' + away : event;
     const label = namesTeam(label0, home, away) || !fixture ? label0 : label0 + ' (' + fixture + ')';
     const stake = opts.unit === 'u' ? units : units * unitAt(d);
-    const closing = num(get(r, 'closing odds'));
+    // Closing: Pinnacle's no-vig closing price (OddsHub's "Closing Fair"), the
+    // one OddsHub's CLV uses. "Closing Odds" still has the margin in it and
+    // made Bet-Analytix's CLV about twice the real one.
+    const closing = num(get(r, 'closing fair'));
     const fair = num(get(r, 'fair at track'));
     const ev = num(get(r, 'ev %'));
     let ko = '';

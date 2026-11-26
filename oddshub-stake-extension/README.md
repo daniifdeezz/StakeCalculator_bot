@@ -80,8 +80,9 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   (`betanalytix-AAAA-MM.csv`), cada uno con cuántas apuestas lleva. Usa la plantilla de importación de Bet-Analytix
   (el mismo formato que el bot): fecha, deporte, selección legible ("Over 2.5
   (Stoke City vs Millwall FC)", "Stoke City -1.5", "Czechia Over 2.5 bookings"),
-  cuota, stake en € (al valor de la unidad de cada fecha) o en u, estado W/L/C,
-  cuota de cierre y probabilidad justa. La casa, la liga, el EV y la hora del
+  cuota, stake en € (al valor de la unidad de cada fecha) o en u, estado W/L/R
+  (R = devuelta; HW/HL medias), cierre justo de Pinnacle (sin margen, como el
+  CLV de OddsHub) y probabilidad justa. La casa, la liga, el EV y la hora del
   partido van en el comentario (Bet-Analytix rechaza la fila si Bookmaker o
   Competition no existen ya en tu cuenta). Recuerda qué apuestas resueltas has
   exportado y no las repite; las pendientes solo salen si lo marcas.
