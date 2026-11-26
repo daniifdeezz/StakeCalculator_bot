@@ -372,6 +372,7 @@ function render() {
   renderStake(books);
   renderPlan(books);
   renderChart();
+  if (typeof baRender === 'function') baRender();
 }
 
 function renderPlan(books) {
@@ -799,7 +800,7 @@ $('tlAdd').addEventListener('click', () => {
   chrome.storage.local.set({ unitTimeline: list });
 });
 
-const KEYS = ['removedBooks', 'autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
+const KEYS = ['baDone', 'removedBooks', 'autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get([...KEYS, 'manualOnly'], (o) => {
     if (!o.manualOnly) return migrateToManual(o);

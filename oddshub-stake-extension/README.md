@@ -75,6 +75,15 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   casa en la leyenda para quitar o poner su línea ("todas", "ninguna", "solo
   total"); el eje vertical se ajusta a las líneas que se ven. La línea
   discontinua es el total. Se acuerda de lo elegido.
+- **Exportar a Bet-Analytix:** "Elegir CSV de OddsHub y convertir" descarga
+  `betanalytix-AAAA-MM-DD.csv` con la plantilla de importación de Bet-Analytix
+  (el mismo formato que el bot): fecha, deporte, selección legible ("Over 2.5
+  (Stoke City vs Millwall FC)", "Stoke City -1.5", "Czechia Over 2.5 bookings"),
+  cuota, stake en € (al valor de la unidad de cada fecha) o en u, estado W/L/C,
+  cuota de cierre y probabilidad justa. La casa, la liga, el EV y la hora del
+  partido van en el comentario (Bet-Analytix rechaza la fila si Bookmaker o
+  Competition no existen ya en tu cuenta). Recuerda qué apuestas resueltas has
+  exportado y no las repite; las pendientes solo salen si lo marcas.
 - **Eliminar casas:** la × al final de cada fila la quita de la tabla, la gráfica
   y la propuesta, y borra su efectivo y lo en apuestas escritos. Sus apuestas
   siguen en el historial: se recupera con "↺" debajo de la tabla.
