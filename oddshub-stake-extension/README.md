@@ -159,14 +159,22 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   en la web española. Se cambia al pulsar el enlace en OddsHub.
 Las de Retabet y Luckia se pueden desactivar en el icono.
 
-## PAF, LeoVegas y Speedybet: volver a la apuesta tras iniciar sesión
-Al iniciar sesión te llevan a la portada y pierdes el partido del enlace. Si en
-los 10 minutos siguientes a pulsar el enlace en OddsHub se carga una página de
-la casa que no es la del partido, la extensión te devuelve a él (como mucho dos
-veces por apuesta y nunca dos veces en 5 s, para que no pueda entrar en bucle;
-no lo hace si cerraste la tarjeta). Si aun así acabas en otra página, la
-tarjeta tiene el botón **↩ Volver a la apuesta**. Si después pulsas **Leer** en
-Casas y saldos, lo que manda es eso: te devuelve a "Mis apuestas".
+## Volver a la apuesta tras iniciar sesión (todas las casas)
+Muchas casas te llevan a la portada al iniciar sesión y pierdes el partido del
+enlace. Si en los 10 minutos siguientes a pulsar el enlace en OddsHub acabas en
+la portada de esa casa (también si inicias sesión en una ventana sin que se
+recargue la página), la extensión te devuelve al partido: como mucho dos veces
+por apuesta y nunca dos veces en 5 s, para que no pueda entrar en bucle.
+No lo hace:
+- mientras haya una casilla de contraseña a la vista ni en páginas de acceso,
+  registro, depósito o retirada;
+- en páginas que no son la portada (Mis apuestas, una liga…);
+- si el enlace de OddsHub no lleva a un partido (Betfair y Luckia abren la
+  portada);
+- si cerraste la tarjeta, o si después pulsaste **Leer** en Casas y saldos.
+En PAF, LeoVegas y Speedybet (Kambi) te devuelve desde cualquier página a la
+que caigas, como antes; y si pulsaste **Leer**, a "Mis apuestas". Si aun así
+acabas en otra página, la tarjeta tiene el botón **↩ Volver a la apuesta**.
 
 ## PokerStars: mercados de tarjetas
 Para "Over 5.5 Bookings" PokerStars usa "MÁS/MENOS DE 5.5 PUNTOS POR TARJETAS

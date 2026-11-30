@@ -1169,48 +1169,88 @@
     ov.el.pill.append(pb);
   }
 
-  // ---------- PAF / LeoVegas / Speedybet: back to the bet after logging in ----------
-  // Logging in on these sites lands on the home page and the event the OddsHub
-  // link opened is lost. When a page loads here within 10 minutes of opening
-  // the link and it is not the bet's page, go back to it: at most twice per
-  // bet and never twice within 5 s, so it can never loop. Not if the card was
-  // closed. The card also has a "Volver a la apuesta" button.
+  // ---------- Back to the bet after logging in (every bookmaker) ----------
+  // Logging in often lands on the home page and the event the OddsHub link
+  // opened is lost. Within 10 minutes of opening the link, landing on the
+  // site's home page (not on the bet's page) sends you back to the bet: at
+  // most twice per bet, never twice within 5 s, so it can never loop. Never
+  // while a password box is on screen (logging in) or the address is about
+  // logging in, signing up or paying; not if the card was closed; not when
+  // the link does not point at an event (Betfair, Luckia: their home page).
+  // PAF / LeoVegas / Speedybet (Kambi) go back from any page they land on,
+  // as before. The card also has a "Volver a la apuesta" button.
   const RETURN_SITES = new Set(['paf.es', 'leovegas.es', 'speedybet.es']);
   const RETURN_WINDOW = 10 * 60 * 1000;
   function betUrlFor(p) {
-    if (!p || !p.href || !RETURN_SITES.has(SITE)) return null;
+    if (!p || !p.href) return null;
     try {
       const u = new URL(p.href, location.origin);
-      return baseDomain(u.hostname) === SITE ? u.href : null;
+      if (baseDomain(u.hostname) !== SITE) return null;
+      // Must point at an event: an id, or a path / hash route past the home page.
+      const segs = u.pathname.split('/').filter(Boolean);
+      const specific = p.eventId || /\d{4,}/.test(u.pathname + u.hash) || segs.length >= 3 || /#\/?(event|match|evento|partido)/i.test(u.hash);
+      return specific ? u.href : null;
     } catch (e) { return null; }
   }
   const sameUrl = (a, b) => String(a).replace(/\/+(?=[?#]|$)/, '') === String(b).replace(/\/+(?=[?#]|$)/, '');
   const onBetPage = (p) => (p.eventId && location.href.includes(p.eventId)) || sameUrl(location.href, betUrlFor(p));
+  // The site's home page: "/", "/es", "/apuestas", "/apuestas-deportivas"… (Kambi: "#/home").
+  const HOME_SEG = /^(es|es-es|es_es|apuestas|apuestas-deportivas|deportes|deportiva|sport|sports|sportsbook|betting|home|inicio|index\.html?)$/i;
+  function onHomePage() {
+    const segs = location.pathname.split('/').filter(Boolean);
+    if (segs.length > 2 || !segs.every((x) => HOME_SEG.test(x))) return false;
+    const h = location.hash.replace(/^#\/?/, '');
+    return !h || /^(home|inicio|sports?|deportes|apuestas)?\/?$/i.test(h);
+  }
+  const AUTH_URL = /log-?in|sign-?in|sign-?up|registr|regist|acceso|entrar|deposit|ingres|cajero|cashier|payment|pago|retir|withdraw|verific|password|contrase/i;
+  const loggingIn = () => [...document.querySelectorAll('input[type="password"]')].some((el) => visible(el));
   // Same for "Leer" in Casas y saldos: back to "Mis apuestas" after logging in.
   const kambiDay = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const READ_PAGE = {
     'paf.es': () => 'https://www.paf.es/apuestas#/bethistory/' + kambiDay() + '/open',
     'leovegas.es': () => 'https://www.leovegas.es/apuestas-deportivas#bethistory',
   };
-  if (window === window.top && RETURN_SITES.has(SITE)) {
+  let returnBusy = false;
+  function tryReturn(onLoad) {
+    if (window !== window.top || returnBusy) return;
+    returnBusy = true;
     chrome.storage.local.get(['pendingBet', 'betReturn', 'overlayDismissed', 'readRequest'], (o) => {
+      returnBusy = false;
       const now = Date.now();
       const p = o.pendingBet, url = betUrlFor(p);
       const readTs = (o.readRequest || {})[SITE] || 0;
-      // The latest of the two wins: a "Leer" after opening the bet goes to Mis apuestas.
+      const go = (ts, target) => {
+        const r = o.betReturn && o.betReturn.ts === ts ? o.betReturn : { ts, n: 0, last: 0 };
+        if (r.n >= 2 || now - r.last < 5000) return;
+        chrome.storage.local.set({ betReturn: { ts, n: r.n + 1, last: now } }, () => location.replace(target));
+      };
+      // The latest of the two wins: a "Leer" after opening the bet is about Mis apuestas.
       if (readTs > ((p && p.ts) || 0)) {
         const read = READ_PAGE[SITE] && READ_PAGE[SITE]();
-        if (!read || now - readTs > RETURN_WINDOW || /bethistory/i.test(location.hash + location.pathname)) return;
-        const r = o.betReturn && o.betReturn.ts === readTs ? o.betReturn : { ts: readTs, n: 0, last: 0 };
-        if (r.n >= 2 || now - r.last < 5000) return;
-        chrome.storage.local.set({ betReturn: { ts: readTs, n: r.n + 1, last: now } }, () => location.replace(read));
+        if (!read || !onLoad || now - readTs > RETURN_WINDOW || /bethistory/i.test(location.hash + location.pathname)) return;
+        go(readTs, read);
         return;
       }
       if (!url || now - p.ts > RETURN_WINDOW || onBetPage(p) || o.overlayDismissed === p.ts) return;
-      const r = o.betReturn && o.betReturn.ts === p.ts ? o.betReturn : { ts: p.ts, n: 0, last: 0 };
-      if (r.n >= 2 || now - r.last < 5000) return;
-      chrome.storage.local.set({ betReturn: { ts: p.ts, n: r.n + 1, last: now } }, () => location.replace(url));
+      if (AUTH_URL.test(location.pathname + location.search + location.hash) || loggingIn()) return;
+      if (!(onLoad && RETURN_SITES.has(SITE)) && !onHomePage()) return;
+      go(p.ts, url);
     });
+  }
+  // On load (after the page has had time to show a login box), each time the
+  // address changes without a reload, and when a login box closes on the
+  // home page (sites that log in without reloading).
+  let lastHref = location.href, hadPassword = false;
+  if (window === window.top) {
+    setTimeout(() => { lastHref = location.href; tryReturn(true); }, 1500);
+    setInterval(() => {
+      const pw = loggingIn();
+      const loggedIn = hadPassword && !pw;
+      hadPassword = pw;
+      if (location.href === lastHref && !loggedIn) return;
+      lastHref = location.href;
+      setTimeout(() => tryReturn(false), 1500);
+    }, 1000);
   }
 
   // ---------- PokerStars: find the card points market ----------
