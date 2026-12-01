@@ -1,4 +1,4 @@
-const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true, overlay: true, autoCash: true };
+const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true, overlay: true, autoCash: true, hideRegBanners: true };
 const $ = (id) => document.getElementById(id);
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
@@ -7,6 +7,7 @@ chrome.storage.sync.get(DEFAULTS, (cfg) => {
   $('autoTrack').checked = cfg.autoTrack;
   $('overlay').checked = cfg.overlay;
   $('autoCash').checked = cfg.autoCash;
+  $('hideRegBanners').checked = cfg.hideRegBanners;
   $('unitValue').value = cfg.unitValue || '';
   $('currency').value = cfg.currency;
   $('evCap').value = cfg.evCap || '';
@@ -22,7 +23,7 @@ function save() {
   const evMin = parseFloat(String($('evMin').value).replace(',', '.')) || 0;
   const oddsWarn = parseFloat(String($('oddsWarn').value).replace(',', '.')) || 0;
   if (evCap < 0 || evMin < 0 || oddsWarn < 0) { $('status').textContent = 'Valor no válido'; return; }
-  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, overlay: $('overlay').checked, autoCash: $('autoCash').checked, unitValue, currency, evCap, evMin, oddsWarn }, () => {
+  chrome.storage.sync.set({ enabled: $('enabled').checked, bookieCopy: $('bookieCopy').checked, autoTrack: $('autoTrack').checked, overlay: $('overlay').checked, autoCash: $('autoCash').checked, hideRegBanners: $('hideRegBanners').checked, unitValue, currency, evCap, evMin, oddsWarn }, () => {
     $('status').textContent = 'Guardado';
     setTimeout(() => ($('status').textContent = ''), 1200);
   });
@@ -42,6 +43,7 @@ $('bookieCopy').addEventListener('change', save);
 $('autoTrack').addEventListener('change', save);
 $('overlay').addEventListener('change', save);
 $('autoCash').addEventListener('change', save);
+$('hideRegBanners').addEventListener('change', save);
 
 // ---- Diagnostics: what each step of the bookmaker flow last did.
 function ago(ts) {

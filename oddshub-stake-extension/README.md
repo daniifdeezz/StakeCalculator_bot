@@ -169,12 +169,21 @@ No lo hace:
 - mientras haya una casilla de contraseña a la vista ni en páginas de acceso,
   registro, depósito o retirada;
 - en páginas que no son la portada (Mis apuestas, una liga…);
-- si el enlace de OddsHub no lleva a un partido (Betfair y Luckia abren la
-  portada);
+- nunca en Betfair ni Luckia (sus enlaces de OddsHub no abren el partido), ni
+  tampoco sale allí el botón;
+- si el enlace de OddsHub no lleva a un partido;
 - si cerraste la tarjeta, o si después pulsaste **Leer** en Casas y saldos.
 En PAF, LeoVegas y Speedybet (Kambi) te devuelve desde cualquier página a la
 que caigas, como antes; y si pulsaste **Leer**, a "Mis apuestas". Si aun así
 acabas en otra página, la tarjeta tiene el botón **↩ Volver a la apuesta**.
+
+## Ocultar los avisos de la DGOJ
+Oculta en pantalla, solo en tu navegador, las franjas con el aviso obligatorio
+("La ludopatía es un riesgo del juego. Solo para mayores de 18 años.
+www.juegoseguro.es"), como la de arriba en Betfair. Solo quita el bloque del
+aviso y los contenedores que no tienen nada más; nunca el resto de la página.
+Se puede desactivar en el icono de la extensión ("Ocultar avisos de la DGOJ en
+las casas").
 
 ## PokerStars: mercados de tarjetas
 Para "Over 5.5 Bookings" PokerStars usa "MÁS/MENOS DE 5.5 PUNTOS POR TARJETAS

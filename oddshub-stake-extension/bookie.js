@@ -1181,8 +1181,10 @@
   // as before. The card also has a "Volver a la apuesta" button.
   const RETURN_SITES = new Set(['paf.es', 'leovegas.es', 'speedybet.es']);
   const RETURN_WINDOW = 10 * 60 * 1000;
+  // Never here: their OddsHub links do not open the event anyway.
+  const NO_RETURN = new Set(['luckia.es', 'betfair.es']);
   function betUrlFor(p) {
-    if (!p || !p.href) return null;
+    if (!p || !p.href || NO_RETURN.has(SITE)) return null;
     try {
       const u = new URL(p.href, location.origin);
       if (baseDomain(u.hostname) !== SITE) return null;
@@ -1252,6 +1254,49 @@
       setTimeout(() => tryReturn(false), 1500);
     }, 1000);
   }
+
+  // ---------- Hide the DGOJ responsible-gambling banners ----------
+  // Only hides them on screen, in this browser (like an ad blocker): known
+  // blocks (Betfair's top "regulatory-header-block") at once by CSS, and any
+  // other short block with the mandatory text ("La ludopatía es un riesgo del
+  // juego…", juegoseguro.es). From the text it only climbs through wrappers
+  // that add almost no text of their own, so nothing else is ever hidden.
+  const REG_SEL = ['.regulatory-header-block'];
+  const REG_TEXT = /ludopat[ií]a|riesgo del juego|jugar sin control|puede (causar|generar|provocar) adicci[oó]n|solo para mayores de 18/i;
+  let regStyle = null;
+  function regBannersOn() { return !!cfg && cfg.enabled !== false && cfg.hideRegBanners !== false; }
+  function hideRegBanners() {
+    if (!document.documentElement) return;
+    const on = regBannersOn();
+    if (on && !regStyle) {
+      regStyle = document.createElement('style');
+      regStyle.textContent = REG_SEL.join(',') + '{display:none!important}';
+      (document.head || document.documentElement).appendChild(regStyle);
+    } else if (!on && regStyle) { regStyle.remove(); regStyle = null; }
+    if (!on) {
+      document.querySelectorAll('[data-oh-reg]').forEach((el) => { el.style.removeProperty('display'); el.removeAttribute('data-oh-reg'); });
+      return;
+    }
+    if (!document.body) return;
+    const starts = [...document.querySelectorAll('a[href*="juegoseguro.es"]')];
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) if (n.nodeValue.length < 300 && REG_TEXT.test(n.nodeValue) && n.parentElement) starts.push(n.parentElement);
+    for (const start of starts) {
+      if (start.closest('[data-oh-reg]')) continue;
+      // Up through wrappers that add almost nothing of their own (a "+18"
+      // icon, "Más info"), never into a block with other content.
+      let el = start;
+      while (el.parentElement && el.parentElement !== document.body &&
+        textOf(el.parentElement).length - textOf(el).length <= 15 && textOf(el.parentElement).length <= 300) el = el.parentElement;
+      if (textOf(el).length > 300 || el === document.body || el === document.documentElement) continue;
+      el.setAttribute('data-oh-reg', '1');
+      el.style.setProperty('display', 'none', 'important');
+    }
+  }
+  // Early and often while the page builds, then every few seconds.
+  [300, 1000, 2000, 4000].forEach((t) => setTimeout(hideRegBanners, t));
+  setInterval(hideRegBanners, 3000);
 
   // ---------- PokerStars: find the card points market ----------
   // OddsHub "Over 5.5 Bookings" is PokerStars' "MÁS/MENOS DE 5.5 PUNTOS POR
@@ -1350,9 +1395,9 @@
   }
   if (window === window.top) chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'cardsTop') { cardsFoundTs = Date.now(); renderOverlay(); } });
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true };
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true, hideRegBanners: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
-  chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
+  chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; hideRegBanners(); });
   chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin', 'cardPos'], (o) => {
     pos = { ...POS_DEFAULT, ...((o.cardPos || {})[SITE] || {}) };
     pending = o.pendingBet || null;
@@ -1361,7 +1406,7 @@
     minimized = !!o.overlayMin;
   });
   chrome.storage.onChanged.addListener((ch, area) => {
-    if (area === 'sync') for (const k of Object.keys(ch)) cfg && (cfg[k] = ch[k].newValue);
+    if (area === 'sync') { for (const k of Object.keys(ch)) cfg && (cfg[k] = ch[k].newValue); hideRegBanners(); }
     if (area === 'local' && ch.ohPlan) { setPlan(ch.ohPlan.newValue); lastSent = ''; }
     if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; slipOdds = null; }
     if (area === 'local' && ch.overlayDismissed) dismissedTs = ch.overlayDismissed.newValue || 0;
