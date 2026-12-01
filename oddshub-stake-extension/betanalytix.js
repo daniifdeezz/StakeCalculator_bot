@@ -64,6 +64,13 @@ function namesTeam(label, home, away) {
   return [home, away].some((t) => t && l.includes(t.toLowerCase()));
 }
 
+// OddsHub's "Per day" table counts each bet on its match's day (kickoff, in
+// local time): checked against it, all 21 days of November match exactly.
+function kickoffOf(kickoff) {
+  const k = new Date(kickoff);
+  return isNaN(k) ? null : k;
+}
+
 // rows of the OddsHub export -> { csv, n, skipped, keys }. A bet is known by
 // when it was placed, its event and its selection: settled bets already
 // exported (opts.done) are left out, so nothing is imported twice.
@@ -77,6 +84,7 @@ function toBetAnalytix(text, opts) {
   if (missing.length) throw new Error('No parece un CSV de OddsHub (falta ' + missing.join(', ') + ')');
   const get = (r, n) => (col(n) >= 0 && r[col(n)] != null ? String(r[col(n)]).trim() : '');
   const out = [BA_HEADER.map(baQuote).join(';')];
+  const months = new Set();
   const skipped = { pending: 0, done: 0, unknown: 0, bad: 0 };
   let n = 0;
   const keys = [];
@@ -86,9 +94,12 @@ function toBetAnalytix(text, opts) {
   for (const { r, d } of bets) {
     const units = num(get(r, 'stake')), odds = num(get(r, 'odds'));
     if (isNaN(d) || !(units > 0) || !(odds > 1)) { skipped.bad++; continue; }
-    if (opts.month && baMonth(d) !== opts.month) continue;
     const res = get(r, 'result').toLowerCase();
     const state = BA_STATE[res];
+    // Date written for Bet-Analytix: when placed, or (option) the match's
+    // kickoff, so its days and months match OddsHub's. Pending ones too.
+    const shownDate = opts.dateBy === 'kickoff' ? kickoffOf(get(r, 'kickoff')) || d : d;
+    if (opts.month && baMonth(shownDate) !== opts.month) continue;
     if (!state) { skipped.unknown++; continue; }
     if (state === 'P' && !opts.pending) { skipped.pending++; continue; }
     const key = d.toISOString().slice(0, 16) + '|' + get(r, 'event') + '|' + get(r, 'market') + '|' + get(r, 'selection') + '|' + get(r, 'line');
@@ -116,7 +127,7 @@ function toBetAnalytix(text, opts) {
       get(r, 'league'),
     ].filter(Boolean).join(' | ');
     out.push([
-      baDate(d), 'Simple', BA_SPORTS[get(r, 'sport').toLowerCase()] || 'Football', label,
+      baDate(shownDate), 'Simple', BA_SPORTS[get(r, 'sport').toLowerCase()] || 'Football', label,
       odds.toFixed(3), stake.toFixed(2), state,
       '', '', '', '', '',
       closing > 1 ? closing.toFixed(3) : '',
@@ -124,9 +135,10 @@ function toBetAnalytix(text, opts) {
       '', '', '', '', '', comment,
     ].map(baQuote).join(';'));
     n++;
+    months.add(baMonth(shownDate));
     if (state !== 'P') keys.push(key); // pending ones go again once settled
   }
-  return { csv: out.join('\r\n') + '\r\n', n, skipped, keys };
+  return { csv: out.join('\r\n') + '\r\n', n, skipped, keys, months: [...months].sort().reverse() };
 }
 
 // ---------- page ----------
@@ -135,7 +147,7 @@ const BA_MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio
 let baFile = null; // { name, text, months: ['2026-11', …] }
 
 const baOpts = (month) => ({
-  unit: $('baUnit').value, pending: $('baPending').checked, month,
+  unit: $('baUnit').value, pending: $('baPending').checked, month, dateBy: $('baDate').value,
   done: $('baNew').checked ? new Set(st.baDone || []) : null,
 });
 
@@ -145,6 +157,8 @@ function baRender() {
   $('baForget').hidden = !n;
   const box = $('baMonths');
   if (!baFile) { box.innerHTML = ''; return; }
+  // Months by the date chosen (when placed / match day).
+  try { baFile.months = toBetAnalytix(baFile.text, { unit: 'u', pending: true, dateBy: $('baDate').value }).months; } catch (e) { /* kept */ }
   let html = '<div class="muted" style="margin-bottom:8px">' + esc(baFile.name) + ' · descarga:</div><div class="row">';
   for (const m of [null, ...baFile.months]) {
     let r;
@@ -189,6 +203,8 @@ function baDownload(month) {
 $('baForget').addEventListener('click', () => {
   if (confirm('¿Olvidar las apuestas ya exportadas? La próxima conversión las incluirá todas otra vez.')) chrome.storage.local.set({ baDone: [] });
 });
+try { const v = localStorage.getItem('baDate'); if (v) $('baDate').value = v; } catch (e) { /* no storage */ }
+$('baDate').addEventListener('change', () => { try { localStorage.setItem('baDate', $('baDate').value); } catch (e) { /* no storage */ } baRender(); });
 for (const id of ['baUnit', 'baNew', 'baPending']) $(id).addEventListener('change', baRender);
 $('baBtn').addEventListener('click', () => $('baCsv').click());
 $('baCsv').addEventListener('change', async () => {

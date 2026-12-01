@@ -93,6 +93,9 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   partido van en el comentario (Bet-Analytix rechaza la fila si Bookmaker o
   Competition no existen ya en tu cuenta). Recuerda qué apuestas resueltas has
   exportado y no las repite; las pendientes solo salen si lo marcas.
+  **Fecha:** la de la apuesta, o "la del partido (como OddsHub)": la tabla
+  "Per day" de OddsHub cuenta cada apuesta el día de su partido (comprobado:
+  los 21 días de noviembre coinciden), así días y meses cuadran con ella.
 - **Eliminar casas:** la × al final de cada fila la quita de la tabla, la gráfica
   y la propuesta, y borra su efectivo y lo en apuestas escritos. Sus apuestas
   siguen en el historial: se recupera con "↺" debajo de la tabla.

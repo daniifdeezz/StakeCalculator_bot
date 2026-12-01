@@ -169,6 +169,8 @@
       <h2>Exportar a Bet-Analytix</h2>
       <span class="muted">Stake en</span>
       <select id="baUnit"><option value="eur">€ (valor de la unidad de cada fecha)</option><option value="u">unidades</option></select>
+      <span class="muted">Fecha</span>
+      <select id="baDate" title="La tabla por días de OddsHub cuenta cada apuesta el día de su partido"><option value="placed">cuando la hiciste</option><option value="kickoff">la del partido (como OddsHub)</option></select>
     </div>
     <div class="row">
       <button type="button" id="baBtn">Elegir CSV de OddsHub</button>
@@ -180,7 +182,7 @@
     <div id="baMonths" style="margin-top:12px"></div>
     <p id="baInfo" style="margin:8px 0 0"></p>
     <details class="help"><summary>Cómo sale</summary>
-      Mismo formato que el bot: plantilla de importación de Bet-Analytix (separado por ";", 20 columnas). Apuesta "Simple", deporte con el nombre de Bet-Analytix (Football si no se conoce), selección legible ("Over 2.5 (Stoke City vs Millwall FC)", "Stoke City -1.5"), cuota, stake, estado (W ganada, L perdida, R devuelta, HW/HL medio ganada/perdida, P si incluyes pendientes), cuota de cierre justa (Pinnacle sin margen, la misma que usa OddsHub para el CLV) y probabilidad justa de OddsHub. Ojo: Bet-Analytix calcula el EV como prob × cuota − (1 − prob), que lo infla mucho (sale ~63 % del stake en vez del ~10 % real); el CLV y el beneficio sí cuadran. La casa y la liga van en el comentario, con el EV y la hora del partido; las columnas Bookmaker, Competition, Tipster y BetType quedan vacías porque Bet-Analytix rechaza la fila si el nombre no existe ya en tu cuenta. Las pendientes no cuentan como exportadas: cuando se resuelvan saldrán en la siguiente conversión (en Bet-Analytix borra antes la pendiente, o no las incluyas).
+      Mismo formato que el bot: plantilla de importación de Bet-Analytix (separado por ";", 20 columnas). Apuesta "Simple", deporte con el nombre de Bet-Analytix (Football si no se conoce), selección legible ("Over 2.5 (Stoke City vs Millwall FC)", "Stoke City -1.5"), cuota, stake, estado (W ganada, L perdida, R devuelta, HW/HL medio ganada/perdida, P si incluyes pendientes), cuota de cierre justa (Pinnacle sin margen, la misma que usa OddsHub para el CLV) y probabilidad justa de OddsHub. Ojo: Bet-Analytix calcula el EV como prob × cuota − (1 − prob), que lo infla mucho (sale ~63 % del stake en vez del ~10 % real); el CLV y el beneficio sí cuadran. La casa y la liga van en el comentario, con el EV y la hora del partido; las columnas Bookmaker, Competition, Tipster y BetType quedan vacías porque Bet-Analytix rechaza la fila si el nombre no existe ya en tu cuenta. Fecha: "cuando la hiciste" es la de la apuesta; "la del partido" pone la fecha y hora de inicio del partido, que es como cuenta los días la tabla "Per day" de OddsHub (comprobado con noviembre: los 21 días coinciden en apuestas y beneficio), para que días y meses cuadren con ella. Los meses de los botones siguen la fecha elegida. Las pendientes no cuentan como exportadas: cuando se resuelvan saldrán en la siguiente conversión (en Bet-Analytix borra antes la pendiente, o no las incluyas).
     </details>
   </section>
 
