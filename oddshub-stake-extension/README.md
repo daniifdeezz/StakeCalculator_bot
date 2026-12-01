@@ -181,7 +181,8 @@ acabas en otra página, la tarjeta tiene el botón **↩ Volver a la apuesta**.
 Oculta en pantalla, solo en tu navegador, las franjas con el aviso obligatorio
 ("La ludopatía es un riesgo del juego. Solo para mayores de 18 años.
 www.juegoseguro.es"), como la de arriba en Betfair, en las casas y en
-Sofascore. Los que salen como ventana unos segundos se ocultan en el momento en
+Sofascore (su ventana "Juego más seguro" / "Juega con responsabilidad", con el
+fondo oscuro que la acompaña). Los que salen como ventana unos segundos se ocultan en el momento en
 que aparecen. Solo quita el bloque del aviso y los contenedores que no tienen
 nada más (o la ventana entera si lo único que añade es "Cerrar" o la cuenta
 atrás); nunca el resto de la página.

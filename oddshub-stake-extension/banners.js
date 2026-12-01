@@ -11,7 +11,8 @@
   if (window.__ohRegBanners) return;
   window.__ohRegBanners = true;
   const REG_SEL = ['.regulatory-header-block'];
-  const REG_TEXT = /ludopat[ií]a|riesgo del juego|jugar sin control|puede (causar|generar|provocar) adicci[oó]n|solo para mayores de 18|juegoseguro\.es/i;
+  // Sofascore's pop-up is an image under the title "Juego más seguro".
+  const REG_TEXT = /ludopat[ií]a|riesgo del juego|jugar sin control|puede (causar|generar|provocar) adicci[oó]n|solo para mayores de 18|juegoseguro\.es|juego m[aá]s seguro|juega con responsabilidad/i;
   const textOf = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
   // On until the settings say otherwise, so a pop-up at page load is caught too.
   let on = true, style = null;
@@ -24,14 +25,32 @@
     if (own > 300 || el === document.body || el === document.documentElement) return null;
     // A floating layer around it (pop-up) whose only other text is "Cerrar", "4"…
     for (let a = el.parentElement, i = 0; a && a !== document.body && i < 8; a = a.parentElement, i++) {
-      if (getComputedStyle(a).position === 'fixed' && textOf(a).length - own <= 40) { el = a; break; }
+      if ((getComputedStyle(a).position === 'fixed' || a.tagName === 'DIALOG') && textOf(a).length - own <= 40) { el = a; break; }
     }
     return el;
   }
+  const backdrops = new Map(); // hidden block -> the empty layers hidden with it
+  const unhide = (el) => { el.style.removeProperty('display'); el.removeAttribute('data-oh-reg'); };
   function hide(el) {
     if (!el || el.closest('[data-oh-reg]')) return;
     el.setAttribute('data-oh-reg', '1');
     el.style.setProperty('display', 'none', 'important');
+    const bds = [];
+    backdrops.set(el, bds);
+    // A pop-up's dark backdrop is often a separate empty layer next to it.
+    if (getComputedStyle(el).position === 'fixed' || el.tagName === 'DIALOG') {
+      for (let a = el; a && a !== document.documentElement; a = a.parentElement) {
+        for (const sib of a.parentElement ? a.parentElement.children : []) {
+          if (sib !== a && !sib.hasAttribute('data-oh-reg') && !textOf(sib) && !sib.querySelector('img,video,canvas,iframe,svg') &&
+            getComputedStyle(sib).position === 'fixed') {
+            sib.setAttribute('data-oh-reg', 'bd');
+            sib.style.setProperty('display', 'none', 'important');
+            bds.push(sib);
+          }
+        }
+        if (a.parentElement === document.body) break;
+      }
+    }
   }
   function scan(root) {
     if (!on || !root) return;
@@ -43,6 +62,14 @@
     let n;
     while ((n = w.nextNode())) if (n.nodeValue.length < 300 && REG_TEXT.test(n.nodeValue) && n.parentElement) hide(blockFor(n.parentElement));
   }
+  // A hidden block whose notice has gone (the pop-up closed, the container is
+  // reused for something else) is shown again, with its backdrop.
+  function recheck() {
+    for (const [el, bds] of [...backdrops]) {
+      if (el.isConnected && (REG_TEXT.test(el.textContent) || el.querySelector('a[href*="juegoseguro.es"]'))) continue;
+      unhide(el); bds.forEach(unhide); backdrops.delete(el);
+    }
+  }
   function apply() {
     if (on && !style && document.documentElement) {
       style = document.createElement('style');
@@ -50,22 +77,24 @@
       (document.head || document.documentElement).appendChild(style);
     } else if (!on && style) { style.remove(); style = null; }
     if (!on) {
-      document.querySelectorAll('[data-oh-reg]').forEach((el) => { el.style.removeProperty('display'); el.removeAttribute('data-oh-reg'); });
+      document.querySelectorAll('[data-oh-reg]').forEach(unhide);
+      backdrops.clear();
       return;
     }
+    recheck();
     if (document.body) scan(document.body);
   }
   // New nodes are checked right away (a pop-up that lasts 4 s is hidden
   // before it is painted, or within a frame of it).
   let queue = [], queued = false;
-  const flush = () => { queued = false; const q = queue; queue = []; q.forEach((n) => n.isConnected && scan(n)); };
+  const flush = () => { queued = false; const q = queue; queue = []; if (backdrops.size) recheck(); q.forEach((n) => n.isConnected && scan(n)); };
   new MutationObserver((ms) => {
     if (!on) return;
     for (const m of ms) {
       if (m.type === 'characterData') queue.push(m.target);
       else m.addedNodes.forEach((n) => queue.push(n));
     }
-    if (!queued && queue.length) { queued = true; queueMicrotask(flush); }
+    if (!queued && (queue.length || backdrops.size)) { queued = true; queueMicrotask(flush); }
   }).observe(document.documentElement || document, { childList: true, subtree: true, characterData: true });
   const load = (c) => { on = c.enabled !== false && c.hideRegBanners !== false; apply(); };
   try {
