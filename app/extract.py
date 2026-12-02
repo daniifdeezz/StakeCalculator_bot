@@ -341,8 +341,9 @@ async def extract(images=(), text="", note=""):
 PICK_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["date", "sport", "home", "away", "market", "line", "odds"],
+    "required": ["from_image", "date", "sport", "home", "away", "market", "line", "odds"],
     "properties": {
+        "from_image": {"type": "boolean"},
         "date": _nullable("string"),
         "sport": _nullable("string"),
         "home": _nullable("string"),
@@ -366,7 +367,9 @@ PICK_PROMPT = """You read betting tips (picks) and alerts that a tipster posted,
 - line: the main number of the selection if there is one (29.5, 227.5, -1.5), else null. odds: the decimal odds recommended (the first if several), else null.
 - sport: Football, Basketball, Tennis, ... in English.
 - date: the day of the match or of the pick if it is written ("YYYY-MM-DD", resolve weekday names and dates without year against the current date), else null.
-- A list with several picks: one entry per pick. Prose, analysis, bookmaker promotions and links are not picks. If there is no pick, return {"picks": []}."""
+- A message with an IMAGE (a bet card / slip): the pick is what the image shows — read the teams, every market line and the odds from it (from_image true). The text under the image is the tipster's comment: never make a pick from it. Only a message without an image has its pick in the text (from_image false).
+- Not picks, ever: ladders ("escalera", 🪜, "3 de X, 2 de Y… (c. 5,30)"), bets marked as without stake ("sin stake", "stake 0", "opcional", "reto"), prose, analysis, bookmaker promotions and links.
+- A list with several picks: one entry per pick. If there is no pick, return {"picks": []}."""
 
 
 async def extract_picks(images=(), text=""):
@@ -377,5 +380,8 @@ async def extract_picks(images=(), text=""):
         url = "data:%s;base64,%s" % (mime or "image/jpeg", base64.b64encode(data).decode())
         content.append({"type": "image_url", "image_url": {"url": url}})
     async with httpx.AsyncClient() as client:
-        return await _call(client, content, max_tokens=4000, system=PICK_PROMPT,
-                           schema=PICKS_RESPONSE, key="picks")
+        picks = await _call(client, content, max_tokens=4000, system=PICK_PROMPT,
+                            schema=PICKS_RESPONSE, key="picks")
+    if images and any(p.get("from_image") for p in picks):
+        picks = [p for p in picks if p.get("from_image")]   # the caption is commentary
+    return picks

@@ -197,3 +197,14 @@ def test_stats_by_channel(fresh_db):
     ch = {c["name"]: c for c in rep["channels"]}
     assert ch["Betfair Hard"]["n"] == 2 and ch["Betfair Hard"]["profit"] == -20
     assert ch["Divergence LIVE Hard"]["profit"] > 0
+
+
+def test_with_an_image_the_caption_is_commentary(monkeypatch):
+    from app import extract
+
+    async def fake(client, content, **kw):
+        return [{"from_image": False, "home": "Leverkusen", "away": "Leipzig", "market": "3 de Baumgartner (escalera)"},
+                {"from_image": True, "home": "Leverkusen", "away": "Leipzig", "market": "Remates: Nusa 1+, Baumgartner 2+"}]
+    monkeypatch.setattr(extract, "_call", fake)
+    got = asyncio.run(extract.extract_picks(images=[(b"x", "image/png")], text="🪜 3 de Baumgartner"))
+    assert [p["market"] for p in got] == ["Remates: Nusa 1+, Baumgartner 2+"]
