@@ -234,7 +234,7 @@ function bookStats() {
 // Target balance per bookmaker and the transfers to get there.
 // Each casa holds its cash plus what it has in open bets (that money comes back
 // there when the bets settle), but only cash can be moved.
-function proposal(books) {
+function proposal(books, extra = 0) {
   const uv = unitValue();
   const withBal = books.filter((b) => b.balance != null);
   if (!withBal.length) return { error: 'Escribe el efectivo de tus casas para ver la propuesta.' };
@@ -242,7 +242,8 @@ function proposal(books) {
   if (!active.length) return { error: 'Marca como activa al menos una casa con saldo.' };
   const held = (b) => b.balance + (b.inBets || 0);
   const cash = withBal.reduce((a, b) => a + b.balance, 0);
-  const total = withBal.reduce((a, b) => a + held(b), 0);
+  // extra: money about to be deposited, shared out as if it were already in.
+  const total = withBal.reduce((a, b) => a + held(b), 0) + extra;
   // Share: last 30 days of stake, else all time, else equal.
   let w = active.map((b) => b.u30);
   let basis = 'lo apostado en los últimos 30 días';
@@ -404,7 +405,78 @@ function render() {
   if (typeof baRender === 'function') baRender();
 }
 
+// ---------- new money: where to deposit it ----------
+// The deposit goes to the active casas furthest below their target (the
+// proposal's target counting the new money), in parts proportional to how far
+// below they are. Multiples of 5 €, at least 10 € per casa, so it is few
+// transfers. The rest of the proposal is then worked out with it already in.
+const DEP_MIN = 10;
+function depositSplit(books, amount) {
+  const p = proposal(books, amount);
+  if (p.error) return { error: p.error };
+  const gaps = books.filter((b) => b.active && b.balance != null)
+    .map((b) => ({ name: b.name, gap: (p.target.get(b.name) || 0) - b.balance - (b.inBets || 0) }))
+    .filter((g) => g.gap > 0);
+  if (!gaps.length) gaps.push(...books.filter((b) => b.active && b.balance != null).map((b) => ({ name: b.name, gap: p.target.get(b.name) || 1 })));
+  let pool = gaps.slice();
+  for (;;) {
+    const G = pool.reduce((a, g) => a + g.gap, 0);
+    pool.forEach((g) => { g.amt = Math.floor(amount * g.gap / G / 5) * 5; });
+    const small = pool.filter((g) => g.amt < DEP_MIN);
+    if (!small.length || pool.length === 1) break;
+    // Drop the smallest gap and share again.
+    const drop = pool.reduce((m, g) => g.gap < m.gap ? g : m);
+    pool = pool.filter((g) => g !== drop);
+  }
+  // What rounding left: to the casa still furthest below its target.
+  let left = Math.round((amount - pool.reduce((a, g) => a + g.amt, 0)) * 100) / 100;
+  while (left > 0.004) {
+    const g = pool.reduce((m, x) => x.gap - x.amt > m.gap - m.amt ? x : m);
+    const add = left >= 5 ? 5 : left;
+    g.amt += add; left = Math.round((left - add) * 100) / 100;
+  }
+  return { parts: pool.filter((g) => g.amt > 0).sort((a, b) => b.amt - a.amt) };
+}
+
+let depositAmt = 0, lastBooks = null;
+function readDeposit() {
+  const v = parseFloat(String($('depAmt').value).replace(',', '.'));
+  depositAmt = isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0;
+}
+
+// Add the deposit to the typed cash of each casa, in one write.
+function applyDeposit(parts) {
+  const map = { ...(st.balances || {}) }, meta = { ...(st.balancesMeta || {}) };
+  for (const part of parts) {
+    const b = (lastBooks || []).find((x) => x.name === part.name);
+    if (!b) continue;
+    for (const n of Object.keys(map)) if (n !== part.name && bookKey(n) === bookKey(part.name)) delete map[n];
+    map[part.name] = Math.round(((b.balance || 0) + part.amt) * 100) / 100;
+    meta[part.name] = Date.now();
+  }
+  $('depAmt').value = ''; depositAmt = 0;
+  chrome.storage.local.set({ balances: map, balancesMeta: meta, balancesTs: Date.now() });
+}
+
+function renderDeposit(books) {
+  const box = $('depOut');
+  if (!depositAmt) { box.innerHTML = ''; return books; }
+  const d = depositSplit(books, depositAmt);
+  if (d.error) { box.innerHTML = '<p class="empty">' + d.error + '</p>'; return books; }
+  box.innerHTML = '<ul class="moves">' + d.parts.map((x) => '<li>Ingresa <b>' + fmtM(x.amt) + '</b> en <b>' + esc(x.name) + '</b></li>').join('') + '</ul>' +
+    '<p class="muted" style="margin:6px 0 0">Va a las casas que más por debajo están de su objetivo. ' +
+    '<button type="button" id="depDone" title="Suma estas cantidades al efectivo de cada casa">Ya lo he ingresado</button></p>';
+  $('depDone').addEventListener('click', () => applyDeposit(d.parts));
+  // The proposal below, as if the money were already in.
+  return books.map((b) => {
+    const x = d.parts.find((q) => q.name === b.name);
+    return x ? { ...b, balance: b.balance + x.amt } : b;
+  });
+}
+
 function renderPlan(books) {
+  lastBooks = books;
+  books = renderDeposit(books);
   const box = $('plan');
   const uv = unitValue();
   const p = proposal(books);
@@ -659,6 +731,7 @@ function drawChart() {
 for (const [id, set] of [['chartUnitSeg', (v) => { chartUnit = v; lsSet('chartUnit', v); }], ['chartRangeSeg', (v) => { chartRange = +v; lsSet('chartRange', +v); }]]) {
   $(id).querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => { set(btn.dataset.v); renderChart(); }));
 }
+$('depAmt').addEventListener('input', () => { readDeposit(); if (lastBooks) renderPlan(lastBooks); });
 const chartKeys = () => chartData ? ['total', ...chartData.shown.map((x) => x.key)] : [];
 $('chartAll').addEventListener('click', () => { chartHidden.clear(); lsSet('chartHidden', []); renderChart(); });
 $('chartNone').addEventListener('click', () => { chartKeys().forEach((k) => chartHidden.add(k)); lsSet('chartHidden', [...chartHidden]); renderChart(); });

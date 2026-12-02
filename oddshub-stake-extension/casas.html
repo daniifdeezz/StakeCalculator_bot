@@ -67,6 +67,9 @@
   .moves { list-style: none; padding: 0; margin: 0 0 4px; display: grid; gap: 8px; }
   .moves li { background: var(--card2); border-radius: 10px; padding: 11px 14px; }
   .moves b { color: #fff; }
+  .dep { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-weight: 600; }
+  #depOut .moves { margin-bottom: 4px; }
+  #depOut:not(:empty) { margin-bottom: 14px; }
   .kpis { display: flex; flex-wrap: wrap; gap: 14px 32px; margin-bottom: 14px; }
   .kpi .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .kpi .l { font-size: 12px; color: var(--muted); }
@@ -161,6 +164,11 @@
 
   <section>
     <div class="sh"><h2>Propuesta de reparto</h2></div>
+    <div class="dep">
+      <label for="depAmt">Quiero ingresar</label>
+      <input type="text" id="depAmt" class="bal" inputmode="decimal" placeholder="0" autocomplete="off"> €
+    </div>
+    <div id="depOut"></div>
     <div id="plan"></div>
   </section>
 

@@ -133,6 +133,12 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   sigue al volumen, en vez de repartirse a partes iguales. Solo propone mover
   efectivo ("Retira 40 € de Winamax → ingrésalos en Luckia"), redondeado a 5 €.
   Lo que quede en casas no activas, a tu banco.
+- **Quiero ingresar X €:** escribe cuánto vas a meter y te dice en qué casas
+  ("Ingresa 60 € en Retabet, 25 € en Winamax…"): va a las casas activas que más
+  por debajo están de su objetivo (contando ya el dinero nuevo), en múltiplos de
+  5 € y al menos 10 € por casa, para que sean pocas transferencias. La propuesta
+  de reparto de debajo se recalcula como si ya estuviera dentro. "Ya lo he
+  ingresado" suma esas cantidades al efectivo de cada casa.
 - **Una fila por casa:** "PAF" y "PAF ES", o "LeoVegas" y "LeoVegas ES", son la
   misma cuenta y salen juntas (con el nombre ES). Solo cuenta como no activa si
   las desmarcas todas; al marcar o desmarcar se cambian a la vez.
