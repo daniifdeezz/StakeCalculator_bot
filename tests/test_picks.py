@@ -199,12 +199,16 @@ def test_stats_by_channel(fresh_db):
     assert ch["Divergence LIVE Hard"]["profit"] > 0
 
 
-def test_with_an_image_the_caption_is_commentary(monkeypatch):
+def test_image_pick_first_and_ladder_kept(fresh_db, monkeypatch):
     from app import extract
 
     async def fake(client, content, **kw):
-        return [{"from_image": False, "home": "Leverkusen", "away": "Leipzig", "market": "3 de Baumgartner (escalera)"},
-                {"from_image": True, "home": "Leverkusen", "away": "Leipzig", "market": "Remates: Nusa 1+, Baumgartner 2+"}]
+        return [{"from_image": False, "home": "Leverkusen", "away": "Leipzig", "market": "Escalera: 3 de Baumgartner, 2 de Nusa, 1 de Baku", "odds": 5.3},
+                {"from_image": True, "home": "Leverkusen", "away": "Leipzig", "market": "Remates: Nusa 1+, Baumgartner 2+", "odds": 1.72}]
     monkeypatch.setattr(extract, "_call", fake)
     got = asyncio.run(extract.extract_picks(images=[(b"x", "image/png")], text="🪜 3 de Baumgartner"))
-    assert [p["market"] for p in got] == ["Remates: Nusa 1+, Baumgartner 2+"]
+    assert [p["odds"] for p in got] == [1.72, 5.3]
+    ids = picks.store(UID, got, picks.tipster_named(UID, "Gamester"), "Las Reglas Del Juego", "2026-12-02 22:58", "")
+    m = bot.pick_message(UID, db.get_pick(UID, ids[0]), extra=[db.get_pick(UID, ids[1])])
+    assert "Leverkusen vs Leipzig · Remates: Nusa 1+, Baumgartner 2+ @ 1.72" in m["text"]
+    assert "➕ Escalera: 3 de Baumgartner, 2 de Nusa, 1 de Baku @ 5.3" in m["text"]

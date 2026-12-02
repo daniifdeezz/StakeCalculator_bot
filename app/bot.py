@@ -472,11 +472,12 @@ def _assign_pick(user_id, pick, tipster_id):
         db.set_pick_tipster(user_id, pick["id"], tipster_id)
 
 
-def pick_message(user_id, pick, more=0):
+def pick_message(user_id, pick, extra=()):
     what = picks.describe(pick) or "<i>no veo el partido: lo buscaré por el texto</i>"
     what = esc(what) if picks.describe(pick) else what
-    if more:
-        what += " <i>(+%d más)</i>" % more
+    for p in extra:                             # more picks in the same message (a ladder)
+        what += "\n   ➕ " + esc(p.get("market") or picks.describe(p)) + (
+            " @ %s" % ("%.2f" % p["odds"]).rstrip("0").rstrip(".") if p.get("odds") and p.get("market") else "")
     if not pick.get("tipster_id"):
         return {"text": "🎯 Pick de <b>%s</b>: %s\n\n¿De qué tipster es este canal? Te lo pregunto solo esta vez."
                         % (esc(pick.get("channel") or "?"), what),
@@ -530,7 +531,8 @@ async def _save_forward(context, msg, title, posted, images, text):
         log.warning("pick not read: %s", e)
         read = []
     ids = picks.store(user_id, read, tid, title, posted, text)
-    await reply(msg, **pick_message(user_id, db.get_pick(user_id, ids[0]), more=len(ids) - 1))
+    await reply(msg, **pick_message(user_id, db.get_pick(user_id, ids[0]),
+                                    extra=[db.get_pick(user_id, i) for i in ids[1:]]))
 
 
 async def cmd_list(update: Update, context: ContextTypes.DEFAULT_TYPE):

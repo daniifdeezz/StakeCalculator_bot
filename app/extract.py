@@ -367,8 +367,8 @@ PICK_PROMPT = """You read betting tips (picks) and alerts that a tipster posted,
 - line: the main number of the selection if there is one (29.5, 227.5, -1.5), else null. odds: the decimal odds recommended (the first if several), else null.
 - sport: Football, Basketball, Tennis, ... in English.
 - date: the day of the match or of the pick if it is written ("YYYY-MM-DD", resolve weekday names and dates without year against the current date), else null.
-- A message with an IMAGE (a bet card / slip): the pick is what the image shows — read the teams, every market line and the odds from it (from_image true). The text under the image is the tipster's comment: never make a pick from it. Only a message without an image has its pick in the text (from_image false).
-- Not picks, ever: ladders ("escalera", 🪜, "3 de X, 2 de Y… (c. 5,30)"), bets marked as without stake ("sin stake", "stake 0", "opcional", "reto"), prose, analysis, bookmaker promotions and links.
+- A message with an IMAGE (a bet card / slip): its main pick is what the image shows — read the teams, every market line and the odds from it (from_image true), and list it first. The text under the image may add other bets on the same match, e.g. a ladder ("escalera", 🪜, "3 de Baumgartner, 2 de Nusa, 1 de Baku (c. 5,30)"): list each as its own pick too (from_image false), with the match of the image, market starting "Escalera: " for a ladder, and its odds ("c. 5,30" -> 5.3). A message without an image has its picks in the text (from_image false).
+- Not picks: prose, analysis, bookmaker promotions and links.
 - A list with several picks: one entry per pick. If there is no pick, return {"picks": []}."""
 
 
@@ -382,6 +382,5 @@ async def extract_picks(images=(), text=""):
     async with httpx.AsyncClient() as client:
         picks = await _call(client, content, max_tokens=4000, system=PICK_PROMPT,
                             schema=PICKS_RESPONSE, key="picks")
-    if images and any(p.get("from_image") for p in picks):
-        picks = [p for p in picks if p.get("from_image")]   # the caption is commentary
-    return picks
+    # the image's pick first: it is the main one, the caption adds extras (a ladder)
+    return sorted(picks, key=lambda p: not p.get("from_image"))
