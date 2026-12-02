@@ -280,3 +280,15 @@ def test_picks_command_view(fresh_db):
     v = bot.picks_view(UID)
     assert "02/12 15:22 · <b>Gamester</b> · FC Barcelona vs Atl. Madrid" in v["text"]
     assert v["reply_markup"].inline_keyboard[0][0].callback_data == "pdl:1"
+
+
+def test_wipe_keeps_what_was_just_uploaded(fresh_db):
+    from datetime import datetime
+    old = draft(**SHOTS_BET)
+    new = draft(**SHOTS_BET)
+    with db.conn() as c:
+        c.execute("UPDATE bets SET created_at='2026-11-20 10:00' WHERE id=?", (old["id"],))
+        c.execute("UPDATE bets SET created_at='2026-12-02 23:30' WHERE id=?", (new["id"],))
+    n, rows = bot.wipe_options(UID, now=datetime(2026, 12, 2, 23, 50))
+    assert n == 2 and rows[0][1] == 1 and rows[0][2] == "wipe:before:202612022250"
+    assert db.live_before(UID, "2026-12-02 22:50") == [old["id"]]

@@ -4,6 +4,7 @@ import asyncio
 import io
 import logging
 import re
+from datetime import timedelta
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -797,6 +798,18 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     op = parts[0]
     await q.answer()
 
+    if op == "wipe" and parts[1] == "before":       # everything uploaded before a time: to the bin
+        c = parts[2]
+        cut = "%s-%s-%s %s:%s" % (c[:4], c[4:6], c[6:8], c[8:10], c[10:12])
+        old = db.live_before(user_id, cut)
+        await context.bot.send_document(q.message.chat_id, document=_backup_doc(),
+                                        caption="Copia de seguridad antes de borrar")
+        service.discard_bets(user_id, old)
+        await q.edit_message_text("🗑 Borradas %s subidas antes del %s/%s %s:%s. Quedan %d.\n"
+                                  "<i>Están en la Papelera de la web (Importar → Papelera) por si necesitas alguna.</i>"
+                                  % (plural(len(old), "apuesta"), c[6:8], c[4:6], c[8:10], c[10:12],
+                                     db.count_live(user_id)), parse_mode=ParseMode.HTML)
+        return
     if op == "wipe":
         if parts[1] != "yes":
             await q.edit_message_text("Cancelado: no he borrado nada.")
@@ -1133,17 +1146,55 @@ async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_document(document=_backup_doc(), caption="Copia de seguridad")
 
 
+def wipe_options(user_id, now=None):
+    """Buttons for /borrartodo: everything, or everything uploaded before the
+    last hour / before today (what you have just uploaded stays)."""
+    now = now or now_local()
+    n = db.count_live(user_id)
+    rows = []
+    for label, cut in (("la última hora", now - timedelta(hours=1)),
+                       ("hoy", now.replace(hour=0, minute=0, second=0, microsecond=0))):
+        old = len(db.live_before(user_id, cut.strftime("%Y-%m-%d %H:%M")))
+        if 0 < old < n and not any(r[1] == old for r in rows):
+            rows.append(("🗑 Las antiguas (%d) · se quedan las de %s (%d)" % (old, label, n - old), old,
+                         "wipe:before:" + cut.strftime("%Y%m%d%H%M")))
+    return n, rows
+
+
 async def cmd_wipe(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    n = db.count_live(update.message.from_user.id)
+    user_id = update.message.from_user.id
+    args = " ".join(context.args or [])
+    if args:                                            # /borrartodo antes 30/11 22:30
+        when = parse_user_date(re.sub(r"^\s*antes\s*(de\s*)?", "", args, flags=re.I))
+        if not when:
+            await reply(update.message, "Uso: <code>/borrartodo antes 02/12 22:30</code>")
+            return
+        when = when if len(when) > 10 else when + " 00:00"
+        old = db.live_before(user_id, when)
+        if not old:
+            await reply(update.message, "No hay apuestas subidas antes de esa hora.")
+            return
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("🗑 Sí, borrar las %d" % len(old),
+                                                         callback_data="wipe:before:" + re.sub(r"\D", "", when)),
+                                    InlineKeyboardButton("Cancelar", callback_data="wipe:no")]])
+        await reply(update.message, "⚠️ Borrar las <b>%s</b> subidas antes del %s. Las demás se quedan."
+                    % (plural(len(old), "apuesta"), esc(when)), reply_markup=kb)
+        return
+    n, rows = wipe_options(user_id)
     if not n:
         await reply(update.message, "No tienes apuestas guardadas: ya estás de cero.")
         return
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("🗑 Sí, borrar las %d" % n, callback_data="wipe:yes"),
-                                InlineKeyboardButton("Cancelar", callback_data="wipe:no")]])
+    kb = [[InlineKeyboardButton(label, callback_data=data)] for label, _, data in rows]
+    kb.append([InlineKeyboardButton("🗑 Todas (%d)" % n, callback_data="wipe:yes"),
+               InlineKeyboardButton("Cancelar", callback_data="wipe:no")])
     await reply(update.message,
-                "⚠️ <b>Borrar todas tus apuestas</b> (%s, pendientes de guardar incluidas) para empezar de cero.\n"
-                "Los tipsters y los filtros se quedan. Antes de borrar te mando una copia de la base de datos "
-                "por si acaso.\n<b>No se puede deshacer.</b>" % plural(n, "apuesta"), reply_markup=kb)
+                "⚠️ <b>Borrar apuestas</b> (%s en total, pendientes de guardar incluidas).\n"
+                "• <b>Las antiguas</b>: se quedan las que acabas de subir; las borradas van a la Papelera de la web "
+                "y se pueden recuperar.\n"
+                "• <b>Todas</b>: empiezas de cero; no se puede deshacer.\n"
+                "Tipsters, filtros y picks se quedan. Antes de borrar te mando una copia de la base de datos.\n"
+                "<i>Otra hora: <code>/borrartodo antes 02/12 22:30</code></i>" % plural(n, "apuesta"),
+                reply_markup=InlineKeyboardMarkup(kb))
 
 
 COMMANDS = [

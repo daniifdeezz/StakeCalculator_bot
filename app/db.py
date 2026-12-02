@@ -550,6 +550,15 @@ def count_live(user_id):
                          (user_id,)).fetchone()[0]
 
 
+def live_before(user_id, cutoff):
+    """Ids of the bets (saved or waiting for a tipster) uploaded before
+    `cutoff` ("YYYY-MM-DD HH:MM")."""
+    with conn() as c:
+        return [r["id"] for r in c.execute(
+            "SELECT id FROM bets WHERE user_id=? AND state!='discarded' AND created_at<? ORDER BY id",
+            (user_id, cutoff))]
+
+
 def wipe(user_id):
     """Start from scratch: every bet, merged bet and upload of the user goes.
     Tipsters and view filters stay. Returns how many live bets were deleted."""
