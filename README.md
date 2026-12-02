@@ -65,6 +65,11 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
     Hard…) son de BetAlert; un canal que no conoce te lo pregunta una vez.
   - **Betinum y canales que no dejan reenviar:** `/lista Betinum` y pega la
     lista (o en la web: Importar → «🎯 Pegar una lista de picks»).
+  - **Una captura** (un tweet, una story): mándala al bot con el pie de foto
+    `pick Gamester` (vale el principio del nombre: `pick game`). Un pick en
+    texto: `pick Gamester` en la primera línea y el pick debajo. Cuenta para
+    el día en que lo mandas (o el del partido si sale), así que da igual
+    mandarlo antes o después de apostar.
   - **Al importar tus apuestas** (captura o historial), cada una se busca entre
     los picks: el mismo partido (aunque cada uno escriba los equipos a su
     manera), publicado antes de apostar (hasta 4 días; en las listas, el día

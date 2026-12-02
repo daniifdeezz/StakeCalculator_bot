@@ -230,3 +230,29 @@ def test_forwarding_again_replaces_and_delete_button(fresh_db, monkeypatch):
     assert sent[-1].inline_keyboard[0][1].callback_data.startswith("pdm:")
     p = db.recent_picks(UID)[0]
     assert db.delete_message_picks(UID, p["channel"], p["posted_at"]) == 1
+
+
+def test_screenshot_with_pick_caption(fresh_db, monkeypatch):
+    tid = db.add_tipster(UID, "Gamester")
+    sent = []
+
+    async def fake_read(images=(), text=""):
+        assert images
+        return [{"from_image": True, "home": "Espanyol", "away": "Getafe", "sport": "Football", "date": None,
+                 "market": "El jugador recibe una o más tarjetas Pol Lozano", "line": None, "odds": 2.95}]
+
+    async def fake_reply(message, text, **kw):
+        sent.append(text)
+    monkeypatch.setattr(bot, "extract_picks", fake_read)
+    monkeypatch.setattr(bot, "reply", fake_reply)
+    assert bot.PICK_NOTE.match("pick game").group(1) == "game"
+    assert not bot.PICK_NOTE.match("mismo partido")
+    msg = NS(from_user=NS(id=UID))
+    asyncio.run(bot._save_manual_pick(None, msg, "game", [(b"x", "image/png")], ""))
+    p = db.recent_picks(UID)[0]
+    assert p["tipster_id"] == tid and len(p["posted_at"]) == 10          # a day: valid if sent after betting
+    assert "🎯 <b>Gamester</b> · Espanyol vs Getafe" in sent[0]
+    b = draft(**dict(SHOTS_BET, event="Espanyol vs Getafe", home="Espanyol", away="Getafe",
+                     market_raw="Jugador recibe tarjeta - Pol Lozano", selection="Pol Lozano", line=None,
+                     placed_at=p["posted_at"] + " 08:00"))
+    assert sugg(b)["tipster_id"] == tid

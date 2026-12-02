@@ -43,7 +43,8 @@ HELP = (
     "Cuando se resuelvan, mándame la captura o el historial otra vez y las actualizo.\n"
     "🎯 <b>Picks de tipsters</b>: cuando apuestes algo de un canal de Telegram (Gamester, BetAlert…), "
     "<b>reenvíamelo</b>. Al pegar después el historial, esas apuestas salen ya con su tipster. "
-    "Si un canal no deja reenviar (Betinum), pega su lista con /lista.\n"
+    "Si un canal no deja reenviar (Betinum), pega su lista con /lista. Una captura (un tweet, una story): "
+    "mándala con el pie de foto <code>pick Gamester</code>.\n"
     "📋 <b>Historial completo</b>: copia toda la página de Mis apuestas (p. ej. Betfair en la web) y pégala aquí "
     "aunque sea muy larga. Las que ya tengas se reconocen y no se duplican; las pendientes que ya estén "
     "resueltas se actualizan.\n\n"
@@ -287,6 +288,9 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id, chat_id = msg.from_user.id, msg.chat_id
     caption = msg.caption or ""
 
+    if not msg.media_group_id and PICK_NOTE.match(caption):     # "pick Gamester": a tipster's pick, not a bet
+        await _save_manual_pick(context, msg, PICK_NOTE.match(caption).group(1), [(data, mime)], "")
+        return
     if not msg.media_group_id:
         await _process(context, chat_id, user_id, images=[(data, mime)], note=caption)
         return
@@ -301,6 +305,10 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     async def flush(mgid=msg.media_group_id):
         await asyncio.sleep(ALBUM_WAIT)
         album = albums.pop(mgid)
+        m = PICK_NOTE.match(album["note"])
+        if m:
+            await _save_manual_pick(context, msg, m.group(1), album["images"], "")
+            return
         await _process(context, chat_id, user_id, images=album["images"], note=album["note"])
     context.application.create_task(flush())
 
@@ -330,6 +338,10 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     text = msg.text or ""
     paste = context.chat_data.setdefault("paste", {"parts": [], "ver": 0})
+    m = PICK_NOTE.match(text.split("\n", 1)[0]) if not paste["parts"] else None
+    if m:                                               # "pick Gamester" + the pick's text
+        await _save_manual_pick(context, msg, m.group(1), [], text.split("\n", 1)[1] if "\n" in text else "")
+        return
     if not paste["parts"] and len(text) < PASTE_SPLIT_LEN:
         if len(text) < MIN_TEXT_FOR_BETS or not re.search(r"\d", text):
             await reply(msg, HELP)
@@ -478,6 +490,9 @@ def pick_message(user_id, pick, extra=()):
     for p in extra:                             # more picks in the same message (a ladder)
         what += "\n   ➕ " + esc(p.get("market") or picks.describe(p)) + (
             " @ %s" % ("%.2f" % p["odds"]).rstrip("0").rstrip(".") if p.get("odds") and p.get("market") else "")
+    if not pick.get("tipster_id") and not pick.get("channel"):
+        return {"text": "🎯 Pick: %s\n\n¿De qué tipster es?" % what,
+                "reply_markup": _pick_keyboard(user_id, pick["id"])}
     if not pick.get("tipster_id"):
         return {"text": "🎯 Pick de <b>%s</b>: %s\n\n¿De qué tipster es este canal? Te lo pregunto solo esta vez."
                         % (esc(pick.get("channel") or "?"), what),
@@ -536,6 +551,48 @@ async def _save_forward(context, msg, title, posted, images, text):
     ids = picks.store(user_id, read, tid, title, posted, text)
     await reply(msg, **pick_message(user_id, db.get_pick(user_id, ids[0]),
                                     extra=[db.get_pick(user_id, i) for i in ids[1:]]))
+
+
+# A pick you send yourself (a screenshot of a tweet, a story...): a photo with
+# the caption "pick Gamester", or a message "pick Gamester" + the pick's text.
+PICK_NOTE = re.compile(r"^\s*(?:pick|🎯)\b[\s:]*(.*?)\s*$", re.I)
+
+
+def _tipster_by_name(user_id, name):
+    """An existing tipster by its name or the start of it ("game" -> Gamester);
+    a new one if none."""
+    name = " ".join(name.split())
+    if not name:
+        return None
+    tips = db.tipsters(user_id)
+    for t in tips:
+        if t["name"].lower() == name.lower():
+            return t["id"]
+    starts = [t for t in tips if t["name"].lower().startswith(name.lower())]
+    return starts[0]["id"] if len(starts) == 1 else db.add_tipster(user_id, name)
+
+
+async def _save_manual_pick(context, msg, name, images, text):
+    user_id = msg.from_user.id
+    tid = _tipster_by_name(user_id, name)
+    if not images and not text.strip():
+        await reply(msg, "Manda la captura con el pie de foto <code>pick Gamester</code>, o escribe "
+                         "<code>pick Gamester</code> y debajo el pick.")
+        return
+    try:
+        read = await extract_picks(images=images, text=text)
+    except Exception as e:
+        log.warning("pick not read: %s", e)
+        read = []
+    # you may send it after betting: it counts for its day (or the match's, if it shows one)
+    ids = picks.store(user_id, read, tid, None, now_local().strftime("%Y-%m-%d"), text, dated=True)
+    first = db.get_pick(user_id, ids[0])
+    if not (first.get("home") or text.strip()):
+        for i in ids:
+            db.delete_pick(user_id, i)
+        await reply(msg, "No veo ningún partido en la captura: no lo he guardado.")
+        return
+    await reply(msg, **pick_message(user_id, first, extra=[db.get_pick(user_id, i) for i in ids[1:]]))
 
 
 async def cmd_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
