@@ -34,21 +34,22 @@ MONTHS_ES = {m: i + 1 for i, m in enumerate(
     ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"])}
 
 HELP = (
-    "<b>BetTracker</b>\n\n"
-    "📸 Mándame <b>capturas</b> de tus apuestas (una o un álbum) o <b>pega el historial</b> "
-    "copiado de la casa (también vale un .txt). Las leo, eliges el tipster con un botón y listo.\n"
-    "Si quieres, escribe algo en el pie de foto (p. ej. <i>mismo partido</i>, <i>en directo</i>) y lo tendré en cuenta.\n"
-    "Varias apuestas al mismo partido: si alguna no muestra el partido (Betfair lo pliega), uso el de las demás "
-    "de la captura y te lo marco con ⚠️. Mejor aún: despliega «Mostrar información de selección» antes de la captura.\n"
-    "Cuando se resuelvan, mándame la captura o el historial otra vez y las actualizo.\n"
-    "🎯 <b>Picks de tipsters</b>: cuando apuestes algo de un canal de Telegram (Gamester, BetAlert…), "
-    "<b>reenvíamelo</b>. Al pegar después el historial, esas apuestas salen ya con su tipster. "
-    "Si un canal no deja reenviar (Betinum), pega su lista con /lista. Una captura (un tweet, una story): "
-    "mándala con el pie de foto <code>pick Gamester</code>.\n"
-    "📋 <b>Historial completo</b>: copia toda la página de Mis apuestas (p. ej. Betfair en la web) y pégala aquí "
-    "aunque sea muy larga. Las que ya tengas se reconocen y no se duplican; las pendientes que ya estén "
-    "resueltas se actualizan.\n\n"
-    "<b>Comandos</b>\n"
+    "<b>BetTracker</b> · tus apuestas con su tipster, sin tener que acordarte\n\n"
+    "<b>1. Cuando apuestes un pick</b>\n"
+    "📨 <b>Gamester, BetAlert…</b>: reenvíame el mensaje del canal. Nada más.\n"
+    "📸 <b>Una captura</b> (tweet, story): mándamela con el pie de foto <code>pick Gamester</code>.\n"
+    "📋 <b>Una lista</b> (Betinum): <code>/lista Betinum</code> y pégala.\n\n"
+    "<b>2. Al final del día</b>\n"
+    "Copia tus apuestas con la extensión (o manda capturas) y pégalas aquí. Las que coincidan con un pick "
+    "salen con 🎯 y su tipster: pulsa <b>✅ Guardar las reconocidas</b> y solo te pregunto por el resto.\n\n"
+    "<b>3. Ver cómo va</b>\n"
+    "/estadisticas — beneficio y yield por tipster (y por canal de BetAlert)\n"
+    "/picks — tus últimos picks, para comprobarlos o borrarlos\n"
+    "/web — el panel web (lo mismo, en grande)\n\n"
+    "<i>Una captura sin «pick» es una apuesta tuya. Si escribes algo en el pie de foto "
+    "(p. ej. «mismo partido», «en directo») lo tengo en cuenta al leerla. Cuando se resuelvan, "
+    "vuelve a pegar el historial y las actualizo.</i>\n\n"
+    "<b>Más comandos</b>\n"
     "/apuestas — buscador por páginas: toca una apuesta para verla, cambiar el resultado, "
     "el tipster o borrarla. Filtros por mes, tipster y texto\n"
     "/pendientes — solo las pendientes\n"
@@ -60,11 +61,8 @@ HELP = (
     "/separar 4 — deshacer un grupo\n"
     "/editar 12 cuota 2.10 — corregir (fecha, cuota, stake, estado, pago, seleccion, partido, tipster, casa)\n"
     "/borrar 12 — eliminar una apuesta\n"
-    "/lista — pegar una lista de picks de un tipster (para los canales que no dejan reenviar)\n"
     "/tipsters, /nuevotipster Nombre, /borrartipster Nombre\n"
-    "/estadisticas — beneficio, yield, racha y gráfica por tipster "
-    "(<code>/estadisticas pepe</code> para uno)\n"
-    "/web — enlace al panel web (importar en bloque, editar en tabla, exportar)\n"
+    "<code>/estadisticas pepe</code> — solo un tipster\n"
     "/backup — copia de la base de datos\n"
     "/borrartodo — borrar todas las apuestas y empezar de cero (pide confirmación y te manda antes una copia)"
 )
@@ -595,6 +593,31 @@ async def _save_manual_pick(context, msg, name, images, text):
     await reply(msg, **pick_message(user_id, first, extra=[db.get_pick(user_id, i) for i in ids[1:]]))
 
 
+def picks_view(user_id):
+    rows = db.recent_picks(user_id, 10)
+    if not rows:
+        return {"text": "Aún no tienes picks. Reenvíame el mensaje de un canal (Gamester, BetAlert…) "
+                        "o manda una captura con el pie de foto <code>pick Gamester</code>."}
+    used = {}
+    for b in db.bets_where(user_id, "state='saved' AND pick_id IS NOT NULL"):
+        used.setdefault(b["pick_id"], []).append(b["id"])
+    lines, kb = ["🎯 <b>Tus últimos picks</b>"], []
+    for n, p in enumerate(rows, 1):
+        d = p["posted_at"]
+        when = "%s/%s%s" % (d[8:10], d[5:7], d[10:16])
+        name = (db.tipster(p["tipster_id"]) or {}).get("name", "¿?") if p["tipster_id"] else "¿?"
+        bets = used.get(p["id"])
+        lines.append("%d. %s · <b>%s</b> · %s%s" % (n, when, esc(name), esc(picks.describe(p) or (p.get("text") or "")[:60]),
+                                                   " · ✅ " + ", ".join("#%d" % i for i in bets) if bets else ""))
+        kb.append(InlineKeyboardButton("🗑 %d" % n, callback_data="pdl:%d" % p["id"]))
+    lines.append("\n<i>✅ = ya tiene su apuesta. 🗑 borra ese pick.</i>")
+    return {"text": "\n".join(lines), "reply_markup": InlineKeyboardMarkup([kb[i:i + 5] for i in range(0, len(kb), 5)])}
+
+
+async def cmd_picks(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await reply(update.message, **picks_view(update.message.from_user.id))
+
+
 async def cmd_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/lista [tipster]: the next message(s) are a list of that tipster's picks."""
     user_id = update.message.from_user.id
@@ -866,6 +889,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "pd":
         db.delete_pick(user_id, int(parts[1]))
         await q.edit_message_text("🗑 Pick borrado.")
+    elif op == "pdl":                    # from /picks: delete and show the list again
+        db.delete_pick(user_id, int(parts[1]))
+        await q.edit_message_text(parse_mode=ParseMode.HTML, **picks_view(user_id))
     elif op == "pdm":                    # every pick of that forwarded message
         pick = db.get_pick(user_id, int(parts[1]))
         n = db.delete_message_picks(user_id, pick["channel"], pick["posted_at"]) if pick and pick.get("channel") \
@@ -1121,14 +1147,14 @@ async def cmd_wipe(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 COMMANDS = [
+    ("picks", "Tus últimos picks"), ("lista", "Pegar una lista de picks de un tipster"),
+    ("estadisticas", "Estadísticas por tipster y canal"), ("web", "Abrir el panel web"),
     ("apuestas", "Buscador de apuestas"), ("pendientes", "Apuestas pendientes"),
     ("buscar", "Buscar por equipo o selección"),
     ("exportar", "CSV para Bet-Analytix"), ("unir", "Juntar apuestas (EH+EH = AH)"),
     ("separar", "Deshacer un grupo"), ("editar", "Corregir una apuesta"),
     ("borrar", "Eliminar una apuesta"), ("tipsters", "Ver tipsters"),
     ("nuevotipster", "Crear tipster"), ("borrartipster", "Archivar tipster"),
-    ("estadisticas", "Estadísticas por tipster"), ("web", "Abrir el panel web"),
-    ("lista", "Pegar una lista de picks de un tipster"),
     ("backup", "Copia de la base de datos"),
     ("borrartodo", "Borrar todas las apuestas"),
     ("ayuda", "Cómo funciona"),
@@ -1147,7 +1173,7 @@ def build_application(token, updater=True):
                      ("tipsters", cmd_tipsters), ("nuevotipster", cmd_add_tipster),
                      ("borrartipster", cmd_del_tipster), ("estadisticas", stats_view.cmd_stats),
                      ("stats", stats_view.cmd_stats), ("resumen", stats_view.cmd_stats),
-                     ("web", cmd_web), ("lista", cmd_list),
+                     ("web", cmd_web), ("lista", cmd_list), ("picks", cmd_picks),
                      ("backup", cmd_backup), ("borrartodo", cmd_wipe)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(browse.on_browse, pattern=r"^l"))

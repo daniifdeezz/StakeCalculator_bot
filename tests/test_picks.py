@@ -256,3 +256,27 @@ def test_screenshot_with_pick_caption(fresh_db, monkeypatch):
                      market_raw="Jugador recibe tarjeta - Pol Lozano", selection="Pol Lozano", line=None,
                      placed_at=p["posted_at"] + " 08:00"))
     assert sugg(b)["tipster_id"] == tid
+
+
+def test_web_picks_tab(client, monkeypatch):
+    tid = db.add_tipster(WEB_UID, "Gamester")
+
+    async def fake(images=(), text=""):
+        return [dict(GAMESTER, from_image=bool(images))]
+    monkeypatch.setattr(web, "extract_picks", fake)
+    r = client.post("/api/picks", data={"tipster_id": str(tid), "text": ""},
+                    files=[("files", ("t.png", b"x", "image/png"))], headers=H)
+    assert r.status_code == 200 and r.json()["saved"] == 1
+    assert client.post("/api/picks", data={"tipster_id": "0", "text": "x"}, headers=H).status_code == 400
+    lst = client.get("/api/picks").json()["picks"]
+    assert lst[0]["tipster"] == "Gamester" and "FC Barcelona vs Atl. Madrid" in lst[0]["what"] and lst[0]["bets"] == []
+    assert client.delete("/api/picks/%d" % lst[0]["id"], headers=H).json()["deleted"] == 1
+    assert client.get("/api/picks").json()["picks"] == []
+
+
+def test_picks_command_view(fresh_db):
+    assert "Aún no tienes picks" in bot.picks_view(UID)["text"]
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    v = bot.picks_view(UID)
+    assert "02/12 15:22 · <b>Gamester</b> · FC Barcelona vs Atl. Madrid" in v["text"]
+    assert v["reply_markup"].inline_keyboard[0][0].callback_data == "pdl:1"

@@ -166,6 +166,56 @@ async def drafts(uid: int = Depends(current_user)):
     return {"bets": out}
 
 
+@router.get("/api/picks")
+async def list_picks(uid: int = Depends(current_user)):
+    """The latest picks, with the bets recognised from each."""
+    tips = {t["id"]: t["name"] for t in db.tipsters(uid)}
+    rows = db.recent_picks(uid, 150)
+    used = {}
+    for b in db.bets_where(uid, "state='saved' AND pick_id IS NOT NULL"):
+        used.setdefault(b["pick_id"], []).append(b["id"])
+    return {"picks": [{"id": p["id"], "date": p["posted_at"], "tipster_id": p["tipster_id"],
+                       "tipster": tips.get(p["tipster_id"], ""), "channel": p.get("channel") or "",
+                       "what": picks.describe(p) or (p.get("text") or "")[:120], "bets": used.get(p["id"], [])}
+                      for p in rows]}
+
+
+@router.post("/api/picks")
+async def add_picks(files: list[UploadFile] = File(default=[]), text: str = Form(default=""),
+                    tipster_id: int = Form(default=0), uid: int = Depends(current_user)):
+    """Picks from screenshots (a tweet, a story: one pick card each) and/or a
+    pasted text or list. They count for today, or the day each one shows."""
+    if tipster_id not in {t["id"] for t in db.tipsters(uid)}:
+        raise HTTPException(400, "Elige de qué tipster son.")
+    if len(files) > MAX_FILES:
+        raise HTTPException(400, "Máximo %d capturas por envío." % MAX_FILES)
+    jobs = []
+    for f in files:
+        data = await f.read()
+        if not (f.content_type or "").startswith("image/"):
+            raise HTTPException(400, "%s no es una imagen." % f.filename)
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        jobs.append(extract_picks(images=[(data, f.content_type)]))
+    if text.strip():
+        jobs.append(extract_picks(text=text))
+    if not jobs:
+        raise HTTPException(400, "Sube capturas o pega el texto de los picks.")
+    import asyncio
+    results = await asyncio.gather(*jobs, return_exceptions=True)
+    read = [p for r in results if not isinstance(r, Exception) for p in r if p.get("home")]
+    failed = sum(1 for r in results if isinstance(r, Exception))
+    if not read and failed:
+        raise HTTPException(502, "No he podido leerlo: %s" % next(r for r in results if isinstance(r, Exception)))
+    picks.store(uid, read, tipster_id, None, now_local().strftime("%Y-%m-%d"), None, dated=True) if read else None
+    return {"saved": len(read), "failed": failed}
+
+
+@router.delete("/api/picks/{pick_id}")
+async def delete_pick(pick_id: int, uid: int = Depends(current_user)):
+    return {"deleted": db.delete_pick(uid, pick_id)}
+
+
 @router.post("/api/picks/list")
 async def picks_list(body: dict, uid: int = Depends(current_user)):
     """A tipster's list of picks, pasted (channels that can't be forwarded)."""

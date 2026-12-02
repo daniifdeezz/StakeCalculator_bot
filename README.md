@@ -79,6 +79,10 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
     pregunta solo por el resto. Si dos tipsters dieron lo mismo, te pregunta
     entre los dos. En la web, la barra «🎯 N reconocidas → Guardar» y el
     tipster sugerido el primero en cada fila.
+  - **Ver y borrar picks:** `/picks` en el bot (los 10 últimos, con 🗑), o la
+    pestaña **Picks** de la web: subir capturas o pegar listas, ver los últimos
+    picks, cuáles ya tienen su apuesta (✓ #12) y borrarlos. Reenviar otra vez
+    el mismo mensaje sustituye lo que guardó.
   - **Por canal:** cada apuesta reconocida recuerda de qué canal venía. En
     Estadísticas (bot y web) sale la tabla «Por canal», para ver qué canales
     de BetAlert te dan dinero.

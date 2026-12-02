@@ -200,9 +200,10 @@ select.st option { color: var(--ink); background: var(--surface); }
 .qtip.sug { background: var(--accent); color: var(--accent-ink); }
 .pickbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 12px 16px; border-radius: 12px; background: var(--accent-soft); }
 .pickbar .grow { flex: 1; }
-details.picklist { margin-top: 14px; }
-details.picklist summary { cursor: pointer; font-weight: 600; }
-details.picklist textarea { min-height: 120px; }
+.howto { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0 0 14px; }
+.howto > div { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; line-height: 1.45; }
+#pk-text { min-height: 110px; }
+.used { color: var(--pos, #16a34a); font-weight: 600; }
 .qtips select { max-width: 9.5em; font-size: 13px; }
 #tip-filters table td { white-space: nowrap; }
 
@@ -309,6 +310,7 @@ details.picklist textarea { min-height: 120px; }
     <nav id="tabs" role="tablist" class="seg instant">
       <span class="thumb"></span>
       <button role="tab" data-tab="import" aria-selected="true">Importar</button>
+      <button role="tab" data-tab="picks">Picks</button>
       <button role="tab" data-tab="bets">Apuestas</button>
       <button role="tab" data-tab="stats">Estadísticas</button>
       <button role="tab" data-tab="export">Exportar</button>
@@ -344,13 +346,7 @@ details.picklist textarea { min-height: 120px; }
         <button class="btn primary" id="read-btn">Leer apuestas</button>
       </div>
       <div id="import-msg"></div>
-      <details class="picklist" id="picklist">
-        <summary>🎯 Pegar una lista de picks de un tipster</summary>
-        <p class="muted small">Para los canales que no dejan reenviar (Betinum). Los de Gamester o BetAlert, reenvíalos al bot. Al importar tus apuestas, las que coincidan con un pick salen ya con su tipster.</p>
-        <div class="row" style="margin-bottom:8px"><select id="pl-tip" aria-label="Tipster"></select></div>
-        <textarea id="pl-text" placeholder="Pega aquí la lista (partido, mercado, cuota; con la fecha si la trae)"></textarea>
-        <div class="row" style="margin-top:10px"><button class="btn primary" id="pl-save">Guardar picks</button><span class="muted small" id="pl-msg"></span></div>
-      </details>
+      <p class="muted small" style="margin:12px 0 0">🎯 Las apuestas que coincidan con un pick (pestaña <a href="#" id="to-picks">Picks</a>) salen con su tipster ya puesto.</p>
     </div>
 
     <h3>Por guardar <span class="muted" id="draft-count"></span></h3>
@@ -388,6 +384,31 @@ details.picklist textarea { min-height: 120px; }
       <span class="sep"></span>
       <button class="btn" id="draft-clear" disabled title="Quita las marcas; no borra nada (Esc)">Quitar marcas</button>
     </div></div>
+  </section>
+
+  <!-- PICKS -->
+  <section id="tab-picks" hidden>
+    <h2>Picks de tipsters</h2>
+    <p class="muted" style="margin-top:0">Apunta aquí (o en el bot) lo que apuestas de cada tipster. Al importar tus apuestas, las que coincidan con un pick (mismo partido y mercado, hecha después del pick) salen ya con su tipster.</p>
+    <div class="howto">
+      <div><b>📨 Gamester, BetAlert…</b><br><span class="muted small">En Telegram, reenvía el mensaje del canal a tu bot. Nada más.</span></div>
+      <div><b>📸 Una captura</b> (tweet, story)<br><span class="muted small">Súbela aquí, o mándala al bot con el pie de foto <code>pick Gamester</code>.</span></div>
+      <div><b>📋 Una lista</b> (Betinum)<br><span class="muted small">Pégala aquí, o en el bot con <code>/lista Betinum</code>.</span></div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:10px"><select id="pk-tip" aria-label="Tipster"></select></div>
+      <label class="drop" id="pk-drop">
+        <input type="file" id="pk-files" multiple accept="image/*">
+        <b>Arrastra capturas de picks</b> o toca para elegirlas
+      </label>
+      <div class="chips" id="pk-chips"></div>
+      <h3>…o pega el pick o la lista</h3>
+      <textarea id="pk-text" placeholder="Partido, mercado y cuota; con la fecha si la trae. Una lista entera vale."></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="pk-save">Guardar picks</button></div>
+      <div id="pk-msg"></div>
+    </div>
+    <h3>Últimos picks</h3>
+    <div class="tablewrap"><table id="picks" class="cards"></table></div>
   </section>
 
   <!-- APUESTAS -->
@@ -724,31 +745,64 @@ function renderPickBar() {
     <button class="btn primary" id="pick-save">Guardar ${sure.length === 1 ? "la reconocida" : "las " + sure.length}</button></div>`;
   $("#pick-save").addEventListener("click", () => saveItems(sure.map(b => ({id: b.id, tipster_id: b.pick.tipsters[0]}))));
 }
-/* a tipster's list of picks, pasted */
-function renderPickListTips() {
-  const sel = $("#pl-tip"), cur = sel.value;
-  sel.innerHTML = `<option value="0">¿De qué tipster es la lista?</option>` + tipsters.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("") + `<option value="new">➕ Nuevo tipster…</option>`;
+/* ── picks ─────────────────────────────────────────────── */
+let pkFiles = [];
+function renderPickTips() {
+  const sel = $("#pk-tip"), cur = sel.value;
+  sel.innerHTML = tipsterOptions(+cur || 0, {placeholder: "¿De qué tipster son?"});
   if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
 }
-$("#picklist").addEventListener("toggle", renderPickListTips);
-$("#pl-tip").addEventListener("change", async e => {
+$("#pk-tip").addEventListener("change", async e => {
   if (e.target.value !== "new") return;
   const nid = await newTipster();
-  renderPickListTips();
+  renderPickTips();
   e.target.value = nid ? String(nid) : "0";
 });
-$("#pl-save").addEventListener("click", async () => {
-  const tid = +$("#pl-tip").value, text = $("#pl-text").value.trim();
-  if (!tid || !text) return alert("Elige el tipster y pega la lista.");
-  const btn = $("#pl-save");
-  btn.disabled = true; $("#pl-msg").textContent = "Leyendo la lista…";
+function addPickFiles(list) {
+  pkFiles = pkFiles.concat([...list].filter(f => f.type.startsWith("image/")));
+  $("#pk-chips").innerHTML = pkFiles.map(f => `<span class="chip">${esc(f.name)}</span>`).join("");
+}
+$("#pk-files").addEventListener("change", e => { addPickFiles(e.target.files); e.target.value = ""; });
+const pkDrop = $("#pk-drop");
+["dragenter", "dragover"].forEach(ev => pkDrop.addEventListener(ev, e => { e.preventDefault(); pkDrop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => pkDrop.addEventListener(ev, e => { e.preventDefault(); pkDrop.classList.remove("over"); }));
+pkDrop.addEventListener("drop", e => addPickFiles(e.dataTransfer.files));
+$("#pk-save").addEventListener("click", async () => {
+  const tid = +$("#pk-tip").value, text = $("#pk-text").value.trim();
+  if (!tid) return flash($("#pk-msg"), "Elige primero de qué tipster son.", true);
+  if (!pkFiles.length && !text) return flash($("#pk-msg"), "Sube una captura o pega el pick.", true);
+  const fd = new FormData();
+  pkFiles.forEach(f => fd.append("files", f));
+  fd.append("text", text); fd.append("tipster_id", tid);
+  const btn = $("#pk-save"); btn.disabled = true;
+  flash($("#pk-msg"), "⏳ Leyendo…");
   try {
-    const r = await getJSON("/api/picks/list", {method: "POST", json: {tipster_id: tid, text}});
-    $("#pl-msg").textContent = r.saved ? `✓ ${r.saved} pick${r.saved === 1 ? "" : "s"} de ${tipName(tid)} guardados` : "No he encontrado picks en ese texto.";
-    if (r.saved) { $("#pl-text").value = ""; await loadDrafts(); }
-  } catch (e) { $("#pl-msg").textContent = ""; if (e.message !== "401") alert(e.message); }
+    const r = await getJSON("/api/picks", {method: "POST", body: fd});
+    flash($("#pk-msg"), r.saved ? `<span class="pos">✓</span> ${r.saved} pick${r.saved === 1 ? "" : "s"} de <b>${esc(tipName(tid))}</b> guardado${r.saved === 1 ? "" : "s"}` + (r.failed ? ` · ${r.failed} no se pudo leer` : "")
+      : "No he visto ningún partido: no se ha guardado nada.", !r.saved);
+    if (r.saved) { pkFiles = []; $("#pk-chips").innerHTML = ""; $("#pk-text").value = ""; loadPicks(); }
+  } catch (e) { if (e.message !== "401") flash($("#pk-msg"), esc(e.message), true); }
   finally { btn.disabled = false; }
 });
+async function loadPicks() {
+  renderPickTips();
+  const list = (await getJSON("/api/picks")).picks;
+  const t = $("#picks");
+  if (!list.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">Aún no hay picks. Reenvía al bot el mensaje de un canal, o sube una captura aquí.</td></tr>`; return; }
+  t.innerHTML = `<thead><tr><th>Fecha</th><th>Tipster</th><th>Pick</th><th>Apuesta</th><th></th></tr></thead><tbody>` +
+    list.map(p => `<tr data-pk="${p.id}"><td data-label="Fecha">${fmtDate(p.date)}</td>
+      <td data-label="Tipster">${esc(p.tipster || "¿?")}${p.channel && p.channel.toLowerCase() !== (p.tipster || "").toLowerCase() ? `<div class="muted small">${esc(p.channel)}</div>` : ""}</td>
+      <td data-label="Pick" class="wide">${esc(p.what)}</td>
+      <td data-label="Apuesta">${p.bets.length ? `<span class="used">✓ ${p.bets.map(i => "#" + i).join(", ")}</span>` : `<span class="muted small">—</span>`}</td>
+      <td><button class="link small neg" title="Borrar este pick">Borrar</button></td></tr>`).join("") + "</tbody>";
+  $$("tbody tr", t).forEach(tr => $("button", tr).addEventListener("click", async () => {
+    await api(`/api/picks/${tr.dataset.pk}`, {method: "DELETE"});
+    tr.remove();
+    loadDrafts();
+  }));
+}
+loaders.picks = loadPicks;
+$("#to-picks").addEventListener("click", e => { e.preventDefault(); showTab("picks"); });
 
 function renderViews() {
   // the sport / stake selects list only what the pending bets have
