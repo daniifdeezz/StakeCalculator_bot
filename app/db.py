@@ -73,6 +73,27 @@ CREATE TABLE IF NOT EXISTS bets (
     discarded_at TEXT
 );
 CREATE INDEX IF NOT EXISTS bets_user_state ON bets (user_id, state);
+-- A tipster's pick: a message forwarded from their Telegram channel, or a
+-- line of a list pasted in. Used to say whose each new bet is.
+CREATE TABLE IF NOT EXISTS picks (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    tipster_id INTEGER REFERENCES tipsters(id) ON DELETE SET NULL,
+    channel TEXT,                             -- the channel it came from ("Divergence LIVE Hard")
+    posted_at TEXT NOT NULL,                  -- "YYYY-MM-DD HH:MM", or a bare day for list picks
+    created_at TEXT NOT NULL,
+    sport TEXT, home TEXT, away TEXT, event TEXT,
+    market TEXT, line REAL, odds REAL,
+    text TEXT                                 -- what the message said, to match on when not read
+);
+CREATE INDEX IF NOT EXISTS picks_user_time ON picks (user_id, posted_at);
+-- Which tipster each Telegram channel belongs to (asked once).
+CREATE TABLE IF NOT EXISTS channels (
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    tipster_id INTEGER REFERENCES tipsters(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, title)
+);
 CREATE INDEX IF NOT EXISTS bets_dedup ON bets (user_id, dedup_key);
 """
 
@@ -97,6 +118,9 @@ MIGRATIONS = [
     # closing odds and CLV % (OddsHub exports them)
     ("bets", "closing_odds", "ALTER TABLE bets ADD COLUMN closing_odds REAL"),
     ("bets", "clv", "ALTER TABLE bets ADD COLUMN clv REAL"),
+    # the pick a bet was recognised from, and its channel (BetAlert has many)
+    ("bets", "pick_id", "ALTER TABLE bets ADD COLUMN pick_id INTEGER"),
+    ("bets", "channel", "ALTER TABLE bets ADD COLUMN channel TEXT"),
 ]
 
 
@@ -541,3 +565,62 @@ def mark_exported(user_id, bet_ids):
     with conn() as c:
         c.executemany("UPDATE bets SET exported_at=? WHERE id=? AND user_id=?",
                       [(now_str(), i, user_id) for i in bet_ids])
+
+
+# ── tipsters' picks ─────────────────────────────────────────────────────
+
+PICK_FIELDS = ("tipster_id", "channel", "posted_at", "sport", "home", "away", "event",
+               "market", "line", "odds", "text")
+
+
+def add_pick(user_id, **p):
+    cols = [k for k in PICK_FIELDS if p.get(k) is not None]
+    with conn() as c:
+        return c.execute("INSERT INTO picks (user_id, created_at, %s) VALUES (?, ?, %s)" % (
+            ", ".join(cols), ", ".join("?" * len(cols))),
+            [user_id, now_str()] + [p[k] for k in cols]).lastrowid
+
+
+def get_pick(user_id, pick_id):
+    with conn() as c:
+        r = c.execute("SELECT * FROM picks WHERE id=? AND user_id=?", (pick_id, user_id)).fetchone()
+    return dict(r) if r else None
+
+
+def picks_between(user_id, start, end):
+    """Picks posted from `start` to `end` ("YYYY-MM-DD[ HH:MM]"), newest first."""
+    with conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM picks WHERE user_id=? AND posted_at>=? AND posted_at<=? "
+            "ORDER BY posted_at DESC, id DESC", (user_id, start, end))]
+
+
+def recent_picks(user_id, limit=50):
+    with conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM picks WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+
+
+def set_pick_tipster(user_id, pick_id, tipster_id):
+    with conn() as c:
+        c.execute("UPDATE picks SET tipster_id=? WHERE id=? AND user_id=?", (tipster_id, pick_id, user_id))
+
+
+def delete_pick(user_id, pick_id):
+    with conn() as c:
+        return c.execute("DELETE FROM picks WHERE id=? AND user_id=?", (pick_id, user_id)).rowcount
+
+
+def channel_tipster(user_id, title):
+    with conn() as c:
+        r = c.execute("SELECT tipster_id FROM channels WHERE user_id=? AND title=?", (user_id, title)).fetchone()
+    return r["tipster_id"] if r else None
+
+
+def set_channel_tipster(user_id, title, tipster_id):
+    """The channel is that tipster's from now on, and so are its picks so far."""
+    with conn() as c:
+        c.execute("INSERT INTO channels (user_id, title, tipster_id) VALUES (?,?,?) "
+                  "ON CONFLICT (user_id, title) DO UPDATE SET tipster_id=excluded.tipster_id",
+                  (user_id, title, tipster_id))
+        c.execute("UPDATE picks SET tipster_id=? WHERE user_id=? AND channel=?", (tipster_id, user_id, title))

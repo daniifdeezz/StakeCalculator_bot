@@ -64,6 +64,12 @@ def format_report(rep):
             out.append("🏦 %s · %d · %s · %+.1f%%%s" % (
                 esc(b["name"]), b["n"], signed(b["profit"]), b["yield"],
                 " · %d⏳" % b["pending"] if b["pending"] else ""))
+    if len(rep.get("channels") or []) > 1:
+        out.append("\n<b>Por canal</b>")
+        for b in rep["channels"]:
+            out.append("📣 %s · %d · %s · %+.1f%%%s" % (
+                esc(b["name"]), b["n"], signed(b["profit"]), b["yield"],
+                " · %d⏳" % b["pending"] if b["pending"] else ""))
     months = [(m, s) for m, s in rep["months"].items()][-6:]
     if months:
         out.append("\n<b>Por mes</b>")

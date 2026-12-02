@@ -28,10 +28,11 @@ def units(user_id):
             groups.setdefault(b["group_id"], []).append(b)
         elif b["status"] == "pending":
             pending.append({"tipster_id": b["tipster_id"], "stake": b["stake"] or 0.0,
-                            "book": b.get("bookmaker") or ""})
+                            "book": b.get("bookmaker") or "", "channel": b.get("channel") or ""})
         else:
             settled.append({
                 "tipster_id": b["tipster_id"], "book": b.get("bookmaker") or "",
+                "channel": b.get("channel") or "",
                 "date": _date(b), "odds": b["odds"] or 0.0,
                 "stake": 0.0 if b.get("is_freebet") else (b["stake"] or 0.0),
                 "profit": realized_profit(b), "label": b.get("selection") or "",
@@ -48,12 +49,14 @@ def units(user_id):
         if any(l["status"] == "pending" for l in legs):
             pending.append({"tipster_id": legs[0]["tipster_id"], "stake": g["stake"],
                             "book": legs[0].get("bookmaker") or "",
+                            "channel": next((l["channel"] for l in legs if l.get("channel")), ""),
                             "parts": [{"book": k, "stake": sum(l["stake"] or 0.0 for l in v)}
                                       for k, v in by_book.items()]})
             continue
         date = min(_date(l) for l in legs)
         settled.append({
             "tipster_id": legs[0]["tipster_id"], "book": legs[0].get("bookmaker") or "",
+            "channel": next((l["channel"] for l in legs if l.get("channel")), ""),
             "date": date,
             "odds": g["odds"], "stake": g["stake"],
             "profit": sum(realized_profit(l) for l in legs), "label": g["label"],
@@ -147,6 +150,15 @@ def report(user_id, tipster_id=None):
             s.update(name=book or "Sin casa", pending=sum(1 for u in by_book_p if u["book"] == book))
             per_book.append(s)
         per_book.sort(key=lambda s: (s["name"] == "Sin casa", -s["n"]))
+    # by channel: which of a tipster's channels (BetAlert has many) the bets
+    # came from, once some were recognised from forwarded picks
+    per_channel = []
+    if any(u.get("channel") for u in settled + pending):
+        for ch in sorted({u.get("channel") or "" for u in settled + pending}):
+            s = summarize([u for u in settled if (u.get("channel") or "") == ch])
+            s.update(name=ch or "Sin canal", pending=sum(1 for u in pending if (u.get("channel") or "") == ch))
+            per_channel.append(s)
+        per_channel.sort(key=lambda s: (s["name"] == "Sin canal", -s["n"]))
     return {
         "tipster_id": tipster_id,
         "name": tips.get(tipster_id) if tipster_id else "Todos",
@@ -158,5 +170,6 @@ def report(user_id, tipster_id=None):
         "at_risk": round(sum(u["stake"] for u in pending), 2),
         "tipsters": per_tipster,
         "books": per_book,
+        "channels": per_channel,
         "color_order": sorted(tips, key=lambda t: t or 0),
     }

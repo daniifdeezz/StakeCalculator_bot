@@ -16,11 +16,11 @@ import zipfile
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from . import browse, db, service, stats
+from . import browse, db, picks, service, stats
 from .betlogic import STATUSES, deduced_note, dedup_key, parse_date, realized_profit, split_reasons
 from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
 from .equivalence import fit_label
-from .extract import ExtractError
+from .extract import ExtractError, extract_picks
 from .export_betanalytix import SPORTS
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -154,8 +154,32 @@ async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = 
 @router.get("/api/drafts")
 async def drafts(uid: int = Depends(current_user)):
     tips, groups = _lookup(uid)
-    return {"bets": [bet_json(b, tips, groups)
-                     for b in db.bets_where(uid, "state='draft'", order="id DESC")]}
+    rows = db.bets_where(uid, "state='draft'", order="id DESC")
+    sugg = picks.suggestions(uid, rows)
+    out = []
+    for b in rows:
+        j = bet_json(b, tips, groups)
+        s = sugg.get(b["id"])
+        # the tipster of the pick this bet comes from (several if it's unclear)
+        j["pick"] = {"tipsters": s["others"], "sure": s["sure"], "channel": s.get("channel") or ""} if s else None
+        out.append(j)
+    return {"bets": out}
+
+
+@router.post("/api/picks/list")
+async def picks_list(body: dict, uid: int = Depends(current_user)):
+    """A tipster's list of picks, pasted (channels that can't be forwarded)."""
+    tid = int(body.get("tipster_id") or 0)
+    text = (body.get("text") or "").strip()
+    if tid not in {t["id"] for t in db.tipsters(uid)} or not text:
+        raise HTTPException(400, "Elige el tipster y pega la lista.")
+    try:
+        read = [p for p in await extract_picks(text=text) if p.get("home")]
+    except ExtractError as e:
+        raise HTTPException(502, "No he podido leer la lista: %s" % e)
+    picks.store(uid, read, tid, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
+    return {"saved": len(read), "picks": [picks.describe(dict(p, event=" vs ".join(
+        x for x in (p.get("home"), p.get("away")) if x))) for p in read]}
 
 
 @router.post("/api/import")
@@ -217,6 +241,7 @@ async def save_drafts(body: dict, uid: int = Depends(current_user)):
                        if o["id"] != b["id"]] if b.get("group_id") else [])
         for leg in legs:
             saved += db.save_batch(uid, leg["batch_id"], tid, only_bet=leg["id"])
+    picks.stamp(uid, saved)
     merged = [{"id": gid, "label": label, "stake": round(sum(l["stake"] for l in legs), 2),
                "event": legs[0].get("event") or "", "n": len(legs)}
               for gid, label, legs, kind in service.auto_merge(uid, saved)]

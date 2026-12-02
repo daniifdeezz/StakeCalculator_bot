@@ -153,7 +153,7 @@ def _clean_json(text):
         raise ExtractError("JSON inválido: %s" % e) from e
 
 
-async def _call(client, content, max_tokens=16000):
+async def _call(client, content, max_tokens=16000, system=None, schema=None, key="bets"):
     if not OPENROUTER_API_KEY:
         raise ExtractError("falta OPENROUTER_API_KEY")
     payload = {
@@ -162,12 +162,12 @@ async def _call(client, content, max_tokens=16000):
             # cache_control lets Anthropic models served through OpenRouter
             # cache the long, unchanging instructions; others ignore it.
             {"role": "system", "content": [
-                {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]},
+                {"type": "text", "text": system or SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]},
             {"role": "user", "content": content},
         ],
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "bets", "strict": True, "schema": RESPONSE_SCHEMA},
+            "json_schema": {"name": key, "strict": True, "schema": schema or RESPONSE_SCHEMA},
         },
         "max_tokens": max_tokens,
     }
@@ -205,11 +205,11 @@ async def _call(client, content, max_tokens=16000):
         if (data["choices"][0].get("finish_reason") or "") == "length":
             raise TooLongError("respuesta cortada")
         try:
-            bets = _clean_json(msg).get("bets")
+            bets = _clean_json(msg).get(key)
         except ExtractError as e:
             raise TooLongError(str(e)) from e
         if not isinstance(bets, list):
-            raise ExtractError("respuesta sin lista de apuestas")
+            raise ExtractError("respuesta sin lista")
         return [b for b in bets if isinstance(b, dict)]
     raise ExtractError("OpenRouter no respondió")
 
@@ -331,3 +331,51 @@ async def extract(images=(), text="", note=""):
     for e in errors:
         log.warning("partial extraction failure: %s", e)
     return bets, len(errors)
+
+
+# ── tipsters' picks ─────────────────────────────────────────────────────
+# A pick is not a placed bet: a tipster's message ("Barcelona vs Atl. Madrid ·
+# tiros Menos de 29,5 @ 1.72"), an alert, or a line of a list. Only the match,
+# the market and the date matter: they say whose a bet is later on.
+
+PICK_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["date", "sport", "home", "away", "market", "line", "odds"],
+    "properties": {
+        "date": _nullable("string"),
+        "sport": _nullable("string"),
+        "home": _nullable("string"),
+        "away": _nullable("string"),
+        "market": _nullable("string"),
+        "line": _nullable("number"),
+        "odds": _nullable("number"),
+    },
+}
+PICKS_RESPONSE = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["picks"],
+    "properties": {"picks": {"type": "array", "items": PICK_SCHEMA}},
+}
+
+PICK_PROMPT = """You read betting tips (picks) and alerts that a tipster posted, and list every pick as JSON. A pick names a match and what to bet on it. Transcribe; never invent: null for anything not shown.
+
+- home / away: the two teams or players of the match exactly as written ("FC Barcelona", "Atl. Madrid"; "CLE Cavaliers" / "MIA Heat"). In "Trabzon FK 0 - 0 Sariyer" or "Cavaliers 63:63 Heat" the numbers are the live score, not part of the names; a leading number ("1461 Trabzon FK") is an id, not part of the name either. If only one team or player is named, put it in home and null in away.
+- market: the market and selection in a few words, as written ("Número de tiros Menos de 29,5", "Total Over 227.5", "Home win", "Remates: Nusa 1+, Baumgartner 2+"). If the alert lists the same match at several bookmakers, name each option once ("Home win / X2").
+- line: the main number of the selection if there is one (29.5, 227.5, -1.5), else null. odds: the decimal odds recommended (the first if several), else null.
+- sport: Football, Basketball, Tennis, ... in English.
+- date: the day of the match or of the pick if it is written ("YYYY-MM-DD", resolve weekday names and dates without year against the current date), else null.
+- A list with several picks: one entry per pick. Prose, analysis, bookmaker promotions and links are not picks. If there is no pick, return {"picks": []}."""
+
+
+async def extract_picks(images=(), text=""):
+    """Picks in a forwarded message (its photo and caption/text) or in a
+    pasted list. Raises ExtractError if it can't be read."""
+    content = [{"type": "text", "text": _intro("Lista los picks de este mensaje:") + ("\n\n" + text if text else "")}]
+    for data, mime in images:
+        url = "data:%s;base64,%s" % (mime or "image/jpeg", base64.b64encode(data).decode())
+        content.append({"type": "image_url", "image_url": {"url": url}})
+    async with httpx.AsyncClient() as client:
+        return await _call(client, content, max_tokens=4000, system=PICK_PROMPT,
+                           schema=PICKS_RESPONSE, key="picks")

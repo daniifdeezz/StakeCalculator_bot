@@ -1,0 +1,199 @@
+"""Tipsters' picks: which pick (and so which tipster) each new bet comes from."""
+
+from app import bot, db, picks
+from app.betlogic import clean_extracted
+from tests.test_flow import raw_bet
+
+UID = 7
+
+
+def draft(**kw):
+    b = clean_extracted(raw_bet(**kw))
+    bid = db.insert_bet(UID, db.new_batch(UID, "test"), b)
+    return db.get_bet(UID, bid)
+
+
+def pick(tipster, channel, posted, read=None, text=None, dated=False):
+    tid = picks.tipster_named(UID, tipster)
+    return picks.store(UID, [read] if read else [], tid, channel, posted, text, dated=dated)[0]
+
+
+def sugg(b):
+    return picks.suggestions(UID, [b]).get(b["id"])
+
+
+GAMESTER = {"home": "FC Barcelona", "away": "Atl. Madrid", "market": "Número de tiros Menos de 29,5",
+            "line": 29.5, "odds": 1.72, "sport": "Football", "date": None}
+SHOTS_BET = dict(event="Barcelona vs Atlético de Madrid", home="Barcelona", away="Atlético de Madrid",
+                 market_raw="Total de tiros - Menos de 29,5", market_type="TOTAL", selection="Menos de 29.5",
+                 team_side="under", line=29.5, home_handicap=None, odds=1.72, placed_at="2026-12-02 15:40")
+BETALERT_TEXT = ("🔴🏀 NBA\n⏱ 3 - 10:24 CLE Cavaliers 63:63 MIA Heat\nTotal Over (227.5) Bet365\n"
+                 "Pinnacle (235.0)\nΔ 7.5 for 18s")
+
+
+def test_channel_names_tell_the_tipster(fresh_db):
+    assert picks.guess_tipster("GAMESTER🦈") == "Gamester"
+    assert picks.guess_tipster("Las Reglas Del Juego") == "Gamester"
+    for t in ("Divergence LIVE Hard", "BET365 Drops Medium", "ARBS bf LIVE Soft", "Betfair Hard",
+              "Pinnacle Late Prematch Soft", "Bet365 prelive Soft", "Line Divergence LIVE Soft"):
+        assert picks.guess_tipster(t) == "BetAlert", t
+    assert picks.guess_tipster("Canal de Pepe") is None
+    tid = picks.tipster_of_channel(UID, "Divergence LIVE Hard")
+    assert db.tipster(tid)["name"] == "BetAlert"
+    assert picks.tipster_of_channel(UID, "Betfair Soft") == tid           # one tipster for all its channels
+    assert picks.tipster_of_channel(UID, "Canal de Pepe") is None          # asked once
+
+
+def test_existing_tipster_is_reused_whatever_the_case(fresh_db):
+    old = db.add_tipster(UID, "gamester")
+    assert picks.tipster_named(UID, "Gamester") == old
+
+
+def test_gamester_pick_is_found(fresh_db):
+    pid = pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    s = sugg(draft(**SHOTS_BET))
+    assert s and s["sure"] and s["pick_id"] == pid
+    assert db.tipster(s["tipster_id"])["name"] == "Gamester"
+
+
+def test_other_market_on_the_same_match_is_not_the_pick(fresh_db):
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    b = draft(**dict(SHOTS_BET, market_raw="1X2 - Barcelona", market_type="MATCH_1X2", selection="Barcelona",
+                     team_side="home", line=None))
+    assert sugg(b) is None
+
+
+def test_bet_before_the_pick_or_days_later_is_not_from_it(fresh_db):
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-12-02 13:00"))) is None
+    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-12-08 13:00"))) is None
+    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-12-02 15:10")))    # clocks: a few minutes early is fine
+
+
+def test_alert_not_read_is_matched_on_its_words(fresh_db):
+    # the AI couldn't read it: only the text is kept
+    pick("BetAlert", "Divergence LIVE Hard", "2026-12-02 22:58", text=BETALERT_TEXT)
+    b = draft(sport="Basketball", event="Cleveland Cavaliers vs Miami Heat", home="Cleveland Cavaliers",
+              away="Miami Heat", market_raw="Total de puntos - Más de 227,5", market_type="TOTAL",
+              selection="Más de 227.5", team_side="over", line=227.5, home_handicap=None,
+              placed_at="2026-12-02 23:00", is_live=True)
+    s = sugg(b)
+    assert s and s["sure"] and s["channel"] == "Divergence LIVE Hard"
+
+
+def test_similar_names_are_other_teams(fresh_db):
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", dict(GAMESTER, home="Real Madrid", away="Getafe"))
+    b = draft(**dict(SHOTS_BET, event="Real Sociedad vs Getafe", home="Real Sociedad", away="Getafe"))
+    assert sugg(b) is None
+
+
+def test_list_pick_carries_its_day(fresh_db):
+    # Betinum: a list, each pick with the day of the match
+    pick("Betinum", None, "2026-11-30", dict(GAMESTER, date="2026-12-03"), dated=True)
+    assert db.get_pick(UID, 1)["posted_at"] == "2026-12-03"
+    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-12-02 10:00")))
+    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-11-25 10:00"))) is None
+
+
+def test_two_tipsters_with_the_same_pick_are_asked(fresh_db):
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    pick("Betinum", None, "2026-12-02", dict(GAMESTER, date="2026-12-02"), dated=True)
+    s = sugg(draft(**SHOTS_BET))
+    assert s and not s["sure"] and len(s["others"]) == 2
+
+
+def test_saved_bet_keeps_its_pick_and_channel(fresh_db):
+    pid = pick("BetAlert", "Divergence LIVE Hard", "2026-12-02 15:22", GAMESTER)
+    b = draft(**SHOTS_BET)
+    tid = picks.tipster_named(UID, "BetAlert")
+    db.save_batch(UID, b["batch_id"], tid, only_bet=b["id"])
+    picks.stamp(UID, [b["id"]])
+    b = db.get_bet(UID, b["id"])
+    assert b["pick_id"] == pid and b["channel"] == "Divergence LIVE Hard"
+
+
+def test_assigning_a_channel_moves_its_picks(fresh_db):
+    pid = pick("Pepe", "Canal de Pepe", "2026-12-02 15:22", GAMESTER)
+    db.set_pick_tipster(UID, pid, None)
+    other = db.add_tipster(UID, "Juan")
+    db.set_channel_tipster(UID, "Canal de Pepe", other)
+    assert db.get_pick(UID, pid)["tipster_id"] == other
+    assert db.channel_tipster(UID, "Canal de Pepe") == other
+
+
+def test_batch_message_offers_one_tap(fresh_db):
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    b1 = draft(**SHOTS_BET)
+    b2 = db.insert_bet(UID, b1["batch_id"], clean_extracted(raw_bet(event="Betis vs Sevilla", home="Betis",
+                                                                      away="Sevilla")))
+    m = bot.batch_message(UID, {"new": [b1["id"], b2], "batch_id": b1["batch_id"], "updated": [],
+                                "dups": 0, "failed": 0})
+    assert "Reconocidas por tus picks: 1 de 2" in m["text"] and "🎯 <b>Gamester</b>" in m["text"]
+    first = m["reply_markup"].inline_keyboard[0][0]
+    assert first.callback_data == "bs:%d" % b1["batch_id"] and "reconocida" in first.text
+
+
+# ── web ──
+from tests.test_web import H, UID as WEB_UID, client  # noqa: E402,F401
+from app import web  # noqa: E402
+
+
+def test_web_drafts_show_the_pick_and_lists_are_read(client, monkeypatch):
+    tid = db.add_tipster(WEB_UID, "Betinum")
+
+    async def fake(images=(), text=""):
+        return [dict(GAMESTER, date="2026-12-02")]
+    monkeypatch.setattr(web, "extract_picks", fake)
+    r = client.post("/api/picks/list", json={"tipster_id": tid, "text": "Barça - Atleti tiros -29,5 @1,72"}, headers=H)
+    assert r.status_code == 200 and r.json()["saved"] == 1
+    b = clean_extracted(raw_bet(**SHOTS_BET))
+    bid = db.insert_bet(WEB_UID, db.new_batch(WEB_UID, "t"), b)
+    d = {x["id"]: x for x in client.get("/api/drafts").json()["bets"]}[bid]
+    assert d["pick"] == {"tipsters": [tid], "sure": True, "channel": ""}
+    r = client.post("/api/drafts/save", json={"items": [{"id": bid, "tipster_id": tid}]}, headers=H)
+    assert r.json()["saved"] == 1 and db.get_bet(WEB_UID, bid)["pick_id"] == 1
+
+
+# ── bot: a forwarded message ──
+import asyncio  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+from types import SimpleNamespace as NS  # noqa: E402
+
+
+def test_forwarded_message_becomes_a_pick(fresh_db, monkeypatch):
+    sent = []
+
+    async def fake_read(images=(), text=""):
+        return [GAMESTER]
+
+    async def fake_reply(message, text, **kw):
+        sent.append((text, kw.get("reply_markup")))
+    monkeypatch.setattr(bot, "extract_picks", fake_read)
+    monkeypatch.setattr(bot, "reply", fake_reply)
+    origin = NS(chat=NS(title="Las Reglas Del Juego", username=None),
+                date=datetime(2026, 12, 2, 14, 22, tzinfo=timezone.utc))
+    msg = NS(forward_origin=origin, from_user=NS(id=UID), photo=None, document=None, media_group_id=None,
+             text=None, caption="🥚🥚 Una apuesta de Gamester.")
+    title, posted = bot._origin(msg)
+    assert title == "Las Reglas Del Juego" and posted == "2026-12-02 15:22"     # Madrid time
+    asyncio.run(bot._save_forward(None, msg, title, posted, [], msg.caption))
+    p = db.get_pick(UID, 1)
+    assert db.tipster(p["tipster_id"])["name"] == "Gamester" and p["home"] == "FC Barcelona"
+    assert sent[0][0].startswith("🎯 <b>Gamester</b> (Las Reglas Del Juego) · FC Barcelona vs Atl. Madrid")
+    # an unknown channel is asked once
+    msg.forward_origin = NS(chat=NS(title="Canal de Pepe", username=None), date=origin.date)
+    asyncio.run(bot._save_forward(None, msg, "Canal de Pepe", posted, [], "x"))
+    assert "¿De qué tipster es este canal?" in sent[1][0]
+
+
+def test_stats_by_channel(fresh_db):
+    from app import stats
+    tid = picks.tipster_named(UID, "BetAlert")
+    for ch, status in (("Divergence LIVE Hard", "won"), ("Betfair Hard", "lost"), ("Betfair Hard", "lost")):
+        b = draft(**dict(SHOTS_BET, status=status, payout=17.2 if status == "won" else 0))
+        db.save_batch(UID, b["batch_id"], tid, only_bet=b["id"])
+        db.update_bet(UID, b["id"], channel=ch)
+    rep = stats.report(UID, tid)
+    ch = {c["name"]: c for c in rep["channels"]}
+    assert ch["Betfair Hard"]["n"] == 2 and ch["Betfair Hard"]["profit"] == -20
+    assert ch["Divergence LIVE Hard"]["profit"] > 0

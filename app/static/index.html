@@ -197,6 +197,12 @@ select.st option { color: var(--ink); background: var(--surface); }
 .qtip:active { transform: scale(.94); }
 .qtips.many .qtip { background: var(--amber-soft); color: var(--amber); }
 .qtips.many .qtip:hover { background: var(--amber); color: var(--surface); }
+.qtip.sug { background: var(--accent); color: var(--accent-ink); }
+.pickbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 12px 16px; border-radius: 12px; background: var(--accent-soft); }
+.pickbar .grow { flex: 1; }
+details.picklist { margin-top: 14px; }
+details.picklist summary { cursor: pointer; font-weight: 600; }
+details.picklist textarea { min-height: 120px; }
 .qtips select { max-width: 9.5em; font-size: 13px; }
 #tip-filters table td { white-space: nowrap; }
 
@@ -338,6 +344,13 @@ select.st option { color: var(--ink); background: var(--surface); }
         <button class="btn primary" id="read-btn">Leer apuestas</button>
       </div>
       <div id="import-msg"></div>
+      <details class="picklist" id="picklist">
+        <summary>🎯 Pegar una lista de picks de un tipster</summary>
+        <p class="muted small">Para los canales que no dejan reenviar (Betinum). Los de Gamester o BetAlert, reenvíalos al bot. Al importar tus apuestas, las que coincidan con un pick salen ya con su tipster.</p>
+        <div class="row" style="margin-bottom:8px"><select id="pl-tip" aria-label="Tipster"></select></div>
+        <textarea id="pl-text" placeholder="Pega aquí la lista (partido, mercado, cuota; con la fecha si la trae)"></textarea>
+        <div class="row" style="margin-top:10px"><button class="btn primary" id="pl-save">Guardar picks</button><span class="muted small" id="pl-msg"></span></div>
+      </details>
     </div>
 
     <h3>Por guardar <span class="muted" id="draft-count"></span></h3>
@@ -366,6 +379,7 @@ select.st option { color: var(--ink); background: var(--surface); }
       <div class="tablewrap" style="box-shadow:none;border:1px solid var(--border)"><table class="cards"></table></div>
     </div>
     <div id="suggestions"></div>
+    <div id="pickbar"></div>
     <div class="tablewrap"><table id="drafts" class="cards"></table></div>
     <div class="dock" id="draft-dock" hidden><div class="dock-in">
       <label><input type="checkbox" id="draft-all"> <span id="dock-count">Marcar todas</span></label>
@@ -420,6 +434,7 @@ select.st option { color: var(--ink); background: var(--surface); }
     </div>
     <div id="ranking"></div>
     <div id="books"></div>
+    <div id="channels"></div>
     <h3>Por mes</h3>
     <div class="tablewrap"><table id="months"></table></div>
   </section>
@@ -696,7 +711,44 @@ async function loadDrafts() {
       <td data-label="Tipster" class="tipcell wide"></td></tr>`).join("") + "</tbody>";
   $$("tbody tr", t).forEach(tr => wireRow(tr, +tr.dataset.id, () => {}));
   renderViews();
+  renderPickBar();
 }
+/* bets a tipster's pick explains: one click saves them all with their tipster */
+function renderPickBar() {
+  const box = $("#pickbar");
+  const sure = drafts.filter(b => b.pick?.sure && tipName(b.pick.tipsters[0]));
+  if (!sure.length) { box.innerHTML = ""; return; }
+  const count = {};
+  sure.forEach(b => { const n = tipName(b.pick.tipsters[0]); count[n] = (count[n] || 0) + 1; });
+  box.innerHTML = `<div class="pickbar"><span class="grow">🎯 <b>${sure.length} de ${drafts.length}</b> reconocidas por tus picks: ${Object.entries(count).map(([n, c]) => `${esc(n)} ${c}`).join(" · ")}</span>
+    <button class="btn primary" id="pick-save">Guardar ${sure.length === 1 ? "la reconocida" : "las " + sure.length}</button></div>`;
+  $("#pick-save").addEventListener("click", () => saveItems(sure.map(b => ({id: b.id, tipster_id: b.pick.tipsters[0]}))));
+}
+/* a tipster's list of picks, pasted */
+function renderPickListTips() {
+  const sel = $("#pl-tip"), cur = sel.value;
+  sel.innerHTML = `<option value="0">¿De qué tipster es la lista?</option>` + tipsters.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("") + `<option value="new">➕ Nuevo tipster…</option>`;
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
+$("#picklist").addEventListener("toggle", renderPickListTips);
+$("#pl-tip").addEventListener("change", async e => {
+  if (e.target.value !== "new") return;
+  const nid = await newTipster();
+  renderPickListTips();
+  e.target.value = nid ? String(nid) : "0";
+});
+$("#pl-save").addEventListener("click", async () => {
+  const tid = +$("#pl-tip").value, text = $("#pl-text").value.trim();
+  if (!tid || !text) return alert("Elige el tipster y pega la lista.");
+  const btn = $("#pl-save");
+  btn.disabled = true; $("#pl-msg").textContent = "Leyendo la lista…";
+  try {
+    const r = await getJSON("/api/picks/list", {method: "POST", json: {tipster_id: tid, text}});
+    $("#pl-msg").textContent = r.saved ? `✓ ${r.saved} pick${r.saved === 1 ? "" : "s"} de ${tipName(tid)} guardados` : "No he encontrado picks en ese texto.";
+    if (r.saved) { $("#pl-text").value = ""; await loadDrafts(); }
+  } catch (e) { $("#pl-msg").textContent = ""; if (e.message !== "401") alert(e.message); }
+  finally { btn.disabled = false; }
+});
 
 function renderViews() {
   // the sport / stake selects list only what the pending bets have
@@ -868,11 +920,16 @@ document.addEventListener("keydown", e => {
 });
 /* one click = saved: the tipsters its filters point to, plus «Otro…» for anyone else */
 function renderTipCell(tr, b, fitted) {
-  const ids = [...new Set(fitted.map(f => f.tipster_id).filter(Boolean))];
+  // the tipster(s) of the pick it comes from first, then those of its filters
+  const fromPick = (b.pick?.tipsters || []).filter(id => tipName(id));
+  const ids = [...new Set([...fromPick, ...fitted.map(f => f.tipster_id).filter(Boolean)])];
   if (b.tipster_id && !ids.includes(b.tipster_id)) ids.unshift(b.tipster_id);
+  const sure = !!b.pick?.sure && fromPick.length > 0;
+  const many = !sure && ids.length > 1;
   const cell = $(".tipcell", tr);
-  cell.innerHTML = `<div class="qtips${ids.length > 1 ? " many" : ""}" ${ids.length > 1 ? 'title="Encaja con varios tipsters: elige tú"' : ""}>` +
-    ids.map(id => `<button class="qtip" data-tip="${id}" title="Guardar como ${esc(tipName(id))}">${esc(tipName(id))}</button>`).join("") +
+  const why = id => fromPick.includes(id) ? `Viene de un pick de ${tipName(id)}${b.pick.channel ? " (" + b.pick.channel + ")" : ""}` : `Guardar como ${tipName(id)}`;
+  cell.innerHTML = `<div class="qtips${many ? " many" : ""}" ${many ? 'title="Encaja con varios tipsters: elige tú"' : ""}>` +
+    ids.map(id => `<button class="qtip${sure && id === fromPick[0] ? " sug" : ""}" data-tip="${id}" title="${esc(why(id))}">${fromPick.includes(id) ? "🎯 " : ""}${esc(tipName(id))}</button>`).join("") +
     `<select aria-label="Otro tipster"><option value="0">${ids.length ? "Otro…" : "Elige tipster…"}</option>` +
     tipsters.filter(t => !ids.includes(t.id)).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("") +
     `<option value="new">➕ Nuevo tipster…</option></select></div>`;
@@ -1038,6 +1095,9 @@ async function loadStats() {
   $("#books").innerHTML = (r.books || []).length > 1 ? `<h3>Por casa</h3><div class="tablewrap"><table>
     <thead><tr><th>Casa</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
     r.books.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
+  $("#channels").innerHTML = (r.channels || []).length > 1 ? `<h3>Por canal</h3><p class="muted small" style="margin-top:0">De qué canal venía el pick de cada apuesta (las reconocidas por un mensaje reenviado).</p><div class="tablewrap"><table>
+    <thead><tr><th>Canal</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
+    r.channels.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
   const maxAbs = Math.max(1, ...r.months.map(m => Math.abs(m.profit)));
   $("#months").innerHTML = `<thead><tr><th>Mes</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="hide-sm"></th><th class="num">Yield</th></tr></thead><tbody>` +
     (r.months.length ? r.months.slice().reverse().map(m => `<tr><td>${m.month === "sin fecha" ? m.month : monthName(m.month)}</td><td class="num">${m.n}</td><td class="num hide-sm">${m.hit_rate.toFixed(1).replace(".", ",")} %</td><td class="num hide-sm">${money(m.staked)}</td>

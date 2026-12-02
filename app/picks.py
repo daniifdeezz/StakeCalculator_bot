@@ -1,0 +1,255 @@
+"""Tipsters' picks, and which pick each new bet comes from.
+
+Picks get in two ways: a message forwarded from the tipster's Telegram channel
+(its channel says whose it is, its date when it was posted), or a list pasted
+in for tipsters whose channel can't be forwarded. When bets are read later
+(screenshot or copied history), each one is looked up among the picks: the
+same match, posted before the bet, in a compatible market. That pick's tipster
+is offered as the bet's, so the user doesn't have to remember it.
+
+Everything here is deterministic: the AI only reads the picks (extract_picks)."""
+
+import re
+from datetime import datetime, timedelta
+
+from . import db
+from .betlogic import norm_text
+from .matching import _token_match, same_team, team_key, teams_of
+
+# Channel title -> tipster, for the channels the user follows. Anything else
+# is asked once.
+KNOWN = [
+    ("Gamester", re.compile(r"gamester|reglas\s+del\s+juego", re.I)),
+    ("Betinum", re.compile(r"betinum", re.I)),
+    ("BetAlert", re.compile(r"betalert|\b(hard|soft|medium)\b|\bdrops\b|\barbs\b|divergence|prelive|"
+                            r"late\s+prematch|teams\s+tracker", re.I)),
+]
+
+EARLY = timedelta(minutes=30)        # clocks differ: a bet "before" the pick by this much still counts
+LATE = timedelta(days=4)             # a bet this long after the pick is not from it
+LIST_BEFORE = timedelta(days=3)      # list picks carry a day (often the match's): bets up to 3 days earlier
+LIST_AFTER = timedelta(days=1)
+
+# Market families, most specific first. Two bets of different families on the
+# same match are different bets (shots vs the winner).
+FAMILIES = [
+    ("shots", re.compile(r"\btiros?\b|remate|\bshots?\b|disparo|\btirs?\b", re.I)),
+    ("corners", re.compile(r"c[oó]rner|esquina", re.I)),
+    ("cards", re.compile(r"tarjeta|\bcards?\b|amonesta", re.I)),
+    ("btts", re.compile(r"ambos\s+(equipos\s+)?marcan|\bbtts\b|both\s+teams", re.I)),
+    ("handicap", re.compile(r"h[aá]ndicap|handicap|\bspread\b|\b[ae]h\b", re.I)),
+    ("total", re.compile(r"m[aá]s\s+de|menos\s+de|\bover\b|\bunder\b|\btotal\b", re.I)),
+    ("winner", re.compile(r"ganador|\b1x2\b|\bx2\b|\b1x\b|home\s+win|away\s+win|\bdraw\b|empate|moneyline|"
+                          r"resultado|doble\s+oportunidad|sin\s+empate|\bdnb\b|\bml\b", re.I)),
+]
+
+
+def guess_tipster(title):
+    for name, rx in KNOWN:
+        if rx.search(title or ""):
+            return name
+    return None
+
+
+def tipster_named(user_id, name):
+    """The user's tipster with that name (any case), created if missing."""
+    for t in db.tipsters(user_id):
+        if t["name"].lower() == name.lower():
+            return t["id"]
+    return db.add_tipster(user_id, name)
+
+
+def tipster_of_channel(user_id, title):
+    """The channel's tipster: remembered, else guessed from its name (and then
+    remembered). None if it has to be asked."""
+    tid = db.channel_tipster(user_id, title)
+    if tid:
+        return tid
+    name = guess_tipster(title)
+    if not name:
+        return None
+    tid = tipster_named(user_id, name)
+    db.set_channel_tipster(user_id, title, tid)
+    return tid
+
+
+def _clean(s):
+    s = (s or "").strip()
+    return s[:120] or None
+
+
+def store(user_id, read, tipster_id, channel, posted_at, text, dated=False):
+    """Save the picks read from one message (or list). `read` is what
+    extract_picks returned; when it found nothing the message is still kept,
+    so it can be matched on its words. Returns the pick ids."""
+    ids = []
+    for p in read or [{}]:
+        when = posted_at
+        if dated and re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.get("date") or ""):
+            when = p["date"]                         # a list: the day written next to the pick
+        home, away = _clean(p.get("home")), _clean(p.get("away"))
+        ids.append(db.add_pick(
+            user_id, tipster_id=tipster_id, channel=channel, posted_at=when,
+            sport=_clean(p.get("sport")), home=home, away=away,
+            event=" vs ".join(x for x in (home, away) if x) or None,
+            market=_clean(p.get("market")), line=p.get("line"), odds=p.get("odds"),
+            text=(text or "")[:2000] or None))
+    return ids
+
+
+# ── matching ────────────────────────────────────────────────────────────
+
+def _parse(s):
+    """(datetime, has_time) of "YYYY-MM-DD[ HH:MM]"; (None, False) if not a date."""
+    s = (s or "").strip()
+    for fmt, timed in (("%Y-%m-%d %H:%M", True), ("%Y-%m-%d", False)):
+        try:
+            return datetime.strptime(s[:16] if timed else s[:10], fmt), timed
+        except ValueError:
+            continue
+    return None, False
+
+
+def bet_time(b):
+    for k in ("placed_at", "kickoff", "created_at"):
+        t, timed = _parse(b.get(k))
+        if t:
+            return t, timed
+    return None, False
+
+
+def in_window(bt, b_timed, p):
+    pt, p_timed = _parse(p["posted_at"])
+    if not (bt and pt):
+        return False
+    if not p_timed:                                   # a list pick: a day
+        return pt.date() - LIST_BEFORE <= bt.date() <= (pt + LIST_AFTER).date()
+    if not b_timed:
+        return pt.date() <= bt.date() <= (pt + LATE).date()
+    return pt - EARLY <= bt <= pt + LATE
+
+
+def families(text):
+    return [name for name, rx in FAMILIES if rx.search(text or "")]
+
+
+def _words(text):
+    return set(norm_text(text).split())
+
+
+def _named_in(team, words):
+    """Every word of the team's name is in the text (written its own way:
+    'Atl.' for 'Atlético', 'CLE' for 'Cleveland')."""
+    quals, core = team_key(team)
+    return bool(core) and all(any(_token_match(t, w) for w in words) for t in core)
+
+
+def same_fixture(b, p):
+    """2: the pick names both teams of the bet's match; 1: found in its text,
+    or the pick names one side of it (tennis, a one-team alert); 0: no."""
+    bh, ba = teams_of(b)
+    if not (bh and ba):
+        return 0
+    ph, pa = p.get("home"), p.get("away")
+    if ph and pa and ((same_team(ph, bh) and same_team(pa, ba)) or (same_team(ph, ba) and same_team(pa, bh))):
+        return 2
+    words = _words(" ".join(x for x in (p.get("text"), ph, pa) if x))
+    if _named_in(bh, words) and _named_in(ba, words):
+        return 1
+    one = ph if ph and not pa else None
+    if one and (same_team(one, bh) or same_team(one, ba)):
+        return 1
+    return 0
+
+
+def market_fit(b, p):
+    """None: the markets are different bets; else a bonus for agreeing."""
+    mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
+    text = p.get("market") or ((p.get("text") or "") if len(p.get("text") or "") < 400 else "")
+    theirs = families(text)
+    if mine and theirs and mine[0] not in theirs:
+        return None
+    score = 1 if mine and theirs else 0
+    if b.get("line") is not None and p.get("line") is not None and abs(abs(b["line"]) - abs(p["line"])) < 0.01:
+        score += 1
+    return score
+
+
+def candidates(b, picks):
+    """[(score, -seconds after the pick, pick)] best first."""
+    bt, timed = bet_time(b)
+    out = []
+    for p in picks:
+        if not p.get("tipster_id") or not in_window(bt, timed, p):
+            continue
+        fx = same_fixture(b, p)
+        if not fx:
+            continue
+        mf = market_fit(b, p)
+        if mf is None:
+            continue
+        pt = _parse(p["posted_at"])[0]
+        out.append((fx * 2 + mf, -abs((bt - pt).total_seconds()), p))
+    out.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return out
+
+
+def suggestions(user_id, bets):
+    """{bet id: {tipster_id, pick_id, channel, sure, others}} for the bets a
+    pick explains. `sure` is False when picks of several tipsters fit equally
+    well (then `others` lists them all, best first)."""
+    bets = [b for b in bets if b.get("event") or b.get("home")]
+    times = [t for t in (bet_time(b)[0] for b in bets) if t]
+    if not times:
+        return {}
+    start = (min(times) - LATE - timedelta(days=1)).strftime("%Y-%m-%d")
+    end = (max(times) + LIST_BEFORE + timedelta(days=1)).strftime("%Y-%m-%d 23:59")
+    picks = db.picks_between(user_id, start, end)
+    if not picks:
+        return {}
+    out = {}
+    for b in bets:
+        c = candidates(b, picks)
+        if not c:
+            continue
+        top = c[0]
+        tips = []
+        for score, _, p in c:
+            if p["tipster_id"] not in tips:
+                tips.append(p["tipster_id"])
+        rivals = [x for x in c[1:] if x[2]["tipster_id"] != top[2]["tipster_id"] and x[0] == top[0]]
+        out[b["id"]] = {"tipster_id": top[2]["tipster_id"], "pick_id": top[2]["id"],
+                        "channel": top[2].get("channel"), "sure": not rivals,
+                        "others": tips if rivals else [top[2]["tipster_id"]]}
+    return out
+
+
+def stamp(user_id, bet_ids):
+    """Saved bets whose tipster is the one a pick pointed to keep that pick and
+    its channel (stats per BetAlert channel)."""
+    bets = [b for b in (db.get_bet(user_id, i) for i in bet_ids) if b and b.get("tipster_id")]
+    sugg = suggestions(user_id, bets)
+    picks = None
+    for b in bets:
+        s = sugg.get(b["id"])
+        if not s or b["tipster_id"] not in s["others"]:
+            continue
+        pick_id, channel = s["pick_id"], s["channel"]
+        if s["tipster_id"] != b["tipster_id"]:          # chose the other tipster: its own pick
+            picks = picks if picks is not None else db.picks_between(user_id, "0000", "9999")
+            mine = [p for _, _, p in candidates(b, picks) if p["tipster_id"] == b["tipster_id"]]
+            if not mine:
+                continue
+            pick_id, channel = mine[0]["id"], mine[0].get("channel")
+        db.update_bet(user_id, b["id"], pick_id=pick_id, channel=channel)
+
+
+def describe(p):
+    """One line: 'FC Barcelona vs Atl. Madrid · Número de tiros Menos de 29,5 @ 1.72'."""
+    parts = [p.get("event") or ""]
+    if p.get("market"):
+        parts.append(p["market"])
+    line = " · ".join(x for x in parts if x)
+    if p.get("odds"):
+        line += " @ %s" % ("%.2f" % p["odds"]).rstrip("0").rstrip(".")
+    return line

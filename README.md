@@ -55,6 +55,28 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   es un botón que abre su ficha (resultado, tipster, borrar). Filtros
   Pendientes / Resueltas / Todas, por mes, por tipster y por texto.
   `/pendientes` abre directamente las pendientes; `/buscar madrid` busca.
+- **Picks de tipsters (saber de quién es cada apuesta sin acordarte):**
+  - **Gamester, BetAlert y cualquier canal que deje reenviar:** cuando apuestes
+    un pick o una alerta, **reenvíaselo al bot** (mantener pulsado → Reenviar).
+    El bot lo guarda como *pick* (no como apuesta) con su canal y la hora a la
+    que se publicó, y contesta «🎯 Gamester · Barcelona vs Atl. Madrid · tiros
+    Menos de 29,5». Sabe solo que «GAMESTER» y «Las Reglas Del Juego» son de
+    Gamester y que los canales de BetAlert (Divergence, Drops, ARBS, Betfair
+    Hard…) son de BetAlert; un canal que no conoce te lo pregunta una vez.
+  - **Betinum y canales que no dejan reenviar:** `/lista Betinum` y pega la
+    lista (o en la web: Importar → «🎯 Pegar una lista de picks»).
+  - **Al importar tus apuestas** (captura o historial), cada una se busca entre
+    los picks: el mismo partido (aunque cada uno escriba los equipos a su
+    manera), publicado antes de apostar (hasta 4 días; en las listas, el día
+    que trae cada pick) y del mismo tipo de mercado (tiros, córners, tarjetas,
+    totales, hándicap, ganador). Las reconocidas salen con 🎯 y su tipster, y
+    un solo botón **«✅ Guardar las N reconocidas»** las guarda todas; luego te
+    pregunta solo por el resto. Si dos tipsters dieron lo mismo, te pregunta
+    entre los dos. En la web, la barra «🎯 N reconocidas → Guardar» y el
+    tipster sugerido el primero en cada fila.
+  - **Por canal:** cada apuesta reconocida recuerda de qué canal venía. En
+    Estadísticas (bot y web) sale la tabla «Por canal», para ver qué canales
+    de BetAlert te dan dinero.
 - `/exportar` → un CSV por tipster y mes. `/exportar todo`, `/exportar oct`.
 - La **fecha** guardada es la de la apuesta (sale en cada tarjeta con 📅).
   Si no aparece en el ticket se avisa con ⚠️; corrígela con

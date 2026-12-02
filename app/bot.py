@@ -12,12 +12,12 @@ from telegram.ext import (
     ContextTypes, MessageHandler, TypeHandler, filters,
 )
 
-from . import browse, db, service, stats_view, web
+from . import browse, db, picks, service, stats_view, web
 from .betlogic import STATUS_ES, dedup_key, parse_date
-from .config import ALLOWED_USERS, PUBLIC_URL, now_local
+from .config import ALLOWED_USERS, LOCAL_TZ, PUBLIC_URL, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
-from .extract import ExtractError, chunk_text
+from .extract import ExtractError, chunk_text, extract_picks
 from .ui import esc, fmt_bet, fmt_cluster, money, reply, tipster_keyboard
 
 log = logging.getLogger(__name__)
@@ -41,6 +41,9 @@ HELP = (
     "Varias apuestas al mismo partido: si alguna no muestra el partido (Betfair lo pliega), uso el de las demás "
     "de la captura y te lo marco con ⚠️. Mejor aún: despliega «Mostrar información de selección» antes de la captura.\n"
     "Cuando se resuelvan, mándame la captura o el historial otra vez y las actualizo.\n"
+    "🎯 <b>Picks de tipsters</b>: cuando apuestes algo de un canal de Telegram (Gamester, BetAlert…), "
+    "<b>reenvíamelo</b>. Al pegar después el historial, esas apuestas salen ya con su tipster. "
+    "Si un canal no deja reenviar (Betinum), pega su lista con /lista.\n"
     "📋 <b>Historial completo</b>: copia toda la página de Mis apuestas (p. ej. Betfair en la web) y pégala aquí "
     "aunque sea muy larga. Las que ya tengas se reconocen y no se duplican; las pendientes que ya estén "
     "resueltas se actualizan.\n\n"
@@ -56,6 +59,7 @@ HELP = (
     "/separar 4 — deshacer un grupo\n"
     "/editar 12 cuota 2.10 — corregir (fecha, cuota, stake, estado, pago, seleccion, partido, tipster, casa)\n"
     "/borrar 12 — eliminar una apuesta\n"
+    "/lista — pegar una lista de picks de un tipster (para los canales que no dejan reenviar)\n"
     "/tipsters, /nuevotipster Nombre, /borrartipster Nombre\n"
     "/estadisticas — beneficio, yield, racha y gráfica por tipster "
     "(<code>/estadisticas pepe</code> para uno)\n"
@@ -133,19 +137,47 @@ def plural(n, word):
     return "%d %s%s" % (n, word, "" if n == 1 else "s")
 
 
-def render_clusters(clusters, title, limit=LIST_MAX):
+def pick_tag(user_id, s):
+    """'🎯 Gamester' / '🎯 BetAlert · Divergence LIVE Hard' / '🎯 ¿Gamester o BetAlert?'"""
+    if not s:
+        return ""
+    names = [(db.tipster(t) or {}).get("name", "?") for t in s["others"]]
+    if not s["sure"]:
+        return "🎯 ¿%s?" % esc(" o ".join(names))
+    ch = s.get("channel")
+    return "🎯 <b>%s</b>%s" % (esc(names[0]), " · " + esc(ch) if ch and ch.lower() != names[0].lower() else "")
+
+
+def render_clusters(clusters, title, limit=LIST_MAX, tags=None):
     """Blocks for a list of clusters: a lone bet as its card, several bets
-    as the one bet they are/will be. Stops after `limit` bets."""
+    as the one bet they are/will be. Stops after `limit` bets. `tags`: a
+    line to add under a bet (bet id -> text), e.g. the tipster of its pick."""
+    tags = tags or {}
     out, shown = [], 0
     for cl in clusters:
         if shown >= limit:
             out.append("… y %d más" % (sum(len(c) for c in clusters) - shown))
             break
         if len(cl) == 1:
-            out.append(fmt_bet(cl[0]))
+            block = fmt_bet(cl[0])
         else:
-            out.append(fmt_cluster(cl, service.group_shape(cl)[1], title))
+            block = fmt_cluster(cl, service.group_shape(cl)[1], title)
+        tag = next((tags[b["id"]] for b in cl if tags.get(b["id"])), "")
+        out.append(block + ("\n    " + tag if tag else ""))
         shown += len(cl)
+    return out
+
+
+def recognised(user_id, clusters):
+    """[(cluster, suggestion)] for the clusters a pick explains: the
+    suggestion of any of its lines, a sure one first."""
+    flat = [b for cl in clusters for b in cl]
+    sugg = picks.suggestions(user_id, flat)
+    out = []
+    for cl in clusters:
+        found = [sugg[b["id"]] for b in cl if b["id"] in sugg]
+        if found:
+            out.append((cl, next((x for x in found if x["sure"]), found[0])))
     return out
 
 
@@ -185,15 +217,27 @@ def batch_message(user_id, res):
         if unpriced:
             parts.append("<i>%s la cuota (el historial no la muestra): tras elegir el tipster te la pido.</i>"
                          % ("%d no traen" % unpriced if unpriced > 1 else "1 no trae"))
+    rec = []
     if bets:
         clusters = service.preview_clusters(user_id, res["new"])
+        rec = recognised(user_id, clusters)
         head = ("🧾 <b>%s</b>" % ("1 apuesta nueva" if len(bets) == 1 else "%d apuestas nuevas" % len(bets))
                 if not res.get("history") else "\n<b>Las que faltaban</b>")
         if len(clusters) < len(bets):
             head += " → <b>%s en Bet-Analytix</b>\n<i>Las del mismo partido, mercado y lado se unen en una.</i>" % (
                 plural(len(clusters), "apuesta"))
+        sure = [(cl, s) for cl, s in rec if s["sure"]]
+        if rec:
+            count = {}
+            for cl, s in sure:
+                name = (db.tipster(s["tipster_id"]) or {}).get("name", "?")
+                count[name] = count.get(name, 0) + 1
+            head += "\n🎯 <b>Reconocidas por tus picks: %d de %d</b>%s" % (
+                len(sure), len(clusters), " (" + " · ".join("%s %d" % (esc(k), v) for k, v in count.items()) + ")"
+                if count else "")
         parts.append(head + "\n")
-        parts.extend(render_clusters(clusters, "🔗 <b>Se unirán en una</b>"))
+        tags = {cl[0]["id"]: pick_tag(user_id, s) for cl, s in rec}
+        parts.extend(render_clusters(clusters, "🔗 <b>Se unirán en una</b>", tags=tags))
     if res["updated"]:
         parts.append("\n🔄 <b>Actualizadas</b>: " + ", ".join(
             "#%d %s → %s" % (i, STATUS_ES[o], STATUS_ES[n]) for i, o, n in res["updated"]))
@@ -208,7 +252,14 @@ def batch_message(user_id, res):
     if not bets:
         return {"text": "\n".join(parts)}
     bid = res["batch_id"]
-    parts.append("\n¿De qué tipster %s?" % ("es" if len(bets) == 1 else "son"))
+    sure = [cl for cl, s in rec if s["sure"]]
+    if sure and len(sure) == len(clusters):
+        parts.append("\nTodas reconocidas: pulsa ✅ para guardarlas, o elige un tipster para todas.")
+    elif sure:
+        parts.append("\nPulsa ✅ para guardar las reconocidas; luego te pregunto por el resto. "
+                     "O elige un tipster para todas.")
+    else:
+        parts.append("\n¿De qué tipster %s?" % ("es" if len(bets) == 1 else "son"))
     if len(clusters) > 8:
         parts.append("<i>Si son de tipsters distintos, es más cómodo asignarlos en la tabla de /web.</i>")
     extra = [[InlineKeyboardButton("➕ Nuevo tipster", callback_data="bn:%d" % bid)]]
@@ -216,8 +267,14 @@ def batch_message(user_id, res):
     if len(bets) > 1:
         last.insert(0, InlineKeyboardButton("📝 Uno a uno", callback_data="b1:%d" % bid))
     extra.append(last)
-    return {"text": "\n".join(parts),
-            "reply_markup": tipster_keyboard(user_id, "bt:%d" % bid, extra)}
+    kb = tipster_keyboard(user_id, "bt:%d" % bid, extra)
+    if sure:
+        n = sum(len(cl) for cl in sure)
+        top = [[InlineKeyboardButton("✅ Guardar %s" % ("la reconocida" if n == 1 else "las %d reconocidas" % len(sure))
+                                     if len(sure) < len(clusters) else "✅ Guardar con su tipster",
+                                     callback_data="bs:%d" % bid)]]
+        kb = InlineKeyboardMarkup(top + list(kb.inline_keyboard))
+    return {"text": "\n".join(parts), "reply_markup": kb}
 
 
 async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -265,6 +322,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     user_id = msg.from_user.id
     pending = context.user_data.pop("await", None)
+    if pending and pending[0] == "picklist":
+        _collect_list(context, msg, pending)
+        return
     if pending:
         await _answer_prompt(update, context, pending)
         return
@@ -311,6 +371,20 @@ async def _answer_prompt(update, context, pending):
             await reply(msg, "Ya estaban guardadas o descartadas.")
             return
         await _after_save(context, msg.chat_id, user_id, ids, value)
+    elif kind == "tipster_pick":
+        pick = db.get_pick(user_id, pending[1])
+        if not value or not pick:
+            await reply(msg, "Cancelado.")
+            return
+        _assign_pick(user_id, pick, db.add_tipster(user_id, value))
+        await reply(msg, **pick_message(user_id, db.get_pick(user_id, pick["id"])))
+    elif kind == "tipster_list":
+        if not value:
+            await reply(msg, "Nombre vacío; cancelado.")
+            return
+        tid = db.add_tipster(user_id, value)
+        context.user_data["await"] = ("picklist", tid)
+        await reply(msg, "📋 Pega ahora la lista de <b>%s</b>." % esc(value))
     elif kind == "search":
         await browse.search_answer(msg, context, value)
     elif kind == "odds":
@@ -362,6 +436,192 @@ def _num(s):
         return None
 
 
+# ── tipsters' picks ─────────────────────────────────────────────────────
+# A message forwarded from a tipster's channel is a pick, not a bet: it is
+# kept, and the bets read later are matched against it (see picks.py).
+
+def _origin(msg):
+    """(channel/sender name, posted at as local "YYYY-MM-DD HH:MM")."""
+    o = msg.forward_origin
+    title = ""
+    for attr in ("chat", "sender_chat"):
+        chat = getattr(o, attr, None)
+        if chat is not None:
+            title = chat.title or chat.username or ""
+            break
+    if not title and getattr(o, "sender_user", None) is not None:
+        title = o.sender_user.full_name
+    if not title:
+        title = getattr(o, "sender_user_name", "") or "Reenviado"
+    when = o.date
+    if when.tzinfo is not None and LOCAL_TZ is not None:
+        when = when.astimezone(LOCAL_TZ).replace(tzinfo=None)
+    return title[:80], when.strftime("%Y-%m-%d %H:%M")
+
+
+def _pick_keyboard(user_id, pick_id):
+    return tipster_keyboard(user_id, "pq:%d" % pick_id, [[
+        InlineKeyboardButton("➕ Nuevo tipster", callback_data="pqn:%d" % pick_id),
+        InlineKeyboardButton("🗑 No es un pick", callback_data="pd:%d" % pick_id)]])
+
+
+def _assign_pick(user_id, pick, tipster_id):
+    if pick.get("channel"):
+        db.set_channel_tipster(user_id, pick["channel"], tipster_id)   # its other picks too, and the next ones
+    else:
+        db.set_pick_tipster(user_id, pick["id"], tipster_id)
+
+
+def pick_message(user_id, pick, more=0):
+    what = picks.describe(pick) or "<i>no veo el partido: lo buscaré por el texto</i>"
+    what = esc(what) if picks.describe(pick) else what
+    if more:
+        what += " <i>(+%d más)</i>" % more
+    if not pick.get("tipster_id"):
+        return {"text": "🎯 Pick de <b>%s</b>: %s\n\n¿De qué tipster es este canal? Te lo pregunto solo esta vez."
+                        % (esc(pick.get("channel") or "?"), what),
+                "reply_markup": _pick_keyboard(user_id, pick["id"])}
+    name = (db.tipster(pick["tipster_id"]) or {}).get("name", "?")
+    ch = pick.get("channel") or ""
+    return {"text": "🎯 <b>%s</b>%s · %s" % (esc(name), " (%s)" % esc(ch) if ch and ch.lower() != name.lower() else "", what),
+            "reply_markup": InlineKeyboardMarkup([[InlineKeyboardButton(
+                "✏️ No es de %s" % name[:30], callback_data="pt:%d" % pick["id"])]])}
+
+
+async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    me = getattr(msg.forward_origin, "sender_user", None)
+    if me is not None and me.id == msg.from_user.id:      # your own message (e.g. from Saved Messages): a bet
+        await (on_photo(update, context) if msg.photo or msg.document else on_text(update, context))
+        return
+    title, posted = _origin(msg)
+    image = None
+    if msg.photo:
+        image = (bytes(await (await context.bot.get_file(msg.photo[-1].file_id)).download_as_bytearray()), "image/jpeg")
+    elif msg.document and (msg.document.mime_type or "").startswith("image/"):
+        image = (bytes(await (await context.bot.get_file(msg.document.file_id)).download_as_bytearray()),
+                 msg.document.mime_type)
+    text = msg.text or msg.caption or ""
+    if not msg.media_group_id:
+        await _save_forward(context, msg, title, posted, [image] if image else [], text)
+        return
+    # an album: its photos come as separate messages, the caption on one
+    albums = context.application.bot_data.setdefault("fwd_albums", {})
+    album = albums.get(msg.media_group_id)
+    if album:
+        album["images"] += [image] if image else []
+        album["text"] = album["text"] or text
+        return
+    albums[msg.media_group_id] = {"images": [image] if image else [], "text": text}
+
+    async def flush(mgid=msg.media_group_id):
+        await asyncio.sleep(ALBUM_WAIT)
+        a = albums.pop(mgid)
+        await _save_forward(context, msg, title, posted, a["images"], a["text"])
+    context.application.create_task(flush())
+
+
+async def _save_forward(context, msg, title, posted, images, text):
+    user_id = msg.from_user.id
+    tid = picks.tipster_of_channel(user_id, title)
+    try:
+        read = await extract_picks(images=images, text=text)
+    except Exception as e:                      # still kept: it is matched on its words
+        log.warning("pick not read: %s", e)
+        read = []
+    ids = picks.store(user_id, read, tid, title, posted, text)
+    await reply(msg, **pick_message(user_id, db.get_pick(user_id, ids[0]), more=len(ids) - 1))
+
+
+async def cmd_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/lista [tipster]: the next message(s) are a list of that tipster's picks."""
+    user_id = update.message.from_user.id
+    name = " ".join(context.args or []).strip()
+    if name:
+        tid = picks.tipster_named(user_id, name)
+        context.user_data["await"] = ("picklist", tid)
+        await reply(update.message, "📋 Pega ahora la lista de <b>%s</b> (puede ser larga)." % esc(
+            db.tipster(tid)["name"]))
+        return
+    await reply(update.message, "📋 ¿De qué tipster es la lista?", reply_markup=tipster_keyboard(
+        user_id, "pl", [[InlineKeyboardButton("➕ Nuevo tipster", callback_data="pln")]]))
+
+
+def _collect_list(context, msg, pending):
+    """A pasted list may come in several messages: wait for the last one."""
+    context.user_data["await"] = pending                # the next piece goes here too
+    box = context.chat_data.setdefault("plist", {"parts": [], "ver": 0})
+    box["parts"].append(msg.text or "")
+    box["ver"] += 1
+    ver = box["ver"]
+
+    async def flush():
+        await asyncio.sleep(PASTE_WAIT)
+        if box["ver"] != ver:
+            return
+        full = "\n".join(box["parts"])
+        box["parts"] = []
+        context.user_data.pop("await", None)
+        await _save_list(context, msg, pending[1], full)
+    context.application.create_task(flush())
+
+
+async def _save_list(context, msg, tipster_id, text):
+    user_id = msg.from_user.id
+    name = (db.tipster(tipster_id) or {}).get("name", "?")
+    status = await msg.reply_text("⏳ Leyendo la lista…")
+    try:
+        read = await extract_picks(text=text)
+    except Exception as e:
+        log.warning("list not read: %s", e)
+        await status.edit_text("❌ No he podido leer la lista. Vuelve a probar con /lista.")
+        return
+    read = [p for p in read if p.get("home")]
+    if not read:
+        await status.edit_text("No he encontrado picks en ese texto.")
+        return
+    today = now_local().strftime("%Y-%m-%d")
+    picks.store(user_id, read, tipster_id, None, today, None, dated=True)
+    days = sorted({p.get("date") or today for p in read})
+    dm = lambda d: "%s/%s" % (d[8:10], d[5:7])
+    span = dm(days[0]) if len(days) == 1 else "del %s al %s" % (dm(days[0]), dm(days[-1]))
+    lines = ["• " + esc(picks.describe(dict(p, event=" vs ".join(x for x in (p.get("home"), p.get("away")) if x))))
+             for p in read[:15]]
+    await status.edit_text("📋 <b>%s</b> de %s guardados (%s)\n%s%s" % (
+        plural(len(read), "pick"), esc(name), span,
+        "\n".join(lines), "\n…" if len(read) > 15 else ""), parse_mode=ParseMode.HTML)
+
+
+async def _save_recognised(context, q, user_id, batch_id):
+    drafts = db.bets_where(user_id, "batch_id=? AND state='draft'", (batch_id,))
+    clusters = service.preview_clusters(user_id, [b["id"] for b in drafts])
+    saved, count = [], {}
+    for cl, s in recognised(user_id, clusters):
+        if not s["sure"]:
+            continue
+        ids = _save_cluster(user_id, batch_id, cl[0]["id"], s["tipster_id"])
+        if ids:
+            saved += ids
+            name = (db.tipster(s["tipster_id"]) or {}).get("name", "?")
+            count[name] = count.get(name, 0) + 1
+    if not saved:
+        await q.edit_message_text("Ya estaban guardadas o descartadas.")
+        return
+    picks.stamp(user_id, saved)
+    merged = service.auto_merge(user_id, saved)
+    text = "✅ <b>%s</b>: %s" % (plural(sum(count.values()), "guardada"),
+                                " · ".join("%s %d" % (esc(k), v) for k, v in count.items()))
+    if merged:
+        text += "\n🔗 %d unida%s con otras líneas del mismo partido" % (len(merged), "" if len(merged) == 1 else "s")
+    await q.edit_message_text(text, parse_mode=ParseMode.HTML)
+    left = [b["id"] for b in db.bets_where(user_id, "batch_id=? AND state='draft'", (batch_id,))]
+    if left:
+        m = batch_message(user_id, {"new": left, "batch_id": batch_id, "updated": [], "dups": 0, "failed": 0})
+        m["text"] = "<b>Quedan estas</b> (sin pick reconocido):\n\n" + m["text"].split("\n", 1)[1]
+        await context.bot.send_message(q.message.chat_id, parse_mode=ParseMode.HTML, **m)
+    await _send_suggestions(context, q.message.chat_id, user_id, saved)
+
+
 # ── tipster assignment & grouping ───────────────────────────────────────
 
 def odds_button(b):
@@ -373,6 +633,7 @@ def saved_view(user_id, saved_ids, tipster_name):
     """Merge the saved bets with their other lines on the same match, then
     describe the result grouped exactly as it goes to Bet-Analytix, with a
     'Separar' button per merged bet."""
+    picks.stamp(user_id, saved_ids)
     merged = service.auto_merge(user_id, saved_ids)
     clusters, seen = [], set()
     for b in (db.get_bet(user_id, i) for i in saved_ids):
@@ -479,16 +740,24 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         batch_id = int(parts[1])
         await q.edit_message_reply_markup(None)
         drafts = [b["id"] for b in db.bets_where(user_id, "batch_id=? AND state='draft'", (batch_id,))]
-        for cl in service.preview_clusters(user_id, drafts):
+        clusters = service.preview_clusters(user_id, drafts)
+        found = {id(cl): s for cl, s in recognised(user_id, clusters)}
+        for cl in clusters:
             anchor = cl[0]["id"]
             extra = [[InlineKeyboardButton("➕ Nuevo", callback_data="tcn:%d:%d" % (anchor, batch_id)),
                       InlineKeyboardButton("🗑", callback_data="tcd:%d:%d" % (anchor, batch_id))]]
-            text = render_clusters([cl], "🔗 <b>Se unirán en una</b>")[0]
+            s = found.get(id(cl))
+            text = render_clusters([cl], "🔗 <b>Se unirán en una</b>",
+                                   tags={anchor: pick_tag(user_id, s)} if s else None)[0]
             if len(cl) > 1:
                 text += "\n\n¿De qué tipster es esta apuesta? (vale para sus %d líneas)" % len(cl)
-            await context.bot.send_message(
-                q.message.chat_id, text, parse_mode=ParseMode.HTML,
-                reply_markup=tipster_keyboard(user_id, "tc:%d:%d" % (anchor, batch_id), extra))
+            kb = tipster_keyboard(user_id, "tc:%d:%d" % (anchor, batch_id), extra)
+            if s:                                       # the pick's tipster(s) first
+                kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "🎯 " + (db.tipster(t) or {}).get("name", "?"),
+                    callback_data="tc:%d:%d:%d" % (anchor, batch_id, t)) for t in s["others"][:3]]]
+                    + list(kb.inline_keyboard))
+            await context.bot.send_message(q.message.chat_id, text, parse_mode=ParseMode.HTML, reply_markup=kb)
     elif op == "tc":                     # one card (a bet, or the lines merged with it) -> tipster
         anchor, batch_id, tid = int(parts[1]), int(parts[2]), int(parts[3])
         ids = _save_cluster(user_id, batch_id, anchor, tid)
@@ -516,6 +785,32 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "td":
         db.discard(user_id, [int(parts[1])])
         await q.edit_message_text("🗑 Descartada.")
+    elif op == "bs":                     # the bets a pick explains -> that pick's tipster
+        await _save_recognised(context, q, user_id, int(parts[1]))
+    elif op == "pq":                     # the channel of pick X is tipster T's
+        pick = db.get_pick(user_id, int(parts[1]))
+        if not pick:
+            await q.edit_message_text("Ese pick ya no existe.")
+            return
+        _assign_pick(user_id, pick, int(parts[2]))
+        await q.edit_message_text(**pick_message(user_id, db.get_pick(user_id, pick["id"])), parse_mode=ParseMode.HTML)
+    elif op == "pqn":
+        context.user_data["await"] = ("tipster_pick", int(parts[1]))
+        await q.message.reply_text("Escribe el nombre del tipster:")
+    elif op == "pt":                     # "not this tipster": choose another
+        pick = db.get_pick(user_id, int(parts[1]))
+        if pick:
+            await q.edit_message_reply_markup(_pick_keyboard(user_id, pick["id"]))
+    elif op == "pd":
+        db.delete_pick(user_id, int(parts[1]))
+        await q.edit_message_text("🗑 Pick borrado.")
+    elif op == "pl":                     # /lista: the list's tipster
+        context.user_data["await"] = ("picklist", int(parts[1]))
+        await q.edit_message_text("📋 Pega ahora la lista de <b>%s</b> (puede ser larga)." % esc(
+            (db.tipster(int(parts[1])) or {}).get("name", "?")), parse_mode=ParseMode.HTML)
+    elif op == "pln":
+        context.user_data["await"] = ("tipster_list",)
+        await q.message.reply_text("Escribe el nombre del tipster:")
     elif op == "ga":
         ids = [int(x) for x in parts[1].split("-")]
         try:
@@ -766,6 +1061,7 @@ COMMANDS = [
     ("borrar", "Eliminar una apuesta"), ("tipsters", "Ver tipsters"),
     ("nuevotipster", "Crear tipster"), ("borrartipster", "Archivar tipster"),
     ("estadisticas", "Estadísticas por tipster"), ("web", "Abrir el panel web"),
+    ("lista", "Pegar una lista de picks de un tipster"),
     ("backup", "Copia de la base de datos"),
     ("borrartodo", "Borrar todas las apuestas"),
     ("ayuda", "Cómo funciona"),
@@ -784,12 +1080,15 @@ def build_application(token, updater=True):
                      ("tipsters", cmd_tipsters), ("nuevotipster", cmd_add_tipster),
                      ("borrartipster", cmd_del_tipster), ("estadisticas", stats_view.cmd_stats),
                      ("stats", stats_view.cmd_stats), ("resumen", stats_view.cmd_stats),
-                     ("web", cmd_web),
+                     ("web", cmd_web), ("lista", cmd_list),
                      ("backup", cmd_backup), ("borrartodo", cmd_wipe)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(browse.on_browse, pattern=r"^l"))
     app.add_handler(CallbackQueryHandler(stats_view.on_stats, pattern=r"^es:"))
     app.add_handler(CallbackQueryHandler(on_callback))
+    # forwarded from a tipster's channel: a pick, not a bet (before the photo / text handlers)
+    app.add_handler(MessageHandler(filters.FORWARDED & (filters.PHOTO | filters.Document.IMAGE | filters.TEXT
+                                                        | filters.CAPTION), on_forward))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
     app.add_handler(MessageHandler(
         filters.Document.MimeType("text/plain") | filters.Document.MimeType("text/csv")
