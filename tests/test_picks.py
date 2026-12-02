@@ -212,3 +212,21 @@ def test_image_pick_first_and_ladder_kept(fresh_db, monkeypatch):
     m = bot.pick_message(UID, db.get_pick(UID, ids[0]), extra=[db.get_pick(UID, ids[1])])
     assert "Leverkusen vs Leipzig · Remates: Nusa 1+, Baumgartner 2+ @ 1.72" in m["text"]
     assert "➕ Escalera: 3 de Baumgartner, 2 de Nusa, 1 de Baku @ 5.3" in m["text"]
+
+
+def test_forwarding_again_replaces_and_delete_button(fresh_db, monkeypatch):
+    async def fake_read(images=(), text=""):
+        return [GAMESTER]
+    sent = []
+
+    async def fake_reply(message, text, **kw):
+        sent.append(kw.get("reply_markup"))
+    monkeypatch.setattr(bot, "extract_picks", fake_read)
+    monkeypatch.setattr(bot, "reply", fake_reply)
+    msg = NS(from_user=NS(id=UID))
+    for _ in range(2):
+        asyncio.run(bot._save_forward(None, msg, "GAMESTER🦈", "2026-12-02 15:22", [], "x"))
+    assert len(db.recent_picks(UID)) == 1
+    assert sent[-1].inline_keyboard[0][1].callback_data.startswith("pdm:")
+    p = db.recent_picks(UID)[0]
+    assert db.delete_message_picks(UID, p["channel"], p["posted_at"]) == 1

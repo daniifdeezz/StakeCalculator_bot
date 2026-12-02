@@ -485,8 +485,9 @@ def pick_message(user_id, pick, extra=()):
     name = (db.tipster(pick["tipster_id"]) or {}).get("name", "?")
     ch = pick.get("channel") or ""
     return {"text": "🎯 <b>%s</b>%s · %s" % (esc(name), " (%s)" % esc(ch) if ch and ch.lower() != name.lower() else "", what),
-            "reply_markup": InlineKeyboardMarkup([[InlineKeyboardButton(
-                "✏️ No es de %s" % name[:30], callback_data="pt:%d" % pick["id"])]])}
+            "reply_markup": InlineKeyboardMarkup([[
+                InlineKeyboardButton("✏️ No es de %s" % name[:30], callback_data="pt:%d" % pick["id"]),
+                InlineKeyboardButton("🗑 Borrar", callback_data="pdm:%d" % pick["id"])]])}
 
 
 async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -525,6 +526,8 @@ async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def _save_forward(context, msg, title, posted, images, text):
     user_id = msg.from_user.id
     tid = picks.tipster_of_channel(user_id, title)
+    # the same message forwarded again replaces what it saved before
+    db.delete_message_picks(user_id, title, posted)
     try:
         read = await extract_picks(images=images, text=text)
     except Exception as e:                      # still kept: it is matched on its words
@@ -806,6 +809,11 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "pd":
         db.delete_pick(user_id, int(parts[1]))
         await q.edit_message_text("🗑 Pick borrado.")
+    elif op == "pdm":                    # every pick of that forwarded message
+        pick = db.get_pick(user_id, int(parts[1]))
+        n = db.delete_message_picks(user_id, pick["channel"], pick["posted_at"]) if pick and pick.get("channel") \
+            else db.delete_pick(user_id, int(parts[1]))
+        await q.edit_message_text("🗑 Borrado%s." % (" (%d picks)" % n if n > 1 else "") if n else "Ya estaba borrado.")
     elif op == "pl":                     # /lista: the list's tipster
         context.user_data["await"] = ("picklist", int(parts[1]))
         await q.edit_message_text("📋 Pega ahora la lista de <b>%s</b> (puede ser larga)." % esc(

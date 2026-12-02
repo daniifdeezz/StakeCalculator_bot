@@ -601,6 +601,13 @@ def recent_picks(user_id, limit=50):
             "SELECT * FROM picks WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))]
 
 
+def delete_message_picks(user_id, channel, posted_at):
+    """Every pick of one forwarded message (same channel, same time)."""
+    with conn() as c:
+        return c.execute("DELETE FROM picks WHERE user_id=? AND channel=? AND posted_at=?",
+                         (user_id, channel, posted_at)).rowcount
+
+
 def set_pick_tipster(user_id, pick_id, tipster_id):
     with conn() as c:
         c.execute("UPDATE picks SET tipster_id=? WHERE id=? AND user_id=?", (tipster_id, pick_id, user_id))
