@@ -311,10 +311,11 @@ def _kind(b, p):
 
 
 def _doubts(user_id, bets, times, out, tops):
-    """One pick, two bets of its match of different kinds ("Goztepe más de 2.5"
-    and the match's "más de 3.5"): the one that fits it best is its; the other
-    is left in doubt, for you to look at, never saved with it on its own.
-    Two lines of the same market (a handicap split in -1 and -2) both stay."""
+    """One pick, several bets of its match: the one that fits it best is its
+    ("Goztepe más de 2.5" for "Goztepe over 2.5", not the match's "más de
+    3.5"); any that fits it worse is left in doubt, for you to look at, never
+    saved with it on its own. Lines of the same market and side (a handicap
+    split in -1.5 and -2.5) are one bet, merged: they stay."""
     sure = {bid for bid, s in out.items() if s["sure"]}
     if not sure:
         return
@@ -331,9 +332,11 @@ def _doubts(user_id, bets, times, out, tops):
         bt = bet_time(b)[0]
         near = timed[bisect_left(keys, bt - timedelta(days=1)):bisect_right(keys, bt + timedelta(days=1))]
         for o in (pool[i] for _, i in near):
-            if o["id"] == bid or (b.get("group_id") and o.get("group_id") == b["group_id"]) \
-                    or _kind(o, p) == _kind(b, p):
+            if o["id"] == bid or (b.get("group_id") and o.get("group_id") == b["group_id"]):
                 continue
+            if _kind(o, p) == _kind(b, p) and (o.get("team_side") or "") == (b.get("team_side") or "") \
+                    and _kind(b, p)[0] in ("handicap", "total"):
+                continue                               # lines of one bet, merged into one (-1.5 / -2.5)
             c = candidates(o, [p])
             if c and c[0][0] > score:
                 out[bid].update(sure=False, doubt=True)

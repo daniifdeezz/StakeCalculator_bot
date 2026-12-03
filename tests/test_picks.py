@@ -1101,3 +1101,16 @@ def test_team_total_read_as_plain_total_still_leaves_the_match_total_in_doubt(fr
     got = picks.suggestions(UID, [match, team])
     assert got[team["id"]]["sure"] and got[team["id"]]["pick_id"] == pid
     assert not got[match["id"]]["sure"] and got[match["id"]]["doubt"]
+
+
+def test_any_worse_fit_on_the_same_pick_is_to_review(fresh_db):
+    """Over and under of the same pick's match: the one the pick says is its, the other to look at."""
+    pick("BetAlert", "Prelive Hard", "2026-12-03 17:20", {
+        "home": "Goztepe", "away": "Erciyes 38 FSK", "market": "Over 2.5", "line": 2.5, "odds": 1.5,
+        "sport": "Football", "date": None})
+    over = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
+                        selection="Más de 2.5", team_side="over", line=2.5, odds=1.5))
+    under = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
+                         selection="Menos de 3.5", team_side="under", line=3.5, odds=1.4))
+    got = picks.suggestions(UID, [over, under])
+    assert got[over["id"]]["sure"] and got[under["id"]]["doubt"]
