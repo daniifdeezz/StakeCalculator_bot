@@ -438,6 +438,8 @@ def find_unit_twin(user_id, b, state, exclude=()):
             continue
         if abs(b["odds"] - row["odds"]) > 0.05 * max(b["odds"], row["odds"]):
             continue
+        if not _same_scope(b, row):
+            continue                                   # another team's total, half, stat...
         if (b.get("team_side") or "other") == "other" and _jaccard(
                 selection_tokens(b.get("selection") or b.get("market_raw")),
                 selection_tokens(row.get("selection") or row.get("market_raw"))) < 0.3:
@@ -447,6 +449,26 @@ def find_unit_twin(user_id, b, state, exclude=()):
         if best_score is None or score < best_score:
             best, best_score = row, score
     return best
+
+
+def _same_scope(b, row):
+    """A team total on the same team; any other market on the same part of
+    the match and the same stat (an export's "1st Half Totals" is not a
+    bookmaker's full-match total)."""
+    from . import picks
+    from .matching import teams_of
+    tb, tr = (" ".join(x for x in (o.get("market_raw"), o.get("selection")) if x) for o in (b, row))
+    if picks._period(tb) != picks._period(tr):
+        return False
+    fb, fr = picks._family(tb), picks._family(tr)
+    stats = picks.OVER_UNDER - {"total"}
+    if (fb in stats or fr in stats) and fb != fr:
+        return False
+    if "TEAM_TOTAL" in (b.get("market_type"), row.get("market_type")):
+        sb, sr = picks._side_in(b.get("selection") or "", b, {}), picks._side_in(row.get("selection") or "", row, {})
+        if sb and sr and sb != sr:
+            return False
+    return True
 
 
 def _conflict(b, row):

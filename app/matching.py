@@ -11,6 +11,7 @@ there stake, odds, line and wording are compared as well."""
 
 import re
 import unicodedata
+from functools import lru_cache
 from difflib import SequenceMatcher
 
 from .betlogic import norm_text, split_event
@@ -65,6 +66,7 @@ def _tokens(name):
     return ["^" + t[6:] if t.startswith("qqinit") and len(t) == 7 else t for t in s.split()]
 
 
+@lru_cache(maxsize=100000)
 def team_key(name):
     """(qualifiers, tokens): 'FC Barcelona B' -> ({'reserves'}, ['barcelona'])."""
     quals, core = set(), []
@@ -82,11 +84,12 @@ def team_key(name):
     if len(core) >= 2 and core[-1] in RESERVES_AFTER:
         core.pop()
         quals.add("reserves")
-    return frozenset(quals), core
+    return frozenset(quals), tuple(core)
 
 
+@lru_cache(maxsize=100000)
 def _generic(name):
-    return {t for t in _tokens(name) if t in GENERIC}
+    return frozenset(t for t in _tokens(name) if t in GENERIC)
 
 
 def _subsequence(short, long):
@@ -94,6 +97,7 @@ def _subsequence(short, long):
     return all(c in it for c in short)
 
 
+@lru_cache(maxsize=100000)
 def _token_match(p, q):
     """The same word written another way: 'atl'/'atletico', 'utd'/'united',
     'munich'/'munchen', 'sevilla'/'seville'."""
@@ -124,6 +128,7 @@ def _token_match(p, q):
     return 3 <= len(short) <= 4 and len(long) >= 5 and short[0] == long[0] and _subsequence(short, long)
 
 
+@lru_cache(maxsize=100000)
 def same_team(x, y):
     """Strict on purpose: every word of the shorter name must have its own
     counterpart in the longer one, and reserves / women / youth sides are

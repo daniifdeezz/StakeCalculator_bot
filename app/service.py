@@ -439,7 +439,16 @@ def _same_ladder(a, b, same_tipster=True):
     fam_b, side_b = _market_family(b)
     if way < 0:
         side_b = SIDE_SWAPPED.get(side_b, side_b)
-    return _market_family(a) == (fam_b, side_b)
+    return _market_family(a) == (fam_b, side_b) and _market_scope(a) == _market_scope(b)
+
+
+def _market_scope(b):
+    """The part of the match and what is counted: "1ª parte más de 0.5" and
+    "tiros más de 24.5" are not a ladder of "más de 2.5 goles"."""
+    from . import picks
+    text = " ".join(x for x in (b.get("market_raw"), b.get("selection")) if x)
+    fam = picks._family(text)
+    return picks._period(text), fam if fam in picks.OVER_UNDER and fam != "total" else None
 
 
 def _team_handicap(l):

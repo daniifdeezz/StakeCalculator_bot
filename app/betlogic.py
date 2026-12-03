@@ -31,7 +31,7 @@ def _num(v):
     if v is None or v == "":
         return None
     try:
-        return float(str(v).replace(",", ".").replace("€", "").strip())
+        return float(str(v).replace(",", ".").replace("€", "").strip()) + 0.0     # never -0.0
     except ValueError:
         return None
 
@@ -130,7 +130,7 @@ def split_event(event):
 
 
 DATE_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S",
-                "%d/%m/%y %H:%M", "%d/%m/%y", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d")
+                "%d/%m/%y %H:%M", "%d/%m/%y", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d")
 
 
 def parse_date(value, now=None):
@@ -189,11 +189,23 @@ def clean_extracted(raw, now=None):
         "confidence": _num(raw.get("confidence")),
         "doubts": _str(raw.get("doubts")),
     }
-    for field in ("placed_at", "kickoff"):
-        value, fixed = parse_date(raw.get(field), now)
-        b[field] = value
-        if fixed and field == "placed_at":
-            reasons.append("fecha en el futuro: he puesto el año anterior, revísala")
+    value, fixed = parse_date(raw.get("placed_at"), now)
+    b["placed_at"] = value
+    if fixed:
+        reasons.append("fecha en el futuro: he puesto el año anterior, revísala")
+    # a match is often days ahead: its year is only wrong when it is far after the bet
+    value, _ = parse_date(raw.get("kickoff"))
+    placed = parse_date(b["placed_at"])[0] if b["placed_at"] else ""
+    if value and placed:
+        k, pl = datetime.strptime(value[:10], "%Y-%m-%d"), datetime.strptime(placed[:10], "%Y-%m-%d")
+        if (k - pl).days > 300:
+            try:
+                value = k.replace(year=k.year - 1).strftime("%Y-%m-%d") + value[10:]
+            except ValueError:
+                pass
+    elif value and now is not None and not b["placed_at"]:
+        value, _ = parse_date(raw.get("kickoff"), now + timedelta(days=300))
+    b["kickoff"] = value
     if not b["placed_at"]:
         reasons.append("sin fecha de apuesta" + (": uso la del partido" if b["kickoff"] else ""))
     if not b["event"]:
@@ -297,7 +309,7 @@ def dedup_key(b):
     a second copy. Built from structured fields, not the free-text selection,
     which the model may word differently on each read."""
     def r(v):
-        return "" if v is None else "%.2f" % v
+        return "" if v is None else "%.2f" % (v + 0.0)     # -0.0 is 0
     return "|".join([
         norm_text(b.get("event")),
         b.get("market_type") or "", b.get("team_side") or "",

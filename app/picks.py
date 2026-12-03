@@ -12,6 +12,7 @@ Everything here is deterministic: the AI only reads the picks (extract_picks).""
 import re
 from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 from . import db
 from .betlogic import norm_text
@@ -72,7 +73,7 @@ TYPE_FAMILY = {"MATCH_1X2": "winner", "DNB": "winner", "DOUBLE_CHANCE": "winner"
                "CORRECT_SCORE": "correct_score"}
 # "Goztepe más de 2.5" (the goals of one team) is not "más de 3.5" (the match's)
 ONE_TEAM = re.compile(r"team\s*total|\b(home|away)\s+(team\s+)?(total|over|under|goals)|goles\s+del?\s+(local|visitante)|"
-                      r"\b(local|visitante)\s+(m[aá]s|menos)|\btt\b|\b(it|tt|ti)\s?[12](?![.,\d])|"
+                      r"\b(local|visitante)\s+(m[aá]s|menos)|\b(over|under|m[aá]s|menos)\s+(del?\s+)?(local|visitante|home|away)\b|\btt\b|\b(it|tt|ti)\s?[12](?![.,\d])|"
                       r"\btotal\s+[12](?![.,\d])|(total|goles)\s+individual", re.I)
 COUNTED = {"total", "shots", "sot", "corners", "cards", "fouls", "offsides"}
 # counted things with a line, one way or the other: más / menos
@@ -119,13 +120,45 @@ def _clean(s):
 DIVERGENCE = re.compile(r"\(([-+]?\d+(?:[.,]\d+)?)\)[^\n(]*\n\s*pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)", re.I)
 
 
+def _line_alerts(text):
+    """[(label, first, pinnacle)] of the blocks of a line alert. A block is one
+    when its Δ is the gap between the two numbers ("Δ 1.25" for 3.0 / 4.25),
+    or, without a Δ, when it is about a line (total, spread, handicap): an
+    odds alert ("Home win (2.10) Bet365 / Pinnacle (1.95)", "Δ 7%") is not."""
+    text = text or ""
+    blocks = list(DIVERGENCE.finditer(text))
+    out = []
+    for i, m in enumerate(blocks):
+        label = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        first, pin = _f(m.group(1)), _f(m.group(2))
+        tail = text[m.end():blocks[i + 1].start() if i + 1 < len(blocks) else len(text)]
+        d = re.match(r"\s*\n?\s*Δ\s*([-+]?\d+(?:[.,]\d+)?)\s*(%?)", tail)
+        if d:
+            if d.group(2) or abs(abs(pin - first) - _f(d.group(1))) > 0.01:
+                continue
+        elif not re.search(r"total|over|under|spread|h[aá]ndicap|\bline\b|l[ií]nea", label, re.I):
+            continue
+        out.append((label, first, pin))
+    return out
+
+
 def fix_divergence(p, text):
     """A line alert read with a line taken for the odds: the bookmaker's line
-    is the pick's line, and there are no odds."""
-    m = DIVERGENCE.search(text or "")
-    if not m:
+    is the pick's line, and there are no odds. With several blocks, the one
+    of the pick's market."""
+    alerts = _line_alerts(text)
+    if not alerts:
         return p
-    first, pin = float(m.group(1).replace(",", ".")), float(m.group(2).replace(",", "."))
+    if len(alerts) > 1:
+        mine = [a for a in alerts if p.get("market") and (
+            _family(a[0]) == _family(p["market"]) and _direction(a[0]) == _direction(p["market"])
+            and _side_in(a[0], {}, {}) == _side_in(p["market"], {}, {}))]
+        mine = mine or [a for a in alerts if any(v is not None and min(abs(v - a[1]), abs(v - a[2])) < 1e-6
+                                                for v in (p.get("line"), p.get("odds")))]
+        if len(mine) != 1:
+            return p
+        alerts = mine
+    _, first, pin = alerts[0]
     p = dict(p)
     if p.get("odds") is not None and min(abs(p["odds"] - first), abs(p["odds"] - pin)) < 1e-6:
         p["odds"] = None
@@ -152,6 +185,8 @@ def store(user_id, read, tipster_id, channel, posted_at, text, dated=False):
     ids = []
     for p in read or [{}]:
         p = fix_divergence(p, text)
+        if p.get("odds") is not None and not 1.01 <= p["odds"] <= 1000:
+            p = dict(p, odds=None)                   # not odds: a line, a percentage...
         when = posted_at
         if dated and re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.get("date") or ""):
             when = p["date"]                         # a list: the day written next to the pick
@@ -197,16 +232,18 @@ def in_window(bt, b_timed, p):
     return pt - EARLY <= bt <= pt + LATE
 
 
+@lru_cache(maxsize=100000)
 def families(text):
     out = []
     for name, rx in FAMILIES:
         if name not in out and rx.search(text or ""):
             out.append(name)
-    return out
+    return tuple(out)
 
 
+@lru_cache(maxsize=100000)
 def _words(text):
-    return set(norm_text((text or "").translate(TRANSLIT)).split())
+    return frozenset(norm_text((text or "").translate(TRANSLIT)).split())
 
 
 def _named_in(team, words, strict=False):
@@ -313,6 +350,7 @@ UNITS = [("sets", re.compile(r"\bsets\b|h[aá]ndicap\s+(?:de\s+)?sets?\b|total\s
          ("maps", re.compile(r"\bmapas\b|\bmaps\b", re.I))]
 
 
+@lru_cache(maxsize=100000)
 def _period(text):
     """'1h', '2h', 'q3', 's1', 'm2', 'min10'... or None: the whole match."""
     t = text or ""
@@ -328,6 +366,7 @@ def _period(text):
     return None
 
 
+@lru_cache(maxsize=100000)
 def _unit(text):
     for name, rx in UNITS:
         if rx.search(text or ""):
@@ -335,11 +374,13 @@ def _unit(text):
     return None
 
 
+@lru_cache(maxsize=100000)
 def _direction(text):
     o, u = OVER.search(text or ""), UNDER.search(text or "")
     return "over" if o and not u else "under" if u and not o else None
 
 
+@lru_cache(maxsize=100000)
 def _family(text):
     """The text's market: its first family; a combination ("ambos marcan y
     más de 2.5") is a market of its own."""
@@ -485,6 +526,7 @@ def pick_line(p):
 NUMBER = r"[-+]?\d+(?:[.,]\d+)?"
 
 
+@lru_cache(maxsize=100000)
 def line_in(text):
     t = text or ""
     t = re.sub(r"(?:@|\bx|\bcuota:?|\bc\.)\s*\d+(?:[.,]\d+)?", " ", t, flags=re.I)              # odds
@@ -838,8 +880,9 @@ def unlink_wrong_picks():
     again = {}
     for b in rows:
         p = db.get_pick(b["user_id"], b["pick_id"])
-        if p and p.get("tipster_id") == b.get("tipster_id") and same_fixture(b, p) and market_fit(b, p) is not None:
-            continue
+        if p and p.get("tipster_id") == b.get("tipster_id") and same_fixture(b, p) and (
+                market_fit(b, p) is not None or not _family(_pick_text(p))):
+            continue                                   # its own, or a pick whose market isn't known: left as it is
         db.update_bet(b["user_id"], b["id"], pick_id=None,
                       channel=None if not p or b.get("channel") == p.get("channel") else b.get("channel"))
         again.setdefault(b["user_id"], []).append(b["id"])
@@ -855,10 +898,11 @@ NUM = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
 def parse_edit(text):
     """What you actually took, written your way -> (market, line, odds):
     'Over 229.5 @ 1.85' -> ('Over 229.5', 229.5, 1.85); 'Más de 2,5 1,90' ->
-    ('Más de 2,5', 2.5, 1.9); 'Home win 1.70' -> ('Home win', None, 1.7)."""
+    ('Más de 2,5', 2.5, 1.9); 'Home win 1.70' -> ('Home win', None, 1.7);
+    'Real Madrid -1 2' -> ('Real Madrid -1', -1, 2.0); '1X 1.30' -> ('1X', None, 1.3)."""
     t = " ".join((text or "").split())
     odds = None
-    m = re.search(r"(?:@|\bcuota\b:?)\s*(\d+(?:[.,]\d+)?)", t, re.I)
+    m = re.search(r"(?:@|\bcuota\b:?|\bx(?=\d+[.,]\d))\s*(\d+(?:[.,]\d+)?)", t, re.I)
     if m:
         odds = _f(m.group(1))
         t = (t[:m.start()] + t[m.end():]).strip()
@@ -866,12 +910,13 @@ def parse_edit(text):
         nums = NUM.findall(t)
         last = nums[-1] if nums else None
         lined = {"total", "handicap"} & set(families(t))
-        if last and re.fullmatch(r"\d+[.,]\d+", last) and 1.01 <= _f(last) <= 100 and (len(nums) >= 2 or not lined):
+        if last and re.fullmatch(r"\d+(?:[.,]\d+)?", last) and 1.01 <= _f(last) <= 100 \
+                and (len(nums) >= 2 or (not lined and "." in last.replace(",", "."))) \
+                and t.rstrip().endswith(last):
             odds = _f(last)
             cut = t.rfind(last)
             t = (t[:cut] + t[cut + len(last):]).strip()
-    m = NUM.search(t)
-    line = _f(m.group(0)) if m else None
+    line = line_in(t) if {"total", "handicap"} & set(families(t)) else None
     return t.strip(" -·@,") or None, line, odds
 
 

@@ -10,6 +10,7 @@ import io
 import re
 from datetime import datetime, timezone
 
+from .betlogic import norm_text
 from .config import LOCAL_TZ
 from .export_betanalytix import SPORTS
 
@@ -73,6 +74,12 @@ def _fmt_line(x):
     return ("%+g" % x) if x is not None else ""
 
 
+# a part of the match, or a count other than goals/points: not a full-match market
+PERIOD = re.compile(r"1st|2nd|3rd|4th|first|second|\bhalf\b|\b[12]h\b|quarter|\bq[1-4]\b|period|\bsets?\b|"
+                    r"inning|\bmap\b", re.I)
+STATS = re.compile(r"corner|card|booking|shot|foul|offside|rebound|assist|three", re.I)
+
+
 def _pick(market, selection, line, home, away):
     """(market_type, team_side, selection text, line) from OddsHub's market
     names: ML, Totals, Spread, Draw No Bet, Player Props, Team Totals..."""
@@ -80,13 +87,29 @@ def _pick(market, selection, line, home, away):
     side = s.lower()
     team = {"home": home, "away": away, "draw": "Empate"}.get(side)
     num = "" if line is None else ("%g" % line)
+    spread = "spread" in m or "handicap" in m or m in ("ah", "run line", "puck line")
+    if spread and side == "away" and line is not None:
+        line = -line + 0.0      # OddsHub writes the home side's handicap: "away -11.5" is the away team +11.5
+        num = "%+g" % line
+    if PERIOD.search(m) or STATS.search(m):
+        # a part of the match or a stat ("1st Half Totals", "Corners"): its own market, with its line
+        return "OTHER", side if side in ("home", "away", "draw", "over", "under") else "other", \
+            ("%s: %s %s" % (market, team or s, num)).strip(), line
+    if "team total" in m:
+        m = "team totals"
+    elif "moneyline" in m or "match winner" in m or "match result" in m:
+        m = "ml"
+    elif "draw no bet" in m:
+        m = "dnb"
+    elif spread:
+        m = "spread"
+    elif "total" in m or "over/under" in m:
+        m = "totals"
     if m in ("ml", "moneyline", "1x2", "match winner", "winner"):
         return "MATCH_1X2", side if team else "other", team or s, None
     if m in ("draw no bet", "dnb"):
         return "DNB", side if team else "other", (team or s) + " (empate no válido)", None
     if m in ("spread", "handicap", "asian handicap", "ah", "run line", "puck line"):
-        if side == "away" and line is not None:
-            line = -line        # OddsHub writes the home side's handicap: "away -11.5" is the away team +11.5
         return "ASIAN_HANDICAP", side if side in ("home", "away") else "other", \
             "%s %s" % (team or s, _fmt_line(line)), line
     if m in ("totals", "total", "over/under", "goals", "points"):
@@ -97,6 +120,9 @@ def _pick(market, selection, line, home, away):
             return mt, side, "%s %s" % (word, num), line
     if m in ("team totals", "team total"):
         who = home if "home" in side else away if "away" in side else ""
+        if not who:                             # "Miami Heat Over": the team is in the selection
+            low = norm_text(s)
+            who = next((t for t in (home, away) if t and norm_text(t) and norm_text(t) in low), "")
         word = "Más de" if "over" in side else "Menos de" if "under" in side else s
         return "TEAM_TOTAL", "over" if "over" in side else "under" if "under" in side else "other", \
             ("%s %s %s" % (who, word, num)).strip(), line
@@ -114,7 +140,8 @@ def parse(text):
     rows = csv.DictReader(io.StringIO((text or "").lstrip("﻿")))
     out = []
     for r in rows:
-        r = {(k or "").strip(): (v or "").strip() for k, v in r.items()}
+        # a row with an unquoted comma has more fields than the header: they come under None
+        r = {(k or "").strip(): (v or "").strip() for k, v in r.items() if k is not None and isinstance(v, (str, type(None)))}
         if not r.get("Event") or not r.get("Odds"):
             continue
         parts = re.split(r"\s+v(?:s\.?)?\s+", r["Event"], maxsplit=1)
@@ -134,7 +161,7 @@ def parse(text):
             "market_raw": ("%s · %s%s" % (r.get("Market"), r.get("Selection"),
                                           " " + r["Line"] if r.get("Line") else "")),
             "market_type": mtype, "team_side": side, "selection": label,
-            "line": line if mtype in ("ASIAN_HANDICAP", "TOTAL", "ASIAN_TOTAL", "TEAM_TOTAL", "PLAYER_PROP") else None,
+            "line": line if mtype not in ("MATCH_1X2", "DNB", "BTTS") else None,
             "home_handicap": None,
             "odds": _num(r.get("Odds")), "stake": stake, "currency": r.get("Max Bet Currency") or "EUR",
             "is_freebet": False, "status": status, "payout": payout,
