@@ -48,6 +48,8 @@ def filtered(user_id, st):
         bets = [b for b in bets if bet_date(b).startswith(st["month"])]
     if st["tip"]:
         bets = [b for b in bets if b["tipster_id"] == st["tip"]]
+    if st.get("sport"):
+        bets = [b for b in bets if b.get("sport") == st["sport"]]
     if st["q"]:
         words = norm_text(st["q"]).split()
         def hay(b):

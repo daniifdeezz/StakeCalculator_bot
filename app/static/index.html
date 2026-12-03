@@ -213,6 +213,18 @@ select.st option { color: var(--ink); background: var(--surface); }
 .qtip.sug { background: var(--accent); color: var(--accent-ink); }
 .pickbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 12px 16px; border-radius: 12px; background: var(--accent-soft); }
 .pickbar .grow { flex: 1; }
+#drafts tr.grp td { padding: 18px 6px 6px; background: transparent; border: 0; font-size: 15px; }
+#drafts tr.grp:first-of-type td { padding-top: 4px; }
+.tipwhy { margin-top: 6px; line-height: 1.35; color: var(--ink-2); }
+.tipwhy.amber { color: var(--amber); }
+.tipwhy.muted { color: var(--muted); }
+details.fold > summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: "›"; display: inline-block; transition: transform .2s ease; font-size: 18px; line-height: 1; }
+details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold[open] > summary { margin-bottom: 12px; }
+.period { margin: -4px 0 12px; }
+abbr[title] { text-decoration: underline dotted; cursor: help; }
 .howto { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0 0 14px; }
 .howto > div { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; line-height: 1.45; }
 #pk-text { min-height: 110px; }
@@ -328,6 +340,9 @@ td.betcell { white-space: normal; min-width: 240px; }
   #drafts tr, #bets tr { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0 8px; padding: 12px 16px 16px;
     background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow); border-bottom: 0; margin-bottom: 12px; }
   #drafts tr.selected, #bets tr.selected { background: var(--accent-soft); }
+  #drafts tr.grp { display: block; background: transparent; box-shadow: none; padding: 14px 4px 2px; margin: 0 0 6px; }
+  #drafts tr.grp[hidden] { display: none; }
+  #drafts tr.grp td { padding: 0 !important; line-height: 1.4; }
   #drafts td[data-label]::before, #bets td[data-label]::before { display: none; }
   #drafts td[data-label="Fecha"], #bets td[data-label="Fecha"], #bets td:nth-child(2), #drafts .ev-book, #bets .ev-book { display: none !important; }
   #drafts td:first-child, #bets td:first-child { grid-row: 1; grid-column: -2 / -1; justify-self: end; align-self: start; margin-top: 2px; z-index: 1; }
@@ -372,7 +387,11 @@ td.betcell { white-space: normal; min-width: 240px; }
   #drafts .qtips select { width: auto; min-width: 0; max-width: 8em; }
   td.betcell { min-width: 0; }
   .qtip { padding: 8px 14px; }
-  /* the dock stays a small pill until something is marked */
+  #toast { top: auto; bottom: calc(84px + env(safe-area-inset-bottom)); left: 12px; right: 12px; max-width: none; border-radius: 16px;
+    transform: translateY(16px) scale(.98); justify-content: space-between; }
+  #toast.show { transform: none; }
+  /* the dock appears once something is marked */
+  #draft-dock.none { display: none; }
   .dock.none .dock-chips, .dock.none .sep, .dock.none #draft-clear, .dock.none #draft-discard { display: none !important; }
   .dock { bottom: 10px; }
   .dock .sep { display: none; }
@@ -396,8 +415,8 @@ td.betcell { white-space: normal; min-width: 240px; }
       <button role="tab" data-tab="upload">Subir</button>
       <button role="tab" data-tab="import" aria-selected="true">Por guardar<span class="tabn" id="tab-draft-n"></span></button>
       <button role="tab" data-tab="bets">Apuestas</button>
-      <button role="tab" data-tab="picks">Picks</button>
       <button role="tab" data-tab="stats"><span class="long">Estadísticas</span><span class="short">Stats</span></button>
+      <button role="tab" data-tab="picks">Picks</button>
       <button role="tab" data-tab="export">Exportar</button>
     </nav>
     <span class="spacer"></span>
@@ -483,8 +502,9 @@ td.betcell { white-space: normal; min-width: 240px; }
   <!-- PICKS -->
   <section id="tab-picks" hidden>
     <h2>Picks</h2>
-    <p class="muted" style="margin-top:0">Lo que publican los tipsters. Reenvía sus mensajes al bot o súbelos aquí.</p>
-    <div class="card">
+    <p class="muted" style="margin-top:0">Lo que publican los tipsters. Lo normal es reenviar sus mensajes al bot; aquí puedes verlos y corregirlos.</p>
+    <details class="card fold" id="pk-add">
+      <summary>Añadir picks a mano</summary>
       <div class="row" style="margin-bottom:10px"><select id="pk-tip" aria-label="Tipster"></select></div>
       <label class="drop" id="pk-drop">
         <input type="file" id="pk-files" multiple accept="image/*">
@@ -493,8 +513,8 @@ td.betcell { white-space: normal; min-width: 240px; }
       <div class="chips" id="pk-chips"></div>
       <textarea id="pk-text" placeholder="…o pega el pick o la lista entera" style="margin-top:12px"></textarea>
       <div class="row" style="margin-top:10px"><button class="btn primary" id="pk-save">Guardar picks</button></div>
-      <div id="pk-msg"></div>
-    </div>
+    </details>
+    <div id="pk-msg"></div>
     <h3>Últimos picks</h3>
     <div class="tablewrap"><table id="picks" class="cards"></table></div>
   </section>
@@ -503,10 +523,11 @@ td.betcell { white-space: normal; min-width: 240px; }
   <section id="tab-bets" hidden>
     <h2>Apuestas</h2>
     <div class="row" style="margin-bottom:10px">
-      <select id="f-why" aria-label="Comprobación" hidden><option value="">Con y sin pick</option><option value="pick">Con pick</option><option value="manual">A mano</option><option value="warn">A revisar</option></select>
-      <select id="f-sec"><option value="a">Todos los estados</option><option value="p">Pendientes</option><option value="f">Resueltas</option></select>
-      <select id="f-month"><option value="">Todos los meses</option></select>
-      <select id="f-tip"><option value="0">Todos los tipsters</option></select>
+      <select id="f-why" aria-label="Comprobación" hidden><option value="">Con y sin pick</option><option value="pick">Con pick</option><option value="manual">Sin pick</option><option value="warn">A revisar</option></select>
+      <select id="f-sec" aria-label="Filtrar por estado"><option value="a">Todos los estados</option><option value="p">Pendientes</option><option value="f">Resueltas</option></select>
+      <select id="f-month" aria-label="Filtrar por mes"><option value="">Todos los meses</option></select>
+      <select id="f-sport" aria-label="Filtrar por deporte" hidden><option value="">Todos los deportes</option></select>
+      <select id="f-tip" aria-label="Filtrar por tipster"><option value="0">Todos los tipsters</option></select>
       <select id="f-book"><option value="">Todas las casas</option></select>
       <input type="search" id="f-q" class="grow" placeholder="Buscar equipo, selección, competición…">
     </div>
@@ -527,8 +548,13 @@ td.betcell { white-space: normal; min-width: 240px; }
   <section id="tab-stats" hidden>
     <div class="row" style="justify-content:space-between;margin-bottom:12px">
       <h2 style="margin:0">Estadísticas</h2>
-      <select id="s-tip"><option value="0">Todos los tipsters</option></select>
+      <div class="row">
+        <select id="s-tip" aria-label="Tipster"><option value="0">Todos los tipsters</option></select>
+        <select id="s-month" aria-label="Mes"><option value="">Desde el principio</option></select>
+        <select id="s-sport" aria-label="Deporte" hidden><option value="">Todos los deportes</option></select>
+      </div>
     </div>
+    <p class="muted small period" id="s-period"></p>
     <div class="tiles" id="tiles"></div>
     <div class="card" style="margin-top:12px">
       <div class="row" style="justify-content:space-between">
@@ -543,6 +569,7 @@ td.betcell { white-space: normal; min-width: 240px; }
       <div class="chart" id="chart"></div>
     </div>
     <div id="ranking"></div>
+    <div id="sports"></div>
     <div id="books"></div>
     <div id="channels"></div>
     <h3>Por mes</h3>
@@ -563,16 +590,16 @@ td.betcell { white-space: normal; min-width: 240px; }
       </div>
       <div id="export-msg"></div>
     </div>
-    <div class="card" style="margin-top:16px">
-      <h3 style="margin-top:0">Empezar de cero</h3>
-
+    <details class="card fold" style="margin-top:28px">
+      <summary class="neg">Borrar datos…</summary>
+      <p class="muted small" style="margin-top:0">Para empezar de cero. Te pedirá escribir BORRAR.</p>
       <div class="btnrow">
         <button class="btn danger" id="wipe-btn">Borrar las apuestas…</button>
         <button class="btn danger" id="wipe-all-btn">Borrar todo…</button>
       </div>
       <p class="muted small">«Borrar todo» quita también picks y tipsters (menos Betinum, BetAlert y Gamester). Se puede deshacer.</p>
       <div id="wipe-msg"></div>
-    </div>
+    </details>
   </section>
 </main>
 
@@ -583,11 +610,11 @@ const STATUS = {pending: "Pendiente", won: "Ganada", lost: "Perdida", void: "Nul
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const nf = new Intl.NumberFormat("es-ES", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const nf = new Intl.NumberFormat("es-ES", {minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always"});
 const nf0 = new Intl.NumberFormat("es-ES", {maximumFractionDigits: 0});
 const money = v => v == null ? "" : nf.format(v) + " €";
 const signed = v => v == null ? "" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf.format(Math.abs(v)) + " €";
-const pct = v => (v > 0 ? "+" : "") + v.toFixed(1).replace(".", ",") + " %";
+const pct = v => (v > 0.04 ? "+" : v < -0.04 ? "−" : "") + Math.abs(v).toFixed(1).replace(".", ",") + " %";
 const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const cls = v => v > 0.004 ? "pos" : v < -0.004 ? "neg" : "";
 function fmtDate(d) {
@@ -797,7 +824,7 @@ function betCells(b) {
   return `
     <td class="cardhead"><span class="ch-left"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${DATE_TIP(b)}">${b.date_source !== "slip" ? `<span class="ch-note">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</span>` : ""}</span><input type="text" class="w-book ch-book" data-f="bookmaker" value="${esc(b.bookmaker)}" size="${Math.max(4, (b.bookmaker || "").length)}" placeholder="casa" title="Casa de apuestas"><span class="ch-id">#${b.id}</span></td>
     <td data-label="Fecha"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${DATE_TIP(b)}">${b.date_source !== "slip" ? `<div class="muted small">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</div>` : ""}</td>
-    <td class="wide betcell" data-label="Apuesta"><textarea class="w-sel" data-f="selection" rows="1" title="La apuesta (selección)">${esc(b.selection)}</textarea><div class="evline"><textarea class="w-ev" data-f="event" rows="1" title="Partido">${esc(b.event)}</textarea><input type="text" class="w-book ev-book" data-f="bookmaker" value="${esc(b.bookmaker)}" placeholder="casa" title="Casa de apuestas"></div>${b.deduced ? `<div class="muted small">${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge">${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
+    <td class="wide betcell" data-label="Apuesta"><textarea class="w-sel" data-f="selection" rows="1" title="La apuesta (selección)">${esc(b.selection)}</textarea><div class="evline"><textarea class="w-ev" data-f="event" rows="1" title="Partido">${esc(b.event)}</textarea><input type="text" class="w-book ev-book" data-f="bookmaker" value="${esc(b.bookmaker)}" placeholder="casa" title="Casa de apuestas"></div>${b.deduced ? `<div class="muted small">${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge" title="Varias apuestas unidas en una línea: cuentan como una sola">Unida: ${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
     <td class="num" data-label="Cuota"><input type="text" class="w-odds" data-f="odds" value="${b.odds ?? ""}"></td>
     <td class="num" data-label="Stake"><input type="text" class="w-stake" data-f="stake" value="${b.stake ?? ""}"></td>
     <td data-label="Estado"><select data-f="status" class="st st-${b.status}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === b.status ? "selected" : ""}>${v}</option>`).join("")}</select></td>`;
@@ -813,6 +840,9 @@ async function saveCell(el, id, onSaved) {
   try {
     el.disabled = true;
     const b = await getJSON(`/api/bets/${id}`, {method: "PATCH", json: body});
+    // say which bet changed: with many alike on screen, "1 apuesta editada" is not enough
+    if (lastUndo) lastUndo.label = `#${id} ${b?.selection ? b.selection.slice(0, 40) + " · " : ""}` +
+      (f === "status" ? (STATUS[el.value] || el.value).toLowerCase() : f === "tipster_id" ? "ahora de " + (tipName(+el.value) || "—") : "cambiada");
     onSaved && onSaved(b);
   } catch (e) {
     if (e.message !== "401") alert(e.message);
@@ -900,12 +930,33 @@ async function loadDrafts() {
   moveThumb($("#tabs"));
   const t = $("#drafts");
   if (!drafts.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">Nada por guardar. <button class="link" data-go="upload">Subir apuestas</button></td></tr>`; $("[data-go]", t).addEventListener("click", () => showTab("upload")); renderViews(); return; }
+  // those a pick explains first, then the doubtful ones, then those without a pick
+  const kinds = drafts.map(draftKind);
+  const order = drafts.map((b, i) => i).sort((a, b) => DRAFT_KINDS.indexOf(kinds[a]) - DRAFT_KINDS.indexOf(kinds[b]) || a - b);
+  const several = new Set(kinds).size > 1;
+  let last = null;
   t.innerHTML = `<thead><tr><th></th><th>Fecha</th><th>Apuesta</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th></tr></thead><tbody>` +
-    drafts.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td>${betCells(b)}
-      <td data-label="Tipster" class="tipcell wide"></td></tr>`).join("") + "</tbody>";
+    order.map(i => {
+      const b = drafts[i], k = kinds[i];
+      const head = several && k !== last ? `<tr class="grp" data-grp="${k}"><td colspan="8">${DRAFT_HEAD[k](kinds.filter(x => x === k).length)}</td></tr>` : "";
+      last = k;
+      return head + `<tr data-id="${b.id}" data-kind="${k}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td>${betCells(b)}
+      <td data-label="Tipster" class="tipcell wide"></td></tr>`;
+    }).join("") + "</tbody>";
   $$("tbody tr", t).forEach(tr => wireRow(tr, +tr.dataset.id, () => {}));
   renderViews();
   renderPickBar();
+}
+/* where a waiting bet stands: a pick explains it, it may be a pick's, or no pick at all */
+const DRAFT_KINDS = ["sure", "maybe", "none"];
+const DRAFT_HEAD = {
+  sure: n => `<b>Coinciden con un pick</b> <span class="muted">· ${n} · toca el tipster marcado para guardarla</span>`,
+  maybe: n => `<b>Dudosas</b> <span class="muted">· ${n} · se parecen a un pick, pero confírmalo tú</span>`,
+  none: n => `<b>Sin pick</b> <span class="muted">· ${n} · elige el tipster o ${n === 1 ? "déjala" : "déjalas"} para luego</span>`,
+};
+function draftKind(b) {
+  const from = (b.pick?.tipsters || []).filter(id => tipName(id));
+  return b.pick?.sure && from.length ? "sure" : from.length ? "maybe" : "none";
 }
 /* bets a tipster's pick explains: one click saves them all with their tipster */
 function renderPickBar() {
@@ -961,15 +1012,19 @@ $("#pk-save").addEventListener("click", async () => {
 });
 async function loadPicks() {
   renderPickTips();
-  const list = (await getJSON("/api/picks")).picks;
+  const [list] = await Promise.all([getJSON("/api/picks").then(r => r.picks), loadDrafts().catch(() => {})]);
+  // bets still waiting in Por guardar that this pick explains
+  const waiting = {};
+  drafts.forEach(b => { if (b.pick?.sure && b.pick.id) (waiting[b.pick.id] = waiting[b.pick.id] || []).push(b.id); });
   const t = $("#picks");
   if (!list.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">Aún no hay picks. Reenvía al bot el mensaje de un canal, o sube una captura aquí.</td></tr>`; return; }
   t.innerHTML = `<thead><tr><th>Fecha</th><th>Tipster</th><th>Pick</th><th>Apuesta</th><th></th></tr></thead><tbody>` +
     list.map(p => `<tr data-pk="${p.id}"><td data-label="Fecha">${fmtDate(p.date)}</td>
       <td data-label="Tipster">${esc(p.tipster || "¿?")}${p.channel && p.channel.toLowerCase() !== (p.tipster || "").toLowerCase() ? `<div class="muted small">${esc(p.channel)}</div>` : ""}</td>
       <td data-label="Pick" class="wide">${esc(p.what)}</td>
-      <td data-label="Apuesta">${p.bets.length ? `<span class="used">${p.bets.map(i => "#" + i).join(", ")}</span>` : `<span class="muted small">—</span>`}</td>
+      <td data-label="Apuesta">${p.bets.length ? `<span class="used">${p.bets.map(i => "#" + i).join(", ")}</span>` : ""}${waiting[p.id] ? `${p.bets.length ? "<br>" : ""}<a href="#" class="small" data-go="import">por guardar ${waiting[p.id].map(i => "#" + i).join(", ")}</a>` : ""}${!p.bets.length && !waiting[p.id] ? `<span class="muted small">ninguna aún</span>` : ""}</td>
       <td class="nowrap"><button class="link small pk-edit" title="Cambiar la línea o la cuota a lo que cogiste">Editar</button> · <button class="link small neg pk-del" title="Borrar este pick">Borrar</button></td></tr>`).join("") + "</tbody>";
+  $$("[data-go]", t).forEach(a => a.addEventListener("click", e => { e.preventDefault(); showTab("import"); }));
   $$("tbody tr", t).forEach(tr => {
     $(".pk-del", tr).addEventListener("click", async () => {
       await api(`/api/picks/${tr.dataset.pk}`, {method: "DELETE"});
@@ -1035,6 +1090,7 @@ function applyDraftView() {
     if (ok) shown++;
     renderTipCell(tr, b, f);
   });
+  $$("#drafts tr.grp").forEach(h => { h.hidden = !draftRows().some(tr => !tr.hidden && tr.dataset.kind === h.dataset.grp); });
   viewTip = view?.tipster_id || 0;
   lastPick = null;
   renderDock();
@@ -1185,7 +1241,8 @@ function renderTipCell(tr, b, fitted) {
       ? `<b>Pick de ${esc(tipName(fromPick[0]))} del mismo partido, en otro mercado</b>${b.pick.what ? "<br>" + esc(b.pick.what) : ""}<br>Si la cogiste por ese pick, toca ${esc(tipName(fromPick[0]))}.`
       : b.pick.doubt && fromPick.length
       ? `<b>¿Pick de ${esc(tipName(fromPick[0]))}?</b>${b.pick.what ? "<br>" + esc(b.pick.what) : ""}<br>Otra apuesta de este partido encaja mejor con ese pick. Si esta también es suya, toca ${esc(tipName(fromPick[0]))}.`
-      : `Encaja con picks de ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige tú.`, !(b.pick.sure && fromPick.length)) : "") + `</div>`;
+      : `Encaja con picks de ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige tú.`, !(b.pick.sure && fromPick.length)) : "") + `</div>` +
+    `<div class="tipwhy small${sure ? "" : fromPick.length ? " amber" : " muted"}">${esc(tipReason(b, fromPick, sure))}</div>`;
   const id = +tr.dataset.id;
   $$(".qtip[data-tip]", cell).forEach(btn => btn.addEventListener("click", () => saveItems([{id, tipster_id: +btn.dataset.tip}])));
   $("[data-new]", cell)?.addEventListener("click", async () => { const v = await newTipster(); if (+v) saveItems([{id, tipster_id: +v}]); });
@@ -1196,6 +1253,16 @@ function renderTipCell(tr, b, fitted) {
     else e.target.value = "0";
   });
 }
+function tipReason(b, fromPick, sure) {
+  const who = fromPick.map(tipName).join(" o ");
+  if (sure) return `Pick de ${who}${b.pick.what ? ": " + b.pick.what : ""}`;
+  if (b.pick?.other_market && fromPick.length) return `${who} dio otro mercado de este partido${b.pick.what ? " (" + b.pick.what + ")" : ""}`;
+  if (b.pick?.doubt && fromPick.length) return `¿De ${who}? Otra apuesta encaja mejor con su pick`;
+  if (fromPick.length) return `Puede ser de ${who}: elige tú`;
+  return "Sin pick: elige el tipster o déjala para luego";
+}
+/* "#123 Real Madrid -1.5": which bet a message talks about */
+const betName = b => b ? `<b>#${b.id}</b> ${esc((b.selection || "").slice(0, 40))}` : "";
 async function saveItems(items) {
   const ids = new Set(items.map(i => i.id));
   const rows = draftRows().filter(tr => ids.has(+tr.dataset.id));
@@ -1204,7 +1271,8 @@ async function saveItems(items) {
     const [r] = await Promise.all([getJSON("/api/drafts/save", {method: "POST", json: {items}}), new Promise(ok => setTimeout(ok, calm() ? 0 : 260))]);
     renderSuggestions(r.suggestions, r.merged);
     const who = [...new Set(items.map(i => tipName(i.tipster_id)))].join(", ");
-    toast(`${r.saved === 1 ? "Guardada" : r.saved + " guardadas"} para <b>${esc(who)}</b>`);
+    const one = items.length === 1 ? drafts.find(b => b.id === items[0].id) : null;
+    toast(`${one ? betName(one) + " guardada" : r.saved === 1 ? "Guardada" : r.saved + " guardadas"} para <b>${esc(who)}</b>`);
     await loadDrafts();
   } catch (e) {
     rows.forEach(tr => tr.classList.remove("leaving"));
@@ -1237,12 +1305,18 @@ function renderSuggestions(list, merged = []) {
 let bets = [], page = 0;
 const PAGE = 50;
 let qTimer;
-["#f-sec", "#f-month", "#f-tip"].forEach(s => $(s).addEventListener("change", () => { page = 0; loadBets(); }));
+["#f-sec", "#f-month", "#f-tip", "#f-sport"].forEach(s => $(s).addEventListener("change", () => { page = 0; loadBets(); }));
 $("#f-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(() => { page = 0; loadBets(); }, 300); });
 async function loadBets() {
-  const p = new URLSearchParams({sec: $("#f-sec").value, month: $("#f-month").value, tipster: $("#f-tip").value, q: $("#f-q").value});
+  const p = new URLSearchParams({sec: $("#f-sec").value, month: $("#f-month").value, tipster: $("#f-tip").value, q: $("#f-q").value, sport: $("#f-sport").value});
   const r = await getJSON("/api/bets?" + p);
   bets = r.bets;
+  const c = r.counts || {};
+  [...$("#f-sec").options].forEach(o => { o.textContent = {a: "Todos los estados", p: "Pendientes", f: "Resueltas"}[o.value] + (c[o.value] != null ? ` (${c[o.value]})` : ""); });
+  const fs = $("#f-sport"), curS = fs.value;
+  fs.innerHTML = `<option value="">Todos los deportes</option>` + (r.sports || []).map(x => `<option value="${esc(x)}">${esc(sportName(x))}</option>`).join("");
+  fs.value = (r.sports || []).includes(curS) ? curS : "";
+  fs.hidden = (r.sports || []).length < 2 && !fs.value;
   const fm = $("#f-month"), cur = fm.value;
   fm.innerHTML = `<option value="">Todos los meses</option>` + r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
   fm.value = cur;
@@ -1262,7 +1336,7 @@ const needsLook = b => !!(b.review || b.why?.kind === "other" || b.why?.worse_od
 function whyLine(b) {
   const w = b.why;
   if (!w) return "";
-  let h = w.kind === "manual" ? `Tipster elegido a mano: no hay pick suyo para esta apuesta.`
+  let h = w.kind === "manual" ? `Sin pick: el tipster lo elegiste tú y no hay un pick suyo que la explique.`
     : w.kind === "other" ? `<span class="neg">El pick era de ${esc(w.pick_tipster)}</span>`
     : `<b>Pick del ${esc(shortDate(w.posted))}</b>${w.what ? "<br>" + esc(w.what) : ""}`;
   if (w.worse_odds) h += `<br><span class="neg">Cuota del pick: ${w.worse_odds}</span>`;
@@ -1278,9 +1352,9 @@ function renderBets() {
   const profit = settled.reduce((a, b) => a + (b.profit || 0), 0);
   const staked = settled.reduce((a, b) => a + (b.is_freebet ? 0 : b.stake || 0), 0);
   const risk = list.filter(b => b.status === "pending").reduce((a, b) => a + (b.stake || 0), 0);
-  $("#bets-summary").innerHTML = `${list.length} apuesta${list.length === 1 ? "" : "s"}` + (settled.length ? ` · <b class="${cls(profit)}">${signed(profit)}</b> · yield <b class="${cls(profit)}">${staked ? pct(profit / staked * 100) : "—"}</b>` : "") + (risk ? ` · ${money(risk)} en juego` : "")
+  $("#bets-summary").innerHTML = `${list.length} apuesta${list.length === 1 ? "" : "s"}` + (settled.length ? ` · <b class="${cls(profit)}">${signed(profit)}</b> · <abbr title="Beneficio ÷ dinero apostado">yield</abbr> <b class="${cls(profit)}">${staked ? pct(profit / staked * 100) : "—"}</b>` : "") + (risk ? ` · ${money(risk)} sin resolver` : "")
     + `<div class="whyfilter small">` + (whyF ? `<a href="#" data-why="">Ver todas</a> · ` : "")
-    + [["pick", `${nPick} con pick`], ["manual", `${nHand} a mano`], ["warn", `${nWarn} a revisar`]]
+    + [["pick", `${nPick} con pick`], ["manual", `${nHand} sin pick`], ["warn", `${nWarn} a revisar`]]
       .filter(([k]) => k !== "warn" || nWarn)
       .map(([k, t]) => k === whyF ? `<b>${t}</b>` : `<a href="#" data-why="${k}"${k === "warn" ? ' class="neg"' : ""}>${t}</a>`).join(" · ") + `</div>`;
   $$("#bets-summary [data-why]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); $("#f-why").value = a.dataset.why; page = 0; renderBets(); }));
@@ -1290,7 +1364,7 @@ function renderBets() {
   const t = $("#bets");
   t.innerHTML = `<thead><tr><th></th><th>#</th><th>Fecha</th><th>Apuesta</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th><th class="num">Beneficio</th></tr></thead><tbody>` +
     (shown.length ? shown.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td><td class="muted small">#${b.id}</td>${betCells(b)}
-      <td data-label="Tipster"><div class="tipwrap"><select data-f="tipster_id">${tipsterOptions(b.tipster_id, {allowNew: false})}</select>${whyLine(b)}</div></td>
+      <td data-label="Tipster"><div class="tipwrap"><select data-f="tipster_id" aria-label="Tipster de esta apuesta" title="Tipster de esta apuesta">${tipsterOptions(b.tipster_id, {allowNew: false})}</select>${whyLine(b)}</div></td>
       <td class="num ${cls(b.profit)}" data-label="Beneficio">${b.profit == null ? "—" : signed(b.profit)}</td></tr>`).join("")
       : `<tr><td colspan="10" class="muted">No hay apuestas con estos filtros.</td></tr>`) + "</tbody>";
   $$("tbody tr[data-id]", t).forEach(tr => {
@@ -1332,20 +1406,29 @@ $("#join-btn").addEventListener("click", async () => {
 $("#del-btn").addEventListener("click", () => removeBets(pickedBets(), loadBets));
 
 /* ── stats ────────────────────────────────────────────── */
-$("#s-tip").addEventListener("change", loadStats);
+["#s-tip", "#s-month", "#s-sport"].forEach(x => $(x).addEventListener("change", loadStats));
 async function loadStats() {
-  const tid = +$("#s-tip").value;
-  const r = await getJSON("/api/stats?tipster=" + tid);
+  const tid = +$("#s-tip").value, month = $("#s-month").value, sport = $("#s-sport").value;
+  const r = await getJSON("/api/stats?" + new URLSearchParams({tipster: tid, month, sport}));
   const s = r.total;
+  const sm = $("#s-month");
+  sm.innerHTML = `<option value="">Desde el principio</option>` + (r.all_months || []).map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
+  sm.value = (r.all_months || []).includes(month) ? month : "";
+  const ss = $("#s-sport");
+  ss.innerHTML = `<option value="">Todos los deportes</option>` + (r.all_sports || []).map(x => `<option value="${esc(x)}">${esc(sportName(x))}</option>`).join("");
+  ss.value = (r.all_sports || []).includes(sport) ? sport : "";
+  ss.hidden = (r.all_sports || []).length < 2 && !ss.value;
+  $("#s-period").textContent = [tid ? tipName(tid) : "Todos los tipsters", month ? monthName(month) : "desde el principio",
+    sport ? sportName(sport) : null].filter(Boolean).join(" · ") + " · cuentan solo las apuestas ya resueltas";
   const tiles = [
     ["Beneficio", `<span class="${cls(s.profit)}">${signed(s.profit)}</span>`, s.n ? `yield ${pct(s.yield)} · ${money(s.staked)} apostados` : "", "hero"],
-    ["Últimos 30 días", `<span class="${cls(r.last30.profit)}">${signed(r.last30.profit)}</span>`, r.last30.n ? `${r.last30.n} apuestas · yield ${pct(r.last30.yield)}` : ""],
-    ["Yield", `<span class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</span>`, ""],
-    ["Apuestas", s.n, `<span class="pos">${s.wins} G</span> · <span class="neg">${s.losses} P</span>${s.pushes ? ` · ${s.pushes} N` : ""}`],
+    ...(month ? [] : [["Últimos 30 días", `<span class="${cls(r.last30.profit)}">${signed(r.last30.profit)}</span>`, r.last30.n ? `${r.last30.n} apuestas · yield ${pct(r.last30.yield)}` : "sin apuestas resueltas"]]),
+    ["Yield", `<span class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</span>`, "beneficio ÷ dinero apostado"],
+    ["Resueltas", s.n, `<span class="pos">${s.wins} G</span> · <span class="neg">${s.losses} P</span>${s.pushes ? ` · ${s.pushes} N` : ""}`],
     ["Acierto", s.n ? pct(s.hit_rate).replace("+", "") : "—", s.avg_odds ? `cuota media ${s.avg_odds.toFixed(2).replace(".", ",")}` : ""],
     ["Racha", s.streak ? `<span class="${s.streak[0] === "W" ? "pos" : "neg"}">${s.streak[1]} ${s.streak[0] === "W" ? "ganada" : "perdida"}${s.streak[1] === 1 ? "" : "s"}</span>` : "—", s.streak && s.streak[1] > 1 ? "seguidas" : "la última"],
     ["Máx. caída", s.max_drawdown ? "−" + money(s.max_drawdown) : "—", "desde un máximo"],
-    ["En juego", r.pending ? money(r.at_risk) : "—", r.pending ? `${r.pending} pendiente${r.pending === 1 ? "" : "s"}` : "nada pendiente"],
+    ["Pendientes", r.pending ? money(r.at_risk) : "—", r.pending ? `${r.pending} apuesta${r.pending === 1 ? "" : "s"} sin resolver` : "nada pendiente"],
   ];
   $("#tiles").innerHTML = tiles.map(([k, v, sub, kind], i) => `<div class="tile ${kind || ""}" style="animation-delay:${i * 35}ms"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`).join("");
 
@@ -1366,6 +1449,9 @@ async function loadStats() {
     <thead><tr><th>Tipster</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
     r.tipsters.map(t => `<tr><td><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${slot(t.tipster_id)};margin-right:6px"></i>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
 
+  $("#sports").innerHTML = !sport && (r.per_sport || []).length > 1 ? `<h3>Por deporte</h3><div class="tablewrap"><table>
+    <thead><tr><th>Deporte</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
+    r.per_sport.map(t => `<tr><td>${esc(sportName(t.name))}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
   $("#books").innerHTML = (r.books || []).length > 1 ? `<h3>Por casa</h3><div class="tablewrap"><table>
     <thead><tr><th>Casa</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
     r.books.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
@@ -1373,7 +1459,7 @@ async function loadStats() {
     <thead><tr><th>Canal</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
     r.channels.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
   const maxAbs = Math.max(1, ...r.months.map(m => Math.abs(m.profit)));
-  $("#months").innerHTML = `<thead><tr><th>Mes</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="hide-sm"></th><th class="num">Yield</th></tr></thead><tbody>` +
+  $("#months").innerHTML = `<thead><tr><th>Mes</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num" colspan="2">Beneficio</th><th class="num">Yield</th></tr></thead><tbody>` +
     (r.months.length ? r.months.slice().reverse().map(m => `<tr><td>${m.month === "sin fecha" ? m.month : monthName(m.month)}</td><td class="num">${m.n}</td><td class="num hide-sm">${m.hit_rate.toFixed(1).replace(".", ",")} %</td><td class="num hide-sm">${money(m.staked)}</td>
       <td class="num ${cls(m.profit)}">${signed(m.profit)}</td>
       <td class="hide-sm" style="width:120px"><span class="mbar" style="width:${Math.round(Math.abs(m.profit) / maxAbs * 110)}px;background:${m.profit >= 0 ? "var(--bar-pos)" : "var(--bar-neg)"}"></span></td>
@@ -1587,8 +1673,10 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", {m
     if (location.search) history.replaceState(null, "", "/web");
     refreshTipsterSelects();
     refreshTrash();
-    let tab = "import";
-    try { tab = localStorage.getItem("bt-tab") || tab; } catch (_) {}
+    let tab = null;
+    try { tab = localStorage.getItem("bt-tab"); } catch (_) {}
+    await loadDrafts().catch(() => {});
+    if (!tab || !loaders[tab] && tab !== "upload" || (tab === "import" && !drafts.length)) tab = drafts.length ? "import" : "bets";
     showTab(tab);
     document.fonts?.ready.then(() => $$(".seg").forEach(moveThumb));
   } catch (_) { showLogin(); }

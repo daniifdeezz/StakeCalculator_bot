@@ -196,21 +196,24 @@ async def me(uid: int = Depends(current_user)):
 
 
 @router.get("/api/bets")
-async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = "",
+async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = "", sport: str = "",
                     uid: int = Depends(current_user)):
     st = {"sec": sec if sec in ("a", "p", "f") else "a", "month": month or None,
-          "tip": tipster or None, "q": q or None, "page": 0}
+          "tip": tipster or None, "q": q or None, "page": 0, "sport": sport or None}
     tips, groups = _lookup(uid)
     bets = browse.filtered(uid, st)
-    months = sorted({browse.bet_date(b)[:7] for b in db.bets_where(uid, "state='saved'")
-                     if len(browse.bet_date(b)) >= 7}, reverse=True)
+    every = db.bets_where(uid, "state='saved'")
+    months = sorted({browse.bet_date(b)[:7] for b in every if len(browse.bet_date(b)) >= 7}, reverse=True)
+    sports = sorted({b.get("sport") for b in every if b.get("sport")})
+    # how many in each state with the other filters: "Pendientes (7)"
+    counts = {k: len(browse.filtered(uid, dict(st, sec=k))) for k in ("a", "p", "f")}
     cache = {}
     out = []
     for b in bets:
         j = bet_json(b, tips, groups)
         j["why"] = why_json(uid, b, cache, tips)
         out.append(j)
-    return {"bets": out, "months": months}
+    return {"bets": out, "months": months, "sports": sports, "counts": counts}
 
 
 def why_json(uid, b, cache, names):
@@ -246,7 +249,7 @@ async def drafts(uid: int = Depends(current_user)):
         s = sugg.get(b["id"])
         # the tipster of the pick this bet comes from (several if it's unclear)
         pk = db.get_pick(uid, s["pick_id"]) if s and s.get("pick_id") else None
-        j["pick"] = {"tipsters": s["others"], "sure": s["sure"], "channel": s.get("channel") or "",
+        j["pick"] = {"tipsters": s["others"], "sure": s["sure"], "channel": s.get("channel") or "", "id": s.get("pick_id"),
                      "other_market": bool(s.get("other_market")), "doubt": bool(s.get("doubt")),
                      # what the pick said and when: why the bet is taken for that tipster's
                      "what": picks.describe(pk) if pk else "", "posted": (pk or {}).get("posted_at") or ""} if s else None
@@ -562,8 +565,8 @@ async def delete_group(group_id: int, uid: int = Depends(current_user)):
 
 
 @router.get("/api/stats")
-async def get_stats(tipster: int = 0, uid: int = Depends(current_user)):
-    rep = stats.report(uid, tipster or None)
+async def get_stats(tipster: int = 0, month: str = "", sport: str = "", uid: int = Depends(current_user)):
+    rep = stats.report(uid, tipster or None, month or None, sport or None)
     rep["months"] = [dict(month=m, **s) for m, s in rep["months"].items()]
     return rep
 
