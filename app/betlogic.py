@@ -93,6 +93,19 @@ def betfair_handicap(b, bookmaker=None):
     return True
 
 
+HCAP_DOUBT = re.compile(r"h[aá]ndicap|\bnul|asi[aá]tic|europe|devuel|push|\bvoid", re.I)
+
+
+def drop_hcap_doubts(b):
+    """The reader's doubts about how a whole-line handicap settles ("con 1-2 el
+    -1 sería nulo") are settled by the bookmaker's rule: dropped."""
+    reasons = [r for r in (b.get("review_reasons") or "").split("; ") if r and not HCAP_DOUBT.search(r)]
+    b["review_reasons"] = "; ".join(reasons)
+    b["needs_review"] = 1 if reasons else 0
+    if b.get("doubts") and HCAP_DOUBT.search(b["doubts"]):
+        b["doubts"] = None
+
+
 def to_three_way(b):
     """A whole-line handicap of a 3-outcome market as its Asian equivalent,
     half a goal further: -1 -> -1.5, +1 -> +0.5, 0 -> -0.5."""

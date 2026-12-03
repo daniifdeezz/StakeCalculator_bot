@@ -168,6 +168,23 @@ def same_fixture(b, p):
     return 0
 
 
+# A match winner is a handicap line: -0.5 (1X2, Betfair's 3-way "0") or 0 (DNB).
+WINNER_LINE = {"MATCH_1X2": -0.5, "DNB": 0.0}
+
+
+def _winner_for_handicap(b, mine, theirs, p):
+    """A winner bet taken for a handicap alert one step away ("Handicap 2
+    (-0.75)" -> the team to win @ 1.60), or a -0.5 / -0.25 / -0.75 handicap
+    for a winner pick. Not for -1 or more: that is another bet."""
+    if mine == "winner" and "handicap" in theirs:
+        eq, line = WINNER_LINE.get(b.get("market_type")), p.get("line")
+    elif mine == "handicap" and "winner" in theirs:
+        eq, line = -0.5, b.get("line")
+    else:
+        return False
+    return eq is not None and line is not None and abs(line - eq) <= 0.25 + 1e-9
+
+
 def market_fit(b, p):
     """None: the markets are different bets; else a bonus for agreeing."""
     mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
@@ -175,7 +192,7 @@ def market_fit(b, p):
         mine = [TYPE_FAMILY[b["market_type"]]]
     text = p.get("market") or ((p.get("text") or "") if len(p.get("text") or "") < 400 else "")
     theirs = families(text)
-    if mine and theirs and mine[0] not in theirs:
+    if mine and theirs and mine[0] not in theirs and not _winner_for_handicap(b, mine[0], theirs, p):
         return None
     score = 1 if mine and theirs else 0
     if b.get("line") is not None and p.get("line") is not None and abs(abs(b["line"]) - abs(p["line"])) < 0.01:

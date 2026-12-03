@@ -25,6 +25,9 @@ YOUTH = re.compile(r"u\d{2}")
 
 def team_key(name):
     """(qualifiers, tokens): 'FC Barcelona B' -> ({'reserves'}, ['barcelona'])."""
+    # "(F)" Winamax, "(W)" Pinnacle: women, but only in brackets,
+    # where the letter can't be an initial ("F. Bilbao")
+    name = re.sub(r"\((?:f|w|fem|wom)\.?\)", " women ", name or "", flags=re.I)
     s = re.sub(r"\b(?:u|sub)\s?(\d{2})\b", r"u\1", norm_text(name))
     quals, core = set(), []
     for t in s.split():

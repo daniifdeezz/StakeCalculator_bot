@@ -380,12 +380,62 @@ def _jaccard(x, y):
     return len(x & y) / len(x | y) if x and y else 0.0
 
 
+def _book_key(name):
+    """'Betfair Sportsbook' / 'Betfair', 'Winamax ES' / 'Winamax': the brand."""
+    words = norm_text(name).split()
+    return words[0] if words else ""
+
+
+# Markets that are the same bet written another way by OddsHub and a bookmaker.
+_FAMILY = {"TOTAL": "total", "ASIAN_TOTAL": "total", "ASIAN_HANDICAP": "hcap", "EURO_HANDICAP": "hcap"}
+
+
+def find_unit_twin(user_id, b, state, exclude=()):
+    """The bet in `state` that is `b` read from the other side: a bookmaker's
+    bet and the same bet in OddsHub's export, whose stakes are in units
+    (1.25u = 12.50 €), so the stake can't tell. Same match, market, side,
+    line and bookmaker, odds within 5 % (the price moves between tracking and
+    placing) and placed within 12 hours: the closest one wins."""
+    from datetime import timedelta
+    from .matching import fixture_orientation
+    wb = _when(b)
+    if not wb or not b.get("odds") or not (b.get("event") or b.get("home")):
+        return None
+    span = (wb - timedelta(hours=12)).strftime("%Y-%m-%d %H:%M"), (wb + timedelta(hours=12)).strftime("%Y-%m-%d %H:%M")
+    best, best_score = None, None
+    for row in bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?", (state,) + span):
+        if row["id"] in exclude or not row.get("odds") or _conflict(b, row):
+            continue
+        if b.get("ticket_id") and row.get("ticket_id"):
+            continue                                   # both referenced: find_existing decided
+        if fixture_orientation(b, row) != 1:
+            continue
+        mb, mr = b.get("market_type"), row.get("market_type")
+        if _FAMILY.get(mb, mb) != _FAMILY.get(mr, mr) and "OTHER" not in (mb, mr):
+            continue
+        if (b.get("team_side") or "other") != (row.get("team_side") or "other"):
+            continue
+        if b.get("line") is not None and row.get("line") is not None and abs(b["line"] - row["line"]) > 0.01:
+            continue
+        if abs(b["odds"] - row["odds"]) > 0.05 * max(b["odds"], row["odds"]):
+            continue
+        if (b.get("team_side") or "other") == "other" and _jaccard(
+                selection_tokens(b.get("selection") or b.get("market_raw")),
+                selection_tokens(row.get("selection") or row.get("market_raw"))) < 0.3:
+            continue                                   # props: the same player and stat
+        wr = _when(row)
+        score = abs((wb - wr).total_seconds()) / 3600 + abs(b["odds"] - row["odds"]) * 10
+        if best_score is None or score < best_score:
+            best, best_score = row, score
+    return best
+
+
 def _conflict(b, row):
     """Something that proves two reads are different bets, whatever else
     matches: different references, days apart, opposite picks."""
     if b.get("ticket_id") and row.get("ticket_id") and not same_ticket(b["ticket_id"], row["ticket_id"]):
         return True
-    if b.get("bookmaker") and row.get("bookmaker") and norm_text(b["bookmaker"]) != norm_text(row["bookmaker"]):
+    if b.get("bookmaker") and row.get("bookmaker") and _book_key(b["bookmaker"]) != _book_key(row["bookmaker"]):
         return True                                    # placed at different bookmakers
     wb, wr = _when(b), _when(row)
     if wb and wr and abs((wb - wr).total_seconds()) > 48 * 3600:

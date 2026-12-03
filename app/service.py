@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db
-from .betlogic import (HCAP_PRESETS, bet_book, book_from_ticket, clean_extracted, to_three_way,
+from .betlogic import (HCAP_PRESETS, bet_book, drop_hcap_doubts, book_from_ticket, clean_extracted, to_three_way,
                        whole_line_handicap, dedup_key, norm_text, realized_profit)
 from .config import now_local
 from .equivalence import Fit, axis_of, fit, fit_label, fmt_line
@@ -62,6 +62,19 @@ def import_oddshub(user_id, text):
         b["closing_odds"], b["clv"] = raw.get("_closing"), raw.get("_clv")
         # every row of the export is its own bet: never match one inserted from this file
         old = db.find_existing(user_id, b, exclude=matched | set(saved))
+        if not old:
+            # read from a bookmaker's history before this file: its stake is in
+            # euros, the export's in units
+            draft = db.find_unit_twin(user_id, b, "draft", exclude=matched | set(saved))
+            if draft:
+                matched.add(draft["id"])
+                claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
+                continue
+            kept = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched | set(saved))
+            if kept:                                   # claimed from a history in an earlier import
+                matched.add(kept["id"])
+                dups += 1
+                continue
         if old:
             matched.add(old["id"])
             fill_gaps(user_id, old, b)
@@ -146,6 +159,13 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         same_shot = {bid for bid, s in inserted_from.items()
                      if s == srcs[i] or (is_text and isinstance(s, tuple) and s[0] == "txt")}
         old = db.find_existing(user_id, b, exclude=matched | same_shot)
+        if not old:
+            twin = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched)
+            if twin:                                   # an OddsHub bet (its export counts in units)
+                matched.add(twin["id"])
+                known[twin["tipster_id"]] = known.get(twin["tipster_id"], 0) + 1
+                dups += 1
+                continue
         if old:
             matched.add(old["id"])
             fill_gaps(user_id, old, b)
@@ -595,6 +615,8 @@ def apply_hcap_rule(user_id, b):
     rule = hcap_rule(user_id, book)
     if rule == "euro":
         to_three_way(b)
+    if rule:
+        drop_hcap_doubts(b)
     return book if book and not rule else None
 
 
@@ -628,7 +650,9 @@ def fix_handicaps(user_id=None):
         for b in db.bets_where(u, "market_type='ASIAN_HANDICAP' AND state!='discarded'"):
             if whole_line_handicap(b) and hcap_rule(u, bet_book(b)) == "euro":
                 to_three_way(b)
-                db.update_bet(u, b["id"], line=b["line"], selection=b["selection"], dedup_key=b["dedup_key"])
+                drop_hcap_doubts(b)
+                db.update_bet(u, b["id"], line=b["line"], selection=b["selection"], dedup_key=b["dedup_key"],
+                              review_reasons=b["review_reasons"], needs_review=b["needs_review"])
                 n += 1
                 if b.get("group_id"):
                     groups.add(b["group_id"])

@@ -706,3 +706,66 @@ def test_screenshot_of_a_channel_pick_is_kept_as_a_pick(fresh_db, monkeypatch):
     monkeypatch.setattr(bot, "extract_picks", nothing)
     asyncio.run(bot._process(NS(bot=Bot()), 1, UID, images=[(b"x", "image/png")]))
     assert shown[-1] == "No he encontrado ninguna apuesta."
+
+
+# ── Cases from a real day: OddsHub stakes in units, (F)/(W), a winner for a -0.75 alert ──
+
+OH_UNITS = HEAD + ("2026-12-03T09:02:00.000Z,Football,India - Bangalore,FC Agniputhra v SC Bengaluru,ML,away,,"
+                   "Betfair ES,1.62,1.25,won,0.77,,\n"
+                   "2026-12-02T21:10:00.000Z,Basketball,Brazil - NBB,Esporte Clube Uniao Corinthians v Fortaleza Basquete Cearense,"
+                   "Spread,away,11.5,Betfair ES,1.85,1.12,lost,-1.12,,\n")
+AGNI_ML = lambda: dict(raw_bet(event="FC Agniputhra vs Sporting Club Bengaluru", home="FC Agniputhra",
+                               away="Sporting Club Bengaluru", market_raw="Cuotas de partido", market_type="MATCH_1X2",
+                               team_side="away", line=None, selection="Sporting Club Bengaluru", odds=1.60, stake=12.5,
+                               status="won", payout=20.0, placed_at="2026-12-03 10:04", ticket_id="O/7/1"), _book="Betfair")
+FORT = lambda: dict(raw_bet(event="Esporte Clube Uniao Cor vs Fortaleza Basquete Cear", home="Esporte Clube Uniao Cor",
+                            away="Fortaleza Basquete Cear", sport="Basketball", market_raw="Hándicap",
+                            market_type="ASIAN_HANDICAP", team_side="away", line=11.5,
+                            selection="Fortaleza Basquete Cear +11.5", odds=1.85, stake=11.2, status="lost", payout=0,
+                            placed_at="2026-12-02 22:12", ticket_id="O/7/2"), _book="Betfair")
+
+
+def test_oddshub_units_csv_first_then_history_in_euros(fresh_db, monkeypatch):
+    service.import_oddshub(UID, OH_UNITS)
+    res = _ingest(monkeypatch, [AGNI_ML(), FORT()])
+    assert res["new"] == [] and res["dups"] == 2 and res["known"] == {"OddsHub": 2}
+
+
+def test_history_in_euros_first_then_oddshub_units_csv_claims_them(fresh_db, monkeypatch):
+    res = _ingest(monkeypatch, [AGNI_ML(), FORT()])
+    r = service.import_oddshub(UID, OH_UNITS)
+    assert sorted(r["claimed"]) == sorted(res["new"]) and r["new"] == []
+    assert all(db.get_bet(UID, i)["state"] == db.OUTSIDE for i in res["new"])
+    assert service.import_oddshub(UID, OH_UNITS)["new"] == []           # again: nothing added
+
+
+def test_women_written_f_or_w_is_the_same_team():
+    from app.matching import same_team
+    assert same_team("Fjölnir (W)", "Fjolnir Reykjavik (F)") and same_team("KR Reykjavik (W)", "KR Reykjavik (F)")
+    assert not same_team("KR Reykjavik (F)", "KR Reykjavik") and not same_team("F. Bilbao", "Bilbao (F)")
+
+
+def test_betinum_capture_finds_the_winamax_bet_of_the_women_match(fresh_db):
+    tid = picks.tipster_named(UID, "Betinum")
+    picks.store(UID, [{"home": "KR Reykjavik (W)", "away": "Fjölnir (W)", "sport": "Basketball",
+                       "market": "Point Spread: Fjölnir (W) +33.5", "line": 33.5, "odds": 1.66}],
+                tid, None, "2026-12-03", "", dated=True)
+    b = draft(event="KR Reykjavik (F) vs Fjolnir Reykjavik (F)", home="KR Reykjavik (F)", away="Fjolnir Reykjavik (F)",
+              sport="Basketball", market_raw="Hándicap", market_type="ASIAN_HANDICAP", team_side="away", line=32.5,
+              selection="Fjolnir Reykjavik (F) +32.5", odds=1.82, placed_at="2026-12-01 20:02")
+    assert (sugg(b) or {}).get("tipster_id") == tid
+
+
+def test_match_winner_taken_for_a_minus_three_quarters_alert(fresh_db):
+    pick("BetAlert", "⚽ Divergence Late Prematch Soft", "2026-12-03 09:59",
+         {"home": "FC Agniputhra", "away": "SC Bengaluru", "market": "Handicap 2 (-0.75)", "line": -0.75,
+          "odds": None, "sport": "Football", "date": None})
+    b = draft(**{k: v for k, v in AGNI_ML().items() if not k.startswith("_")})
+    assert (sugg(b) or {}).get("tipster_id") == picks.tipster_named(UID, "BetAlert")
+
+
+def test_reader_doubt_about_a_betfair_minus_one_push_is_dropped(fresh_db, monkeypatch):
+    res = _ingest(monkeypatch, [dict(krka(-1, "Q/1"), doubts="con 1-2, el hándicap -1 sería nulo, no perdido",
+                                     status="lost", payout=0)])
+    b = db.get_bet(UID, res["new"][0])
+    assert b["line"] == -1.5 and "nulo" not in (b["review_reasons"] or "") and not b["needs_review"]

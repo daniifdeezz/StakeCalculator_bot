@@ -175,7 +175,10 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   OddsHub). El bot solo las recuerda para no preguntarte por ellas: no salen en
   /apuestas, estadísticas ni /exportar. Dos formas: pulsar «🙈 Son de OddsHub»
   (o elegir el tipster OddsHub) cuando te pregunta, o mandarle el CSV que
-  exporta OddsHub (se lee sin IA; repetirlo no duplica nada). Las que ya
+  exporta OddsHub (se lee sin IA; repetirlo no duplica nada). OddsHub exporta
+  el stake en unidades y la casa en euros: se reconocen por partido, mercado,
+  lado, línea, casa, cuota (±5 %) y hora (±12 h), no por el importe. Da igual
+  si mandas antes el CSV o el historial. Las que ya
   estaban guardadas como OddsHub pasan solas a este estado.
 - `/borrartodo` — borra todas las apuestas para empezar de cero (pide
   confirmación y antes te manda una copia de la base de datos). En la web:
