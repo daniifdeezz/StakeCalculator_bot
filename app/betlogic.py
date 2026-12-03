@@ -130,7 +130,7 @@ def split_event(event):
 
 
 DATE_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S",
-                "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d")
+                "%d/%m/%y %H:%M", "%d/%m/%y", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d")
 
 
 def parse_date(value, now=None):

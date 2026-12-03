@@ -87,7 +87,7 @@ def fmt_when(v):
     m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?", v or "")
     if not m:
         return ""
-    return "%s/%s/%s" % (m.group(3), m.group(2), m.group(1)) + (" " + m.group(4) if m.group(4) else "")
+    return "%d/%s/%s" % (int(m.group(3)), m.group(2), m.group(1)[2:]) + (" " + m.group(4) if m.group(4) else "")
 
 
 def tipster_keyboard(user_id, prefix, extra_rows=()):
