@@ -889,8 +889,9 @@ def test_long_read_is_a_summary_and_a_viewer(fresh_db, monkeypatch):
     res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="R9")] + others, text="historial")
     m = bot.batch_message(UID, res)
     t = m["text"]
-    assert "Por guardar: 5 apuestas" in t and "📌 1 reconocida por un pick: Gamester 1" in t
-    assert "❓ 4 sin pick" in t and "⚠️ 1 con algo que revisar" in t and "#" not in t      # no list of bets
+    assert "<b>5 por guardar</b>" in t and "📌 1 de <b>Gamester</b>, por su pick" in t
+    assert "❓ 4 sin pick" in t and "⚠️ 1 a revisar" in t and "#" not in t      # no list of bets
+    assert "👉 <b>Qué hacer</b>" in t and "1. ✅ Guarda la reconocida" in t
     labels = [b.text for r in m["reply_markup"].inline_keyboard for b in r]
     assert labels[:2] == ["✅ Guardar la reconocida", "👁 Ver una a una"]
     assert not any(l in ("Gamester", "Betinum", "BetAlert") for l in labels)       # no stray one-tap "all to X"

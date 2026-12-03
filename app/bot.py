@@ -321,42 +321,57 @@ def compact_message(user_id, res, ids, bets, clusters):
     unknown = len(clusters) - n_sure - unsure
     issues = sum(1 for cl in clusters if _issues(cl))
     known = res["dups"] + len(res["updated"])
-    lines = ["🧾 <b>TUS APUESTAS</b>"]
+    n = lambda k, one, many: "%d %s" % (k, one if k == 1 else many)
+    # 1. what it was
     if res.get("left"):                                # what is left of a list: no counts again
-        pass
-    elif res.get("history"):
-        lines.append("📋 <b>Historial</b>: %s leídas" % plural(known + new_n, "apuesta"))
+        lines = ["🧾 <b>TUS APUESTAS</b> · lo que queda por guardar"]
+    else:
+        total = known + new_n
+        lines = ["🧾 <b>TUS APUESTAS</b> · %s" % (
+            "historial de %d" % total if res.get("history") else n(total, "leída", "leídas"))]
+        # 2. what was already here
         if known:
             who = res.get("known") or {}
-            lines.append("✅ %d ya las tenías%s" % (known, " (" + " · ".join(
-                "%s %d" % (esc(k), v) for k, v in who.items()) + ")" if who else ""))
-    elif res["dups"]:
-        lines.append("♻️ %d ya estaba%s registrada%s" % (res["dups"], "" if res["dups"] == 1 else "n",
-                                                         "" if res["dups"] == 1 else "s"))
-    if res["updated"]:
-        lines.append("🔄 %d con resultado nuevo" % len(res["updated"]))
-    if new_n:
-        lines.append("➕ <b>%d nueva%s</b>" % (new_n, "" if new_n == 1 else "s"))
-    if waiting:
-        lines.append("⏳ %d que seguían sin tipster" % len([i for i in waiting if i not in res["new"]]))
-    lines.append(("\n" if lines else "") + "<b>Por guardar: %s</b>%s" % (
-        plural(len(clusters), "apuesta"),
-        " (%d líneas: las del mismo partido y lado van juntas)" % len(bets) if len(bets) > len(clusters) else ""))
-    if n_sure:
-        lines.append("📌 %d reconocida%s por un pick: %s" % (
-            n_sure, "" if n_sure == 1 else "s", " · ".join("%s %d" % (esc(k), v) for k, v in sure.items())))
+            detail = ["%s %d" % (esc(k), v) for k, v in who.items()]
+            if res["updated"]:
+                detail.append("🔄 %s" % n(len(res["updated"]), "con resultado nuevo", "con resultado nuevo"))
+            lines.append("\n✅ <b>%s</b>" % n(known, "ya la tenías", "ya las tenías"))
+            if detail:
+                lines.append(" · ".join(detail))
+    # 3. what is new, and whose it seems to be
+    lines.append("\n📥 <b>%d por guardar</b>%s" % (
+        len(clusters), " <i>(%d líneas, unidas por partido y lado)</i>" % len(bets) if len(bets) > len(clusters) else ""))
+    if waiting and not res.get("left"):
+        old = len([i for i in waiting if i not in res["new"]])
+        if old:
+            lines.append("⏳ incluye %d que ya me habías mandado sin tipster" % old)
+    for name, k in sure.items():
+        lines.append("📌 %d de <b>%s</b>, por su pick" % (k, esc(name)))
     if unsure:
-        lines.append("🤔 %d encaja%s con picks de dos tipsters: eliges tú" % (unsure, "" if unsure == 1 else "n"))
+        lines.append("🤔 %s entre dos tipsters" % n(unsure, "dudosa", "dudosas"))
     if unknown:
-        lines.append("❓ %d sin pick que encaje: ¿OddsHub, o de quién?" % unknown)
+        lines.append("❓ %d sin pick" % unknown)
     if issues:
-        lines.append("⚠️ %d con algo que revisar (partido, cuota o lectura dudosa)" % issues)
+        lines.append("⚠️ %d a revisar (partido, cuota o lectura)" % issues)
+    # 4. what to do now
+    todo = []
+    if n_sure:
+        todo.append("✅ Guarda %s con un toque." % ("la reconocida" if n_sure == 1 else "las %d reconocidas" % n_sure))
+    if unsure:
+        todo.append("🤔 %s: 👁 una a una y eliges." % ("La dudosa" if unsure == 1 else "Las dudosas"))
+    if unknown:
+        todo.append("❓ %s: 🙈 si %s de OddsHub; si no, 👁 una a una." % (
+            "La que no tiene pick" if unknown == 1 else "Las %d sin pick" % unknown, "es" if unknown == 1 else "son"))
+    if issues:
+        todo.append("⚠️ Mira %s." % ("la que hay que revisar" if issues == 1 else "las %d a revisar" % issues))
+    if todo:
+        lines.append("\n👉 <b>Qué hacer</b>")
+        lines += ["%d. %s" % (k, t) for k, t in enumerate(todo, 1)] if len(todo) > 1 else todo
     if res["failed"]:
-        lines.append("❌ %d parte%s no se pudo leer: vuelve a mandarla" % (res["failed"], "" if res["failed"] == 1 else "s"))
+        lines.append("\n❌ %s: vuelve a mandarla" % n(res["failed"], "parte no se pudo leer", "partes no se pudieron leer"))
     if res.get("unreadable"):
-        lines.append("<i>%d plegada%s sin fecha ni partido: no se pueden comprobar.</i>" % (
-            res["unreadable"], "" if res["unreadable"] == 1 else "s"))
-    lines.append("\n<i>«👁 Ver una a una»: cada apuesta con por qué es de quien es, y un botón por tipster.</i>")
+        lines.append("<i>%s sin fecha ni partido: no se pueden comprobar.</i>" % n(
+            res["unreadable"], "plegada", "plegadas"))
     bid = res["batch_id"]
     kb = []
     if n_sure:
@@ -364,9 +379,11 @@ def compact_message(user_id, res, ids, bets, clusters):
                                         else "✅ Guardar la reconocida", callback_data="bs:%d" % bid)])
     kb.append([InlineKeyboardButton("👁 Ver una a una", callback_data="v:%d:0:a" % bid)])
     if issues:
-        kb.append([InlineKeyboardButton("⚠️ Ver las %d a revisar" % issues, callback_data="v:%d:0:w" % bid)])
+        kb.append([InlineKeyboardButton("⚠️ Ver la que revisar" if issues == 1 else "⚠️ Ver las %d a revisar" % issues,
+                                        callback_data="v:%d:0:w" % bid)])
     if unknown:
-        kb.append([InlineKeyboardButton("🙈 Las %d sin pick son de OddsHub" % unknown, callback_data="bk:%d" % bid)])
+        kb.append([InlineKeyboardButton("🙈 La que no tiene pick es de OddsHub" if unknown == 1
+                                        else "🙈 Las %d sin pick son de OddsHub" % unknown, callback_data="bk:%d" % bid)])
     kb.append([InlineKeyboardButton("👥 Todas a un tipster… / 🗑", callback_data="ball:%d" % bid)])
     kb.append(web_row(user_id))
     return {"text": "\n".join(lines), "reply_markup": InlineKeyboardMarkup(kb)}
