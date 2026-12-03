@@ -222,3 +222,17 @@ def test_restore_skips_a_bet_imported_again(client, monkeypatch):
     assert len(client.get("/api/drafts").json()["bets"]) == 1
     assert client.get("/api/discarded").json()["bets"] == []           # nothing to recover: it is back
     assert client.post("/api/bets/restore", json={"ids": [old]}, headers=H).json() == {"restored": 0, "skipped": 1}
+
+
+def test_reset_absolutely_everything(fresh_db):
+    from app import db, web
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    app = FastAPI()
+    app.include_router(web.router)
+    app.dependency_overrides[web.current_user] = lambda: 5
+    db.add_tipster(5, "Pepe")
+    c = TestClient(app)
+    assert c.post("/api/reset", json={"confirm": "no", "all": True}, headers=H).status_code == 400
+    r = c.post("/api/reset", json={"confirm": "BORRAR", "all": True}, headers=H).json()
+    assert r["tipsters_deleted"] == 1 and sorted(t["name"] for t in r["tipsters"]) == ["BetAlert", "Betinum", "Gamester"]

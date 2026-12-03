@@ -149,7 +149,8 @@ def test_web_drafts_show_the_pick_and_lists_are_read(client, monkeypatch):
     b = clean_extracted(raw_bet(**SHOTS_BET))
     bid = db.insert_bet(WEB_UID, db.new_batch(WEB_UID, "t"), b)
     d = {x["id"]: x for x in client.get("/api/drafts").json()["bets"]}[bid]
-    assert d["pick"] == {"tipsters": [tid], "sure": True, "channel": ""}
+    assert {k: d["pick"][k] for k in ("tipsters", "sure", "channel")} == {"tipsters": [tid], "sure": True, "channel": ""}
+    assert d["pick"]["what"].startswith("FC Barcelona vs Atl. Madrid")
     r = client.post("/api/drafts/save", json={"items": [{"id": bid, "tipster_id": tid}]}, headers=H)
     assert r.json()["saved"] == 1 and db.get_bet(WEB_UID, bid)["pick_id"] == 1
 
@@ -860,3 +861,77 @@ def test_a_save_to_the_wrong_tipster_can_be_undone(fresh_db, monkeypatch):
         assert c.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 0
     assert sent and "Krka" in sent[0]                                   # shown again to choose
     assert bot.undo_view(UID)["text"].startswith("No hay nada que deshacer")
+
+
+# ── A long read: a short summary, and the bets one at a time ──
+
+def _cb(data):
+    edits = []
+
+    async def edit(text=None, **kw):
+        edits.append((text, kw.get("reply_markup")))
+
+    async def edit_kb(kb):
+        edits.append((None, kb))
+    q = NS(data=data, from_user=NS(id=UID), message=NS(chat_id=1, reply_markup=None),
+           edit_message_text=edit, edit_message_reply_markup=edit_kb, answer=lambda *a, **k: asyncio.sleep(0))
+    asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=None, user_data={})))
+    return edits[-1]
+
+
+def test_long_read_is_a_summary_and_a_viewer(fresh_db, monkeypatch):
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    for n in ("Betinum", "BetAlert"):
+        picks.tipster_named(UID, n)
+    teams = [("Lakers", "Celtics"), ("Bulls", "Knicks"), ("Suns", "Heat"), ("Jazz", "Magic")]
+    others = [raw_bet(event="%s vs %s" % t, home=t[0], away=t[1], sport="Basketball",
+                      placed_at="2026-12-02 1%d:00" % k, ticket_id="R%d" % k) for k, t in enumerate(teams)]
+    others[1]["odds"] = None                                                  # one to check
+    res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="R9")] + others, text="historial")
+    m = bot.batch_message(UID, res)
+    t = m["text"]
+    assert "Por guardar: 5 apuestas" in t and "🎯 1 reconocida por un pick: Gamester 1" in t
+    assert "❓ 4 sin pick" in t and "⚠️ 1 con algo que revisar" in t and "#" not in t      # no list of bets
+    labels = [b.text for r in m["reply_markup"].inline_keyboard for b in r]
+    assert labels[:2] == ["✅ Guardar la reconocida", "👁 Ver una a una"]
+    assert not any(l in ("Gamester", "Betinum", "BetAlert") for l in labels)       # no stray one-tap "all to X"
+    # the viewer: first bet, why it is Gamester's, a button per tipster
+    text, kb = _cb("v:%d:0:a" % res["batch_id"])
+    assert text.startswith("<b>1 de 5</b>") and "🎯 <b>Gamester</b>, por su pick: FC Barcelona vs Atl. Madrid" in text
+    first = kb.inline_keyboard[0][0]
+    assert first.text == "✅ Es de Gamester"
+    text, kb = _cb(first.callback_data)
+    assert text.startswith("✅ #") and "<b>1 de 4</b>" in text and "❓ <b>Sin pick que encaje.</b>" in text
+    assert kb.inline_keyboard[0][0].text == "↩️ Deshacer"
+    gid = db.recent_saves(UID)[0]
+    assert gid["n"] == 1
+    # undo, then OddsHub for one
+    text, kb = _cb(kb.inline_keyboard[0][0].callback_data)
+    assert "otra vez por guardar" in text and "<b>1 de 5</b>" in text
+    oh = next(b for r in kb.inline_keyboard for b in r if b.text == "🙈 OddsHub")
+    text, kb = _cb(oh.callback_data)
+    assert "de OddsHub" in text and "<b>1 de 4</b>" in text
+    # only the ones to check
+    text, kb = _cb("v:%d:0:w" % res["batch_id"])
+    assert "<b>1 de 1</b> (a revisar)" in text and "¿cuota?" in text
+    # «Todas a un tipster…» is a second step
+    _, kb = _cb("ball:%d" % res["batch_id"])
+    assert [b.text for b in kb.inline_keyboard[-1]] == ["⬅️ Volver"]
+
+
+def test_wipe_absolutely_everything_keeps_only_the_built_in_tipsters(fresh_db, monkeypatch):
+    service.import_oddshub(UID, OH_UNITS)
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    pick("BetAlert", "Line Divergence", "2026-12-02 15:00", KRKA_PICK)
+    db.add_tipster(UID, "Stilian")
+    db.add_tipster(UID, "betinum")                                         # another case: not doubled
+    res = _ingest(monkeypatch, [krka(-1, "W/1")])
+    db.save_batch(UID, res["batch_id"], picks.tipster_named(UID, "Stilian"))
+    db.discard(UID, res["new"])
+    n, gone = db.wipe_all(UID)
+    assert n == 3 and gone == 2                                             # Stilian, OddsHub
+    assert sorted(t["name"].lower() for t in db.tipsters(UID)) == ["betalert", "betinum", "gamester"]
+    with db.conn() as c:
+        for t in ("bets", "picks", "groups", "batches"):
+            assert c.execute("SELECT COUNT(*) FROM %s WHERE user_id=?" % t, (UID,)).fetchone()[0] == 0, t
+    assert picks.tipster_of_channel(UID, "Line Divergence") == picks.tipster_named(UID, "BetAlert")

@@ -14,12 +14,12 @@ from telegram.ext import (
 )
 
 from . import browse, db, picks, service, stats_view, web
-from .betlogic import STATUS_ES, dedup_key, parse_date
+from .betlogic import STATUS_ES, dedup_key, parse_date, split_reasons
 from .config import ALLOWED_USERS, LOCAL_TZ, PUBLIC_URL, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
 from .extract import ExtractError, chunk_text, extract_picks
-from .ui import esc, fmt_bet, fmt_cluster, money, reply, tipster_keyboard
+from .ui import esc, fmt_bet, fmt_cluster, fmt_when, money, reply, tipster_keyboard
 
 log = logging.getLogger(__name__)
 
@@ -272,10 +272,217 @@ def recognised(user_id, clusters):
     return out
 
 
+# From this many bets (as they go to Bet-Analytix) a read is answered with a
+# short summary and a viewer, one bet at a time, instead of the whole list.
+COMPACT_FROM = 4
+
+
+def _issues(cl):
+    """What the user must check in this bet before saving it."""
+    out = []
+    for b in cl:
+        if not b.get("event"):
+            out.append("sin partido")
+        if not b.get("odds"):
+            out.append("sin cuota")
+        out += split_reasons(b)[0]
+    return list(dict.fromkeys(out))
+
+
+def _oddshub_tid(user_id):
+    from . import oddshub
+    return db.add_tipster(user_id, oddshub.TIPSTER)
+
+
+def _pick_tipsters(user_id):
+    """The tipsters to offer for a bet: yours, without OddsHub (it has its own 🙈)."""
+    return [t for t in db.tipsters(user_id) if t["name"].lower() != db.OUTSIDE][:9]
+
+
+def compact_message(user_id, res, ids, bets, clusters):
+    """What happened with a long read, in a few lines; the bets themselves
+    are looked at one by one with «👁 Ver una a una»."""
+    waiting = res.get("waiting") or []
+    new_n = len(res["new"])
+    rec = dict((cl[0]["id"], s) for cl, s in recognised(user_id, clusters))
+    sure, unsure = {}, 0
+    for cl in clusters:
+        s = rec.get(cl[0]["id"])
+        if s and s["sure"]:
+            name = (db.tipster(s["tipster_id"]) or {}).get("name", "?")
+            sure[name] = sure.get(name, 0) + 1
+        elif s:
+            unsure += 1
+    n_sure = sum(sure.values())
+    unknown = len(clusters) - n_sure - unsure
+    issues = sum(1 for cl in clusters if _issues(cl))
+    known = res["dups"] + len(res["updated"])
+    lines = []
+    if res.get("left"):                                # what is left of a list: no counts again
+        pass
+    elif res.get("history"):
+        lines.append("📋 <b>Historial</b>: %s leídas" % plural(known + new_n, "apuesta"))
+        if known:
+            who = res.get("known") or {}
+            lines.append("✅ %d ya las tenías%s" % (known, " (" + " · ".join(
+                "%s %d" % (esc(k), v) for k, v in who.items()) + ")" if who else ""))
+    elif res["dups"]:
+        lines.append("♻️ %d ya estaba%s registrada%s" % (res["dups"], "" if res["dups"] == 1 else "n",
+                                                         "" if res["dups"] == 1 else "s"))
+    if res["updated"]:
+        lines.append("🔄 %d con resultado nuevo" % len(res["updated"]))
+    if new_n:
+        lines.append("➕ <b>%d nueva%s</b>" % (new_n, "" if new_n == 1 else "s"))
+    if waiting:
+        lines.append("⏳ %d que seguían sin tipster" % len([i for i in waiting if i not in res["new"]]))
+    lines.append(("\n" if lines else "") + "<b>Por guardar: %s</b>%s" % (
+        plural(len(clusters), "apuesta"),
+        " (%d líneas: las del mismo partido y lado van juntas)" % len(bets) if len(bets) > len(clusters) else ""))
+    if n_sure:
+        lines.append("🎯 %d reconocida%s por un pick: %s" % (
+            n_sure, "" if n_sure == 1 else "s", " · ".join("%s %d" % (esc(k), v) for k, v in sure.items())))
+    if unsure:
+        lines.append("🤔 %d encaja%s con picks de dos tipsters: eliges tú" % (unsure, "" if unsure == 1 else "n"))
+    if unknown:
+        lines.append("❓ %d sin pick que encaje: ¿OddsHub, o de quién?" % unknown)
+    if issues:
+        lines.append("⚠️ %d con algo que revisar (partido, cuota o lectura dudosa)" % issues)
+    if res["failed"]:
+        lines.append("❌ %d parte%s no se pudo leer: vuelve a mandarla" % (res["failed"], "" if res["failed"] == 1 else "s"))
+    if res.get("unreadable"):
+        lines.append("<i>%d plegada%s sin fecha ni partido: no se pueden comprobar.</i>" % (
+            res["unreadable"], "" if res["unreadable"] == 1 else "s"))
+    lines.append("\n<i>«👁 Ver una a una»: cada apuesta con por qué es de quien es, y un botón por tipster.</i>")
+    bid = res["batch_id"]
+    kb = []
+    if n_sure:
+        kb.append([InlineKeyboardButton("✅ Guardar las %d reconocidas" % n_sure if n_sure > 1
+                                        else "✅ Guardar la reconocida", callback_data="bs:%d" % bid)])
+    kb.append([InlineKeyboardButton("👁 Ver una a una", callback_data="v:%d:0:a" % bid)])
+    if issues:
+        kb.append([InlineKeyboardButton("⚠️ Ver las %d a revisar" % issues, callback_data="v:%d:0:w" % bid)])
+    if unknown:
+        kb.append([InlineKeyboardButton("🙈 Las %d sin pick son de OddsHub" % unknown, callback_data="bk:%d" % bid)])
+    kb.append([InlineKeyboardButton("👥 Todas a un tipster… / 🗑", callback_data="ball:%d" % bid)])
+    return {"text": "\n".join(lines), "reply_markup": InlineKeyboardMarkup(kb)}
+
+
+def all_to_one_keyboard(user_id, bid):
+    """Behind a button, so a stray tap can't give a whole list to a tipster."""
+    rows = list(tipster_keyboard(user_id, "bt:%d" % bid).inline_keyboard)
+    rows.append([InlineKeyboardButton("➕ Nuevo tipster", callback_data="bn:%d" % bid),
+                 InlineKeyboardButton("🗑 Descartar todas", callback_data="bx:%d" % bid)])
+    rows.append([InlineKeyboardButton("⬅️ Volver", callback_data="bsum:%d" % bid)])
+    return InlineKeyboardMarkup(rows)
+
+
+def _why(user_id, s):
+    """Why the bot thinks a bet is a tipster's: the pick it matched."""
+    if not s:
+        return ("❓ <b>Sin pick que encaje.</b> Ningún pick de tus tipsters es del mismo partido, de un mercado "
+                "parecido y de antes de apostar (hasta 4 días). ¿OddsHub, o de quién?")
+    names = [(db.tipster(t) or {}).get("name", "?") for t in s["others"]]
+    if not s["sure"]:
+        return "🤔 Encaja con picks de <b>%s</b>: elige tú." % esc(" y ".join(names))
+    p = db.get_pick(user_id, s["pick_id"]) or {}
+    when = fmt_when(p.get("posted_at") or "")
+    return "🎯 <b>%s</b>, por su pick: %s%s%s" % (
+        esc(names[0]), esc(picks.describe(p) or (p.get("text") or "")[:80]),
+        " · " + esc(p["channel"]) if p.get("channel") else "", " · " + when if when else "")
+
+
+def bet_view(user_id, bid, pos, mode="a", note=""):
+    """One bet of a read at a time: what it is, why it is whose, a button per
+    tipster (saves it and shows the next), discard, and arrows."""
+    drafts = db.bets_where(user_id, "batch_id=? AND state='draft'", (bid,))
+    clusters = service.preview_clusters(user_id, [b["id"] for b in drafts])
+    rec = dict((cl[0]["id"], s) for cl, s in recognised(user_id, clusters))
+    if mode == "w":
+        clusters = [cl for cl in clusters if _issues(cl)]
+    head = (note + "\n\n") if note else ""
+    if not clusters:
+        text = head + ("✅ No queda ninguna por revisar." if mode == "w" else "✅ No queda ninguna por guardar en esta lista.")
+        return {"text": text, "reply_markup": None}
+    pos = max(0, min(pos, len(clusters) - 1))
+    cl = clusters[pos]
+    anchor = cl[0]["id"]
+    s = rec.get(anchor)
+    body = fmt_bet(cl[0]) if len(cl) == 1 else render_clusters([cl], "🔗 <b>Van juntas</b>")[0]
+    text = "%s<b>%d de %d</b>%s\n%s\n\n%s" % (
+        head, pos + 1, len(clusters), " (a revisar)" if mode == "w" else "", body, _why(user_id, s))
+    cb = lambda op, *a: ":".join([op, str(bid), str(pos)] + [str(x) for x in a] + [mode])
+    rows = []
+    if s and s["sure"]:
+        name = (db.tipster(s["tipster_id"]) or {}).get("name", "?")
+        rows.append([InlineKeyboardButton("✅ Es de %s" % name[:30], callback_data=cb("vs", anchor, s["tipster_id"]))])
+    row = []
+    for t in _pick_tipsters(user_id):
+        if s and s["sure"] and t["id"] == s["tipster_id"]:
+            continue
+        row.append(InlineKeyboardButton(t["name"][:20], callback_data=cb("vs", anchor, t["id"])))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton("🙈 OddsHub", callback_data=cb("vs", anchor, _oddshub_tid(user_id))),
+                 InlineKeyboardButton("🗑 Descartar", callback_data=cb("vx", anchor))])
+    nav = []
+    if pos > 0:
+        nav.append(InlineKeyboardButton("◀️", callback_data="v:%d:%d:%s" % (bid, pos - 1, mode)))
+    if pos < len(clusters) - 1:
+        nav.append(InlineKeyboardButton("▶️", callback_data="v:%d:%d:%s" % (bid, pos + 1, mode)))
+    if nav:
+        rows.append(nav)
+    return {"text": text, "reply_markup": InlineKeyboardMarkup(rows)}
+
+
+async def on_view(context, q, user_id, parts):
+    """v / vs / vx / vu callbacks of the one-by-one viewer."""
+    op, bid, pos, mode = parts[0], int(parts[1]), int(parts[2]), parts[-1]
+    note, undo = "", None
+    if op == "vs":
+        anchor, tid = int(parts[3]), int(parts[4])
+        ids = _save_cluster(user_id, bid, anchor, tid)
+        name = (db.tipster(tid) or {}).get("name", "?")
+        if ids:
+            picks.stamp(user_id, ids)
+            if name.lower() != db.OUTSIDE:
+                service.auto_merge(user_id, ids)
+            note = "✅ #%s → <b>%s</b>" % (", #".join(map(str, ids)), esc(name)) if name.lower() != db.OUTSIDE \
+                else "🙈 #%s: de OddsHub" % ", #".join(map(str, ids))
+            undo = InlineKeyboardButton("↩️ Deshacer", callback_data="vu:%d:%d:%d:%s" % (bid, pos, ids[0], mode))
+    elif op == "vx":
+        anchor = int(parts[3])
+        cl = next((c for c in service.preview_clusters(user_id, [b["id"] for b in db.bets_where(
+            user_id, "batch_id=? AND state='draft'", (bid,))]) if c[0]["id"] == anchor), [])
+        db.discard(user_id, [b["id"] for b in cl])
+        note = "🗑 Descartada%s #%s (en la Papelera de la web)" % ("s" if len(cl) > 1 else "",
+                                                                 ", #".join(str(b["id"]) for b in cl))
+    elif op == "vu":
+        first = db.get_bet(user_id, int(parts[3]))
+        ids = [first["id"]] if first else []
+        if first and first.get("group_id"):
+            ids = [b["id"] for b in db.bets_where(user_id, "group_id=?", (first["group_id"],))
+                   if b["batch_id"] == bid and b["tipster_id"] == first["tipster_id"]]
+        back = service.unsave_ids(user_id, ids)
+        note = "↩️ #%s otra vez por guardar" % ", #".join(map(str, back)) if back else "Ya no se puede deshacer."
+    m = bet_view(user_id, bid, pos, mode, note)
+    if undo and m["reply_markup"]:
+        m["reply_markup"] = InlineKeyboardMarkup([[undo]] + list(m["reply_markup"].inline_keyboard))
+    elif undo:
+        m["reply_markup"] = InlineKeyboardMarkup([[undo]])
+    await q.edit_message_text(parse_mode=ParseMode.HTML, disable_web_page_preview=True, **m)
+
+
 def batch_message(user_id, res):
     waiting = res.get("waiting") or []                 # read before, still without a tipster
     ids = list(res["new"]) + [i for i in waiting if i not in res["new"]]
     bets = [db.get_bet(user_id, i) for i in ids]
+    if bets:
+        clusters = service.preview_clusters(user_id, ids)
+        if len(clusters) >= COMPACT_FROM:
+            return compact_message(user_id, res, ids, bets, clusters)
     new_n = len(res["new"])
     parts = []
     if res.get("history"):
@@ -373,7 +580,7 @@ def batch_message(user_id, res):
     extra = [[InlineKeyboardButton("➕ Nuevo tipster", callback_data="bn:%d" % bid)]]
     last = [InlineKeyboardButton("🗑 Descartar", callback_data="bx:%d" % bid)]
     if len(bets) > 1:
-        last.insert(0, InlineKeyboardButton("📝 Uno a uno", callback_data="b1:%d" % bid))
+        last.insert(0, InlineKeyboardButton("👁 Ver una a una", callback_data="v:%d:0:a" % bid))
     extra.append(last)
     if unknown:
         extra.append([InlineKeyboardButton("🙈 %s de OddsHub" % ("Las demás son" if rec else "Son"),
@@ -885,8 +1092,10 @@ async def _save_recognised(context, q, user_id, batch_id):
     await q.edit_message_text(text, parse_mode=ParseMode.HTML)
     left = [b["id"] for b in db.bets_where(user_id, "batch_id=? AND state='draft'", (batch_id,))]
     if left:
-        m = batch_message(user_id, {"new": left, "batch_id": batch_id, "updated": [], "dups": 0, "failed": 0})
-        m["text"] = "<b>Quedan estas</b> (sin pick reconocido):\n\n" + m["text"].split("\n", 1)[1]
+        m = batch_message(user_id, {"new": left, "batch_id": batch_id, "updated": [], "dups": 0, "failed": 0,
+                                    "left": True})
+        if not m["text"].startswith("<b>Por guardar"):
+            m["text"] = "<b>Quedan estas</b> (sin pick reconocido):\n\n" + m["text"].split("\n", 1)[1]
         await context.bot.send_message(q.message.chat_id, parse_mode=ParseMode.HTML, **m)
     await _send_suggestions(context, q.message.chat_id, user_id, saved)
 
@@ -912,7 +1121,8 @@ async def show_undo(context, q, user_id, batch_id, tid):
                                   "(o ya se exportaron; cámbialas con /editar).")
         return
     await q.edit_message_text("↩️ %s de vuelta a «por guardar», sin tipster." % plural(len(ids), "apuesta"))
-    m = batch_message(user_id, {"new": ids, "batch_id": batch_id, "updated": [], "dups": 0, "failed": 0})
+    m = batch_message(user_id, {"new": ids, "batch_id": batch_id, "updated": [], "dups": 0, "failed": 0,
+                                "left": True})
     await context.bot.send_message(q.message.chat_id, parse_mode=ParseMode.HTML, **m)
 
 
@@ -1040,6 +1250,21 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                   "<i>Están en la Papelera de la web (Importar → Papelera) por si necesitas alguna.</i>"
                                   % (plural(len(old), "apuesta"), c[6:8], c[4:6], c[8:10], c[10:12],
                                      db.count_live(user_id)), parse_mode=ParseMode.HTML)
+        return
+    if op == "wipe" and parts[1] == "all":          # a second tap, so it can't happen by accident
+        await q.edit_message_text(
+            "💣 <b>¿Seguro?</b> Se borra todo: apuestas, picks, lo recordado de OddsHub, la Papelera y los tipsters "
+            "menos %s. No se puede deshacer (te mando antes una copia)." % ", ".join(db.BUILT_IN_TIPSTERS),
+            parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("💣 Sí, borrar todo", callback_data="wipe:allok"),
+                InlineKeyboardButton("Cancelar", callback_data="wipe:no")]]))
+        return
+    if op == "wipe" and parts[1] == "allok":
+        await context.bot.send_document(q.message.chat_id, document=_backup_doc(),
+                                        caption="Copia de seguridad antes de borrar absolutamente todo")
+        n, gone = db.wipe_all(user_id)
+        await q.edit_message_text("💣 Borrado todo: %s y %s. Quedan %s." % (
+            plural(n, "apuesta"), plural(gone, "tipster"), ", ".join(db.BUILT_IN_TIPSTERS)))
         return
     if op == "wipe":
         if parts[1] != "yes":
@@ -1202,6 +1427,16 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         await q.edit_message_text("✅ Grupo %d: <b>%s @ %.3f</b> · %s" % (
             gid, esc(label), f.odds, money(f.stake)), parse_mode=ParseMode.HTML)
+    elif op in ("v", "vs", "vx", "vu"):  # one bet at a time
+        await on_view(context, q, user_id, parts)
+    elif op == "ball":                   # «Todas a un tipster…»: the tipster buttons, behind one tap
+        await q.edit_message_reply_markup(all_to_one_keyboard(user_id, int(parts[1])))
+    elif op == "bsum":                   # back to the summary's buttons
+        bid = int(parts[1])
+        left = [b["id"] for b in db.bets_where(user_id, "batch_id=? AND state='draft'", (bid,))]
+        m = batch_message(user_id, {"new": left, "batch_id": bid, "updated": [], "dups": 0, "failed": 0,
+                                    "left": True})
+        await q.edit_message_reply_markup(m.get("reply_markup"))
     elif op == "un":                     # undo a save: back to drafts
         tid = int(parts[2]) or None
         await show_undo(context, q, user_id, int(parts[1]), tid)
@@ -1489,19 +1724,21 @@ async def cmd_wipe(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     % (plural(len(old), "apuesta"), esc(when)), reply_markup=kb)
         return
     n, rows = wipe_options(user_id)
-    if not n:
-        await reply(update.message, "No tienes apuestas guardadas: ya estás de cero.")
-        return
     kb = [[InlineKeyboardButton(label, callback_data=data)] for label, _, data in rows]
-    kb.append([InlineKeyboardButton("🗑 Todas (%d)" % n, callback_data="wipe:yes"),
-               InlineKeyboardButton("Cancelar", callback_data="wipe:no")])
+    if n:
+        kb.append([InlineKeyboardButton("🗑 Todas las apuestas (%d)" % n, callback_data="wipe:yes")])
+    kb.append([InlineKeyboardButton("💣 Absolutamente todo", callback_data="wipe:all")])
+    kb.append([InlineKeyboardButton("Cancelar", callback_data="wipe:no")])
     await reply(update.message,
                 "⚠️ <b>Borrar apuestas</b> (%s en total, pendientes de guardar incluidas).\n"
                 "• <b>Las antiguas</b>: se quedan las que acabas de subir; las borradas van a la Papelera de la web "
                 "y se pueden recuperar.\n"
-                "• <b>Todas</b>: empiezas de cero; no se puede deshacer.\n"
-                "Tipsters, filtros y picks se quedan. Antes de borrar te mando una copia de la base de datos.\n"
-                "<i>Otra hora: <code>/borrartodo antes 02/12 22:30</code></i>" % plural(n, "apuesta"),
+                "• <b>Todas las apuestas</b>: empiezas de cero; tipsters, filtros y picks se quedan.\n"
+                "• <b>💣 Absolutamente todo</b>: apuestas, picks, lo recordado de OddsHub, la Papelera y todos los "
+                "tipsters menos %s.\n"
+                "Nada de esto se puede deshacer: antes de borrar te mando una copia de la base de datos.\n"
+                "<i>Otra hora: <code>/borrartodo antes 02/12 22:30</code></i>" % (
+                    plural(n, "apuesta"), ", ".join(db.BUILT_IN_TIPSTERS)),
                 reply_markup=InlineKeyboardMarkup(kb))
 
 

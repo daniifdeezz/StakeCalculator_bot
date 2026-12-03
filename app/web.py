@@ -161,7 +161,10 @@ async def drafts(uid: int = Depends(current_user)):
         j = bet_json(b, tips, groups)
         s = sugg.get(b["id"])
         # the tipster of the pick this bet comes from (several if it's unclear)
-        j["pick"] = {"tipsters": s["others"], "sure": s["sure"], "channel": s.get("channel") or ""} if s else None
+        pk = db.get_pick(uid, s["pick_id"]) if s and s.get("pick_id") else None
+        j["pick"] = {"tipsters": s["others"], "sure": s["sure"], "channel": s.get("channel") or "",
+                     # what the pick said and when: why the bet is taken for that tipster's
+                     "what": picks.describe(pk) if pk else "", "posted": (pk or {}).get("posted_at") or ""} if s else None
         out.append(j)
     return {"bets": out}
 
@@ -413,6 +416,9 @@ async def reset(body: dict, uid: int = Depends(current_user)):
     """Delete every bet of the user (tipsters and filters stay)."""
     if str(body.get("confirm", "")).strip().upper() != "BORRAR":
         raise HTTPException(400, "Falta la confirmación.")
+    if body.get("all"):                     # absolutely everything, tipsters too (but the built-in ones)
+        n, gone = db.wipe_all(uid)
+        return {"deleted": n, "tipsters_deleted": gone, "tipsters": db.tipsters(uid)}
     return {"deleted": db.wipe(uid)}
 
 

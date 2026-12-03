@@ -897,7 +897,13 @@ def unsave(user_id, batch_id, tipster_id):
     """Undo a save: the bets of `batch_id` given `tipster_id` (not exported
     yet) go back to drafts without tipster, pick or merge; the merged bets
     they were in are recomputed with the lines left. Returns their ids."""
-    rows = db.unsave_rows(user_id, batch_id, tipster_id)
+    return unsave_ids(user_id, [b["id"] for b in db.unsave_rows(user_id, batch_id, tipster_id)])
+
+
+def unsave_ids(user_id, ids):
+    """Those saved (or OddsHub-remembered) bets back to drafts; exported ones stay."""
+    rows = [b for b in (db.get_bet(user_id, i) for i in ids)
+            if b and b["state"] in ("saved", db.OUTSIDE) and not b.get("exported_at")]
     ids = [b["id"] for b in rows]
     if not ids:
         return []

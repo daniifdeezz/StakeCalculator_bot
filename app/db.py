@@ -661,6 +661,36 @@ def wipe(user_id):
     return n
 
 
+BUILT_IN_TIPSTERS = ("Betinum", "BetAlert", "Gamester")
+
+
+def wipe_all(user_id, keep=BUILT_IN_TIPSTERS):
+    """Absolutely everything: bets (OddsHub's remembered ones and the bin
+    too), merged bets, uploads and picks; every tipster but `keep` (created
+    if missing), with their channels and filters. The bookmakers' handicap
+    rules stay. Returns (bets deleted, tipsters deleted)."""
+    with conn() as c:
+        n = c.execute("SELECT COUNT(*) FROM bets WHERE user_id=?", (user_id,)).fetchone()[0]
+        c.execute("DELETE FROM bets WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM groups WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM batches WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM picks WHERE user_id=?", (user_id,))
+        low = [k.lower() for k in keep]
+        marks = ",".join("?" * len(low)) or "''"
+        gone = [r[0] for r in c.execute(
+            "SELECT id FROM tipsters WHERE user_id=? AND LOWER(name) NOT IN (%s)" % marks, [user_id] + low)]
+        for tid in gone:
+            c.execute("DELETE FROM channels WHERE tipster_id=?", (tid,))
+            c.execute("DELETE FROM filters WHERE tipster_id=?", (tid,))
+            c.execute("DELETE FROM tipsters WHERE id=?", (tid,))
+        c.execute("UPDATE tipsters SET archived=0 WHERE user_id=?", (user_id,))
+        have = {r[0].lower() for r in c.execute("SELECT name FROM tipsters WHERE user_id=?", (user_id,))}
+    for k in keep:
+        if k.lower() not in have:
+            add_tipster(user_id, k)
+    return n, len(gone)
+
+
 def mark_exported(user_id, bet_ids):
     with conn() as c:
         c.executemany("UPDATE bets SET exported_at=? WHERE id=? AND user_id=?",

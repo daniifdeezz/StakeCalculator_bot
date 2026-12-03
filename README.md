@@ -183,6 +183,26 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - `/borrartodo` — borra todas las apuestas para empezar de cero (pide
   confirmación y antes te manda una copia de la base de datos). En la web:
   Exportar → «Empezar de cero». Tipsters y filtros se quedan.
+- **Un historial largo** (4 apuestas o más) se contesta con un resumen corto:
+  cuántas ya tenías, cuántas son nuevas, cuántas reconoce por un pick y de
+  quién, cuántas no encajan con ningún pick y cuántas hay que revisar. Con
+  «👁 Ver una a una» salen de una en una: la apuesta, **por qué es de quien
+  es** (el pick con el que encaja: texto, canal y hora) y un botón por tipster
+  (también 🙈 OddsHub y 🗑). Al tocar uno se guarda y pasa a la siguiente, con
+  «↩️ Deshacer». «Todas a un tipster…» está detrás de un botón, para no
+  dárselas todas a uno sin querer.
+- **Cómo sabe de quién es una apuesta:** busca un pick que sea del mismo
+  partido (los nombres pueden estar escritos distinto), de un mercado parecido
+  (hándicap con hándicap, totales con totales; ganador vale para un hándicap
+  -0.25/-0.75) y publicado antes de apostar (hasta 30 min después por los
+  relojes, y hasta 4 días antes). El pick dice el tipster: por el canal del que
+  lo reenvías (Betinum, BetAlert, Gamester se reconocen solos), por el nombre
+  que se ve en la captura, o por `pick Betinum`. Si encajan picks de dos
+  tipsters, pregunta.
+- **Borrar absolutamente todo:** `/borrartodo` → «💣 Absolutamente todo» (o en
+  la web, Exportar → Empezar de cero): apuestas, picks, lo recordado de
+  OddsHub, la Papelera y todos los tipsters menos Betinum, BetAlert y
+  Gamester. Pide confirmación dos veces y antes manda una copia.
 - **¿Guardadas con el tipster equivocado?** El mensaje de «guardadas» trae
   «↩️ Deshacer: no son de X», y `/deshacer` lista los últimos guardados (sin
   exportar): vuelven a «por guardar» sin tipster, para elegir otra vez.

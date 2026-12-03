@@ -229,6 +229,8 @@ select.st option { color: var(--ink); background: var(--surface); }
 .chipbtn.add { padding: 7px 12px; color: var(--accent); }
 .chipbtn kbd { font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; min-width: 17px; padding: 3px 4px; text-align: center; border-radius: 5px;
   background: color-mix(in srgb, currentColor 14%, transparent); }
+.btnrow { display: flex; flex-wrap: wrap; gap: 8px; }
+.why { margin-top: 4px; color: var(--ink-2); }
 @media (hover: none) { .chipbtn kbd { display: none; } }
 
 /* ── stats ── */
@@ -291,6 +293,33 @@ select.st option { color: var(--ink); background: var(--surface); }
   .hide-sm { display: none; }
   table.cards tr.selected { background: var(--accent-soft); }
   table.cards tr.selected td, table.cards tbody tr[data-id]:hover td { background: transparent; }
+  /* compact bet cards: values read as text and are edited in place (tap) */
+  #drafts tr, #bets tr { grid-template-columns: repeat(6, 1fr); gap: 2px 10px; padding: 12px 14px; }
+  #drafts td[data-label]::before, #bets td[data-label]::before { display: none; }
+  #drafts td[data-label="Cuota"]::before, #drafts td[data-label="Stake"]::before,
+  #bets td[data-label="Cuota"]::before, #bets td[data-label="Stake"]::before, #bets td[data-label="Beneficio"]::before { display: block; }
+  #drafts td:first-child, #bets td:first-child { grid-column: 1; align-self: center; }
+  #drafts td[data-label="Fecha"] { grid-column: 2 / -1; }
+  #bets td:nth-child(2) { grid-column: 2; align-self: center; }
+  #bets td[data-label="Fecha"] { grid-column: 3 / -1; }
+  #drafts td[data-label="Partido"], #drafts td[data-label="Selección"], #drafts td.tipcell,
+  #bets td[data-label="Partido"], #bets td[data-label="Selección"] { grid-column: 1 / -1; }
+  #drafts td[data-label="Cuota"], #drafts td[data-label="Stake"], #drafts td[data-label="Estado"],
+  #bets td[data-label="Cuota"], #bets td[data-label="Stake"], #bets td[data-label="Estado"] { grid-column: span 2; align-self: end; }
+  #bets td[data-label="Tipster"] { grid-column: span 4; }
+  #bets td[data-label="Beneficio"] { grid-column: span 2; text-align: right; }
+  #drafts td input[type=text], #bets td input[type=text] { border-color: transparent; background: transparent; padding: 2px 4px; margin-left: -4px; }
+  #drafts td input[type=text]:focus, #bets td input[type=text]:focus { border-color: var(--accent); background: var(--surface); }
+  #drafts .w-date, #bets .w-date { color: var(--muted); font-size: 13px; }
+  #drafts .w-ev, #bets .w-ev { font-weight: 650; font-size: 16px; }
+  #drafts .w-book, #bets .w-book { width: auto !important; font-size: 12px; color: var(--muted); }
+  #drafts td select, #bets td select { width: auto; max-width: 100%; }
+  #drafts td.tipcell { margin-top: 6px; }
+  #drafts .qtips select { width: auto; min-width: 0; max-width: 8em; }
+  .why { margin-top: 6px; line-height: 1.35; }
+  .qtip { padding: 8px 14px; }
+  /* the dock stays a small pill until something is marked */
+  .dock.none .dock-chips, .dock.none .sep, .dock.none #draft-clear, .dock.none #draft-discard { display: none !important; }
   .dock { bottom: 10px; }
   .dock .sep { display: none; }
   .dock-in { border-radius: 20px; padding: 10px 12px; }
@@ -481,7 +510,11 @@ select.st option { color: var(--ink); background: var(--surface); }
       <h3 style="margin-top:0">Empezar de cero</h3>
       <p class="muted small" style="margin-top:0">Borra <b>todas</b> tus apuestas (también las pendientes de guardar). Los tipsters y los filtros se quedan.
         No se puede deshacer: si quieres una copia, pide <code>/backup</code> al bot antes (o usa <code>/borrartodo</code>, que te la manda solo).</p>
-      <button class="btn danger" id="wipe-btn">Borrar todas las apuestas…</button>
+      <div class="btnrow">
+        <button class="btn danger" id="wipe-btn">Borrar todas las apuestas…</button>
+        <button class="btn danger" id="wipe-all-btn">💣 Borrar absolutamente todo…</button>
+      </div>
+      <p class="muted small">«Absolutamente todo» borra también los picks, lo recordado de OddsHub, la Papelera y todos los tipsters menos Betinum, BetAlert y Gamester.</p>
       <div id="wipe-msg"></div>
     </div>
   </section>
@@ -943,6 +976,7 @@ function renderDock() {
   const all = $("#draft-all");
   all.checked = n > 0 && n === vis; all.indeterminate = n > 0 && n < vis;
   $("#dock-count").textContent = n ? `${n} marcada${n === 1 ? "" : "s"}` : "Marcar todas";
+  dock.classList.toggle("none", !n);
   $("#draft-clear").disabled = !n;
   $("#draft-discard").hidden = !n;
   $("#draft-discard").textContent = n === 1 ? "Eliminar la marcada" : `Eliminar las ${n} marcadas`;
@@ -990,17 +1024,23 @@ document.addEventListener("keydown", e => {
 function renderTipCell(tr, b, fitted) {
   // the tipster(s) of the pick it comes from first, then those of its filters
   const fromPick = (b.pick?.tipsters || []).filter(id => tipName(id));
-  const ids = [...new Set([...fromPick, ...fitted.map(f => f.tipster_id).filter(Boolean)])];
+  let ids = [...new Set([...fromPick, ...fitted.map(f => f.tipster_id).filter(Boolean)])];
   if (b.tipster_id && !ids.includes(b.tipster_id)) ids.unshift(b.tipster_id);
+  const few = tipsters.length <= 6;                    // all of them as buttons: no menu to open
+  if (few) ids = [...ids, ...tipsters.map(t => t.id).filter(id => !ids.includes(id))];
   const sure = !!b.pick?.sure && fromPick.length > 0;
-  const many = !sure && ids.length > 1;
+  const many = !sure && ids.length > 1 && !few;
   const cell = $(".tipcell", tr);
   const why = id => fromPick.includes(id) ? `Viene de un pick de ${tipName(id)}${b.pick.channel ? " (" + b.pick.channel + ")" : ""}` : `Guardar como ${tipName(id)}`;
   cell.innerHTML = `<div class="qtips${many ? " many" : ""}" ${many ? 'title="Encaja con varios tipsters: elige tú"' : ""}>` +
     ids.map(id => `<button class="qtip${sure && id === fromPick[0] ? " sug" : ""}" data-tip="${id}" title="${esc(why(id))}">${fromPick.includes(id) ? "🎯 " : ""}${esc(tipName(id))}</button>`).join("") +
-    `<select aria-label="Otro tipster"><option value="0">${ids.length ? "Otro…" : "Elige tipster…"}</option>` +
+    `<select aria-label="Otro tipster"><option value="0">${few ? "＋" : ids.length ? "Otro…" : "Elige tipster…"}</option>` +
     tipsters.filter(t => !ids.includes(t.id)).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("") +
-    `<option value="new">➕ Nuevo tipster…</option></select></div>`;
+    `<option value="new">➕ Nuevo tipster…</option></select></div>` +
+    (b.pick ? `<div class="why small">${b.pick.sure && fromPick.length
+      ? `🎯 <b>${esc(tipName(fromPick[0]))}</b> por su pick${b.pick.what ? ": " + esc(b.pick.what) : ""}${b.pick.channel ? " · " + esc(b.pick.channel) : ""}${b.pick.posted ? " · " + esc(fmtDate(b.pick.posted)) : ""}`
+      : `🤔 Encaja con picks de ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige tú`}</div>`
+      : `<div class="why small muted">❓ Sin pick que encaje (mismo partido, mercado parecido, publicado antes)</div>`);
   const id = +tr.dataset.id;
   $$(".qtip", cell).forEach(btn => btn.addEventListener("click", () => saveItems([{id, tipster_id: +btn.dataset.tip}])));
   $("select", cell).addEventListener("change", async e => {
@@ -1356,6 +1396,18 @@ $("#wipe-btn").addEventListener("click", async () => {
   try {
     const r = await getJSON("/api/reset", {method: "POST", json: {confirm: "BORRAR"}});
     flash($("#wipe-msg"), `🗑 Borradas ${r.deleted} apuesta(s). Empiezas de cero.`);
+    loadBets();
+  } catch (e) { if (e.message !== "401") flash($("#wipe-msg"), esc(e.message), true); }
+});
+$("#wipe-all-btn").addEventListener("click", async () => {
+  const typed = prompt("Esto borra ABSOLUTAMENTE TODO: apuestas, picks, lo recordado de OddsHub, la Papelera y los tipsters (menos Betinum, BetAlert y Gamester). No se puede deshacer.\nEscribe BORRAR para confirmar:");
+  if (typed === null) return;
+  if (typed.trim().toUpperCase() !== "BORRAR") return flash($("#wipe-msg"), "No has escrito BORRAR: no he borrado nada.", true);
+  try {
+    const r = await getJSON("/api/reset", {method: "POST", json: {confirm: "BORRAR", all: true}});
+    tipsters = r.tipsters;
+    refreshTipsterSelects();
+    flash($("#wipe-msg"), `💣 Borrado todo: ${r.deleted} apuesta(s) y ${r.tipsters_deleted} tipster(s). Quedan Betinum, BetAlert y Gamester.`);
     loadBets();
   } catch (e) { if (e.message !== "401") flash($("#wipe-msg"), esc(e.message), true); }
 });
