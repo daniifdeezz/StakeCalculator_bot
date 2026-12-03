@@ -172,7 +172,7 @@ def test_forwarded_message_becomes_a_pick(fresh_db, monkeypatch):
     monkeypatch.setattr(bot, "reply", fake_reply)
     origin = NS(chat=NS(title="Las Reglas Del Juego", username=None),
                 date=datetime(2026, 12, 2, 14, 22, tzinfo=timezone.utc))
-    msg = NS(forward_origin=origin, from_user=NS(id=UID), photo=None, document=None, media_group_id=None,
+    msg = NS(forward_origin=origin, from_user=NS(id=UID), chat_id=1, photo=None, document=None, media_group_id=None,
              text=None, caption="🥚🥚 Una apuesta de Gamester.")
     title, posted = bot._origin(msg)
     assert title == "Las Reglas Del Juego" and posted == "2026-12-02 15:22"     # Madrid time
@@ -223,7 +223,7 @@ def test_forwarding_again_replaces_and_delete_button(fresh_db, monkeypatch):
         sent.append(kw.get("reply_markup"))
     monkeypatch.setattr(bot, "extract_picks", fake_read)
     monkeypatch.setattr(bot, "reply", fake_reply)
-    msg = NS(from_user=NS(id=UID))
+    msg = NS(from_user=NS(id=UID), chat_id=1)
     for _ in range(2):
         asyncio.run(bot._save_forward(None, msg, "GAMESTER🦈", "2026-12-02 15:22", [], "x"))
     assert len(db.recent_picks(UID)) == 1
@@ -247,7 +247,7 @@ def test_screenshot_with_pick_caption(fresh_db, monkeypatch):
     monkeypatch.setattr(bot, "reply", fake_reply)
     assert bot.PICK_NOTE.match("pick game").group(1) == "game"
     assert not bot.PICK_NOTE.match("mismo partido")
-    msg = NS(from_user=NS(id=UID))
+    msg = NS(from_user=NS(id=UID), chat_id=1)
     asyncio.run(bot._save_manual_pick(None, msg, "game", [(b"x", "image/png")], ""))
     p = db.recent_picks(UID)[0]
     assert p["tipster_id"] == tid and len(p["posted_at"]) == 10          # a day: valid if sent after betting
@@ -405,3 +405,71 @@ def test_the_rest_are_oddshub_keeps_the_recognised(fresh_db, monkeypatch):
     assert shots["state"] == "draft"                                   # still there for ✅
     assert sent[0].inline_keyboard[0][0].callback_data == "bs:%d" % res["batch_id"]
     assert "1 apuesta de OddsHub" in sent[1] and "pulsa ✅" in sent[1]
+
+
+def test_pick_forwarded_after_its_bet_offers_to_save_it(fresh_db, monkeypatch):
+    from types import SimpleNamespace as NS
+    res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2")], text="", images=[(b"x", "image/png")])
+    bet = res["new"][0]
+    assert db.get_bet(UID, bet)["state"] == "draft"                 # no pick yet: asked
+    pid = pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    sent = []
+
+    async def send_message(chat_id, text, **kw):
+        sent.append((text, kw.get("reply_markup")))
+    asyncio.run(bot._offer_waiting(NS(bot=NS(send_message=send_message)), 1, UID, [pid]))
+    text, kb = sent[0]
+    assert "Ya me habías mandado su apuesta" in text and "#%d" % bet in text
+    data = kb.inline_keyboard[0][0].callback_data
+    assert kb.inline_keyboard[0][0].text == "✅ Guardar con Gamester" and data.endswith(":%d" % bet)
+    edits = []
+
+    async def edit(text, **kw):
+        edits.append(text)
+    q = NS(data=data, from_user=NS(id=UID), message=NS(chat_id=1), edit_message_text=edit,
+           answer=lambda *a, **k: asyncio.sleep(0))
+    asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=NS(send_message=send_message), user_data={})))
+    b = db.get_bet(UID, bet)
+    assert b["state"] == "saved" and b["pick_id"] == pid and b["channel"] == "GAMESTER🦈"
+
+
+def test_saved_bet_gets_its_pick_when_it_arrives_later(fresh_db, monkeypatch):
+    res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2")], text="", images=[(b"x", "image/png")])
+    db.save_batch(UID, res["batch_id"], picks.tipster_named(UID, "Gamester"))   # chosen by hand
+    pid = pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    found, _ = picks.late_link(UID, [pid])
+    assert found == [] and db.get_bet(UID, res["new"][0])["pick_id"] == pid
+
+
+def test_pick_note_on_one_line(fresh_db):
+    picks.tipster_named(UID, "Betinum")
+    assert bot.split_pick_note(UID, "Betinum Betis - Sevilla más de 2,5 @ 1.90") == ("Betinum", "Betis - Sevilla más de 2,5 @ 1.90")
+    assert bot.split_pick_note(UID, "beti Betis gana 1.80") == ("Betinum", "Betis gana 1.80")
+    assert bot.split_pick_note(UID, "Juan Pérez") == ("Juan Pérez", "")
+    assert bot.split_pick_note(UID, "Pepe Betis over 2.5") == ("Pepe", "Betis over 2.5")
+
+
+def test_oddshub_button_never_takes_a_bet_with_a_pick(fresh_db, monkeypatch):
+    from types import SimpleNamespace as NS
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    pick("BetAlert", "Betfair Hard", "2026-12-02 15:25", GAMESTER)   # same pick, two tipsters: not sure
+    other = raw_bet(event="Lakers vs Celtics", home="Lakers", away="Celtics", sport="Basketball",
+                    placed_at="2026-12-02 20:00", ticket_id="T3")
+    res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2"), other])
+    m = bot.batch_message(UID, res)
+    out = []
+
+    async def edit_markup(kb):
+        out.append(kb)
+
+    async def reply_text(text, **kw):
+        out.append(text)
+    q = NS(data="bk:%d" % res["batch_id"], from_user=NS(id=UID),
+           message=NS(chat_id=1, reply_markup=m["reply_markup"], reply_text=reply_text),
+           edit_message_reply_markup=edit_markup, answer=lambda *a, **k: asyncio.sleep(0))
+    asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=None, user_data={})))
+    shots = next(db.get_bet(UID, i) for i in res["new"] if db.get_bet(UID, i)["event"] != "Lakers vs Celtics")
+    assert shots["state"] == "draft"                                 # two tipsters' pick: still asked
+    assert db.bets_where(UID, "event='Lakers vs Celtics'")[0]["state"] == "oddshub"
+    assert out[0] is not None and not any((b.callback_data or "").startswith("bk:")
+                                          for row in out[0].inline_keyboard for b in row)

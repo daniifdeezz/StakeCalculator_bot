@@ -63,8 +63,15 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
     Menos de 29,5». Sabe solo que «GAMESTER» y «Las Reglas Del Juego» son de
     Gamester y que los canales de BetAlert (Divergence, Drops, ARBS, Betfair
     Hard…) son de BetAlert; un canal que no conoce te lo pregunta una vez.
-  - **Betinum y canales que no dejan reenviar:** `/lista Betinum` y pega la
-    lista (o en la web: Importar → «🎯 Pegar una lista de picks»).
+  - **Betinum y canales que no dejan reenviar:** si tienes la captura de su
+    lista, mándala con el pie `pick Betinum` (o `/lista Betinum` y pega el
+    texto, o la pestaña Picks de la web). Si no la tienes, no hace falta: al
+    subir la apuesta pulsas «Betinum». Un pick suelto en una línea también
+    vale: `pick Betinum Betis - Sevilla más de 2,5 @ 1.90`.
+  - **Pick que llega después de su apuesta:** si la apuesta seguía sin
+    tipster, el bot avisa «🧾 Ya me habías mandado su apuesta» con «✅ Guardar
+    con Gamester»; si ya la habías guardado con ese tipster, le pone el pick y
+    el canal sin preguntar.
   - **Una captura** (un tweet, una story): mándala al bot con el pie de foto
     `pick Gamester` (vale el principio del nombre: `pick game`). Un pick en
     texto: `pick Gamester` en la primera línea y el pick debajo. Cuenta para

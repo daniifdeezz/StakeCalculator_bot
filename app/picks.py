@@ -224,6 +224,22 @@ def suggestions(user_id, bets):
     return out
 
 
+def late_link(user_id, pick_ids):
+    """A pick that arrives AFTER its bet: the bets it now explains. Saved bets
+    of that tipster get their pick (and channel) silently; the drafts still
+    waiting for a tipster are returned, to offer saving them with it."""
+    tips = {p["tipster_id"] for p in (db.get_pick(user_id, i) for i in pick_ids) if p and p.get("tipster_id")}
+    if not tips:
+        return [], None
+    for t in tips:
+        stamp(user_id, [b["id"] for b in db.bets_where(
+            user_id, "state='saved' AND pick_id IS NULL AND tipster_id=?", (t,))])
+    drafts = db.bets_where(user_id, "state='draft'")
+    sugg = suggestions(user_id, drafts)
+    found = [b for b in drafts if (sugg.get(b["id"]) or {}).get("sure") and sugg[b["id"]]["tipster_id"] in tips]
+    return found, (sugg[found[0]["id"]]["tipster_id"] if found else None)
+
+
 def stamp(user_id, bet_ids):
     """Saved bets whose tipster is the one a pick pointed to keep that pick and
     its channel (stats per BetAlert channel)."""
