@@ -90,12 +90,43 @@ def _clean(s):
     return s[:120] or None
 
 
+# BetAlert's line alerts: "Total Over (3.0) Bet365\nPinnacle (4.25)\nΔ 1.25": lines, not odds
+DIVERGENCE = re.compile(r"\(([-+]?\d+(?:[.,]\d+)?)\)[^\n(]*\n\s*pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)", re.I)
+
+
+def fix_divergence(p, text):
+    """A line alert read with a line taken for the odds: the bookmaker's line
+    is the pick's line, and there are no odds."""
+    m = DIVERGENCE.search(text or "")
+    if not m:
+        return p
+    first, pin = float(m.group(1).replace(",", ".")), float(m.group(2).replace(",", "."))
+    p = dict(p)
+    if p.get("odds") is not None and min(abs(p["odds"] - first), abs(p["odds"] - pin)) < 1e-6:
+        p["odds"] = None
+    if p.get("line") is None or abs(p["line"] - pin) < 1e-6:
+        p["line"] = first
+    return p
+
+
+def repair_divergence():
+    """Line alerts saved before fix_divergence: their 'odds' were a line."""
+    with db.conn() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT id, user_id, odds, line, text FROM picks WHERE text LIKE '%innacle (%'").fetchall()]
+    for r in rows:
+        f = fix_divergence(r, r["text"])
+        if f["odds"] != r["odds"] or f["line"] != r["line"]:
+            db.update_pick(r["user_id"], r["id"], odds=f["odds"], line=f["line"])
+
+
 def store(user_id, read, tipster_id, channel, posted_at, text, dated=False):
     """Save the picks read from one message (or list). `read` is what
     extract_picks returned; when it found nothing the message is still kept,
     so it can be matched on its words. Returns the pick ids."""
     ids = []
     for p in read or [{}]:
+        p = fix_divergence(p, text)
         when = posted_at
         if dated and re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.get("date") or ""):
             when = p["date"]                         # a list: the day written next to the pick
@@ -156,6 +187,21 @@ def _named_in(team, words):
     return bool(core) and all(any(_token_match(t, w) for w in words) for t in core)
 
 
+# words many clubs share: not enough to say two names are the same club
+COMMON = {"united", "utd", "city", "real", "sporting", "athletic", "atletico", "club", "academy", "academia",
+          "deportivo", "racing", "inter", "dynamo", "dinamo", "olympic", "olympique", "union", "town", "rovers",
+          "wanderers", "county", "state", "university", "universidad", "stars", "rangers", "women", "youth"}
+
+
+def _half_same(x, y):
+    """The other team of a match whose first team is the same: one word of
+    its own in common is enough ("APEJES Academy" / "Apejes de Mfou")."""
+    qa, a = team_key(x)
+    qb, b = team_key(y)
+    return qa == qb and any(len(t) >= 4 and t not in COMMON and any(
+        u not in COMMON and _token_match(t, u) for u in b) for t in a)
+
+
 def same_fixture(b, p):
     """2: the pick names both teams of the bet's match; 1: found in its text,
     or the pick names one side of it (tennis, a one-team alert); 0: no."""
@@ -165,6 +211,9 @@ def same_fixture(b, p):
     ph, pa = p.get("home"), p.get("away")
     if ph and pa and ((same_team(ph, bh) and same_team(pa, ba)) or (same_team(ph, ba) and same_team(pa, bh))):
         return 2
+    if ph and pa and ((same_team(ph, bh) and _half_same(pa, ba)) or (same_team(pa, ba) and _half_same(ph, bh))
+                      or (same_team(ph, ba) and _half_same(pa, bh)) or (same_team(pa, bh) and _half_same(ph, ba))):
+        return 1                                       # "APEJES Academy" / "Apejes de Mfou"
     words = _words(" ".join(x for x in (p.get("text"), ph, pa) if x))
     if _named_in(bh, words) and _named_in(ba, words):
         return 1

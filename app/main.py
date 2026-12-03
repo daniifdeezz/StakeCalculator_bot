@@ -25,6 +25,8 @@ async def lifespan(app: FastAPI):
     if not BOT_TOKEN:
         raise RuntimeError("Falta la variable BOT_TOKEN")
     db.init()
+    from . import picks
+    picks.repair_divergence()
     fixed = service.fix_handicaps()
     if fixed:
         log.info("Betfair handicaps moved to their Asian line (-1 -> -1.5): %d", fixed)

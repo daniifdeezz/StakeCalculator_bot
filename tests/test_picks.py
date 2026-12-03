@@ -1136,3 +1136,34 @@ def test_line_inside_the_market_counts(fresh_db):
     assert picks.pick_line({"market": "Total Over (2.5)", "line": None}) == 2.5
     assert picks.pick_line({"market": "Erciyes 38 Over 2,5", "line": None}) == 2.5
     assert picks.pick_line({"market": "Over 2.5", "line": 3.0}) == 3.0
+
+
+DIV_TEXT = ("🔴⚽ Cameroon Elite One\n⏰ starts in 0s  Victoria Utd Limbe vs APEJES Academy\nTotal Over (3.0) Bet365\n"
+            "Pinnacle (4.25)\nΔ 1.25 for 14m 26s")
+
+
+def test_line_alert_lines_are_not_odds_and_names_half_alike(fresh_db):
+    """BetAlert Divergence: (3.0) and (4.25) are lines. 'APEJES Academy' is Betfair's 'Apejes de Mfou'."""
+    read = {"home": "Victoria Utd Limbe", "away": "APEJES Academy", "market": "Total Over (3.0)", "line": 3.0,
+            "odds": 4.25, "sport": "Football", "date": None}                 # the model's slip
+    pid = pick("BetAlert", "Divergence Late Prematch Hard", "2026-12-03 15:05", read, text=DIV_TEXT)
+    p = db.get_pick(UID, pid)
+    assert p["odds"] is None and p["line"] == 3.0
+    b = draft(event="Victoria United Limbe vs Apejes de Mfou", home="Victoria United Limbe", away="Apejes de Mfou",
+              sport="Football", market_raw="Más/menos goles", market_type="TOTAL", selection="Más de 3.5",
+              team_side="over", line=3.5, odds=1.95, placed_at="2026-12-03 15:15")
+    s = sugg(b)
+    assert s and s["sure"] and s["pick_id"] == pid
+    # names that only share a common word are not the same club
+    from app.picks import _half_same
+    assert not _half_same("Leeds United", "Newcastle United") and not _half_same("APEJES Academy", "Coton Academy")
+
+
+def test_saved_line_alerts_are_repaired(fresh_db):
+    tid = picks.tipster_named(UID, "BetAlert")
+    pid = db.add_pick(UID, tipster_id=tid, channel="Divergence", posted_at="2026-12-03 15:05", sport="Football",
+                      home="Victoria Utd Limbe", away="APEJES Academy", event="Victoria Utd Limbe vs APEJES Academy",
+                      market="Total Over (3.0)", line=None, odds=4.25, text=DIV_TEXT)
+    picks.repair_divergence()
+    p = db.get_pick(UID, pid)
+    assert p["odds"] is None and p["line"] == 3.0
