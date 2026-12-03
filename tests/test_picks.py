@@ -128,7 +128,7 @@ def test_batch_message_offers_one_tap(fresh_db):
                                                                       away="Sevilla")))
     m = bot.batch_message(UID, {"new": [b1["id"], b2], "batch_id": b1["batch_id"], "updated": [],
                                 "dups": 0, "failed": 0})
-    assert "Reconocidas por tus picks: 1 de 2" in m["text"] and "🎯 <b>Gamester</b>" in m["text"]
+    assert "Reconocidas por tus picks: 1 de 2" in m["text"] and "📌 pick de <b>Gamester</b>" in m["text"]
     first = m["reply_markup"].inline_keyboard[0][0]
     assert first.callback_data == "bs:%d" % b1["batch_id"] and "reconocida" in first.text
 
@@ -180,7 +180,7 @@ def test_forwarded_message_becomes_a_pick(fresh_db, monkeypatch):
     asyncio.run(bot._save_forward(None, msg, title, posted, [], msg.caption))
     p = db.get_pick(UID, 1)
     assert db.tipster(p["tipster_id"])["name"] == "Gamester" and p["home"] == "FC Barcelona"
-    assert sent[0][0].startswith("🎯 <b>Gamester</b> (Las Reglas Del Juego) · FC Barcelona vs Atl. Madrid")
+    assert sent[0][0].startswith("📌 <b>PICK de Gamester</b> (Las Reglas Del Juego) · FC Barcelona vs Atl. Madrid")
     # an unknown channel is asked once
     msg.forward_origin = NS(chat=NS(title="Canal de Pepe", username=None), date=origin.date)
     asyncio.run(bot._save_forward(None, msg, "Canal de Pepe", posted, [], "x"))
@@ -252,7 +252,7 @@ def test_screenshot_with_pick_caption(fresh_db, monkeypatch):
     asyncio.run(bot._save_manual_pick(None, msg, "game", [(b"x", "image/png")], ""))
     p = db.recent_picks(UID)[0]
     assert p["tipster_id"] == tid and len(p["posted_at"]) == 10          # a day: valid if sent after betting
-    assert "🎯 <b>Gamester</b> · Espanyol vs Getafe" in sent[0]
+    assert "📌 <b>PICK de Gamester</b> · Espanyol vs Getafe" in sent[0]
     b = draft(**dict(SHOTS_BET, event="Espanyol vs Getafe", home="Espanyol", away="Getafe",
                      market_raw="Jugador recibe tarjeta - Pol Lozano", selection="Pol Lozano", line=None,
                      placed_at=p["posted_at"] + " 08:00"))
@@ -842,7 +842,7 @@ def test_a_save_to_the_wrong_tipster_can_be_undone(fresh_db, monkeypatch):
     undo = kb.inline_keyboard[-1][0]
     assert undo.text == "↩️ Deshacer: no son de Gamester"
     v = bot.undo_view(UID)
-    assert "3 apuestas a <b>Gamester</b>" in v["text"]
+    assert "3 apuestas leídas" in v["text"]                            # the log of changes
     sent, edits = [], []
 
     async def edit(text, **kw):
@@ -860,7 +860,6 @@ def test_a_save_to_the_wrong_tipster_can_be_undone(fresh_db, monkeypatch):
     with db.conn() as c:
         assert c.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 0
     assert sent and "Krka" in sent[0]                                   # shown again to choose
-    assert bot.undo_view(UID)["text"].startswith("No hay nada que deshacer")
 
 
 # ── A long read: a short summary, and the bets one at a time ──
@@ -890,14 +889,14 @@ def test_long_read_is_a_summary_and_a_viewer(fresh_db, monkeypatch):
     res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="R9")] + others, text="historial")
     m = bot.batch_message(UID, res)
     t = m["text"]
-    assert "Por guardar: 5 apuestas" in t and "🎯 1 reconocida por un pick: Gamester 1" in t
+    assert "Por guardar: 5 apuestas" in t and "📌 1 reconocida por un pick: Gamester 1" in t
     assert "❓ 4 sin pick" in t and "⚠️ 1 con algo que revisar" in t and "#" not in t      # no list of bets
     labels = [b.text for r in m["reply_markup"].inline_keyboard for b in r]
     assert labels[:2] == ["✅ Guardar la reconocida", "👁 Ver una a una"]
     assert not any(l in ("Gamester", "Betinum", "BetAlert") for l in labels)       # no stray one-tap "all to X"
     # the viewer: first bet, why it is Gamester's, a button per tipster
     text, kb = _cb("v:%d:0:a" % res["batch_id"])
-    assert text.startswith("<b>1 de 5</b>") and "🎯 <b>Gamester</b>, por su pick: FC Barcelona vs Atl. Madrid" in text
+    assert text.startswith("<b>1 de 5</b>") and "📌 <b>Gamester</b>, por su pick: FC Barcelona vs Atl. Madrid" in text
     first = kb.inline_keyboard[0][0]
     assert first.text == "✅ Es de Gamester"
     text, kb = _cb(first.callback_data)

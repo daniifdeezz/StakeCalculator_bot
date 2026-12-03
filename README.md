@@ -35,6 +35,27 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 
 ## Uso
 
+**Dos cosas distintas:** 📌 **PICKS** (lo que publican Betinum, BetAlert,
+Gamester…; no es dinero tuyo) y 🧾 **APUESTAS** (lo que tú has apostado). El
+bot contesta a cada cosa con su marca para que no se confundan, y la web las
+tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
+
+- **Todo se puede deshacer.** Cada cambio (del bot 📱 o de la web 🌐: leer
+  apuestas, guardarlas, cambiar un tipster, editar, borrar, unir, guardar un
+  pick, «borrar todo»…) queda apuntado. En la web, tras cada cambio sale
+  «Deshacer», y el botón ↩️ de arriba lista los últimos cambios. En el bot,
+  `/deshacer` (o «↩️ Deshacer» bajo cada lectura). Deshacer devuelve las filas
+  a como estaban, respetando lo que cambiaste después; deshacer un «Deshecho»
+  lo vuelve a hacer. Se guardan los 60 últimos cambios (`app/undo.py`).
+- **¿Está bien colocada?** En la web, pestaña Apuestas, cada apuesta dice por
+  qué es de su tipster: «📌 pick: …» (el pick con el que se reconoció, y
+  «⚠️ cuota peor que la del pick» si cogiste menos cuota), «✋ elegido a mano»
+  o «⚠️ el pick era de otro». Arriba, el resumen «📌 N con su pick · ✋ N a
+  mano · ⚠️ N a revisar» y el filtro para ver solo las que revisar.
+- **Menú del bot reducido:** /web, /deshacer, /picks, /estadisticas,
+  /exportar, /ayuda. Los demás comandos siguen funcionando aunque no salgan
+  en el menú; cada lectura trae «🌐 Revisar en la web».
+
 - Manda capturas (una o un álbum), pega el historial o manda un `.txt`.
 - Elige el tipster con los botones (o "➕ Nuevo tipster").
 - Cuando se resuelvan, vuelve a mandar la captura/historial: se actualizan
@@ -202,10 +223,11 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - **Borrar absolutamente todo:** `/borrartodo` → «💣 Absolutamente todo» (o en
   la web, Exportar → Empezar de cero): apuestas, picks, lo recordado de
   OddsHub, la Papelera y todos los tipsters menos Betinum, BetAlert y
-  Gamester. Pide confirmación dos veces y antes manda una copia.
+  Gamester. Pide confirmación dos veces, antes manda una copia y se puede
+  deshacer.
 - **¿Guardadas con el tipster equivocado?** El mensaje de «guardadas» trae
-  «↩️ Deshacer: no son de X», y `/deshacer` lista los últimos guardados (sin
-  exportar): vuelven a «por guardar» sin tipster, para elegir otra vez.
+  «↩️ Deshacer: no son de X»: vuelven a «por guardar» sin tipster, para
+  elegir otra vez (o `/deshacer` y el cambio que sea).
 - `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
   `/resumen`, `/backup`, `/ayuda`.
 

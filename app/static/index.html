@@ -79,6 +79,7 @@ header { position: sticky; top: 0; z-index: 20; background: var(--glass);
 .seg button:active { transform: scale(.96); }
 .seg button[aria-selected="true"], .seg button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
 .seg.small button { padding: 4px 12px; font-size: 13px; }
+.seg#tabs .short { display: none; }
 .iconbtn { width: 34px; height: 34px; border-radius: 999px; border: 0; background: var(--fill); color: var(--ink-2); cursor: pointer; padding: 0;
   display: inline-grid; place-items: center; font-size: 16px; transition: transform .15s ease, background-color .2s ease; }
 .iconbtn:hover { background: var(--surface-2); color: var(--ink); }
@@ -276,7 +277,9 @@ select.st option { color: var(--ink); background: var(--surface); }
   .bar .spacer { display: none; }
   .brand { flex: 1; }
   .seg#tabs { order: 3; width: 100%; }
-  .seg#tabs button { flex: 1; padding: 7px 6px; }
+  .seg#tabs button { flex: 1 1 auto; min-width: 0; padding: 7px 4px; font-size: 13.5px; white-space: nowrap; }
+  .seg#tabs .ic, .seg#tabs .long { display: none; }
+  .seg#tabs .short { display: inline; }
   main { padding: 20px 14px 96px; }
   h2 { font-size: 26px; }
   .tile .v { font-size: 21px; } .tile.hero .v { font-size: 30px; }
@@ -339,13 +342,14 @@ select.st option { color: var(--ink); background: var(--surface); }
     <span class="spacer"></span>
     <nav id="tabs" role="tablist" class="seg instant">
       <span class="thumb"></span>
-      <button role="tab" data-tab="import" aria-selected="true">Importar</button>
-      <button role="tab" data-tab="picks">Picks</button>
+      <button role="tab" data-tab="picks"><span class="ic">📌 </span>Picks</button>
+      <button role="tab" data-tab="import" aria-selected="true"><span class="ic">🧾 </span>Por guardar</button>
       <button role="tab" data-tab="bets">Apuestas</button>
-      <button role="tab" data-tab="stats">Estadísticas</button>
+      <button role="tab" data-tab="stats"><span class="long">Estadísticas</span><span class="short">Stats</span></button>
       <button role="tab" data-tab="export">Exportar</button>
     </nav>
     <span class="spacer"></span>
+    <button class="iconbtn" id="undo-btn" title="Deshacer: tus últimos cambios" aria-label="Deshacer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
     <button class="iconbtn" id="theme-btn" title="Cambiar entre claro y oscuro" aria-label="Cambiar tema"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg></button>
     <button class="iconbtn" id="logout" title="Salir" aria-label="Salir"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l4-4-4-4M14 12H4"/></svg></button>
   </div>
@@ -359,9 +363,17 @@ select.st option { color: var(--ink); background: var(--surface); }
 </div>
 
 <main id="app" hidden>
+  <div class="card" id="undo-panel" hidden style="margin-bottom:16px">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <b>↩️ Tus últimos cambios</b>
+      <button class="btn" id="undo-close">Cerrar</button>
+    </div>
+    <p class="muted small" style="margin-top:0">Todo lo que cambias aquí o en el bot (📱) se puede deshacer: vuelve a como estaba. Lo que cambiaste después se respeta. Deshacer un «Deshecho» lo vuelve a hacer.</p>
+    <div id="undo-list"></div>
+  </div>
   <!-- IMPORTAR -->
   <section id="tab-import">
-    <h2>Importar apuestas</h2>
+    <h2>🧾 Tus apuestas <span class="muted small" style="font-weight:400">· lo que tú has apostado</span></h2>
     <div class="card">
       <label class="drop" id="drop">
         <input type="file" id="files" multiple accept="image/*,.txt,.csv">
@@ -376,7 +388,7 @@ select.st option { color: var(--ink); background: var(--surface); }
         <button class="btn primary" id="read-btn">Leer apuestas</button>
       </div>
       <div id="import-msg"></div>
-      <p class="muted small" style="margin:12px 0 0">🎯 Las apuestas que coincidan con un pick (pestaña <a href="#" id="to-picks">Picks</a>) salen con su tipster ya puesto.</p>
+      <p class="muted small" style="margin:12px 0 0">📌 Las apuestas que coincidan con un pick (pestaña <a href="#" id="to-picks">Picks</a>) salen con su tipster ya puesto.</p>
     </div>
 
     <h3>Por guardar <span class="muted" id="draft-count"></span></h3>
@@ -418,8 +430,8 @@ select.st option { color: var(--ink); background: var(--surface); }
 
   <!-- PICKS -->
   <section id="tab-picks" hidden>
-    <h2>Picks de tipsters</h2>
-    <p class="muted" style="margin-top:0">Apunta aquí (o en el bot) lo que apuestas de cada tipster. Al importar tus apuestas, las que coincidan con un pick (mismo partido y mercado, hecha después del pick) salen ya con su tipster.</p>
+    <h2>📌 Picks <span class="muted small" style="font-weight:400">· lo que publican los tipsters, no tus apuestas</span></h2>
+    <p class="muted" style="margin-top:0">Los picks de Betinum, BetAlert, Gamester… sirven para saber de quién es cada apuesta tuya: las que coincidan con un pick (mismo partido y mercado, hecha después del pick) salen ya con su tipster.</p>
     <div class="howto">
       <div><b>📨 Gamester, BetAlert…</b><br><span class="muted small">En Telegram, reenvía el mensaje del canal a tu bot. Nada más.</span></div>
       <div><b>📸 Una captura</b> (tweet, story)<br><span class="muted small">Súbela aquí, o mándala al bot con el pie de foto <code>pick Gamester</code>.</span></div>
@@ -443,8 +455,9 @@ select.st option { color: var(--ink); background: var(--surface); }
 
   <!-- APUESTAS -->
   <section id="tab-bets" hidden>
-    <h2>Apuestas</h2>
+    <h2>✅ Apuestas guardadas</h2>
     <div class="row" style="margin-bottom:10px">
+      <select id="f-why" aria-label="Comprobación"><option value="">Todas</option><option value="pick">📌 Con su pick</option><option value="manual">✋ Elegidas a mano</option><option value="warn">⚠️ A revisar</option></select>
       <select id="f-sec"><option value="a">Todas</option><option value="p">Pendientes</option><option value="f">Resueltas</option></select>
       <select id="f-month"><option value="">Todos los meses</option></select>
       <select id="f-tip"><option value="0">Todos los tipsters</option></select>
@@ -509,7 +522,7 @@ select.st option { color: var(--ink); background: var(--surface); }
     <div class="card" style="margin-top:16px">
       <h3 style="margin-top:0">Empezar de cero</h3>
       <p class="muted small" style="margin-top:0">Borra <b>todas</b> tus apuestas (también las pendientes de guardar). Los tipsters y los filtros se quedan.
-        No se puede deshacer: si quieres una copia, pide <code>/backup</code> al bot antes (o usa <code>/borrartodo</code>, que te la manda solo).</p>
+        Si te equivocas, se deshace con el botón ↩️ de arriba.</p>
       <div class="btnrow">
         <button class="btn danger" id="wipe-btn">Borrar todas las apuestas…</button>
         <button class="btn danger" id="wipe-all-btn">💣 Borrar absolutamente todo…</button>
@@ -561,8 +574,49 @@ async function api(path, opts = {}) {
     try { detail = (await r.json()).detail || detail; } catch (_) {}
     throw Object.assign(new Error(detail), {status: r.status});
   }
+  const uid = r.headers.get("X-Undo-Id");
+  if (uid) {
+    // every change can be undone: the next message offers it, or a small one says so
+    const u = lastUndo = {id: +uid, label: decodeURIComponent(r.headers.get("X-Undo-Label") || "Cambio guardado")};
+    setTimeout(() => { if (lastUndo === u) { lastUndo = null; toast(`<span class="pos">✓</span> ${esc(u.label)}`, 7000, {label: "Deshacer", run: () => undoAction(u.id)}); } }, 600);
+    if (!$("#undo-panel").hidden) loadUndo();
+  }
   return r;
 }
+let lastUndo = null;
+async function undoAction(id) {
+  try {
+    const r = await getJSON("/api/undo", {method: "POST", json: {id}});
+    lastUndo = null;
+    await reloadAll();
+    const redo = r.summary.startsWith("🔁");
+    toast(esc(r.summary), 9000, {label: redo ? "Deshacer" : "Rehacer", run: () => undoAction(r.id)});
+  } catch (e) { if (e.message !== "401") toast(`⚠️ ${esc(e.message)}`, 7000); }
+}
+async function reloadAll() {
+  try { const me = await getJSON("/api/me"); tipsters = me.tipsters; filters = me.filters || []; refreshTipsterSelects(); } catch (_) {}
+  const tab = $$("#tabs button").find(b => b.getAttribute("aria-selected") === "true")?.dataset.tab;
+  await Promise.allSettled([loadDrafts(), tab && tab !== "import" && loaders[tab] ? loaders[tab]() : null]);
+  refreshTrash();
+  if (!$("#undo-panel").hidden) loadUndo();
+}
+async function loadUndo() {
+  let list = [];
+  try { list = (await getJSON("/api/undo")).actions; } catch (_) { return; }
+  const box = $("#undo-list");
+  box.innerHTML = list.length ? `<div class="tablewrap" style="box-shadow:none;border:1px solid var(--border)"><table class="cards"><tbody>` + list.map(a => `<tr${a.undone ? ' class="muted"' : ""}>
+      <td class="small muted" data-label="Cuándo">${a.source === "web" ? "🌐" : a.source === "undo" ? "↩️" : "📱"} ${esc(fmtDate(a.when))}</td>
+      <td class="wide" data-label="Cambio">${a.undone ? `<s>${esc(a.summary)}</s> <span class="small">(deshecho)</span>` : esc(a.summary)}</td>
+      <td>${a.undone ? "" : `<button class="btn" data-undo="${a.id}">Deshacer</button>`}</td></tr>`).join("") + `</tbody></table></div>`
+    : `<p class="muted">Aún no hay cambios.</p>`;
+  $$("[data-undo]", box).forEach(b => b.addEventListener("click", async () => { b.disabled = true; await undoAction(+b.dataset.undo); loadUndo(); }));
+}
+$("#undo-btn").addEventListener("click", () => {
+  const p = $("#undo-panel");
+  p.hidden = !p.hidden;
+  if (!p.hidden) { loadUndo(); p.scrollIntoView({behavior: "smooth", block: "start"}); }
+});
+$("#undo-close").addEventListener("click", () => { $("#undo-panel").hidden = true; });
 const getJSON = async (p, o) => (await api(p, o)).json();
 
 function showLogin() {
@@ -572,6 +626,10 @@ function showLogin() {
 }
 let toastTimer;
 function toast(html, ms = 3200, action = null) {
+  if (lastUndo) {                       // the message of a change: with its Deshacer
+    const u = lastUndo; lastUndo = null;
+    if (!action) action = {label: "Deshacer", run: () => undoAction(u.id)};
+  }
   const t = $("#toast");
   t.innerHTML = `<span>${html}</span>` + (action ? `<button class="link">${esc(action.label)}</button>` : "");
   t.classList.add("show"); t.classList.toggle("act", !!action);
@@ -1110,21 +1168,37 @@ async function loadBets() {
   renderBets();
 }
 $("#f-book").addEventListener("change", () => { page = 0; renderBets(); });
+$("#f-why").addEventListener("change", () => { page = 0; renderBets(); });
+/* is this bet right? the pick it came from, or that you chose its tipster by hand */
+const needsLook = b => !!(b.review || b.why?.kind === "other" || b.why?.worse_odds);
+function whyLine(b) {
+  const w = b.why;
+  if (!w) return "";
+  let h = w.kind === "manual" ? `<span class="muted">✋ elegido a mano (sin pick)</span>`
+    : w.kind === "other" ? `<span class="neg">⚠️ el pick era de <b>${esc(w.pick_tipster)}</b></span>${w.what ? `<br><span class="muted">${esc(w.what)}</span>` : ""}`
+    : `📌 <span class="muted">pick${w.channel && !tipsters.some(t => t.id === b.tipster_id && w.channel.toLowerCase().includes(t.name.toLowerCase())) ? " (" + esc(w.channel) + ")" : ""}: ${esc(w.what) || "—"}${w.posted ? " · " + esc(fmtDate(w.posted)) : ""}</span>`;
+  if (w.worse_odds) h += `<br><span class="neg">⚠️ cuota peor que la del pick (${b.odds} &lt; ${w.worse_odds})</span>`;
+  return `<div class="why small">${h}</div>`;
+}
 function renderBets() {
-  const book = $("#f-book").value;
-  const list = !book ? bets : bets.filter(b => book === "-" ? !b.bookmaker : b.bookmaker === book);
+  const book = $("#f-book").value, whyF = $("#f-why").value;
+  const byBook = !book ? bets : bets.filter(b => book === "-" ? !b.bookmaker : b.bookmaker === book);
+  const list = !whyF ? byBook : byBook.filter(b => whyF === "warn" ? needsLook(b) : whyF === "pick" ? b.why?.kind === "pick" : b.why?.kind === "manual");
+  const nPick = byBook.filter(b => b.why?.kind === "pick").length, nHand = byBook.filter(b => b.why?.kind === "manual").length, nWarn = byBook.filter(needsLook).length;
   const settled = list.filter(b => b.status !== "pending");
   const profit = settled.reduce((a, b) => a + (b.profit || 0), 0);
   const staked = settled.reduce((a, b) => a + (b.is_freebet ? 0 : b.stake || 0), 0);
   const risk = list.filter(b => b.status === "pending").reduce((a, b) => a + (b.stake || 0), 0);
-  $("#bets-summary").innerHTML = `${list.length} apuesta${list.length === 1 ? "" : "s"}` + (settled.length ? ` · <b class="${cls(profit)}">${signed(profit)}</b> · yield <b class="${cls(profit)}">${staked ? pct(profit / staked * 100) : "—"}</b>` : "") + (risk ? ` · ${money(risk)} en juego` : "");
+  $("#bets-summary").innerHTML = `${list.length} apuesta${list.length === 1 ? "" : "s"}` + (settled.length ? ` · <b class="${cls(profit)}">${signed(profit)}</b> · yield <b class="${cls(profit)}">${staked ? pct(profit / staked * 100) : "—"}</b>` : "") + (risk ? ` · ${money(risk)} en juego` : "")
+    + `<div class="small" style="margin-top:4px">📌 ${nPick} con su pick · ✋ ${nHand} elegida${nHand === 1 ? "" : "s"} a mano` + (nWarn ? ` · <a href="#" id="see-warn" class="neg">⚠️ ${nWarn} a revisar</a>` : " · ✅ nada que revisar") + `</div>`;
+  $("#see-warn")?.addEventListener("click", e => { e.preventDefault(); $("#f-why").value = "warn"; page = 0; renderBets(); });
   const pages = Math.max(1, Math.ceil(list.length / PAGE));
   page = Math.min(page, pages - 1);
   const shown = list.slice(page * PAGE, (page + 1) * PAGE);
   const t = $("#bets");
   t.innerHTML = `<thead><tr><th></th><th>#</th><th>Fecha</th><th>Partido</th><th>Selección</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th><th class="num">Beneficio</th></tr></thead><tbody>` +
     (shown.length ? shown.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td><td class="muted small">#${b.id}</td>${betCells(b)}
-      <td data-label="Tipster"><select data-f="tipster_id">${tipsterOptions(b.tipster_id, {allowNew: false})}</select></td>
+      <td data-label="Tipster"><select data-f="tipster_id">${tipsterOptions(b.tipster_id, {allowNew: false})}</select>${whyLine(b)}</td>
       <td class="num ${cls(b.profit)}" data-label="Beneficio">${b.profit == null ? "—" : signed(b.profit)}</td></tr>`).join("")
       : `<tr><td colspan="10" class="muted">No hay apuestas con estos filtros.</td></tr>`) + "</tbody>";
   $$("tbody tr[data-id]", t).forEach(tr => {
@@ -1390,7 +1464,7 @@ loaders.bets = loadBets;
 loaders.stats = loadStats;
 loaders.export = loadBets;
 $("#wipe-btn").addEventListener("click", async () => {
-  const typed = prompt("Esto borra TODAS tus apuestas y no se puede deshacer.\nEscribe BORRAR para confirmar:");
+  const typed = prompt("Esto borra TODAS tus apuestas (se puede deshacer con ↩️).\nEscribe BORRAR para confirmar:");
   if (typed === null) return;
   if (typed.trim().toUpperCase() !== "BORRAR") return flash($("#wipe-msg"), "No has escrito BORRAR: no he borrado nada.", true);
   try {
@@ -1400,7 +1474,7 @@ $("#wipe-btn").addEventListener("click", async () => {
   } catch (e) { if (e.message !== "401") flash($("#wipe-msg"), esc(e.message), true); }
 });
 $("#wipe-all-btn").addEventListener("click", async () => {
-  const typed = prompt("Esto borra ABSOLUTAMENTE TODO: apuestas, picks, lo recordado de OddsHub, la Papelera y los tipsters (menos Betinum, BetAlert y Gamester). No se puede deshacer.\nEscribe BORRAR para confirmar:");
+  const typed = prompt("Esto borra ABSOLUTAMENTE TODO: apuestas, picks, lo recordado de OddsHub, la Papelera y los tipsters (menos Betinum, BetAlert y Gamester). Se puede deshacer con el botón ↩️ de arriba.\nEscribe BORRAR para confirmar:");
   if (typed === null) return;
   if (typed.trim().toUpperCase() !== "BORRAR") return flash($("#wipe-msg"), "No has escrito BORRAR: no he borrado nada.", true);
   try {

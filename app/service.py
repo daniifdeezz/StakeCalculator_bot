@@ -5,7 +5,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta
 from itertools import combinations
 
-from . import db
+from . import db, undo
 from .betlogic import (HCAP_PRESETS, bet_book, drop_hcap_doubts, book_from_ticket, clean_extracted, to_three_way,
                        whole_line_handicap, dedup_key, norm_text, realized_profit)
 from .config import now_local
@@ -125,6 +125,13 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
                 r["_book"] = book
         raw += got
         failed += f
+    # what was read is stored as one change, which can be undone (the slow
+    # reading above doesn't hold back the user's other changes)
+    async with undo.action(user_id, "web" if source == "web" else "bot"):
+        return _store_read(user_id, raw, failed, since, source, text, images)
+
+
+def _store_read(user_id, raw, failed, since, source, text, images):
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     ask_hcap = {}                                      # bookmaker -> a bet: how is its handicap?

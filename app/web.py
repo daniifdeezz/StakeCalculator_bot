@@ -13,10 +13,13 @@ import secrets
 import time
 import zipfile
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.routing import APIRoute
 
-from . import browse, db, picks, service, stats
+from . import browse, db, picks, service, stats, undo
 from .betlogic import STATUSES, deduced_note, dedup_key, parse_date, realized_profit, split_reasons
 from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
 from .equivalence import fit_label
@@ -32,7 +35,40 @@ MAX_FILE_BYTES = 12 * 1024 * 1024
 
 _KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_TOKEN)).encode()).digest()
 
-router = APIRouter()
+# Routes that read with the AI first: they record their own change once the
+# reading is done (so a slow read doesn't hold back the rest).
+SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list"}
+UNTRACKED = {"/api/logout", "/api/undo", "/api/export"}
+
+
+class TrackedRoute(APIRoute):
+    """Every change made from the web is one undoable action: the response
+    says which (X-Undo-Id / X-Undo-Label), so the page can offer «Deshacer»."""
+
+    def get_route_handler(self):
+        inner = super().get_route_handler()
+        if not (self.methods & {"POST", "PATCH", "PUT", "DELETE"}) or self.path in UNTRACKED:
+            return inner
+
+        async def handler(request):
+            uid = _verify(request.cookies.get(COOKIE, ""), "session")
+            if uid is None or uid not in ALLOWED_USERS:
+                return await inner(request)
+            last = (undo.last_open(uid) or {}).get("id")
+            if self.path in SELF_TRACKED:
+                resp = await inner(request)
+            else:
+                async with undo.action(uid, "web"):
+                    resp = await inner(request)
+            new = undo.last_open(uid)
+            if new and new["id"] != last:
+                resp.headers["X-Undo-Id"] = str(new["id"])
+                resp.headers["X-Undo-Label"] = quote(new["summary"])
+            return resp
+        return handler
+
+
+router = APIRouter(route_class=TrackedRoute)
 
 
 # ── signing / auth ──────────────────────────────────────────────────────
@@ -102,6 +138,26 @@ async def logout(uid: int = Depends(current_user)):
     return resp
 
 
+@router.get("/api/undo")
+async def undo_list(uid: int = Depends(current_user)):
+    """The latest changes, newest first, each with whether it can still be undone."""
+    return {"actions": [{"id": a["id"], "when": a["created"], "source": a["source"],
+                         "summary": a["summary"], "undone": bool(a["undone_at"])}
+                        for a in undo.recent(uid, 30)]}
+
+
+@router.post("/api/undo")
+async def undo_one(body: dict, uid: int = Depends(current_user)):
+    aid = int(body.get("id") or 0) or (undo.last_open(uid) or {}).get("id")
+    if not aid:
+        raise HTTPException(400, "No hay nada que deshacer.")
+    try:
+        act = await undo.undo_locked(uid, aid)
+    except undo.UndoError as e:
+        raise HTTPException(409, "No se puede deshacer: %s." % e)
+    return {"ok": True, "id": act.id, "summary": act.summary}
+
+
 # ── serialisation ───────────────────────────────────────────────────────
 
 def bet_json(b, tips, groups):
@@ -148,7 +204,35 @@ async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = 
     bets = browse.filtered(uid, st)
     months = sorted({browse.bet_date(b)[:7] for b in db.bets_where(uid, "state='saved'")
                      if len(browse.bet_date(b)) >= 7}, reverse=True)
-    return {"bets": [bet_json(b, tips, groups) for b in bets], "months": months}
+    cache = {}
+    out = []
+    for b in bets:
+        j = bet_json(b, tips, groups)
+        j["why"] = why_json(uid, b, cache, tips)
+        out.append(j)
+    return {"bets": out, "months": months}
+
+
+def why_json(uid, b, cache, names):
+    """Why a saved bet is its tipster's: the pick it came from (and whether
+    the odds taken were worse), or chosen by hand. None for drafts."""
+    if b["state"] != "saved":
+        return None
+    pk = None
+    if b.get("pick_id"):
+        if b["pick_id"] not in cache:
+            cache[b["pick_id"]] = db.get_pick(uid, b["pick_id"])
+        pk = cache[b["pick_id"]]
+    if not pk:
+        return {"kind": "manual"}
+    out = {"kind": "pick", "what": picks.describe(pk), "posted": pk.get("posted_at") or "",
+           "channel": pk.get("channel") or b.get("channel") or ""}
+    if pk.get("tipster_id") and pk["tipster_id"] != b.get("tipster_id"):
+        out["kind"] = "other"                          # the pick was another tipster's
+        out["pick_tipster"] = names.get(pk["tipster_id"], "?")
+    if pk.get("odds") and b.get("odds") and b["odds"] < pk["odds"] - 0.005:
+        out["worse_odds"] = pk["odds"]
+    return out
 
 
 @router.get("/api/drafts")
@@ -210,7 +294,9 @@ async def add_picks(files: list[UploadFile] = File(default=[]), text: str = Form
     failed = sum(1 for r in results if isinstance(r, Exception))
     if not read and failed:
         raise HTTPException(502, "No he podido leerlo: %s" % next(r for r in results if isinstance(r, Exception)))
-    picks.store(uid, read, tipster_id, None, now_local().strftime("%Y-%m-%d"), None, dated=True) if read else None
+    if read:
+        async with undo.action(uid, "web"):
+            picks.store(uid, read, tipster_id, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
     return {"saved": len(read), "failed": failed}
 
 
@@ -241,7 +327,8 @@ async def picks_list(body: dict, uid: int = Depends(current_user)):
         read = [p for p in await extract_picks(text=text) if p.get("home")]
     except ExtractError as e:
         raise HTTPException(502, "No he podido leer la lista: %s" % e)
-    picks.store(uid, read, tid, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
+    async with undo.action(uid, "web"):
+        picks.store(uid, read, tid, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
     return {"saved": len(read), "picks": [picks.describe(dict(p, event=" vs ".join(
         x for x in (p.get("home"), p.get("away")) if x))) for p in read]}
 
@@ -275,7 +362,8 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
     from . import oddshub
     oh = {"rows": 0, "saved": 0, "dups": 0, "updated": 0}
     for t in [t for t in texts if oddshub.looks_like(t)]:
-        r = service.import_oddshub(uid, t)
+        async with undo.action(uid, "web"):
+            r = service.import_oddshub(uid, t)
         oh = {"rows": oh["rows"] + r["rows"], "saved": oh["saved"] + len(r["new"]),
               "dups": oh["dups"] + r["dups"], "updated": oh["updated"] + len(r["updated"])}
     texts = [t for t in texts if not oddshub.looks_like(t)]
@@ -418,8 +506,11 @@ async def reset(body: dict, uid: int = Depends(current_user)):
         raise HTTPException(400, "Falta la confirmación.")
     if body.get("all"):                     # absolutely everything, tipsters too (but the built-in ones)
         n, gone = db.wipe_all(uid)
+        undo.label("💣 Borrado todo (%d apuestas, %d tipsters)" % (n, gone))
         return {"deleted": n, "tipsters_deleted": gone, "tipsters": db.tipsters(uid)}
-    return {"deleted": db.wipe(uid)}
+    n = db.wipe(uid)
+    undo.label("🗑 Borradas todas las apuestas (%d)" % n)
+    return {"deleted": n}
 
 
 @router.get("/api/filters")

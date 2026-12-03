@@ -108,6 +108,17 @@ CREATE TABLE IF NOT EXISTS channels (
     PRIMARY KEY (user_id, title)
 );
 CREATE INDEX IF NOT EXISTS bets_dedup ON bets (user_id, dedup_key);
+CREATE TABLE IF NOT EXISTS undo_log (            -- every change, to undo it (app/undo.py)
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created TEXT NOT NULL,
+    source TEXT,
+    summary TEXT NOT NULL,
+    data TEXT NOT NULL,
+    undone_at TEXT,
+    undoes INTEGER
+);
+CREATE INDEX IF NOT EXISTS undo_user ON undo_log (user_id, id);
 """
 
 BET_FIELDS = (
