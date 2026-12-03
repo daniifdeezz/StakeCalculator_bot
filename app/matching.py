@@ -23,8 +23,16 @@ WOMEN = {"w", "women", "woman", "fem", "femenino", "femenina", "feminas", "femin
 YOUTH = re.compile(r"u\d{2}")
 
 
+# letters that are not an accent on a Latin one ("Hørsholm", "Łódź", "Straße"): their
+# plain spelling, so the name isn't cut in two (norm_text alone drops them)
+TRANSLIT = str.maketrans({"ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ß": "ss",
+                          "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "þ": "th", "Þ": "Th",
+                          "ı": "i"})
+
+
 def team_key(name):
     """(qualifiers, tokens): 'FC Barcelona B' -> ({'reserves'}, ['barcelona'])."""
+    name = (name or "").translate(TRANSLIT)
     # "(F)" Winamax, "(W)" Pinnacle: women, but only in brackets,
     # where the letter can't be an initial ("F. Bilbao")
     name = re.sub(r"\((?:f|w|fem|wom)\.?\)", " women ", name or "", flags=re.I)
@@ -61,6 +69,10 @@ def _token_match(p, q):
     if n >= 4 or (n >= 3 and n == len(short)):
         return True
     if n >= 3 and SequenceMatcher(None, p, q).ratio() >= 0.6:
+        return True
+    # a letter the bookmaker lost ("Hrsholm" for "Hørsholm"): one missing, the rest in place
+    if len(short) >= 5 and len(long) == len(short) + 1 and short[0] == long[0] and \
+            any(long[:i] + long[i + 1:] == short for i in range(1, len(long))):
         return True
     # an abbreviation that keeps the first letter: utd / united
     return 3 <= len(short) <= 4 and len(long) >= 5 and short[0] == long[0] and _subsequence(short, long)

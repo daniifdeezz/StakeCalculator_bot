@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from . import db
 from .betlogic import norm_text
-from .matching import _token_match, same_team, team_key, teams_of
+from .matching import TRANSLIT, _token_match, same_team, team_key, teams_of
 
 # Channel title -> tipster, for the channels the user follows. Anything else
 # is asked once.
@@ -47,7 +47,11 @@ FAMILIES = [
 # "Cuotas de partido"), the market type read from the slip does.
 TYPE_FAMILY = {"MATCH_1X2": "winner", "DNB": "winner", "DOUBLE_CHANCE": "winner",
                "ASIAN_HANDICAP": "handicap", "EURO_HANDICAP": "handicap",
-               "TOTAL": "total", "ASIAN_TOTAL": "total", "BTTS": "btts"}
+               "TOTAL": "total", "ASIAN_TOTAL": "total", "TEAM_TOTAL": "total", "BTTS": "btts"}
+# "Goztepe más de 2.5" (the goals of one team) is not "más de 3.5" (the match's)
+ONE_TEAM = re.compile(r"team\s*total|\b(home|away)\s+(team\s+)?(total|over|under|goals)|goles\s+del?\s+(local|visitante)|"
+                      r"\b(local|visitante)\s+(m[aá]s|menos)|\btt\b|individual", re.I)
+COUNTED = {"total", "shots", "corners", "cards"}
 
 
 def guess_tipster(title):
@@ -140,7 +144,7 @@ def families(text):
 
 
 def _words(text):
-    return set(norm_text(text).split())
+    return set(norm_text((text or "").translate(TRANSLIT)).split())
 
 
 def _named_in(team, words):
@@ -185,6 +189,19 @@ def _winner_for_handicap(b, mine, theirs, p):
     return eq is not None and line is not None and abs(line - eq) <= 0.25 + 1e-9
 
 
+def _one_team(text, b, p):
+    """True: the total is of one team; False: of the match; None: can't tell."""
+    if not text:
+        return None
+    if ONE_TEAM.search(text):
+        return True
+    words = _words(text)
+    teams = {t for t in (*teams_of(b), p.get("home"), p.get("away")) if t}
+    named = [t for t in teams if _named_in(t, words)]
+    sides = {same_team(t, teams_of(b)[0]) for t in named}       # home named / away named
+    return len(sides) == 1
+
+
 def market_fit(b, p):
     """None: the markets are different bets; else a bonus for agreeing."""
     mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
@@ -194,6 +211,11 @@ def market_fit(b, p):
     theirs = families(text)
     if mine and theirs and mine[0] not in theirs and not _winner_for_handicap(b, mine[0], theirs, p):
         return None
+    if mine and mine[0] in COUNTED and p.get("market"):
+        bet_one = True if b.get("market_type") == "TEAM_TOTAL" else _one_team(
+            " ".join(x for x in (b.get("market_raw"), b.get("selection")) if x), b, p)
+        if bet_one is not None and bet_one != _one_team(p["market"], b, p):
+            return None
     score = 1 if mine and theirs else 0
     if b.get("line") is not None and p.get("line") is not None and abs(abs(b["line"]) - abs(p["line"])) < 0.01:
         score += 1

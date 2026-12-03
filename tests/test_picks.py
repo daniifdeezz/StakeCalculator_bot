@@ -1038,3 +1038,37 @@ def test_short_text_without_forward_is_answered(fresh_db, monkeypatch):
         await asyncio.gather(*tasks)
     asyncio.run(run())
     assert sent == [bot.HELP]
+
+
+GOZ = dict(event="Goztepe vs Erciyes 38 FSK", home="Goztepe", away="Erciyes 38 FSK", sport="Football",
+           placed_at="2026-12-03 17:34")
+
+
+def test_team_total_pick_is_not_the_match_total(fresh_db):
+    """BetAlert: Goztepe over 2.5 (its goals). The match's over 3.5 was OddsHub's."""
+    for market in ("Goztepe Total Over (2.5)", "Home Total Over 2.5"):
+        db.init()
+        pid = pick("BetAlert", "Prelive Hard", "2026-12-03 17:20", {
+            "home": "Goztepe", "away": "Erciyes 38 FSK", "market": market, "line": 2.5, "odds": 1.5,
+            "sport": "Football", "date": None})
+        team = draft(**dict(GOZ, market_raw="Goles de Goztepe", market_type="TEAM_TOTAL",
+                            selection="Goztepe Más de 2.5", team_side="over", line=2.5, odds=1.5))
+        match = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
+                             selection="Más de 3.5", team_side="over", line=3.5, odds=1.8))
+        assert sugg(team)["sure"] and sugg(team)["pick_id"] == pid
+        m = sugg(match)
+        assert m and not m["sure"] and m["other_market"]          # to look at, not saved with it
+        db.delete_pick(UID, pid)
+
+
+def test_names_with_letters_the_bookmaker_drops(fresh_db):
+    """Pinnacle 'Hørsholm 79ers (W)', Betfair 'Hrsholm 79ers Women'."""
+    pid = pick("BetAlert", "Pinnacle Late Prematch Hard", "2026-12-03 17:40", {
+        "home": "AKS Falcon (W)", "away": "Hørsholm 79ers (W)", "market": "Away spread +19.00 -> +14.00",
+        "line": 14.0, "odds": None, "sport": "Basketball", "date": None})
+    b = draft(event="AKS Falcon Women vs Hrsholm 79ers Women", home="AKS Falcon Women", away="Hrsholm 79ers Women",
+              sport="Basketball", market_raw="Hándicap asiático", market_type="ASIAN_HANDICAP",
+              selection="Hrsholm 79ers Women (+18.5) AH", team_side="away", line=18.5, odds=1.8,
+              placed_at="2026-12-03 17:47")
+    s = sugg(b)
+    assert s and s["sure"] and s["pick_id"] == pid
