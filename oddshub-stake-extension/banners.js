@@ -4,9 +4,11 @@
 // mandatory text ("La ludopatía es un riesgo del juego…", juegoseguro.es) as
 // soon as it appears, also the pop-ups that close by themselves after a few
 // seconds. From the text it only climbs through wrappers that add almost no
-// text of their own, so nothing else on the page is hidden. A pop-up layer
-// (position: fixed) holding the notice goes whole when the rest of it is just
-// a close button or a countdown. Option in the popup: "Ocultar avisos de la DGOJ".
+// text of their own and nothing else (no logo, menu or button but a close
+// one), so the bar it sits in stays. A pop-up layer holding the notice
+// (a dialog, or a fixed layer of at least a fifth of the screen each way: a
+// fixed header is not one) goes whole when the rest of it is just a close
+// button or a countdown. Option in the popup: "Ocultar avisos de la DGOJ".
 (() => {
   if (window.__ohRegBanners) return;
   window.__ohRegBanners = true;
@@ -29,15 +31,44 @@
   // On until the settings say otherwise, so a pop-up at page load is caught too.
   let on = true, style = null;
 
+  // What a notice box may hold besides its text: the close button, the
+  // juegoseguro.es link, the +18 / "juego seguro" logos.
+  const CLOSE_RX = /^(cerrar|close|aceptar|acepto|entendido|ok|de acuerdo|continuar|×|✕|x)$/i;
+  const closeLike = (b) => {
+    const t = textOf(b);
+    return t ? CLOSE_RX.test(t) : /close|cerrar|dismiss/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('class') || ''));
+  };
+  const RG_IMG = /juegoseguro|jugarbien|dgoj|mayores|\+18|18\+|responsab|autorizad|rg[-_]/i;
+  // Something in `box`, outside `el`, that belongs to the page and not to the
+  // notice: a logo, a menu, a login button, a search box… The bar or header
+  // the notice sits in has them, so it is never taken for the notice.
+  function richOutside(box, el) {
+    for (const n of box.querySelectorAll('img,svg,video,canvas,iframe,input,select,textarea,a[href],button,[role=button],nav')) {
+      if (el.contains(n) || n.closest('a[href*="juegoseguro.es"]')) continue;
+      const btn = n.closest('button,[role=button]');
+      if (btn && !el.contains(btn) && closeLike(btn)) continue;
+      if (n.tagName === 'IMG' && RG_IMG.test((n.getAttribute('src') || '') + ' ' + (n.getAttribute('alt') || ''))) continue;
+      return true;
+    }
+    return false;
+  }
+  // A pop-up layer, not a fixed bar (PokerStars' header is position: fixed too).
+  function isPopup(a) {
+    if (a.tagName === 'DIALOG' || a.getAttribute('role') === 'dialog' || a.getAttribute('aria-modal') === 'true' || a.matches('.modal')) return true;
+    if (getComputedStyle(a).position !== 'fixed') return false;
+    const r = a.getBoundingClientRect();
+    return r.height >= innerHeight * 0.2 && r.width >= innerWidth * 0.2;
+  }
   function blockFor(start) {
     let el = start;
     while (el.parentElement && el.parentElement !== document.body &&
-      restOf(el.parentElement) - restOf(el) <= 15 && textOf(el.parentElement).length <= 300) el = el.parentElement;
+      restOf(el.parentElement) - restOf(el) <= 15 && textOf(el.parentElement).length <= 300 &&
+      !richOutside(el.parentElement, el)) el = el.parentElement;
     const own = textOf(el).length;
     if (own > 300 || el === document.body || el === document.documentElement) return null;
     // A floating layer around it (pop-up) whose only other text is "Cerrar", "4"…
     for (let a = el.parentElement, i = 0; a && a !== document.body && i < 8; a = a.parentElement, i++) {
-      if ((getComputedStyle(a).position === 'fixed' || a.tagName === 'DIALOG') && textOf(a).length - own <= 40) { el = a; break; }
+      if (isPopup(a) && textOf(a).length - own <= 40 && !a.querySelector('nav,input,[role=navigation]')) { el = a; break; }
     }
     return el;
   }
