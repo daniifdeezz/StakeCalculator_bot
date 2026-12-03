@@ -1181,6 +1181,8 @@ function renderTipCell(tr, b, fitted) {
         `<option value="new">Nuevo tipster…</option></select>`) +
     (b.pick ? infoBtn(b.pick.sure && fromPick.length
       ? `<b>Pick de ${esc(tipName(fromPick[0]))} del ${esc(shortDate(b.pick.posted))}</b>${b.pick.what ? "<br>" + esc(b.pick.what) : ""}${b.pick.channel ? `<br><span class="muted">${esc(b.pick.channel)}</span>` : ""}`
+      : b.pick.other_market && fromPick.length
+      ? `<b>Pick de ${esc(tipName(fromPick[0]))} del mismo partido, en otro mercado</b>${b.pick.what ? "<br>" + esc(b.pick.what) : ""}<br>Si la cogiste por ese pick, toca ${esc(tipName(fromPick[0]))}.`
       : `Encaja con picks de ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige tú.`, !(b.pick.sure && fromPick.length)) : "") + `</div>`;
   const id = +tr.dataset.id;
   $$(".qtip[data-tip]", cell).forEach(btn => btn.addEventListener("click", () => saveItems([{id, tipster_id: +btn.dataset.tip}])));

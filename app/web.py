@@ -247,6 +247,7 @@ async def drafts(uid: int = Depends(current_user)):
         # the tipster of the pick this bet comes from (several if it's unclear)
         pk = db.get_pick(uid, s["pick_id"]) if s and s.get("pick_id") else None
         j["pick"] = {"tipsters": s["others"], "sure": s["sure"], "channel": s.get("channel") or "",
+                     "other_market": bool(s.get("other_market")),
                      # what the pick said and when: why the bet is taken for that tipster's
                      "what": picks.describe(pk) if pk else "", "posted": (pk or {}).get("posted_at") or ""} if s else None
         out.append(j)

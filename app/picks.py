@@ -200,8 +200,13 @@ def market_fit(b, p):
     return score
 
 
+OTHER_MARKET = -10      # same match, another market: still offered (the market you wanted may not be open)
+
+
 def candidates(b, picks):
-    """[(score, -seconds after the pick, pick)] best first."""
+    """[(score, -seconds after the pick, pick)] best first. A pick of the same
+    match in another market scores below zero: never taken for sure, but
+    offered (an alert for "Team -1.5" you took as "Team over 1.5")."""
     bt, timed = bet_time(b)
     out = []
     for p in picks:
@@ -211,18 +216,17 @@ def candidates(b, picks):
         if not fx:
             continue
         mf = market_fit(b, p)
-        if mf is None:
-            continue
         pt = _parse(p["posted_at"])[0]
-        out.append((fx * 2 + mf, -abs((bt - pt).total_seconds()), p))
+        out.append((fx * 2 + (OTHER_MARKET if mf is None else mf), -abs((bt - pt).total_seconds()), p))
     out.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return out
 
 
 def suggestions(user_id, bets):
-    """{bet id: {tipster_id, pick_id, channel, sure, others}} for the bets a
-    pick explains. `sure` is False when picks of several tipsters fit equally
-    well (then `others` lists them all, best first)."""
+    """{bet id: {tipster_id, pick_id, channel, sure, others, other_market}}
+    for the bets a pick explains. `sure` is False when picks of several
+    tipsters fit equally well (then `others` lists them all, best first) or
+    when the only pick is of the same match but another market."""
     bets = [b for b in bets if b.get("event") or b.get("home")]
     times = [t for t in (bet_time(b)[0] for b in bets) if t]
     if not times:
@@ -243,9 +247,10 @@ def suggestions(user_id, bets):
             if p["tipster_id"] not in tips:
                 tips.append(p["tipster_id"])
         rivals = [x for x in c[1:] if x[2]["tipster_id"] != top[2]["tipster_id"] and x[0] == top[0]]
+        other = top[0] < 0
         out[b["id"]] = {"tipster_id": top[2]["tipster_id"], "pick_id": top[2]["id"],
-                        "channel": top[2].get("channel"), "sure": not rivals,
-                        "others": tips if rivals else [top[2]["tipster_id"]]}
+                        "channel": top[2].get("channel"), "sure": not rivals and not other,
+                        "others": tips if rivals else [top[2]["tipster_id"]], "other_market": other}
     return out
 
 

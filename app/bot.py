@@ -5,6 +5,7 @@ import functools
 import io
 import logging
 import re
+import time
 from datetime import timedelta
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -30,6 +31,8 @@ MIN_TEXT_FOR_BETS = 15
 # Telegram splits a long paste into several messages of up to 4096 chars that
 # arrive one after another; they are joined back before reading.
 PASTE_WAIT = 4.0            # seconds of silence that end a paste
+NOTE_WAIT = 2.5             # a short text may be the comment of a forward that follows it
+NOTE_MAX = 80
 PASTE_SPLIT_LEN = 3000      # a message this long may be the first piece of a paste
 
 MONTHS_ES = {m: i + 1 for i, m in enumerate(
@@ -57,6 +60,8 @@ HELP = (
     "la captura con el pie <code>pick Betinum</code>.\n\n"
     "<b>Apuestas</b>: lo que tú apuestas. Pega el historial o manda capturas; las que coinciden "
     "con un pick se guardan con un toque.\n\n"
+    "¿Cogiste otro mercado que el del pick? Al reenviarlo, añade un comentario con lo que cogiste: "
+    "<code>over local</code>, <code>Real Madrid gana 1.70</code>…\n\n"
     "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"
     "/estadisticas · /picks · /exportar"
 )
@@ -218,6 +223,8 @@ def pick_tag(user_id, s):
     if not s:
         return ""
     names = [(db.tipster(t) or {}).get("name", "?") for t in s["others"]]
+    if s.get("other_market"):
+        return "¿pick de %s? (otro mercado)" % esc(names[0])
     if not s["sure"]:
         return "¿pick de %s?" % esc(" o ".join(names))
     ch = s.get("channel")
@@ -298,16 +305,18 @@ def compact_message(user_id, res, ids, bets, clusters):
     waiting = res.get("waiting") or []
     new_n = len(res["new"])
     rec = dict((cl[0]["id"], s) for cl, s in recognised(user_id, clusters))
-    sure, unsure = {}, 0
+    sure, unsure, other_mk = {}, 0, 0
     for cl in clusters:
         s = rec.get(cl[0]["id"])
         if s and s["sure"]:
             name = (db.tipster(s["tipster_id"]) or {}).get("name", "?")
             sure[name] = sure.get(name, 0) + 1
+        elif s and s.get("other_market"):
+            other_mk += 1
         elif s:
             unsure += 1
     n_sure = sum(sure.values())
-    unknown = len(clusters) - n_sure - unsure
+    unknown = len(clusters) - n_sure - unsure - other_mk
     issues = sum(1 for cl in clusters if _issues(cl))
     known = res["dups"] + len(res["updated"])
     n = lambda k, one, many: "%d %s" % (k, one if k == 1 else many)
@@ -330,6 +339,8 @@ def compact_message(user_id, res, ids, bets, clusters):
         lines.append("%d de %s, por su pick" % (k, esc(name)))
     if unsure:
         lines.append("%s entre dos tipsters" % n(unsure, "dudosa", "dudosas"))
+    if other_mk:
+        lines.append("%d con pick del partido en otro mercado" % other_mk)
     if unknown:
         lines.append("%d sin pick" % unknown)
     if issues:
@@ -370,9 +381,12 @@ def _why(user_id, s):
     if not s:
         return "Sin pick. ¿OddsHub, o de quién?"
     names = [(db.tipster(t) or {}).get("name", "?") for t in s["others"]]
+    p = db.get_pick(user_id, s["pick_id"]) or {}
+    if s.get("other_market"):
+        return "Pick de <b>%s</b> del partido, pero en otro mercado: %s. ¿Es suya?" % (
+            esc(names[0]), esc(picks.describe(p) or (p.get("text") or "")[:80]))
     if not s["sure"]:
         return "Encaja con picks de <b>%s</b>: elige." % esc(" y ".join(names))
-    p = db.get_pick(user_id, s["pick_id"]) or {}
     when = fmt_when(p.get("posted_at") or "")
     return "Pick de <b>%s</b>: %s%s%s" % (
         esc(names[0]), esc(picks.describe(p) or (p.get("text") or "")[:80]),
@@ -642,10 +656,23 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _save_manual_pick(context, msg, m.group(1), [], text.split("\n", 1)[1] if "\n" in text else "")
         return
     if not paste["parts"] and len(text) < PASTE_SPLIT_LEN:
-        if len(text) < MIN_TEXT_FOR_BETS or not re.search(r"\d", text):
-            await reply(msg, HELP)
+        async def as_usual():
+            if len(text) < MIN_TEXT_FOR_BETS or not re.search(r"\d", text):
+                await reply(msg, HELP)
+                return
+            await _process(context, msg.chat_id, user_id, text=text, source="text")
+        if "\n" in text.strip() or len(text) > NOTE_MAX:
+            await as_usual()
             return
-        await _process(context, msg.chat_id, user_id, text=text, source="text")
+        # Telegram sends the comment of a forward just before it: wait for it
+        note = {"text": text.strip(), "at": time.monotonic(), "used": False}
+        context.chat_data["fwd_note"] = note
+
+        async def later():
+            await asyncio.sleep(NOTE_WAIT)
+            if not note["used"]:
+                await as_usual()
+        context.application.create_task(later())
         return
     # a long paste (or the rest of one): wait for the remaining pieces
     paste["parts"].append(text)
@@ -861,6 +888,11 @@ async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if me is not None and me.id == msg.from_user.id:      # your own message (e.g. from Saved Messages): a bet
         await (on_photo(update, context) if msg.photo or msg.document else on_text(update, context))
         return
+    note = context.chat_data.get("fwd_note")
+    comment = None
+    if note and not note["used"] and time.monotonic() - note["at"] < NOTE_WAIT + 1:
+        note["used"] = True                                # "over local": what you took for this pick
+        comment = note["text"]
     title, posted = _origin(msg)
     image = None
     if msg.photo:
@@ -870,7 +902,7 @@ async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
                  msg.document.mime_type)
     text = msg.text or msg.caption or ""
     if not msg.media_group_id:
-        await _save_forward(context, msg, title, posted, [image] if image else [], text)
+        await _save_forward(context, msg, title, posted, [image] if image else [], text, comment)
         return
     # an album: its photos come as separate messages, the caption on one
     albums = context.application.bot_data.setdefault("fwd_albums", {})
@@ -878,18 +910,19 @@ async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if album:
         album["images"] += [image] if image else []
         album["text"] = album["text"] or text
+        album["comment"] = album["comment"] or comment
         return
-    albums[msg.media_group_id] = {"images": [image] if image else [], "text": text}
+    albums[msg.media_group_id] = {"images": [image] if image else [], "text": text, "comment": comment}
 
     async def flush(mgid=msg.media_group_id):
         await asyncio.sleep(ALBUM_WAIT)
         a = albums.pop(mgid)
-        await _save_forward(context, msg, title, posted, a["images"], a["text"])
+        await _save_forward(context, msg, title, posted, a["images"], a["text"], a["comment"])
     context.application.create_task(flush())
 
 
 @tracked
-async def _save_forward(context, msg, title, posted, images, text):
+async def _save_forward(context, msg, title, posted, images, text, comment=None):
     user_id = msg.from_user.id
     tid = picks.tipster_of_channel(user_id, title)
     # the same message forwarded again replaces what it saved before
@@ -900,8 +933,11 @@ async def _save_forward(context, msg, title, posted, images, text):
         log.warning("pick not read: %s", e)
         read = []
     ids = picks.store(user_id, read, tid, title, posted, text)
-    await reply(msg, **pick_message(user_id, db.get_pick(user_id, ids[0]),
-                                    extra=[db.get_pick(user_id, i) for i in ids[1:]]))
+    m = pick_message(user_id, db.get_pick(user_id, ids[0]), extra=[db.get_pick(user_id, i) for i in ids[1:]])
+    if comment:                                 # what you took, if not the pick's market
+        picks.edit(user_id, ids[0], comment)
+        m["text"] += "\nCogiste: <b>%s</b>" % esc(comment)
+    await reply(msg, **m)
     await _offer_waiting(context, msg.chat_id, user_id, ids)
 
 

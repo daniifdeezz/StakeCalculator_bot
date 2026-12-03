@@ -56,11 +56,25 @@ def test_gamester_pick_is_found(fresh_db):
     assert db.tipster(s["tipster_id"])["name"] == "Gamester"
 
 
-def test_other_market_on_the_same_match_is_not_the_pick(fresh_db):
+def test_other_market_on_the_same_match_is_only_offered(fresh_db):
+    """The market of the alert may not be open: you take another one of the
+    same match. Offered as the pick's, never taken for sure."""
     pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
     b = draft(**dict(SHOTS_BET, market_raw="1X2 - Barcelona", market_type="MATCH_1X2", selection="Barcelona",
                      team_side="home", line=None))
-    assert sugg(b) is None
+    s = sugg(b)
+    assert s and s["other_market"] and not s["sure"]
+    assert "otro mercado" in bot._why(UID, s)
+
+
+def test_same_market_pick_wins_over_another_market(fresh_db):
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    pid = pick("Betinum", "Betinum", "2026-12-02 15:25", {"home": "Barcelona", "away": "Atlético de Madrid",
+               "market": "Ganador: Barcelona", "line": None, "odds": 2.1, "sport": "Football", "date": None})
+    b = draft(**dict(SHOTS_BET, market_raw="1X2 - Barcelona", market_type="MATCH_1X2", selection="Barcelona",
+                     team_side="home", line=None))
+    s = sugg(b)
+    assert s["pick_id"] == pid and s["sure"] and not s["other_market"]
 
 
 def test_bet_before_the_pick_or_days_later_is_not_from_it(fresh_db):
@@ -649,7 +663,8 @@ RM_H2 = lambda: rm_bf(market_raw="Apuestas con hándicap", market_type="ASIAN_HA
 
 def _alert_shape(res):
     sg = picks.suggestions(UID, [db.get_bet(UID, i) for i in res["new"]])
-    return {db.get_bet(UID, i)["selection"]: (sg.get(i) or {}).get("tipster_id") for i in res["new"]}
+    return {db.get_bet(UID, i)["selection"]: None if i not in sg else "otro mercado" if sg[i]["other_market"]
+            else sg[i]["tipster_id"] for i in res["new"]}
 
 
 def test_oddshub_bet_on_the_alert_match_when_the_csv_came_first(fresh_db, monkeypatch):
@@ -667,7 +682,7 @@ def test_oddshub_bet_on_the_alert_match_when_the_history_came_first(fresh_db, mo
     res = _ingest(monkeypatch, [RM_ML(), RM_H1(), RM_H2()])
     alert = picks.tipster_named(UID, "BetAlert")
     # Betfair's "Cuotas de partido" is the match winner: not the handicap alert's bet
-    assert _alert_shape(res) == {"Real Madrid": None, "Real Madrid -1.5 (Betfair -1)": alert,
+    assert _alert_shape(res) == {"Real Madrid": "otro mercado", "Real Madrid -1.5 (Betfair -1)": alert,
                                  "Real Madrid -2.5 (Betfair -2)": alert}
     ml = next(i for i in res["new"] if db.get_bet(UID, i)["selection"] == "Real Madrid")
     assert service.import_oddshub(UID, OH_CSV)["claimed"] == [ml]
@@ -970,3 +985,56 @@ def test_pick_after_bet_saved_by_hand_with_another_tipster(fresh_db, monkeypatch
     asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=NS(send_message=send_message), user_data={})))
     b = db.get_bet(UID, bet)
     assert b["tipster_id"] == picks.tipster_named(UID, "Gamester") and b["pick_id"] == pid
+
+
+def test_forward_comment_is_what_you_took(fresh_db, monkeypatch):
+    """Alert for one market, you took another: the forward's comment says which."""
+    sent, tasks = [], []
+
+    async def fake_read(images=(), text=""):
+        return [GAMESTER]
+
+    async def fake_reply(message, text, **kw):
+        sent.append(text)
+    monkeypatch.setattr(bot, "extract_picks", fake_read)
+    monkeypatch.setattr(bot, "reply", fake_reply)
+    monkeypatch.setattr(bot, "NOTE_WAIT", 0.2)
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        ctx = NS(chat_data={}, user_data={}, bot=None,
+                 application=NS(create_task=lambda c: tasks.append(loop.create_task(c))))
+        # Telegram: the comment arrives first, then the forwarded message
+        note = NS(from_user=NS(id=UID), chat_id=1, text="más de 1,5 goles Barcelona", reply_to_message=None)
+        await bot.on_text(NS(message=note), ctx)
+        origin = NS(chat=NS(title="Las Reglas Del Juego", username=None),
+                    date=datetime(2026, 12, 2, 14, 22, tzinfo=timezone.utc))
+        fwd = NS(forward_origin=origin, from_user=NS(id=UID), chat_id=1, photo=None, document=None,
+                 media_group_id=None, text=None, caption="Una apuesta de Gamester.")
+        await bot.on_forward(NS(message=fwd), ctx)
+        await asyncio.gather(*tasks)
+    asyncio.run(run())
+    assert len(sent) == 1 and "Cogiste: <b>más de 1,5 goles Barcelona</b>" in sent[0]   # no help, no bets read
+    p = db.recent_picks(UID, 1)[0]
+    assert p["market"] == "más de 1,5 goles Barcelona" and p["line"] == 1.5
+    b = draft(**dict(SHOTS_BET, market_raw="Más de 1,5 goles - Barcelona", market_type="TOTAL",
+                     selection="Barcelona más de 1.5", line=1.5, team_side="over"))
+    s = sugg(b)
+    assert s and s["sure"] and s["pick_id"] == p["id"]
+
+
+def test_short_text_without_forward_is_answered(fresh_db, monkeypatch):
+    sent, tasks = [], []
+
+    async def fake_reply(message, text, **kw):
+        sent.append(text)
+    monkeypatch.setattr(bot, "reply", fake_reply)
+    monkeypatch.setattr(bot, "NOTE_WAIT", 0.05)
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        ctx = NS(chat_data={}, user_data={}, application=NS(create_task=lambda c: tasks.append(loop.create_task(c))))
+        await bot.on_text(NS(message=NS(from_user=NS(id=UID), chat_id=1, text="hola", reply_to_message=None)), ctx)
+        await asyncio.gather(*tasks)
+    asyncio.run(run())
+    assert sent == [bot.HELP]
