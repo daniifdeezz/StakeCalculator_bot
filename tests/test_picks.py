@@ -1147,7 +1147,7 @@ def test_any_worse_fit_on_the_same_pick_is_to_review(fresh_db):
     under = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
                          selection="Menos de 3.5", team_side="under", line=3.5, odds=1.4))
     got = picks.suggestions(UID, [over, under])
-    assert got[over["id"]]["sure"] and got[under["id"]]["doubt"]
+    assert got[over["id"]]["sure"] and not got[under["id"]]["sure"] and got[under["id"]]["other_market"]
 
 
 def test_same_pick_without_line_two_bets_both_to_review(fresh_db):

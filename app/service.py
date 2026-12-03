@@ -69,10 +69,12 @@ def import_oddshub(user_id, text):
             if draft:
                 matched.add(draft["id"])
                 claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
+                db.update_bet(user_id, draft["id"], oddshub_claimed=1)
                 continue
             kept = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched | set(saved))
             if kept:                                   # claimed from a history in an earlier import
                 matched.add(kept["id"])
+                db.update_bet(user_id, kept["id"], oddshub_claimed=1)
                 dups += 1
                 continue
         if old:
@@ -84,6 +86,7 @@ def import_oddshub(user_id, text):
             if draft:
                 matched.add(draft["id"])
                 claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
+                db.update_bet(user_id, draft["id"], oddshub_claimed=1)
             fill_gaps(user_id, old, b)
             if b["closing_odds"]:                       # the latest closing line wins
                 db.update_bet(user_id, old["id"], closing_odds=b["closing_odds"], clv=b["clv"])
@@ -704,6 +707,7 @@ def fix_oddshub_away_spreads():
                 if draft:
                     tid = tid or db.add_tipster(u, TIPSTER)
                     db.save_batch(u, draft["batch_id"], tid, only_bet=draft["id"])
+                    db.update_bet(u, draft["id"], oddshub_claimed=1)
     return n
 
 
@@ -733,9 +737,29 @@ def set_tipster(user_id, bet_id, tipster_id):
     b = db.get_bet(user_id, bet_id)
     ids = [l["id"] for l in db.bets_where(user_id, "group_id=?", (b["group_id"],))] if b.get("group_id") else [bet_id]
     for i in ids:
-        db.update_bet(user_id, i, tipster_id=tipster_id)
+        if db.get_bet(user_id, i).get("tipster_id") != tipster_id:
+            db.update_bet(user_id, i, tipster_id=tipster_id, pick_id=None, channel=None)   # the old tipster's pick goes
     db.touch_tipster(tipster_id)
+    from . import picks
+    picks.stamp(user_id, [i for i in ids if not db.get_bet(user_id, i).get("pick_id")])
     return ids
+
+
+def bet_edited(user_id, bet_id, fields):
+    """After you change a bet's match, date or selection: the teams are read
+    again from the match, and its pick, which may no longer be its, is looked
+    for again."""
+    b = db.get_bet(user_id, bet_id)
+    if not b:
+        return
+    if "event" in fields:
+        from .betlogic import split_event
+        home, away = split_event(b.get("event") or "")
+        db.update_bet(user_id, bet_id, home=home or None, away=away or None)
+    if {"event", "placed_at", "selection", "market_raw"} & set(fields) and b.get("pick_id"):
+        db.update_bet(user_id, bet_id, pick_id=None, channel=None)
+        from . import picks
+        picks.stamp(user_id, [bet_id])
 
 
 def rebuild_group(user_id, group_id):

@@ -469,6 +469,7 @@ async def edit_bet(bet_id: int, body: dict, uid: int = Depends(current_user)):
         changes["dedup_key"] = dedup_key(b)
         changes["needs_review"] = 0
         db.update_bet(uid, bet_id, **changes)
+        service.bet_edited(uid, bet_id, changes)
         if b.get("group_id") and ("odds" in changes or "stake" in changes):
             service.rebuild_group(uid, b["group_id"])    # its line and odds came from the legs
     tips, groups = _lookup(uid)

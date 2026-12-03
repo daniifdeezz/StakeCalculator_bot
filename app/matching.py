@@ -10,6 +10,7 @@ re-read of the same bet (db.find_existing) has its own, looser test, because
 there stake, odds, line and wording are compared as well."""
 
 import re
+import unicodedata
 from difflib import SequenceMatcher
 
 from .betlogic import norm_text, split_event
@@ -21,9 +22,22 @@ GENERIC = {"fc", "cf", "cd", "ud", "sd", "sc", "ac", "afc", "as", "ss", "us", "b
            "ec", "esporte", "se", "sociedade", "esportiva", "associacao", "ca", "cr", "regatas",
            "do", "da", "dos", "das"}
 # words that make it ANOTHER team of the same club
-RESERVES = {"b", "ii", "iii", "res", "reserve", "reserves", "reservas", "amateur", "amateurs"}
-WOMEN = {"w", "women", "woman", "fem", "femenino", "femenina", "feminas", "feminin", "feminines", "ladies", "damen"}
+RESERVES = {"b", "ii", "iii", "res", "reserve", "reserves", "reservas", "amateur", "amateurs", "castilla", "jong",
+            "primavera", "youth", "juvenil", "juniors", "junior", "mestalla", "nextgen", "rising"}
+# ...only after the club's name: "Sevilla Atlético", "Barcelona Atlètic", "Hoffenheim 2" (never "Atlético Madrid")
+RESERVES_AFTER = {"atletico", "atletic", "2"}
+WOMEN = {"w", "women", "woman", "fem", "femenino", "femenina", "feminas", "feminin", "feminines", "ladies", "damen",
+         "femeni", "feminino", "femminile", "frauen", "vrouwen", "dames", "damer", "kvinner", "wfc"}
 YOUTH = re.compile(r"u\d{2}")
+# one club, several names: the one we compare
+ALIASES = {"wolves": "wolverhampton", "munich": "munchen", "cologne": "koln", "kiev": "kyiv",
+           "st": "saint", "sankt": "saint", "spurs": "tottenham", "nottm": "nottingham", "mgladbach": "monchengladbach",
+           "gladbach": "monchengladbach", "barca": "barcelona", "atleti": "atletico", "naples": "napoli",
+           "seville": "sevilla", "lisbon": "lisboa", "turin": "torino", "milano": "milan", "rome": "roma",
+           "dinamo": "dynamo", "belgrade": "beograd", "prague": "praha", "athens": "athina", "copenhagen": "kobenhavn",
+           "brunswick": "braunschweig", "nuremberg": "nurnberg", "hertha": "hertha", "okc": "oklahoma"}
+# near spellings that are other clubs
+NOT_SAME = {frozenset(("bayer", "bayern"))}
 
 
 # letters that are not an accent on a Latin one ("Hørsholm", "Łódź", "Straße"): their
@@ -33,24 +47,46 @@ TRANSLIT = str.maketrans({"ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "o
                           "ı": "i"})
 
 
-def team_key(name):
-    """(qualifiers, tokens): 'FC Barcelona B' -> ({'reserves'}, ['barcelona'])."""
+def _plain(s):
+    """norm_text without dropping "v" (an initial: "Williams V.")."""
+    s = unicodedata.normalize("NFKD", s or "")
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split())
+
+
+def _tokens(name):
+    """The words of a name, initials marked: 'Alcaraz C.' -> ['alcaraz', '^c']."""
     name = (name or "").translate(TRANSLIT)
     # "(F)" Winamax, "(W)" Pinnacle: women, but only in brackets,
     # where the letter can't be an initial ("F. Bilbao")
-    name = re.sub(r"\((?:f|w|fem|wom)\.?\)", " women ", name or "", flags=re.I)
-    s = re.sub(r"\b(?:u|sub)\s?(\d{2})\b", r"u\1", norm_text(name))
+    name = re.sub(r"\((?:f|w|fem|wom)\.?\)", " women ", name, flags=re.I)
+    name = re.sub(r"(?<![A-Za-z])([A-Za-z])\.(?![A-Za-z]{2})", r" qqinit\1 ", name)
+    s = re.sub(r"\b(?:u|sub|under)\s?(\d{2})s?\b", r"u\1", _plain(name))
+    return ["^" + t[6:] if t.startswith("qqinit") and len(t) == 7 else t for t in s.split()]
+
+
+def team_key(name):
+    """(qualifiers, tokens): 'FC Barcelona B' -> ({'reserves'}, ['barcelona'])."""
     quals, core = set(), []
-    for t in s.split():
-        if t in RESERVES:
+    for t in _tokens(name):
+        if t.startswith("^"):
+            core.append(t[1:])                         # an initial: a word, never "B" (reserves) or "W" (women)
+        elif t in RESERVES:
             quals.add("reserves")
         elif t in WOMEN:
             quals.add("women")
         elif YOUTH.fullmatch(t):
             quals.add(t)
         elif t not in GENERIC:
-            core.append(t)
+            core.append(ALIASES.get(t, t))
+    if len(core) >= 2 and core[-1] in RESERVES_AFTER:
+        core.pop()
+        quals.add("reserves")
     return frozenset(quals), core
+
+
+def _generic(name):
+    return {t for t in _tokens(name) if t in GENERIC}
 
 
 def _subsequence(short, long):
@@ -66,13 +102,20 @@ def _token_match(p, q):
     if p.isdigit() or q.isdigit():
         return False                                   # "1860", "04": only equal
     short, long = (p, q) if len(p) <= len(q) else (q, p)
+    if len(short) == 1:
+        return len(long) >= 3 and long[0] == short     # an initial: "C." / "Carlos"
+    if frozenset((p, q)) in NOT_SAME:
+        return False
     n = 0
     while n < len(short) and short[n] == long[n]:
         n += 1
-    if n >= 4 or (n >= 3 and n == len(short)):
-        return True
-    if n >= 3 and SequenceMatcher(None, p, q).ratio() >= 0.6:
-        return True
+    if n == len(short) and (n <= 4 or len(long) - n <= 2):
+        return True                                    # "atl" / "atletico", "atleti" / "atletico" (not "inter" / "internacional")
+    if len(short) >= 6 and long.endswith(short):
+        return True                                    # "gladbach" / "monchengladbach"
+    if len(short) >= 5 and len(long) - len(short) <= 1 and short[0] == long[0] \
+            and SequenceMatcher(None, p, q).ratio() >= 0.8:
+        return True                                    # "sevilla" / "seville", "olympiacos" / "olympiakos"
     # a letter the bookmaker lost ("Hrsholm" for "Hørsholm"): one missing, the rest in place
     if len(short) >= 5 and len(long) == len(short) + 1 and short[0] == long[0] and \
             any(long[:i] + long[i + 1:] == short for i in range(1, len(long))):
@@ -99,11 +142,14 @@ def same_team(x, y):
         else:
             free.remove(hit)
     if not left:
-        return True
-    # initials: "psg" / "paris saint germain", "paris sg" / "paris saint germain"
+        # "Paris FC" is not "Paris SG", nor "Club Brugge" "Cercle Brugge": the word
+        # that told them apart was dropped as generic
+        sx, lx = (x, y) if len(a) <= len(b) else (y, x)
+        return not (free and _generic(sx) and not _generic(lx))
+    # initials: "psg" / "paris saint germain", "psg" / "paris sg"
     # in any order: "FSK" / "Futbol Kulubu Spor"
     if len(left) == 1 and 2 <= len(left[0]) <= 4 and len(free) >= 2:
-        return sorted(left[0]) == sorted(u[0] for u in free)
+        return sorted(left[0]) == sorted("".join(u if len(u) <= 2 else u[0] for u in free))
     return False
 
 

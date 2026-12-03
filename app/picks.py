@@ -31,33 +31,54 @@ LATE = timedelta(days=4)             # a bet this long after the pick is not fro
 LIST_BEFORE = timedelta(days=3)      # list picks carry a day (often the match's): bets up to 3 days earlier
 LIST_AFTER = timedelta(days=1)
 
-# Market families, most specific first. Two bets of different families on the
-# same match are different bets (shots vs the winner).
+# Market families, most specific first: a text's first family is its market.
+# Two bets of different families on the same match are different bets.
 FAMILIES = [
-    ("fouls", re.compile(r"\bfaltas?\b|\bfouls?\b|infracci", re.I)),
-    ("offsides", re.compile(r"fueras?\s+de\s+juego|\boffsides?\b", re.I)),
-    ("scorer", re.compile(r"goleador|\bscorer\b|to\s+score|anytime|marca\s+(un\s+)?gol|primer\s+gol", re.I)),
-    ("assists", re.compile(r"asistencias?\b|\bassists?\b", re.I)),
-    ("shots", re.compile(r"\btiros?\b|remate|\bshots?\b|disparo|\btirs?\b", re.I)),
-    ("corners", re.compile(r"c[oó]rner|esquina", re.I)),
-    ("cards", re.compile(r"tarjeta|\bcards?\b|amonesta", re.I)),
-    ("btts", re.compile(r"ambos\s+(equipos\s+)?marcan|\bbtts\b|both\s+teams", re.I)),
-    ("handicap", re.compile(r"h[aá]ndicap|handicap|\bspread\b|\b[ae]h\b", re.I)),
-    ("total", re.compile(r"m[aá]s\s+de|menos\s+de|\bover\b|\bunder\b|\btotal\b", re.I)),
-    ("winner", re.compile(r"ganador|\b1x2\b|\bx2\b|\b1x\b|home\s+win|away\s+win|\bdraw\b|empate|moneyline|"
-                          r"resultado|doble\s+oportunidad|sin\s+empate|\bdnb\b|\bml\b|"
-                          r"cuotas?\s+de\s+partido|match\s+odds", re.I)),
+    ("fouls", r"\bfaltas?\b|\bfouls?\b|infracci"),
+    ("offsides", r"fueras?\s+de\s+juego|\boffsides?\b"),
+    ("corners", r"c[oó]rner|esquina"),
+    ("btts", r"ambos\s+(equipos\s+)?marcan|\bbtts\b|both\s+teams"),
+    ("scorer", r"goleador|\bscorer\b|(?<!teams\s)to\s+score|anytime|marca\s+(un\s+)?gol|marcar[áa]\b|"
+               r"cualquier\s+momento|primer\s+gol|first\s+goal"),
+    ("assists", r"asistencias?\b|\bassists?\b"),
+    ("rebounds", r"\brebotes?\b|\brebounds?\b"),
+    ("threes", r"\btriples?\b|\b3\s?pt\b|\bthrees\b|three[\s-]pointers?"),
+    ("saves", r"\bparadas\b|\bsaves\b"),
+    ("sot", r"a\s+puerta\b|a\s+porta\b|on\s+target|\bsot\b|entre\s+(los\s+)?tres\s+palos"),
+    ("shots", r"\btiros?\b(?!\s+(?:de\s+esquina|libres?))|\bremates?\b|\bshots?\b|\bdisparos?\b|\btirs?\b"),
+    ("cards", r"\btarjetas?\b|\bcards?\b|amonesta|\bamarillas?\b|booking"),
+    ("correct_score", r"resultado\s+(exacto|correcto)|marcador\s+exacto|correct\s+score|exact\s+score"),
+    ("htft", r"descanso\s*/\s*final|\bht\s*/\s*ft\b|medio\s+tiempo\s*/\s*final|half\s*time\s*/\s*full\s*time"),
+    ("qualify", r"clasifica|to\s+qualify|pasa\s+(de\s+)?ronda|to\s+advance"),
+    ("win_to_nil", r"sin\s+encajar|to\s+nil\b|porter[ií]a\s+a\s+cero|clean\s+sheet|valla\s+invicta"),
+    ("margin", r"margen\s+de\s+victoria|winning\s+margin"),
+    ("handicap", r"h[aá]ndicap|\bspread\b|\b[ae]h\b|run\s+line|puck\s+line|l[ií]nea\s+de\s+carreras"),
+    ("total", r"m[aá]s\s+de|(?<!al\s)menos\s+de|\bover\b|\bunder\b|\btotal(es)?\b|\b[ou]\s?\d+[.,]\d+\b|"
+              r"m[aá]s\s*/\s*menos|\bm[aá]s\s+\+?\d|(?<!al\s)\bmenos\s+\+?\d|\bo/u\b|"
+              r"\d\s+(?:goles|goals|puntos|points|pts)\b|l[ií]nea\s+de\s+gol"),
+    # a team and a signed number, nothing else: "Real Madrid -1.5"
+    ("handicap", r"(?<![\w.,+-])[+-]\d{1,2}(?:[.,](?:0|25|5|75))?(?![\d.,])"),
+    ("winner", r"ganador|\b1x2\b|\bx2\b|\b1x\b|home\s+win|away\s+win|\bdraw\b|empate|moneyline|"
+               r"resultado|doble\s+oportunidad|double\s+chance|sin\s+empate|\bdnb\b|\bml\b|"
+               r"cuotas?\s+de\s+partido|match\s+odds|\bgana(r|dor)?\b|victoria|\bwinner\b|to\s+win|"
+               r"(full\s+time|match)\s+result"),
 ]
+FAMILIES = [(n, re.compile(rx, re.I)) for n, rx in FAMILIES]
 # When the bookmaker's words name no family ("Real Madrid" under Betfair's
 # "Cuotas de partido"), the market type read from the slip does.
 TYPE_FAMILY = {"MATCH_1X2": "winner", "DNB": "winner", "DOUBLE_CHANCE": "winner",
                "ASIAN_HANDICAP": "handicap", "EURO_HANDICAP": "handicap",
-               "TOTAL": "total", "ASIAN_TOTAL": "total", "TEAM_TOTAL": "total", "BTTS": "btts"}
+               "TOTAL": "total", "ASIAN_TOTAL": "total", "TEAM_TOTAL": "total", "BTTS": "btts",
+               "CORRECT_SCORE": "correct_score"}
 # "Goztepe más de 2.5" (the goals of one team) is not "más de 3.5" (the match's)
 ONE_TEAM = re.compile(r"team\s*total|\b(home|away)\s+(team\s+)?(total|over|under|goals)|goles\s+del?\s+(local|visitante)|"
-                      r"\b(local|visitante)\s+(m[aá]s|menos)|\btt\b|\b(it|tt|ti)\s?[12]\b|\btotal\s+[12]\b|"
-                      r"individual", re.I)
-COUNTED = {"total", "shots", "corners", "cards"}
+                      r"\b(local|visitante)\s+(m[aá]s|menos)|\btt\b|\b(it|tt|ti)\s?[12](?![.,\d])|"
+                      r"\btotal\s+[12](?![.,\d])|(total|goles)\s+individual", re.I)
+COUNTED = {"total", "shots", "sot", "corners", "cards", "fouls", "offsides"}
+# counted things with a line, one way or the other: más / menos
+OVER_UNDER = COUNTED | {"assists", "rebounds", "threes", "saves"}
+# what a player does (or a team: then the team is named, not a person)
+PLAYERISH = OVER_UNDER | {"scorer"}
 
 
 def guess_tipster(title):
@@ -177,17 +198,25 @@ def in_window(bt, b_timed, p):
 
 
 def families(text):
-    return [name for name, rx in FAMILIES if rx.search(text or "")]
+    out = []
+    for name, rx in FAMILIES:
+        if name not in out and rx.search(text or ""):
+            out.append(name)
+    return out
 
 
 def _words(text):
     return set(norm_text((text or "").translate(TRANSLIT)).split())
 
 
-def _named_in(team, words):
+def _named_in(team, words, strict=False):
     """Every word of the team's name is in the text (written its own way:
-    'Atl.' for 'Atlético', 'CLE' for 'Cleveland')."""
+    'Atl.' for 'Atlético', 'CLE' for 'Cleveland'). Strict, for prose: the
+    word itself, or the text's word a short start of it ("interesante" is
+    not "Inter")."""
     quals, core = team_key(team)
+    if strict:
+        return bool(core) and all(any(w == t or (len(w) >= 3 and t.startswith(w)) for w in words) for t in core)
     return bool(core) and all(any(_token_match(t, w) for w in words) for t in core)
 
 
@@ -197,13 +226,25 @@ COMMON = {"united", "utd", "city", "real", "sporting", "athletic", "atletico", "
           "wanderers", "county", "state", "university", "universidad", "stars", "rangers", "women", "youth"}
 
 
+# words that describe a club, not tell it apart ("APEJES Academy" / "Apejes de Mfou")
+LABELS = {"academy", "academia", "club"}
+
+
 def _half_same(x, y):
     """The other team of a match whose first team is the same: one word of
     its own in common is enough ("APEJES Academy" / "Apejes de Mfou")."""
     qa, a = team_key(x)
     qb, b = team_key(y)
-    return qa == qb and any(len(t) >= 4 and t not in COMMON and any(
-        u not in COMMON and _token_match(t, u) for u in b) for t in a)
+    if qa != qb:
+        return False
+    shared = [(t, u) for t in a for u in b if len(t) >= 4 and t not in COMMON and u not in COMMON and _token_match(t, u)]
+    if not shared:
+        return False
+    # the words that are not shared must not tell them apart: "Real Madrid" / "Atlético
+    # Madrid", "Man City" / "Man United", "Zverev A." / "Zverev M."
+    rest_a = [t for t in a if t not in LABELS and not any(_token_match(t, u) for u in b)]
+    rest_b = [u for u in b if u not in LABELS and not any(_token_match(t, u) for t in a)]
+    return not (rest_a and rest_b)
 
 
 def same_fixture(b, p):
@@ -218,30 +259,16 @@ def same_fixture(b, p):
     if ph and pa and ((same_team(ph, bh) and _half_same(pa, ba)) or (same_team(pa, ba) and _half_same(ph, bh))
                       or (same_team(ph, ba) and _half_same(pa, bh)) or (same_team(pa, bh) and _half_same(ph, ba))):
         return 1                                       # "APEJES Academy" / "Apejes de Mfou"
-    words = _words(" ".join(x for x in (p.get("text"), ph, pa) if x))
-    if _named_in(bh, words) and _named_in(ba, words):
-        return 1
+    if not (ph or pa):
+        # the pick's teams weren't read: both of the bet's on one line of its message
+        for row in (p.get("text") or "").splitlines():
+            words = _words(row)
+            if _named_in(bh, words, strict=True) and _named_in(ba, words, strict=True):
+                return 1
     one = ph if ph and not pa else None
     if one and (same_team(one, bh) or same_team(one, ba)):
         return 1
     return 0
-
-
-# A match winner is a handicap line: -0.5 (1X2, Betfair's 3-way "0") or 0 (DNB).
-WINNER_LINE = {"MATCH_1X2": -0.5, "DNB": 0.0}
-
-
-def _winner_for_handicap(b, mine, theirs, p):
-    """A winner bet taken for a handicap alert one step away ("Handicap 2
-    (-0.75)" -> the team to win @ 1.60), or a -0.5 / -0.25 / -0.75 handicap
-    for a winner pick. Not for -1 or more: that is another bet."""
-    if mine == "winner" and "handicap" in theirs:
-        eq, line = WINNER_LINE.get(b.get("market_type")), p.get("line")
-    elif mine == "handicap" and "winner" in theirs:
-        eq, line = -0.5, b.get("line")
-    else:
-        return False
-    return eq is not None and line is not None and abs(line - eq) <= 0.25 + 1e-9
 
 
 def _sides_named(text, b, p):
@@ -251,11 +278,245 @@ def _sides_named(text, b, p):
     return len({same_team(t, teams_of(b)[0]) for t in teams if _named_in(t, words)})
 
 
+# A match winner is a handicap line: -0.5 (1X2, Betfair's 3-way "0"), 0 (DNB),
+# +0.5 (double chance: the team or the draw).
+WINNER_LINE = {"MATCH_1X2": -0.5, "DNB": 0.0, "DOUBLE_CHANCE": 0.5}
+DC = re.compile(r"doble\s+oportunidad|double\s+chance|\b1x\b|\bx2\b|\bo\s+empate\b|\bor\s+draw\b|"
+                r"\bempate\s+o\b|\bdraw\s+or\b", re.I)
+DNB = re.compile(r"sin\s+empate|\bdnb\b|draw\s+no\s+bet|empate\s+no\s+v[aá]lido|apuesta\s+sin", re.I)
+DRAW = re.compile(r"\bempate\b|\bdraw\b|\bx\b", re.I)
+OVER = re.compile(r"\bover\b|m[aá]s\s+de|\bm[aá]s\s+\+?\d|\bo\s?\d+[.,]\d|\d\s*\+(?!\d)|\bo\s+m[aá]s\b|"
+                  r"\bor\s+more\b|\bal\s+menos\b|\bm[ií]nimo\b|\bsuperior\b|\bplus\s+de\b", re.I)
+UNDER = re.compile(r"\bunder\b|(?<!al\s)menos\s+de|(?<!al\s)\bmenos\s+\+?\d|\bu\s?\d+[.,]\d|\bo\s+menos\b|"
+                   r"\bor\s+less\b|\bm[aá]ximo\b|\binferior\b|\bmoins\s+de\b", re.I)
+# the part of the match: "1ª parte", "2nd half", "1er cuarto", "Q3", "2º set", "mapa 1"...
+H1 = re.compile(r"\b1\s*[ªaº]?\s*(?:parte|mitad)|\b1\s*(?:er|º)?\s*tiempo|primer[ao]?\s+(?:parte|mitad|tiempo)|"
+                r"\b(?:1st|first)\s+half|\b1h\b|\bht\b(?!\s*/)|descanso(?!\s*/)|half[\s-]?time(?!\s*/)", re.I)
+H2 = re.compile(r"\b2\s*[ªaº]?\s*(?:parte|mitad)|\b2\s*º?\s*tiempo|segund[ao]\s+(?:parte|mitad|tiempo)|"
+                r"\b(?:2nd|second)\s+half|\b2h\b", re.I)
+ORD = r"(?:º|ª|er|ro|do|o|to|st|nd|rd|th)"
+ORDINALS = {"primer": 1, "first": 1, "segundo": 2, "second": 2, "tercer": 3, "third": 3, "cuarto": 4, "fourth": 4}
+PARTS = [
+    ("q", re.compile(r"\b([1-4])\s*%s?\s*(?:cuarto|quarter)\b|\bq([1-4])\b|\b([1-4])q\b|"
+                     r"\b(primer|segundo|tercer|cuarto|first|second|third|fourth)\s+(?:cuarto|quarter)\b" % ORD, re.I)),
+    ("p", re.compile(r"\b([1-3])\s*%s?\s*(?:periodo|period)\b|"
+                     r"\b(primer|segundo|tercer|first|second|third)\s+(?:periodo|period)\b" % ORD, re.I)),
+    ("s", re.compile(r"\b([1-5])\s*%s\s*set\b|\bset\s*([1-5])\b(?![.,]\d)|"
+                     r"\b(primer|segundo|tercer|cuarto|first|second|third|fourth)\s+set\b" % ORD, re.I)),
+    ("m", re.compile(r"\bmapa?\s*([1-5])\b(?![.,]\d)|\b([1-5])\s*%s\s*mapa?\b|"
+                     r"\b(primer|segundo|tercer|first|second|third)\s+mapa?\b" % ORD, re.I)),
+    ("min", re.compile(r"\bprimeros?\s+(\d{1,2})\s*min|\bfirst\s+(\d{1,2})\s*min|\b0\s*-\s*(\d{1,2})\s*min", re.I)),
+]
+UNITS = [("sets", re.compile(r"\bsets\b|h[aá]ndicap\s+(?:de\s+)?sets?\b|total\s+(?:de\s+)?sets?\b|"
+                             r"n[uú]mero\s+de\s+sets?\b|\bset\s+(?:handicap|betting)", re.I)),
+         ("games", re.compile(r"\bjuegos\b|\bgames\b", re.I)),
+         ("maps", re.compile(r"\bmapas\b|\bmaps\b", re.I))]
+
+
+def _period(text):
+    """'1h', '2h', 'q3', 's1', 'm2', 'min10'... or None: the whole match."""
+    t = text or ""
+    if H1.search(t):
+        return "1h"
+    if H2.search(t):
+        return "2h"
+    for name, rx in PARTS:
+        m = rx.search(t)
+        if m:
+            g = next(x for x in m.groups() if x)
+            return name + str(ORDINALS.get(g.lower(), g))
+    return None
+
+
+def _unit(text):
+    for name, rx in UNITS:
+        if rx.search(text or ""):
+            return name
+    return None
+
+
+def _direction(text):
+    o, u = OVER.search(text or ""), UNDER.search(text or "")
+    return "over" if o and not u else "under" if u and not o else None
+
+
+def _family(text):
+    """The text's market: its first family; a combination ("ambos marcan y
+    más de 2.5") is a market of its own."""
+    fams = families(text)
+    core = [f for f in ("winner", "btts", "total") if f in fams]
+    if len(core) >= 2 and re.search(r"\s(?:y|and|&|\+)\s", text or "", re.I):
+        return "+".join(core)
+    return fams[0] if fams else None
+
+
+def _bet_text(b):
+    return " ".join(x for x in (b.get("market_raw"), b.get("selection")) if x)
+
+
+def _bet_family(b):
+    return _family(_bet_text(b)) or TYPE_FAMILY.get(b.get("market_type"))
+
+
+def _pick_text(p):
+    return p.get("market") or ((p.get("text") or "") if len(p.get("text") or "") < 400 else "")
+
+
+def _team_sides(b, p):
+    """[(name, 'home'|'away')] for the bet's teams and the pick's, as the bet has them."""
+    bh, ba = teams_of(b)
+    out = [(bh, "home"), (ba, "away")]
+    for t in (p.get("home"), p.get("away")):
+        if t:
+            side = "home" if bh and same_team(t, bh) else "away" if ba and same_team(t, ba) else None
+            if side:
+                out.append((t, side))
+    return [(t, s) for t, s in out if t]
+
+
+def _side_in(text, b, p):
+    """Which side of the match the words back: 'home', 'away', or None
+    (none, or both)."""
+    t = text or ""
+    m = re.search(r"h[aá]ndicap\s+([12])\b(?![.,]\d)", t, re.I)        # BetAlert: "Handicap 2 (-0.75)"
+    if m:
+        return "home" if m.group(1) == "1" else "away"
+    sides = set()
+    if re.search(r"\b1x\b", t, re.I):
+        sides.add("home")
+    if re.search(r"\bx2\b", t, re.I):
+        sides.add("away")
+    if re.search(r"\b(home|local|locales)\b", t, re.I):
+        sides.add("home")
+    if re.search(r"\b(away|visitante|visitantes|visitor)\b", t, re.I):
+        sides.add("away")
+    words = _words(t)
+    for name, side in _team_sides(b, p):
+        if _named_in(name, words):
+            sides.add(side)
+    return sides.pop() if len(sides) == 1 else None
+
+
+def _winner_line(text):
+    return 0.5 if DC.search(text or "") else 0.0 if DNB.search(text or "") else -0.5
+
+
+def _bet_position(b, fam, p):
+    """(side, line as a handicap) of a winner or handicap bet."""
+    ts, mt = b.get("team_side"), b.get("market_type")
+    if mt == "DOUBLE_CHANCE" or ts in ("home_draw", "draw_away", "home_away"):
+        return {"home_draw": ("home", 0.5), "draw_away": ("away", 0.5)}.get(ts, (None, None))
+    if mt == "EURO_HANDICAP":
+        hh = b.get("home_handicap")
+        if ts == "draw":
+            return "draw", None
+        if ts in ("home", "away") and hh is not None:
+            return ts, (hh - 0.5 if ts == "home" else -hh - 0.5)
+        return (ts if ts in ("home", "away") else None), None
+    side = ts if ts in ("home", "away", "draw") else _side_in(b.get("selection") or _bet_text(b), b, p)
+    if fam == "winner":
+        if side == "draw":
+            return "draw", None
+        line = WINNER_LINE.get(mt)
+        return side, (_winner_line(_bet_text(b)) if line is None else line)
+    return side, b.get("line")
+
+
+def _pick_position(text, fam, p, b):
+    """(side, line as a handicap, sign known) of a winner or handicap pick."""
+    side = _side_in(text, b, p)
+    if fam == "winner":
+        if side is None and not DC.search(text) and DRAW.search(text):
+            return "draw", None, True
+        return side, _winner_line(text), True
+    line = pick_line(p)
+    return side, line, line is None or line <= 0 or "+" in text
+
+
+def _person(text, b, p):
+    """The words naming someone who is neither team: a player ('Lamine
+    Yamal'), for markets where players are counted."""
+    teams = [w for name, _ in _team_sides(b, p) for w in team_key(name)[1]]
+    out = set()
+    for w in re.findall(r"\b[A-ZÁÉÍÓÚÑÖÜÇ][\w'.-]{2,}", (text or "").translate(TRANSLIT)):
+        n = norm_text(w)
+        if not n or n in MARKET_WORDS or n.isdigit() or any(_token_match(n, t) for t in teams):
+            continue
+        out.add(n)
+    return out
+
+
+def _is_player(text, fam, b, p, typed=False):
+    if typed or PLAYER_RX.search(text or ""):
+        return True
+    if fam in PLAYERISH and (fam != "total" or re.search(r"puntos|points|\bpts\b", text or "", re.I)):
+        return bool(_person(text, b, p))
+    return False
+
+
+# a player's bet or pick: "Lamine Yamal 2+ faltas", "Realiza 2 o más remates Frattesi", "Jugador X: tiros"
+PLAYER_RX = re.compile(r"\b\d+\+(?!\d)|\bjugador|\bplayer\b|escalera|\b\d+\s+o\s+m[aá]s\b|\bal\s+menos\s+\d|"
+                       r"\bor\s+more\b|\brealiza\b|\beffectue\b", re.I)
+# capitalised words of markets, not of people
+MARKET_WORDS = set("""
+mas menos over under total totales numero tiros tiro remates remate disparos shots shot corners corner
+esquina esquinas saques tarjetas tarjeta amarillas booking bookings cards card faltas fouls asistencias
+assists rebotes rebounds triples threes paradas saves puntos points pts goles gol goals goal handicap
+asiatico asiatica europeo spread moneyline ml linea ganador gana ganar winner win ambos equipos marcan
+btts both teams team empate draw doble oportunidad double chance sin dnb resultado final exacto correcto
+partido match game equipo jugador player primera primer segunda segundo parte mitad tiempo descanso half
+set sets juegos games mapa mapas cuarto quarter periodo period local visitante home away yes no si
+cuotas cuota odds alternativo alternativa alt asian european goleador scorer anytime first last puerta
+target on to score the de del la el los las y and or o en at in a por un una realiza al menos total
+apuesta pick stake unidades fuera fueras juego offsides lineas carreras run puck line runs vs pinnacle
+bet365 betfair winamax bwin codere sportium pick live prematch hard soft medium drops arbs divergence
+""".split())
+
+
+def pick_line(p):
+    """The pick's line, or the one in its market when it wasn't read apart:
+    "Total Over (2.5)" -> 2.5, "Over 2.5 goles 1ª parte @1.90 (2u)" -> 2.5,
+    "Hándicap -0,5/-1" -> -0.75."""
+    if p.get("line") is not None:
+        return p["line"]
+    return line_in(p.get("market") or "")
+
+
+NUMBER = r"[-+]?\d+(?:[.,]\d+)?"
+
+
+def line_in(text):
+    t = text or ""
+    t = re.sub(r"(?:@|\bx|\bcuota:?|\bc\.)\s*\d+(?:[.,]\d+)?", " ", t, flags=re.I)              # odds
+    t = re.sub(r"\(\s*\d+(?:[.,]\d+)?\s*u(?:nidades?|ds?)?\s*\)|\bstake\s*\S+|"
+               r"\b\d+(?:[.,]\d+)?\s*(?:u|uds?|unidades?)\b|\b\d+\s*(?:ª|º|er|st|nd|rd|th)(?!\w)|"
+               r"\b[1-4][hq]\b|\bq[1-4]\b|\d+\s*'|\b\d+\s*-\s*\d+\b(?![.,])|\b\d+\s*/\s*\d+\b(?![.,])|"
+               r"\btop\s*\d+|(?:->|→|=>)\s*\S+", " ", t, flags=re.I)
+    m = re.search(r"(%s)\s*(?:/|,\s+)\s*(%s)" % (NUMBER, NUMBER), t)
+    if m:                                                                     # a split line: "0, -0.5"
+        a, c = _f(m.group(1)), _f(m.group(2))
+        if abs(abs(a) - abs(c)) == 0.5 and (a <= 0) == (c <= 0) or a == 0 or c == 0:
+            return (a + c) / 2
+    m = re.search(r"(?:over|under|m[aá]s\s+de|menos\s+de|\bo|\bu|h[aá]ndicap(?:\s+[12x](?=\s*\())?|spread)"
+                  r"\s*\(?\s*(%s)" % NUMBER, t, re.I)
+    if m:
+        return _f(m.group(1))
+    m = re.search(r"(?<![\w.])[+-]\d+(?:[.,]\d+)?", t)
+    if m:
+        return _f(m.group(0))
+    nums = re.findall(NUMBER, t)
+    return _f(nums[-1]) if nums else None
+
+
+def _f(s):
+    return float(s.replace(",", "."))
+
+
 def _bet_one_team(b, p):
     """True: the bet is on one team's total; False: the match's."""
     if b.get("market_type") == "TEAM_TOTAL":
         return True
-    text = " ".join(x for x in (b.get("market_raw"), b.get("selection")) if x)
+    text = _bet_text(b)
     return bool(ONE_TEAM.search(text)) or _sides_named(text, b, p) == 1
 
 
@@ -264,56 +525,101 @@ MATCH_TOTAL = re.compile(r"total\s+(del\s+)?partido|goles\s+del\s+partido|match\
 
 
 def _pick_one_team(p, b):
-    """The same for a pick, from its market or the alert's words ("Home total
-    over"); None when it doesn't say, as when it only names the match (then
-    the line and the other bets of the match decide)."""
-    market, text = p.get("market") or "", (p.get("text") or "")[:600]
-    if ONE_TEAM.search(market) or ONE_TEAM.search(text):
+    """The same for a pick, from its market (or the alert's words when it has
+    none: "Home total over"); None when it doesn't say, as when it only names
+    the match (then the line and the other bets of the match decide)."""
+    market = p.get("market") or ""
+    text = market or (p.get("text") or "")[:600]
+    if ONE_TEAM.search(text):
         return True
-    if _sides_named(market, b, p) == 1:
+    if market and _sides_named(market, b, p) == 1:
         return True
-    if MATCH_TOTAL.search(market) or MATCH_TOTAL.search(text):
+    if MATCH_TOTAL.search(text):
         return False
     return None
 
 
-def pick_line(p):
-    """The pick's line, or the last number of its market when it wasn't read
-    apart ("Total Over (2.5)" -> 2.5; "Erciyes 38 Over 2.5" -> 2.5)."""
-    if p.get("line") is not None:
-        return p["line"]
-    nums = re.findall(r"[-+]?\d+(?:[.,]\d+)?", p.get("market") or "")
-    return float(nums[-1].replace(",", ".")) if nums else None
-
-
-# a player's bet: "Lamine Yamal 2+ faltas", "Baumgartner 3+ tiros"; a pick about players: "3 de Baumgartner"
-PLAYER_BET = re.compile(r"\b\d+\+(?!\d)|\bjugador|\bplayer\b", re.I)
-PLAYER_PICK = re.compile(r"\b\d+\+(?!\d)|\bjugador|\bplayer\b|escalera", re.I)
-
-
-def _is_player(b):
-    return b.get("market_type") == "PLAYER_PROP" or bool(PLAYER_BET.search(
-        " ".join(x for x in (b.get("market_raw"), b.get("selection")) if x)))
+def _which_team(text, b, p):
+    """For a team total: whose goals ('home' / 'away'), if it says."""
+    return _side_in(text, b, p)
 
 
 def market_fit(b, p):
-    """None: the markets are different bets; else a bonus for agreeing."""
-    mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
-    if not mine and TYPE_FAMILY.get(b.get("market_type")):
-        mine = [TYPE_FAMILY[b["market_type"]]]
-    text = p.get("market") or ((p.get("text") or "") if len(p.get("text") or "") < 400 else "")
-    theirs = families(text)
-    if mine and theirs and mine[0] not in theirs and not _winner_for_handicap(b, mine[0], theirs, p):
+    """None: the markets are different bets (another market, the other side,
+    the other half, another player...); else a bonus for agreeing."""
+    btext, ptext = _bet_text(b), _pick_text(p)
+    bfam = _bet_family(b)
+    pfam = _family(ptext)
+    if ptext and not pfam:
+        # a pick naming only a team ("Real Madrid", "Gana Alcaraz"): the winner
+        if bfam and _side_in(ptext, b, p) and not re.search(r"\d", ptext):
+            pfam = "winner"
+        else:
+            return None                          # words of a market not known: you look at it
+    if not pfam:
+        return 0 if not ptext else None          # the pick only names the match
+    if not bfam:
+        return None                              # a market not known (fouls of a player...) is not the pick's
+    cross = {bfam, pfam} == {"winner", "handicap"}
+    if bfam != pfam and not cross:
         return None
-    if theirs and not mine:
-        return None                    # a market not known (fouls of a player...) is not the pick's on its own
-    if p.get("market") and _is_player(b) != bool(PLAYER_PICK.search(p["market"])):
-        return None                    # a player's shots are not the match's shots
-    if mine and mine[0] in COUNTED:
-        theirs_one = _pick_one_team(p, b)
-        if theirs_one is not None and theirs_one != _bet_one_team(b, p):
-            return None
-    score = 1 if mine and theirs else 0
+    if _period(btext) != _period(ptext):
+        return None                              # the 1st half is not the match
+    bu, pu = _unit(btext), _unit(ptext)
+    if bu and pu and bu != pu:
+        return None                              # games are not sets
+    bplayer = _is_player(btext, bfam, b, p, typed=b.get("market_type") == "PLAYER_PROP")
+    pplayer = _is_player(ptext, pfam, b, p)
+    if bplayer != pplayer:
+        return None                              # a player's shots are not the match's shots
+    if bplayer and pplayer:
+        bp, pp = _person(btext, b, p), _person(ptext, b, p)
+        if bp and pp and not any(_token_match(x, y) for x in bp for y in pp):
+            return None                          # another player
+    score = 1
+    if bfam in ("winner", "handicap"):
+        bside, bl = _bet_position(b, bfam, p)
+        pside, pl, signed = _pick_position(ptext, pfam, p, b)
+        if bside and pside and bside != pside:
+            return None                          # the other team, or the draw
+        if bl is not None and pl is not None:
+            d = abs(bl - pl) if signed else min(abs(bl - pl), abs(bl + pl))
+            if bfam == pfam == "handicap":
+                # a ladder of the alert's line (-1.5 and -2.5 for -1) is its bet; the other sign is not
+                if bl * pl < 0 and d > 0.5 + 1e-9:
+                    return None
+            elif d > (0.5 if bfam == pfam else 0.25) + 1e-9:
+                return None                      # 1X2 is not the double chance, nor -1.5
+            if d < 0.01:
+                score += 1
+        return score
+    if bfam == "btts":
+        ts = b.get("team_side")
+        byes = ts if ts in ("yes", "no") else ("no" if re.search(r"\bno\b", b.get("selection") or "", re.I)
+                                                else "yes" if re.search(r"\bs[ií]\b|\byes\b", b.get("selection") or "", re.I)
+                                                else None)
+        pyes = "no" if re.search(r"\bno\b", ptext, re.I) else "yes"
+        return None if byes and byes != pyes else score
+    if bfam in OVER_UNDER:
+        ts = b.get("team_side")
+        bdir = ts if ts in ("over", "under") else (_direction(b.get("selection")) or _direction(btext))
+        pdir = _direction(ptext)
+        if bdir and pdir and bdir != pdir:
+            return None                          # más is not menos
+        if bfam in COUNTED and not bplayer:
+            theirs_one = _pick_one_team(p, b)
+            mine_one = _bet_one_team(b, p)
+            if theirs_one is not None and theirs_one != mine_one:
+                return None
+            if mine_one and theirs_one:
+                bw, pw = _which_team(btext, b, p), _which_team(ptext, b, p)
+                if bw and pw and bw != pw:
+                    return None                  # the other team's goals
+        pl = pick_line(p)
+        if b.get("line") is not None and pl is not None:
+            if abs(abs(b["line"]) - abs(pl)) < 0.01:
+                score += 1
+        return score
     pl = pick_line(p)
     if b.get("line") is not None and pl is not None and abs(abs(b["line"]) - abs(pl)) < 0.01:
         score += 1
@@ -380,11 +686,15 @@ def suggestions(user_id, bets):
 
 def _kind(b, p):
     """What kind of bet, whatever the slip's reading called it: the market
-    family, and for totals whether it is one team's ("Goztepe más de 2.5" read
-    as TOTAL is still a team total)."""
-    mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
-    fam = mine[0] if mine else TYPE_FAMILY.get(b.get("market_type")) or b.get("market_type") or ""
-    return (fam, _bet_one_team(b, p) if fam in COUNTED else None)
+    family and, for counted markets, más or menos and whose ("Goztepe más de
+    2.5" read as TOTAL is still a team total)."""
+    fam = _bet_family(b) or b.get("market_type") or ""
+    if fam not in COUNTED:
+        return (fam, None, None, None)
+    ts = b.get("team_side")
+    one = _bet_one_team(b, p)
+    return (fam, one, ts if ts in ("over", "under") else _direction(b.get("selection")),
+            _which_team(_bet_text(b), b, p) if one else None)
 
 
 def _doubts(user_id, bets, times, out, tops, picks):
@@ -399,7 +709,8 @@ def _doubts(user_id, bets, times, out, tops, picks):
     lo = (min(times) - timedelta(days=1)).strftime("%Y-%m-%d")
     hi = (max(times) + timedelta(days=1)).strftime("%Y-%m-%d 23:59")
     pool = {b["id"]: b for b in db.bets_where(
-        user_id, "state IN ('draft','saved') AND COALESCE(placed_at, kickoff, created_at) BETWEEN ? AND ?", (lo, hi))}
+        user_id, "state IN ('draft','saved') AND COALESCE(NULLIF(placed_at,''), NULLIF(kickoff,''), created_at) "
+                 "BETWEEN ? AND ?", (lo, hi))}
     pool.update({b["id"]: b for b in bets})
     timed = sorted((t, o["id"]) for o in pool.values() for t in [bet_time(o)[0]] if t)
     keys = [t for t, _ in timed]
@@ -411,17 +722,22 @@ def _doubts(user_id, bets, times, out, tops, picks):
         for o in (pool[i] for _, i in near):
             if o["id"] == bid or (b.get("group_id") and o.get("group_id") == b["group_id"]):
                 continue
+            if o.get("pick_id") == p["id"]:
+                continue                               # already saved with it: the same bet, split
             if _kind(o, p) == _kind(b, p) and (o.get("team_side") or "") == (b.get("team_side") or "") \
-                    and _kind(b, p)[0] in ("handicap", "total"):
-                continue                               # lines of one bet, merged into one (-1.5 / -2.5)
+                    and (_kind(b, p)[0] in ("handicap", "total") or o.get("line") == b.get("line")):
+                continue                               # the same bet at two bookmakers, or lines of one (-1.5 / -2.5)
             c = candidates(o, [p])
             if not c or c[0][0] < score:
                 continue                               # fits it worse: this one is the pick's
             best = candidates(o, picks)
-            if best and best[0][0] > c[0][0]:
+            if best and best[0][2]["id"] != p["id"]:
                 continue                               # it is another pick's bet
             out[bid].update(sure=False, doubt=True)    # fits it as well or better: you decide
             break
+
+
+BET_TIME = "COALESCE(NULLIF(placed_at,''), NULLIF(kickoff,''), created_at)"
 
 
 def late_link(user_id, pick_ids):
@@ -431,32 +747,50 @@ def late_link(user_id, pick_ids):
     - marked as OddsHub from a history (no pick existed then): back to waiting;
     - still waiting, or saved by hand with another tipster: returned, to offer
       saving them with the pick's tipster.
-    Returns (bets, tipster_id)."""
-    tips = {p["tipster_id"] for p in (db.get_pick(user_id, i) for i in pick_ids) if p and p.get("tipster_id")}
-    if not tips:
+    Only bets of the new picks' days, and that the new picks explain (not
+    those an older pick of the same tipster explained). Returns (bets, tipster_id)."""
+    new = [p for p in (db.get_pick(user_id, i) for i in pick_ids) if p and p.get("tipster_id")]
+    if not new:
         return [], None
-    for t in tips:
-        stamp(user_id, [b["id"] for b in db.bets_where(
-            user_id, "state='saved' AND pick_id IS NULL AND tipster_id=?", (t,))])
+    tips = {p["tipster_id"] for p in new}
+    times = [t for t in (_parse(p["posted_at"])[0] for p in new) if t]
+    if not times:
+        return [], None
+    lo = (min(times) - LIST_BEFORE - timedelta(days=1)).strftime("%Y-%m-%d")
+    hi = (max(times) + LATE + timedelta(days=1)).strftime("%Y-%m-%d 23:59")
+    near = " AND %s BETWEEN ? AND ?" % BET_TIME
+
+    def explained(bets):
+        return [b for b in bets if (lambda c: c and c[0][0] >= 0)(candidates(b, new))]
+
+    qs = ",".join("?" * len(tips))
+    stamp(user_id, [b["id"] for b in explained(db.bets_where(
+        user_id, "state='saved' AND pick_id IS NULL AND tipster_id IN (%s)" % qs + near, (*tips, lo, hi)))])
     # an OddsHub mark you made in a history (not the OddsHub file itself): undone if a pick explains it
-    marked = db.bets_where(user_id, "state='oddshub' AND batch_id IN "
-                                    "(SELECT id FROM batches WHERE COALESCE(source,'')!='oddshub')")
+    marked = explained(db.bets_where(user_id, "state='oddshub' AND COALESCE(oddshub_claimed,0)=0 AND batch_id IN "
+                                              "(SELECT id FROM batches WHERE COALESCE(source,'')!='oddshub')" + near,
+                                     (lo, hi)))
     for b in marked:
         s = suggestions(user_id, [b]).get(b["id"])
         if s and s["tipster_id"] in tips and s["sure"]:
             for leg in [b] + ([o for o in db.bets_where(user_id, "group_id=?", (b["group_id"],)) if o["id"] != b["id"]]
                               if b.get("group_id") else []):
                 db.update_bet(user_id, leg["id"], state="draft", tipster_id=None)
-    waiting = db.bets_where(user_id, "state='draft'")
-    by_hand = db.bets_where(user_id, "state='saved' AND pick_id IS NULL AND tipster_id IS NOT NULL")
+    waiting = explained(db.bets_where(user_id, "state='draft'" + near, (lo, hi)))
+    # saved by hand with another tipster, or with a pick that is not their tipster's
+    by_hand = explained(db.bets_where(
+        user_id, "state='saved' AND tipster_id IS NOT NULL AND (pick_id IS NULL OR pick_id NOT IN "
+                 "(SELECT id FROM picks WHERE picks.tipster_id=bets.tipster_id))" + near, (lo, hi)))
     sugg = suggestions(user_id, waiting + by_hand)
+    ids = {p["id"] for p in new}
     found = []
     for b in waiting + by_hand:
         s = sugg.get(b["id"])
         if not s:
             continue
         mine = [t for t in s["others"] if t in tips]
-        if not mine or (b["state"] == "saved" and (not s["sure"] or b["tipster_id"] == mine[0])):
+        if not mine or (b["state"] == "saved" and (not s["sure"] or b["tipster_id"] == mine[0]
+                                                   or s["pick_id"] not in ids)):
             continue
         found.append((mine[0], b))
     if not found:
@@ -469,45 +803,53 @@ def late_link(user_id, pick_ids):
 
 
 def stamp(user_id, bet_ids):
-    """Saved bets whose tipster is the one a pick pointed to keep that pick and
-    its channel (stats per BetAlert channel)."""
+    """Saved bets get the pick of their tipster that explains them, and its
+    channel (stats per BetAlert channel): the best one, or, when another
+    tipster's fits better, their own tipster's best."""
     bets = [b for b in (db.get_bet(user_id, i) for i in bet_ids) if b and b.get("tipster_id")]
     sugg = suggestions(user_id, bets)
     picks = None
     for b in bets:
         s = sugg.get(b["id"])
-        if not s or s.get("other_market") or b["tipster_id"] not in s["others"]:
-            continue                                   # a pick of another market is not this bet's
-        pick_id, channel = s["pick_id"], s["channel"]
-        if s["tipster_id"] != b["tipster_id"]:          # chose the other tipster: its own pick
-            picks = picks if picks is not None else db.picks_between(user_id, "0000", "9999")
+        if not s:
+            continue
+        if s["tipster_id"] == b["tipster_id"] and not s.get("other_market"):
+            pick_id, channel = s["pick_id"], s["channel"]
+        else:
+            if picks is None:
+                times = [t for t in (bet_time(x)[0] for x in bets) if t]
+                picks = db.picks_between(user_id, (min(times) - LATE - timedelta(days=1)).strftime("%Y-%m-%d"),
+                                         (max(times) + LIST_BEFORE + timedelta(days=1)).strftime("%Y-%m-%d 23:59"))
             mine = [p for score, _, p in candidates(b, picks) if p["tipster_id"] == b["tipster_id"] and score >= 0]
             if not mine:
-                continue
+                continue                               # a pick of another market is not this bet's
             pick_id, channel = mine[0]["id"], mine[0].get("channel")
         db.update_bet(user_id, b["id"], pick_id=pick_id, channel=channel)
 
 
 def unlink_wrong_picks():
-    """Saved bets linked to a pick of another market (before markets such as
-    a player's fouls were told apart): the link goes; the tipster stays."""
+    """Saved bets linked to a pick that is not theirs: gone, of another
+    tipster, of another match, or of another market (before markets such as
+    a player's fouls, or más and menos, were told apart). The link goes; the
+    tipster stays, and their own pick is looked for again."""
     with db.conn() as c:
         rows = [dict(r) for r in c.execute("SELECT * FROM bets WHERE state='saved' AND pick_id IS NOT NULL")]
     n = 0
+    again = {}
     for b in rows:
         p = db.get_pick(b["user_id"], b["pick_id"])
-        if p and market_fit(b, p) is None:
-            db.update_bet(b["user_id"], b["id"], pick_id=None,
-                          channel=None if b.get("channel") == p.get("channel") else b.get("channel"))
-            n += 1
+        if p and p.get("tipster_id") == b.get("tipster_id") and same_fixture(b, p) and market_fit(b, p) is not None:
+            continue
+        db.update_bet(b["user_id"], b["id"], pick_id=None,
+                      channel=None if not p or b.get("channel") == p.get("channel") else b.get("channel"))
+        again.setdefault(b["user_id"], []).append(b["id"])
+        n += 1
+    for u, ids in again.items():
+        stamp(u, ids)
     return n
 
 
 NUM = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
-
-
-def _f(s):
-    return float(s.replace(",", "."))
 
 
 def parse_edit(text):

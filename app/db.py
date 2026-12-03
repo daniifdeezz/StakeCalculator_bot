@@ -145,6 +145,8 @@ MIGRATIONS = [
     # the pick a bet was recognised from, and its channel (BetAlert has many)
     ("bets", "pick_id", "ALTER TABLE bets ADD COLUMN pick_id INTEGER"),
     ("bets", "channel", "ALTER TABLE bets ADD COLUMN channel TEXT"),
+    # an OddsHub export proved it OddsHub's (not a mark you made in a history)
+    ("bets", "oddshub_claimed", "ALTER TABLE bets ADD COLUMN oddshub_claimed INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -742,9 +744,17 @@ def recent_picks(user_id, limit=50):
             "SELECT * FROM picks WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit))]
 
 
+def _unlink_picks(c, user_id, where, params):
+    """Bets saved with picks about to go lose the link (and the channel it gave)."""
+    c.execute("UPDATE bets SET channel=CASE WHEN channel=(SELECT channel FROM picks WHERE picks.id=bets.pick_id) "
+              "THEN NULL ELSE channel END, pick_id=NULL WHERE user_id=? AND pick_id IN "
+              "(SELECT id FROM picks WHERE user_id=? AND " + where + ")", (user_id, user_id) + tuple(params))
+
+
 def delete_message_picks(user_id, channel, posted_at):
     """Every pick of one forwarded message (same channel, same time)."""
     with conn() as c:
+        _unlink_picks(c, user_id, "channel=? AND posted_at=?", (channel, posted_at))
         return c.execute("DELETE FROM picks WHERE user_id=? AND channel=? AND posted_at=?",
                          (user_id, channel, posted_at)).rowcount
 
@@ -765,6 +775,7 @@ def set_pick_tipster(user_id, pick_id, tipster_id):
 
 def delete_pick(user_id, pick_id):
     with conn() as c:
+        _unlink_picks(c, user_id, "id=?", (pick_id,))
         return c.execute("DELETE FROM picks WHERE id=? AND user_id=?", (pick_id, user_id)).rowcount
 
 

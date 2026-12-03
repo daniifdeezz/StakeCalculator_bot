@@ -928,7 +928,9 @@ async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def _save_forward(context, msg, title, posted, images, text, comment=None):
     user_id = msg.from_user.id
     tid = picks.tipster_of_channel(user_id, title)
-    # the same message forwarded again replaces what it saved before
+    # the same message forwarded again replaces what it saved before; its bets get the new picks
+    linked = [b["id"] for b in db.bets_where(user_id, "pick_id IN (SELECT id FROM picks WHERE user_id=? AND "
+                                                      "channel=? AND posted_at=?)", (user_id, title, posted))]
     db.delete_message_picks(user_id, title, posted)
     try:
         read = await extract_picks(images=images, text=text)
@@ -936,6 +938,7 @@ async def _save_forward(context, msg, title, posted, images, text, comment=None)
         log.warning("pick not read: %s", e)
         read = []
     ids = picks.store(user_id, read, tid, title, posted, text)
+    picks.stamp(user_id, linked)
     m = pick_message(user_id, db.get_pick(user_id, ids[0]), extra=[db.get_pick(user_id, i) for i in ids[1:]])
     if comment:                                 # what you took, if not the pick's market
         picks.edit(user_id, ids[0], comment)
@@ -1639,6 +1642,7 @@ async def cmd_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
         service.set_tipster(user_id, bet_id, value)          # whole merged bet if it is one
     else:
         db.update_bet(user_id, bet_id, **{field: value, "dedup_key": dedup_key(b), "needs_review": 0})
+        service.bet_edited(user_id, bet_id, {field})
         if b.get("group_id") and field in ("odds", "stake"):
             service.rebuild_group(user_id, b["group_id"])
     await reply(update.message, "" + fmt_bet(db.get_bet(user_id, bet_id)))
