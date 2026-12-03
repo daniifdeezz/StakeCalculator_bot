@@ -80,6 +80,8 @@ header { position: sticky; top: 0; z-index: 20; background: var(--glass);
 .seg button[aria-selected="true"], .seg button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
 .seg.small button { padding: 4px 12px; font-size: 13px; }
 .seg#tabs .short { display: none; }
+.tabn { margin-left: 6px; font-size: .85em; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+.tabn:empty { display: none; }
 .iconbtn { width: 34px; height: 34px; border-radius: 999px; border: 0; background: var(--fill); color: var(--ink-2); cursor: pointer; padding: 0;
   display: inline-grid; place-items: center; font-size: 16px; transition: transform .15s ease, background-color .2s ease; }
 .iconbtn:hover { background: var(--surface-2); color: var(--ink); }
@@ -244,7 +246,15 @@ select.st option { color: var(--ink); background: var(--surface); }
 .whyfilter { margin-top: 4px; }
 .whyfilter a { color: inherit; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
 .whyfilter a.neg { color: var(--neg); }
-.why { margin-top: 4px; color: var(--ink-2); white-space: normal; min-width: 200px; max-width: 340px; }
+.tipwrap { display: flex; align-items: center; gap: 6px; }
+.info { flex: none; width: 24px; height: 24px; border-radius: 999px; border: 0; padding: 0; cursor: pointer;
+  background: var(--fill); color: var(--ink-2); font: italic 600 13px/24px Georgia, "Times New Roman", serif; text-align: center;
+  transition: transform .15s ease, background-color .2s ease; }
+.info:hover { background: var(--surface-2); color: var(--ink); }
+.info:active { transform: scale(.92); }
+.info.warn-i { background: var(--neg-soft); color: var(--neg); }
+#pop { position: absolute; z-index: 60; background: var(--surface); color: var(--ink); border-radius: 12px; padding: 10px 12px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.18), 0 1px 3px rgba(0,0,0,.08); font-size: 13.5px; line-height: 1.45; white-space: normal; }
 td.betcell { white-space: normal; min-width: 240px; }
 @media (hover: none) { .chipbtn kbd { display: none; } }
 
@@ -291,7 +301,8 @@ td.betcell { white-space: normal; min-width: 240px; }
   .bar .spacer { display: none; }
   .brand { flex: 1; }
   .seg#tabs { order: 3; width: 100%; }
-  .seg#tabs button { flex: 1 1 auto; min-width: 0; padding: 7px 4px; font-size: 13.5px; white-space: nowrap; }
+  .seg#tabs button { flex: 1 1 auto; min-width: 0; padding: 7px 3px; font-size: 13px; white-space: nowrap; }
+  .tabn { margin-left: 3px; }
   .seg#tabs .long { display: none; }
   .seg#tabs .short { display: inline; }
   main { padding: 20px 14px 96px; }
@@ -344,10 +355,11 @@ td.betcell { white-space: normal; min-width: 240px; }
   #drafts td[data-label="Estado"] { grid-column: span 6; order: 7; align-self: end; }
   #bets td[data-label="Estado"] { grid-column: span 6; order: 8; margin-top: 14px; }
   #bets td[data-label="Tipster"] { display: contents; }
-  #bets td[data-label="Tipster"] > select { grid-column: span 6; order: 9; margin-top: 14px; }
-  #bets td[data-label="Tipster"] > .why { grid-column: 1 / -1; order: 10; margin-top: 10px; }
+  #bets td[data-label="Tipster"] > .tipwrap { grid-column: span 6; order: 9; margin-top: 14px; min-width: 0; }
+  #bets .tipwrap select { flex: 1; min-width: 0; }
+  #bets .tipwrap .info, #drafts .qtips .info { width: 30px; height: 30px; line-height: 30px; font-size: 15px; }
   #drafts td.tipcell { grid-column: 1 / -1; order: 8; }
-  #drafts td select.st, #bets td select.st, #bets td[data-label="Tipster"] > select {
+  #drafts td select.st, #bets td select.st, #bets .tipwrap select {
     width: 100%; max-width: none; font-size: 15px; padding: 11px 34px 11px 14px; background-position: right 12px center; }
   #drafts td input[type=text], #bets td input[type=text] { border-color: transparent; background: transparent; padding: 2px 4px; margin-left: -4px; }
   #drafts td input[type=text]:focus, #bets td input[type=text]:focus { border-color: var(--accent); background: var(--surface); }
@@ -358,7 +370,6 @@ td.betcell { white-space: normal; min-width: 240px; }
   #drafts td .w-ev:focus, #bets td .w-ev:focus { border-color: var(--accent); background: var(--surface); }
   #drafts td.tipcell { margin-top: 14px; }
   #drafts .qtips select { width: auto; min-width: 0; max-width: 8em; }
-  .why { margin-top: 6px; line-height: 1.35; min-width: 0; max-width: none; }
   td.betcell { min-width: 0; }
   .qtip { padding: 8px 14px; }
   /* the dock stays a small pill until something is marked */
@@ -382,7 +393,8 @@ td.betcell { white-space: normal; min-width: 240px; }
     <span class="spacer"></span>
     <nav id="tabs" role="tablist" class="seg instant">
       <span class="thumb"></span>
-      <button role="tab" data-tab="import" aria-selected="true">Por guardar</button>
+      <button role="tab" data-tab="upload">Subir</button>
+      <button role="tab" data-tab="import" aria-selected="true">Por guardar<span class="tabn" id="tab-draft-n"></span></button>
       <button role="tab" data-tab="bets">Apuestas</button>
       <button role="tab" data-tab="picks">Picks</button>
       <button role="tab" data-tab="stats"><span class="long">Estadísticas</span><span class="short">Stats</span></button>
@@ -402,6 +414,7 @@ td.betcell { white-space: normal; min-width: 240px; }
   <p class="muted small" id="login-note"></p>
 </div>
 
+<div id="pop" hidden role="tooltip"></div>
 <main id="app" hidden>
   <div class="card" id="undo-panel" hidden style="margin-bottom:16px">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
@@ -410,8 +423,8 @@ td.betcell { white-space: normal; min-width: 240px; }
     </div>
     <div id="undo-list"></div>
   </div>
-  <!-- IMPORTAR -->
-  <section id="tab-import">
+  <!-- SUBIR -->
+  <section id="tab-upload" hidden>
     <h2>Subir apuestas</h2>
     <div class="card">
       <label class="drop" id="drop">
@@ -427,8 +440,11 @@ td.betcell { white-space: normal; min-width: 240px; }
       </div>
       <div id="import-msg"></div>
     </div>
+  </section>
 
-    <h3>Por guardar <span class="muted" id="draft-count"></span></h3>
+  <!-- POR GUARDAR -->
+  <section id="tab-import">
+    <h2>Por guardar <span class="muted" id="draft-count"></span></h2>
     <div class="views" id="draft-views" role="group" aria-label="Vistas"></div>
     <div class="row" style="margin-bottom:8px">
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
@@ -622,8 +638,8 @@ async function undoAction(id) {
     const r = await getJSON("/api/undo", {method: "POST", json: {id}});
     lastUndo = null;
     await reloadAll();
-    const redo = r.summary.startsWith("🔁");
-    toast(esc(r.summary.replace(/^(↩️|🔁) /, "")), 9000, {label: redo ? "Deshacer" : "Rehacer", run: () => undoAction(r.id)});
+    const redo = r.summary.startsWith("Rehecho");
+    toast(esc(r.summary), 9000, {label: redo ? "Deshacer" : "Rehacer", run: () => undoAction(r.id)});
   } catch (e) { if (e.message !== "401") toast(esc(e.message), 7000); }
 }
 async function reloadAll() {
@@ -720,10 +736,32 @@ function flash(el, text, error = false) {
   el.innerHTML = text ? `<div class="msg ${error ? "error" : ""}">${text}</div>` : "";
 }
 
+/* ── (i): the details of a row, on demand ─────────────── */
+const infoTips = new Map();
+let infoSeq = 0;
+function infoBtn(html, warn) {
+  infoTips.set(++infoSeq, html);
+  return `<button type="button" class="info${warn ? " warn-i" : ""}" data-info="${infoSeq}" aria-label="Detalles">i</button>`;
+}
+document.addEventListener("click", e => {
+  const pop = $("#pop"), b = e.target.closest("[data-info]");
+  if (!b) { if (!e.target.closest("#pop")) pop.hidden = true; return; }
+  if (!pop.hidden && pop.dataset.for === b.dataset.info) { pop.hidden = true; return; }
+  pop.innerHTML = infoTips.get(+b.dataset.info) || "";
+  pop.dataset.for = b.dataset.info;
+  pop.hidden = false;
+  const r = b.getBoundingClientRect(), w = Math.min(300, innerWidth - 24);
+  pop.style.width = w + "px";
+  pop.style.left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 12)) + scrollX + "px";
+  pop.style.top = r.bottom + 8 + scrollY + "px";
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("#pop").hidden = true; });
+
 /* ── tabs ─────────────────────────────────────────────── */
 const loaders = {};
 $$("#tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 function showTab(name) {
+  $("#pop").hidden = true;
   $$("#tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
   $$("main > section").forEach(s => { s.hidden = s.id !== "tab-" + name; s.classList.toggle("enter", !s.hidden); });
   moveThumb($("#tabs"));
@@ -831,9 +869,10 @@ $("#read-btn").addEventListener("click", async () => {
     if (r.failed) parts.push(`${r.failed} sin leer: vuelve a subirlas`);
     if ((r.ask_hcap || []).length) parts.push(`Falta saber cómo es el hándicap de ${esc(r.ask_hcap.join(", "))}: /handicap en el bot`);
     if (oh) parts.unshift(`OddsHub: ${oh.rows} recordadas`);
-    flash($("#import-msg"), parts.join(" · "));
     pickedFiles = []; addFiles([]); $("#paste").value = "";
-    loadDrafts();
+    await loadDrafts();
+    if (r.new && drafts.length) { flash($("#import-msg"), ""); showTab("import"); toast(parts.join(" · "), 7000); }
+    else flash($("#import-msg"), parts.join(" · "));
   } catch (e) { if (e.message !== "401") flash($("#import-msg"), esc(e.message), true); }
   finally { btn.disabled = false; }
 });
@@ -857,8 +896,10 @@ const amount = v => nf.format(v) + " €";
 async function loadDrafts() {
   drafts = (await getJSON("/api/drafts")).bets;
   $("#draft-count").textContent = drafts.length ? `(${drafts.length})` : "";
+  $("#tab-draft-n").textContent = drafts.length || "";
+  moveThumb($("#tabs"));
   const t = $("#drafts");
-  if (!drafts.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">No hay apuestas pendientes de guardar. Importa capturas o pega el historial arriba.</td></tr>`; renderViews(); return; }
+  if (!drafts.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">Nada por guardar. <button class="link" data-go="upload">Subir apuestas</button></td></tr>`; $("[data-go]", t).addEventListener("click", () => showTab("upload")); renderViews(); return; }
   t.innerHTML = `<thead><tr><th></th><th>Fecha</th><th>Apuesta</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th></tr></thead><tbody>` +
     drafts.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td>${betCells(b)}
       <td data-label="Tipster" class="tipcell wide"></td></tr>`).join("") + "</tbody>";
@@ -907,12 +948,14 @@ $("#pk-save").addEventListener("click", async () => {
   pkFiles.forEach(f => fd.append("files", f));
   fd.append("text", text); fd.append("tipster_id", tid);
   const btn = $("#pk-save"); btn.disabled = true;
-  flash($("#pk-msg"), "⏳ Leyendo…");
+  flash($("#pk-msg"), "Leyendo…");
   try {
     const r = await getJSON("/api/picks", {method: "POST", body: fd});
     flash($("#pk-msg"), r.saved ? `${r.saved} pick${r.saved === 1 ? "" : "s"} de <b>${esc(tipName(tid))}</b> guardado${r.saved === 1 ? "" : "s"}` + (r.failed ? ` · ${r.failed} no se pudo leer` : "")
+      + (r.found ? ` · ${pl(r.found, "apuesta encontrada", "apuestas encontradas")}: <a href="#" data-go="import">ver en Por guardar</a>` : "")
       : "No he visto ningún partido: no se ha guardado nada.", !r.saved);
-    if (r.saved) { pkFiles = []; $("#pk-chips").innerHTML = ""; $("#pk-text").value = ""; loadPicks(); }
+    if (r.saved) { pkFiles = []; $("#pk-chips").innerHTML = ""; $("#pk-text").value = ""; loadPicks(); loadDrafts(); }
+    $("#pk-msg [data-go]")?.addEventListener("click", e => { e.preventDefault(); showTab("import"); });
   } catch (e) { if (e.message !== "401") flash($("#pk-msg"), esc(e.message), true); }
   finally { btn.disabled = false; }
 });
@@ -1135,11 +1178,10 @@ function renderTipCell(tr, b, fitted) {
     (few ? `<button class="qtip add" data-new title="Nuevo tipster" aria-label="Nuevo tipster">+</button>`
       : `<select aria-label="Otro tipster"><option value="0">${ids.length ? "Otro…" : "Elige tipster…"}</option>` +
         tipsters.filter(t => !ids.includes(t.id)).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("") +
-        `<option value="new">Nuevo tipster…</option></select>`) + `</div>` +
-    (b.pick ? `<div class="why small">${b.pick.sure && fromPick.length
-      ? `Pick de ${esc(tipName(fromPick[0]))} del ${esc(shortDate(b.pick.posted))}${b.pick.what ? ` <span class="muted">· ${esc(b.pick.what)}</span>` : ""}`
-      : `Encaja con ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige`}</div>`
-      : `<div class="why small muted">Sin pick</div>`);
+        `<option value="new">Nuevo tipster…</option></select>`) +
+    (b.pick ? infoBtn(b.pick.sure && fromPick.length
+      ? `<b>Pick de ${esc(tipName(fromPick[0]))} del ${esc(shortDate(b.pick.posted))}</b>${b.pick.what ? "<br>" + esc(b.pick.what) : ""}${b.pick.channel ? `<br><span class="muted">${esc(b.pick.channel)}</span>` : ""}`
+      : `Encaja con picks de ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige tú.`, !(b.pick.sure && fromPick.length)) : "") + `</div>`;
   const id = +tr.dataset.id;
   $$(".qtip[data-tip]", cell).forEach(btn => btn.addEventListener("click", () => saveItems([{id, tipster_id: +btn.dataset.tip}])));
   $("[data-new]", cell)?.addEventListener("click", async () => { const v = await newTipster(); if (+v) saveItems([{id, tipster_id: +v}]); });
@@ -1216,11 +1258,12 @@ const needsLook = b => !!(b.review || b.why?.kind === "other" || b.why?.worse_od
 function whyLine(b) {
   const w = b.why;
   if (!w) return "";
-  let h = w.kind === "manual" ? `<span class="muted">A mano</span>`
+  let h = w.kind === "manual" ? `Tipster elegido a mano: no hay pick suyo para esta apuesta.`
     : w.kind === "other" ? `<span class="neg">El pick era de ${esc(w.pick_tipster)}</span>`
-    : `<span class="muted" title="${esc(w.what)}${w.channel ? " · " + esc(w.channel) : ""}">Pick del ${esc(shortDate(w.posted))}${w.what ? " · " + esc(w.what) : ""}</span>`;
+    : `<b>Pick del ${esc(shortDate(w.posted))}</b>${w.what ? "<br>" + esc(w.what) : ""}`;
   if (w.worse_odds) h += `<br><span class="neg">Cuota del pick: ${w.worse_odds}</span>`;
-  return `<div class="why small">${h}</div>`;
+  if (w.kind === "pick" && w.channel) h += `<br><span class="muted">${esc(w.channel)}</span>`;
+  return infoBtn(h, w.kind === "other" || !!w.worse_odds);
 }
 function renderBets() {
   const book = $("#f-book").value, whyF = $("#f-why").value;
@@ -1243,7 +1286,7 @@ function renderBets() {
   const t = $("#bets");
   t.innerHTML = `<thead><tr><th></th><th>#</th><th>Fecha</th><th>Apuesta</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th><th class="num">Beneficio</th></tr></thead><tbody>` +
     (shown.length ? shown.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td><td class="muted small">#${b.id}</td>${betCells(b)}
-      <td data-label="Tipster"><select data-f="tipster_id">${tipsterOptions(b.tipster_id, {allowNew: false})}</select>${whyLine(b)}</td>
+      <td data-label="Tipster"><div class="tipwrap"><select data-f="tipster_id">${tipsterOptions(b.tipster_id, {allowNew: false})}</select>${whyLine(b)}</div></td>
       <td class="num ${cls(b.profit)}" data-label="Beneficio">${b.profit == null ? "—" : signed(b.profit)}</td></tr>`).join("")
       : `<tr><td colspan="10" class="muted">No hay apuestas con estos filtros.</td></tr>`) + "</tbody>";
   $$("tbody tr[data-id]", t).forEach(tr => {

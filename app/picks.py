@@ -250,19 +250,47 @@ def suggestions(user_id, bets):
 
 
 def late_link(user_id, pick_ids):
-    """A pick that arrives AFTER its bet: the bets it now explains. Saved bets
-    of that tipster get their pick (and channel) silently; the drafts still
-    waiting for a tipster are returned, to offer saving them with it."""
+    """A pick that arrives AFTER its bet: the bets it now explains, whatever
+    you did with them meanwhile.
+    - saved with that tipster: they get the pick (and channel) silently;
+    - marked as OddsHub from a history (no pick existed then): back to waiting;
+    - still waiting, or saved by hand with another tipster: returned, to offer
+      saving them with the pick's tipster.
+    Returns (bets, tipster_id)."""
     tips = {p["tipster_id"] for p in (db.get_pick(user_id, i) for i in pick_ids) if p and p.get("tipster_id")}
     if not tips:
         return [], None
     for t in tips:
         stamp(user_id, [b["id"] for b in db.bets_where(
             user_id, "state='saved' AND pick_id IS NULL AND tipster_id=?", (t,))])
-    drafts = db.bets_where(user_id, "state='draft'")
-    sugg = suggestions(user_id, drafts)
-    found = [b for b in drafts if (sugg.get(b["id"]) or {}).get("sure") and sugg[b["id"]]["tipster_id"] in tips]
-    return found, (sugg[found[0]["id"]]["tipster_id"] if found else None)
+    # an OddsHub mark you made in a history (not the OddsHub file itself): undone if a pick explains it
+    marked = db.bets_where(user_id, "state='oddshub' AND batch_id IN "
+                                    "(SELECT id FROM batches WHERE COALESCE(source,'')!='oddshub')")
+    for b in marked:
+        s = suggestions(user_id, [b]).get(b["id"])
+        if s and s["tipster_id"] in tips and s["sure"]:
+            for leg in [b] + ([o for o in db.bets_where(user_id, "group_id=?", (b["group_id"],)) if o["id"] != b["id"]]
+                              if b.get("group_id") else []):
+                db.update_bet(user_id, leg["id"], state="draft", tipster_id=None)
+    waiting = db.bets_where(user_id, "state='draft'")
+    by_hand = db.bets_where(user_id, "state='saved' AND pick_id IS NULL AND tipster_id IS NOT NULL")
+    sugg = suggestions(user_id, waiting + by_hand)
+    found = []
+    for b in waiting + by_hand:
+        s = sugg.get(b["id"])
+        if not s:
+            continue
+        mine = [t for t in s["others"] if t in tips]
+        if not mine or (b["state"] == "saved" and (not s["sure"] or b["tipster_id"] == mine[0])):
+            continue
+        found.append((mine[0], b))
+    if not found:
+        return [], None
+    count = {}
+    for t, _ in found:
+        count[t] = count.get(t, 0) + 1
+    tid = max(count, key=count.get)
+    return [b for t, b in found if t == tid], tid
 
 
 def stamp(user_id, bet_ids):

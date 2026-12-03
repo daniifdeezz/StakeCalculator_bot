@@ -789,7 +789,8 @@ def _assign_pick(user_id, pick, tipster_id):
 
 async def _offer_waiting(context, chat_id, user_id, pick_ids):
     """The pick came after its bet: offer to save the bets it now explains."""
-    found, tid = picks.late_link(user_id, pick_ids)
+    async with undo.action(user_id, "bot"):              # it may bring back bets marked as OddsHub
+        found, tid = picks.late_link(user_id, pick_ids)
     if not found:
         return
     name = (db.tipster(tid) or {}).get("name", "?")
@@ -798,8 +799,11 @@ async def _offer_waiting(context, chat_id, user_id, pick_ids):
         if len(data + ",".join(str(i) for i in ids + [b["id"]])) > 64:
             break
         ids.append(b["id"])
-    text = "<b>Ya me habías mandado su apuesta</b> y seguía sin tipster:\n" + "\n".join(
-        fmt_bet(b) for b in found if b["id"] in ids)
+    shown = [b for b in found if b["id"] in ids]
+    head = ("<b>Encontrada su apuesta</b>" if len(shown) == 1 else "<b>Encontradas %d apuestas suyas</b>" % len(shown))
+    text = head + "\n\n" + "\n\n".join(
+        fmt_bet(b) + ("\n<i>La guardaste como %s</i>" % esc((db.tipster(b["tipster_id"]) or {}).get("name", "?"))
+                      if b["state"] == "saved" else "") for b in shown)
     await context.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup([[
         InlineKeyboardButton("Guardar con %s" % name[:30], callback_data=data + ",".join(map(str, ids)))]]))
 
@@ -1343,6 +1347,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         saved = []
         for i in [int(x) for x in parts[2].split(",") if x]:
             b = db.get_bet(user_id, i)
+            if b and b["state"] == "saved" and b["tipster_id"] != tid:     # saved by hand with another tipster
+                saved += service.set_tipster(user_id, i, tid)
+                continue
             if not b or b["state"] != "draft":
                 continue
             legs = [b] + ([o for o in db.bets_where(user_id, "state='draft' AND group_id=?", (b["group_id"],))

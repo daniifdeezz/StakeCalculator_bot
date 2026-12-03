@@ -420,7 +420,7 @@ def test_pick_forwarded_after_its_bet_offers_to_save_it(fresh_db, monkeypatch):
         sent.append((text, kw.get("reply_markup")))
     asyncio.run(bot._offer_waiting(NS(bot=NS(send_message=send_message)), 1, UID, [pid]))
     text, kb = sent[0]
-    assert "Ya me habías mandado su apuesta" in text and "#%d" % bet in text
+    assert "Encontrada su apuesta" in text and "#%d" % bet in text
     data = kb.inline_keyboard[0][0].callback_data
     assert kb.inline_keyboard[0][0].text == "Guardar con Gamester" and data.endswith(":%d" % bet)
     edits = []
@@ -934,3 +934,39 @@ def test_wipe_absolutely_everything_keeps_only_the_built_in_tipsters(fresh_db, m
         for t in ("bets", "picks", "groups", "batches"):
             assert c.execute("SELECT COUNT(*) FROM %s WHERE user_id=?" % t, (UID,)).fetchone()[0] == 0, t
     assert picks.tipster_of_channel(UID, "Line Divergence") == picks.tipster_named(UID, "BetAlert")
+
+
+def test_pick_after_bets_marked_oddshub_brings_them_back(fresh_db, monkeypatch):
+    """Bets first (no pick yet: you marked them OddsHub), then the pick: found."""
+    res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2")], text="", images=[(b"x", "image/png")])
+    bet = res["new"][0]
+    db.save_batch(UID, res["batch_id"], picks.tipster_named(UID, "OddsHub"))
+    assert db.get_bet(UID, bet)["state"] == "oddshub"
+    pid = pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    found, tid = picks.late_link(UID, [pid])
+    assert [b["id"] for b in found] == [bet] and tid == picks.tipster_named(UID, "Gamester")
+    assert db.get_bet(UID, bet)["state"] == "draft"
+
+
+def test_pick_after_bet_saved_by_hand_with_another_tipster(fresh_db, monkeypatch):
+    from types import SimpleNamespace as NS
+    res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2")], text="", images=[(b"x", "image/png")])
+    bet = res["new"][0]
+    db.save_batch(UID, res["batch_id"], picks.tipster_named(UID, "Betinum"))
+    pid = pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    sent = []
+
+    async def send_message(chat_id, text, **kw):
+        sent.append((text, kw.get("reply_markup")))
+    asyncio.run(bot._offer_waiting(NS(bot=NS(send_message=send_message)), 1, UID, [pid]))
+    text, kb = sent[0]
+    assert "La guardaste como Betinum" in text
+    data = kb.inline_keyboard[0][0].callback_data
+
+    async def edit(text, **kw):
+        pass
+    q = NS(data=data, from_user=NS(id=UID), message=NS(chat_id=1), edit_message_text=edit,
+           answer=lambda *a, **k: asyncio.sleep(0))
+    asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=NS(send_message=send_message), user_data={})))
+    b = db.get_bet(UID, bet)
+    assert b["tipster_id"] == picks.tipster_named(UID, "Gamester") and b["pick_id"] == pid

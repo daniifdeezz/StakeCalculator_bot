@@ -294,10 +294,12 @@ async def add_picks(files: list[UploadFile] = File(default=[]), text: str = Form
     failed = sum(1 for r in results if isinstance(r, Exception))
     if not read and failed:
         raise HTTPException(502, "No he podido leerlo: %s" % next(r for r in results if isinstance(r, Exception)))
+    found = []
     if read:
         async with undo.action(uid, "web"):
-            picks.store(uid, read, tipster_id, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
-    return {"saved": len(read), "failed": failed}
+            ids = picks.store(uid, read, tipster_id, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
+            found, _ = picks.late_link(uid, ids)          # bets you sent before this pick
+    return {"saved": len(read), "failed": failed, "found": sum(b["state"] == "draft" for b in found)}
 
 
 @router.patch("/api/picks/{pick_id}")
@@ -328,8 +330,9 @@ async def picks_list(body: dict, uid: int = Depends(current_user)):
     except ExtractError as e:
         raise HTTPException(502, "No he podido leer la lista: %s" % e)
     async with undo.action(uid, "web"):
-        picks.store(uid, read, tid, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
-    return {"saved": len(read), "picks": [picks.describe(dict(p, event=" vs ".join(
+        ids = picks.store(uid, read, tid, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
+        found, _ = picks.late_link(uid, ids)
+    return {"saved": len(read), "found": sum(b["state"] == "draft" for b in found), "picks": [picks.describe(dict(p, event=" vs ".join(
         x for x in (p.get("home"), p.get("away")) if x))) for p in read]}
 
 
