@@ -109,7 +109,7 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - **Hándicap de línea entera según la casa:** en Betfair el «Hándicap» normal
   tiene 3 opciones: «Real Madrid -1» solo gana por 2 o más, así que se guarda
   como **-1.5** («Real Madrid -1.5 (Betfair -1)»); su «Empate (-1)» es el
-  europeo, y juntos (/unir, o la sugerencia 🔗) son el asiático -1. En Winamax
+  europeo, y juntos son el asiático -1. En Winamax
   «-1» es asiático (si gana por 1, se devuelve). Con cualquier otra casa, la
   primera vez que sale un hándicap de línea entera el bot pregunta cómo es
   («3 opciones» o «Asiático») y lo recuerda; al contestar corrige también las
@@ -152,6 +152,14 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   tabla «Por casa» reparte el beneficio entre las dos. Si unes a mano dos
   apuestas cuyos partidos no reconoce como el mismo (nombres en otro idioma),
   pregunta antes: en la web acepta el aviso; en el bot, `/unir 12 13 forzar`.
+- **Hándicap + su empate se unen solos**: «Real Madrid -1.5» y «Empate (Real
+  Madrid -1)» del mismo tipster y partido (a 72 h como mucho) se guardan como
+  el asiático que forman si los importes encajan más o menos: si el empate
+  devuelve todo lo apostado, **AH -1** (15 € a 2,50 + 5 € a 4,00 = AH -1 a
+  1,875 con 20 €); si devuelve la mitad, **AH -1.25**; si paga casi lo mismo
+  que ganar por 2, **AH -0.5**. Se admite un desajuste de hasta el 15 % del
+  total. Si no encajan, quedan separadas (`/unir` las junta igual). Da igual
+  cuál llegue primero. «✂️ Separar» las deshace y no se vuelven a unir.
 - **Panel web**: en «Por guardar», pulsa el tipster de una fila para guardarla,
   o marca varias (clic en la fila, Mayús+clic para un tramo) y elige el
   tipster en la barra flotante o con las teclas 1–9. Botón claro/oscuro

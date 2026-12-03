@@ -16,6 +16,10 @@ from .matching import fixture_orientation, same_match
 
 GROUP_WINDOW_MIN = 30          # exact Asian-line suggestions (EH + EH = AH)
 LADDER_WINDOW_H = 72           # several lines on one match merged automatically
+# A team at -k.5 plus the draw at -k (wins by exactly k) is joined on its own
+# when the draw pays back roughly the whole stake (AH -k) or half (-k.25):
+# the worst outcome may miss by this share of the total stake.
+DRAW_COVER_TOL = 0.15
 # Goal-based sports, where the Asian-line maths applies. A basketball spread
 # ladder must never be mistaken for a football handicap combination.
 GOAL_SPORTS = ("Football", "Futsal")
@@ -450,6 +454,43 @@ def auto_merge(user_id, bet_ids):
         gid, f, label, kind = _create(user_id, pool, allow_approx=False,
                                       into=old[0] if old else None)
         out.append((gid, label, pool, kind))
+    return out + draw_covers(user_id, bet_ids)
+
+
+def _covers(b):
+    return (_groupable(b) and axis_of(b) == "diff"
+            and b["team_side"] in ("home", "away", "draw"))
+
+
+def draw_covers(user_id, bet_ids):
+    """Join a team handicap with the draw bet that covers it (Real Madrid -1.5
+    + Empate (Real Madrid -1)) into the Asian line they make, when the stakes
+    fit closely enough (DRAW_COVER_TOL): the draw refunding the whole stake is
+    AH -1, half of it AH -1.25. Same match, tipster, within LADDER_WINDOW_H,
+    and neither bet merged already. Returns [(group_id, label, legs, kind)]."""
+    out, used = [], set()
+    for anchor in (db.get_bet(user_id, i) for i in bet_ids):
+        if not anchor or anchor["id"] in used or not _covers(anchor):
+            continue
+        t0 = _dt(anchor)
+        pool = [b for b in db.bets_where(
+                    user_id, "state='saved' AND group_id IS NULL AND tipster_id IS ?", (anchor["tipster_id"],))
+                if _covers(b) and b["id"] not in used and fixture_orientation(anchor, b) == 1
+                and (t0 is None or _dt(b) is None or abs(_dt(b) - t0) <= timedelta(hours=LADDER_WINDOW_H))]
+        best = None
+        for size in range(2, min(len(pool), 4) + 1):
+            for combo in combinations(pool, size):
+                sides = {b["team_side"] for b in combo}
+                if anchor["id"] not in [b["id"] for b in combo] or "draw" not in sides or sides == {"draw"}:
+                    continue
+                f = _asian_fit(list(combo), allow_approx=True)
+                if f and f.max_error <= DRAW_COVER_TOL and (best is None or f.max_error < best[0].max_error - 1e-9):
+                    best = (f, list(combo))
+        if best:
+            legs = best[1]
+            used.update(b["id"] for b in legs)
+            gid, f, label, kind = _create(user_id, legs, allow_approx=True)
+            out.append((gid, label, legs, kind))
     return out
 
 

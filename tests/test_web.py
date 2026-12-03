@@ -64,10 +64,8 @@ def test_web_flow(client, monkeypatch):
 
     r = client.post("/api/drafts/save", json={"items": [{"id": d["id"], "tipster_id": tid} for d in drafts]},
                     headers=H).json()
-    assert r["saved"] == 2 and r["suggestions"][0]["label"] == "Real Madrid AH -1"
-
-    g = client.post("/api/groups", json={"ids": r["suggestions"][0]["ids"], "approx": False}, headers=H).json()
-    assert g["exact"]
+    # the handicap and the draw that covers it join on their own
+    assert r["saved"] == 2 and [m["label"] for m in r["merged"]] == ["Real Madrid AH -1"] and r["suggestions"] == []
 
     bets = client.get("/api/bets?sec=p").json()
     assert len(bets["bets"]) == 2 and bets["months"] == ["2026-10"]

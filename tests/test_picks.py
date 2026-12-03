@@ -572,3 +572,50 @@ def test_three_way_minus_one_and_its_draw_make_asian_minus_one(fresh_db, monkeyp
     db.save_batch(UID, res["batch_id"], picks.tipster_named(UID, "Gamester"))
     gid, f, label = service.make_group(UID, res["new"], allow_approx=False)
     assert "-1" in label and "1.5" not in label and abs(f.odds - 1.875) < 1e-3 and abs(f.stake - 20) < 1e-6
+
+
+def _rm_and_draw(monkeypatch, draw_stake, draw_odds=4.0, tickets=("D/1", "D/2")):
+    return _ingest(monkeypatch, [
+        dict(krka(-1, tickets[0]), odds=2.5, stake=15, event="Real Madrid vs Getafe", home="Real Madrid",
+             away="Getafe", sport="Football", selection="Real Madrid -1"),
+        dict(raw_bet(event="Real Madrid vs Getafe", home="Real Madrid", away="Getafe", market_type="EURO_HANDICAP",
+                     team_side="draw", home_handicap=-1, line=None, selection="Empate (Real Madrid -1)",
+                     odds=draw_odds, stake=draw_stake, placed_at="2026-12-02 15:11", ticket_id=tickets[1]),
+             _book="Betfair")])
+
+
+def _save_all(res):
+    db.save_batch(UID, res["batch_id"], picks.tipster_named(UID, "Gamester"))
+    return service.auto_merge(UID, res["new"])
+
+
+def test_minus_one_and_a_half_with_its_draw_join_on_their_own(fresh_db, monkeypatch):
+    merged = _save_all(_rm_and_draw(monkeypatch, 5))          # the draw refunds the 20 staked
+    assert len(merged) == 1
+    gid, label, legs, kind = merged[0]
+    g = db.get_group(UID, gid)
+    assert kind == "asian" and label == "Real Madrid AH -1" and len(legs) == 2
+    assert abs(g["odds"] - 1.875) < 1e-3 and abs(g["stake"] - 20) < 1e-6
+
+
+def test_draw_refunding_half_makes_minus_one_and_a_quarter(fresh_db, monkeypatch):
+    merged = _save_all(_rm_and_draw(monkeypatch, 2.5))        # 10 back of 17.50: about half
+    assert [m[1] for m in merged] == ["Real Madrid AH -1.25"]
+
+
+def test_draw_close_enough_still_joins_but_far_off_does_not(fresh_db, monkeypatch):
+    assert [m[1] for m in _save_all(_rm_and_draw(monkeypatch, 5.5))] == ["Real Madrid AH -1"]   # 22 back of 20.50
+    # 40 back of 25: about what winning by 2 pays (37.50), so it is really -0.5
+    assert [m[1] for m in _save_all(_rm_and_draw(monkeypatch, 10, tickets=("D/3", "D/4")))] == ["Real Madrid AH -0.5"]
+    assert _save_all(_rm_and_draw(monkeypatch, 25, tickets=("D/5", "D/6"))) == []                 # 100 back of 40
+
+
+def test_draw_placed_later_joins_the_handicap_already_saved(fresh_db, monkeypatch):
+    res = _ingest(monkeypatch, [dict(krka(-1, "L/1"), odds=2.5, stake=15, event="Real Madrid vs Getafe",
+                                     home="Real Madrid", away="Getafe", sport="Football", selection="Real Madrid -1")])
+    assert _save_all(res) == []
+    draw = _ingest(monkeypatch, [dict(raw_bet(
+        event="Real Madrid vs Getafe", home="Real Madrid", away="Getafe", market_type="EURO_HANDICAP",
+        team_side="draw", home_handicap=-1, line=None, selection="Empate (Real Madrid -1)", odds=4.0, stake=5,
+        placed_at="2026-12-02 18:40", ticket_id="L/2"), _book="Betfair")])
+    assert [m[1] for m in _save_all(draw)] == ["Real Madrid AH -1"]
