@@ -128,7 +128,7 @@ def test_batch_message_offers_one_tap(fresh_db):
                                                                       away="Sevilla")))
     m = bot.batch_message(UID, {"new": [b1["id"], b2], "batch_id": b1["batch_id"], "updated": [],
                                 "dups": 0, "failed": 0})
-    assert "Reconocidas por tus picks: 1 de 2" in m["text"] and "📌 pick de <b>Gamester</b>" in m["text"]
+    assert "Reconocidas por tus picks: 1 de 2" in m["text"] and "pick de <b>Gamester</b>" in m["text"]
     first = m["reply_markup"].inline_keyboard[0][0]
     assert first.callback_data == "bs:%d" % b1["batch_id"] and "reconocida" in first.text
 
@@ -180,7 +180,7 @@ def test_forwarded_message_becomes_a_pick(fresh_db, monkeypatch):
     asyncio.run(bot._save_forward(None, msg, title, posted, [], msg.caption))
     p = db.get_pick(UID, 1)
     assert db.tipster(p["tipster_id"])["name"] == "Gamester" and p["home"] == "FC Barcelona"
-    assert sent[0][0].startswith("📌 <b>PICK de Gamester</b> (Las Reglas Del Juego) · FC Barcelona vs Atl. Madrid")
+    assert sent[0][0].startswith("<b>Pick de Gamester</b> (Las Reglas Del Juego)\nFC Barcelona vs Atl. Madrid")
     # an unknown channel is asked once
     msg.forward_origin = NS(chat=NS(title="Canal de Pepe", username=None), date=origin.date)
     asyncio.run(bot._save_forward(None, msg, "Canal de Pepe", posted, [], "x"))
@@ -212,7 +212,7 @@ def test_image_pick_first_and_ladder_kept(fresh_db, monkeypatch):
     ids = picks.store(UID, got, picks.tipster_named(UID, "Gamester"), "Las Reglas Del Juego", "2026-12-02 22:58", "")
     m = bot.pick_message(UID, db.get_pick(UID, ids[0]), extra=[db.get_pick(UID, ids[1])])
     assert "Leverkusen vs Leipzig · Remates: Nusa 1+, Baumgartner 2+ @ 1.72" in m["text"]
-    assert "➕ Escalera: 3 de Baumgartner, 2 de Nusa, 1 de Baku @ 5.3" in m["text"]
+    assert "Escalera: 3 de Baumgartner, 2 de Nusa, 1 de Baku @ 5.3" in m["text"]
 
 
 def test_forwarding_again_replaces_and_delete_button(fresh_db, monkeypatch):
@@ -252,7 +252,7 @@ def test_screenshot_with_pick_caption(fresh_db, monkeypatch):
     asyncio.run(bot._save_manual_pick(None, msg, "game", [(b"x", "image/png")], ""))
     p = db.recent_picks(UID)[0]
     assert p["tipster_id"] == tid and len(p["posted_at"]) == 10          # a day: valid if sent after betting
-    assert "📌 <b>PICK de Gamester</b> · Espanyol vs Getafe" in sent[0]
+    assert "<b>Pick de Gamester</b>\nEspanyol vs Getafe" in sent[0]
     b = draft(**dict(SHOTS_BET, event="Espanyol vs Getafe", home="Espanyol", away="Getafe",
                      market_raw="Jugador recibe tarjeta - Pol Lozano", selection="Pol Lozano", line=None,
                      placed_at=p["posted_at"] + " 08:00"))
@@ -347,7 +347,7 @@ def test_photo_of_the_bet_comes_out_with_its_tipster(fresh_db, monkeypatch):
     res = _ingest(monkeypatch, [raw_bet(**SHOTS_BET)], text="", images=[(b"x", "image/png")])
     m = bot.batch_message(UID, res)
     assert "Reconocidas por tus picks: 1 de 1</b> (Gamester 1)" in m["text"]
-    assert m["reply_markup"].inline_keyboard[0][0].text == "✅ Guardar con su tipster"
+    assert m["reply_markup"].inline_keyboard[0][0].text == "Guardar con su tipster"
 
 
 def test_history_tells_oddshub_from_picks_and_asks_the_rest(fresh_db, monkeypatch):
@@ -363,7 +363,7 @@ def test_history_tells_oddshub_from_picks_and_asks_the_rest(fresh_db, monkeypatc
                     placed_at="2026-12-02 20:00", ticket_id="T3")
     res = _ingest(monkeypatch, [tracked, dict(raw_bet(**SHOTS_BET), ticket_id="T2"), other])
     m = bot.batch_message(UID, res)
-    assert "✅ 1 ya la tenías (OddsHub 1)" in m["text"] and "➕ <b>2 faltaban</b>" in m["text"]
+    assert "1 ya la tenías (OddsHub 1)" in m["text"] and "<b>2 faltaban</b>" in m["text"]
     assert "Reconocidas por tus picks: 1 de 2</b> (Gamester 1)" in m["text"]
     datas = [b.callback_data for row in m["reply_markup"].inline_keyboard for b in row]
     assert datas[0] == "bs:%d" % res["batch_id"] and "bk:%d" % res["batch_id"] in datas
@@ -388,7 +388,7 @@ def test_the_rest_are_oddshub_keeps_the_recognised(fresh_db, monkeypatch):
                     placed_at="2026-12-02 20:00", ticket_id="T3")
     res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2"), other])
     m = bot.batch_message(UID, res)
-    assert any(b.text == "🙈 Las demás son de OddsHub" for row in m["reply_markup"].inline_keyboard for b in row)
+    assert any(b.text == "Las demás son de OddsHub" for row in m["reply_markup"].inline_keyboard for b in row)
     sent = []
 
     async def edit_markup(kb):
@@ -405,7 +405,7 @@ def test_the_rest_are_oddshub_keeps_the_recognised(fresh_db, monkeypatch):
     shots = db.get_bet(UID, [i for i in res["new"] if i != lakers["id"]][0])
     assert shots["state"] == "draft"                                   # still there for ✅
     assert sent[0].inline_keyboard[0][0].callback_data == "bs:%d" % res["batch_id"]
-    assert "1 apuesta de OddsHub" in sent[1] and "pulsa ✅" in sent[1]
+    assert "1 apuesta de OddsHub" in sent[1] and "Quedan las que coinciden" in sent[1]
 
 
 def test_pick_forwarded_after_its_bet_offers_to_save_it(fresh_db, monkeypatch):
@@ -422,7 +422,7 @@ def test_pick_forwarded_after_its_bet_offers_to_save_it(fresh_db, monkeypatch):
     text, kb = sent[0]
     assert "Ya me habías mandado su apuesta" in text and "#%d" % bet in text
     data = kb.inline_keyboard[0][0].callback_data
-    assert kb.inline_keyboard[0][0].text == "✅ Guardar con Gamester" and data.endswith(":%d" % bet)
+    assert kb.inline_keyboard[0][0].text == "Guardar con Gamester" and data.endswith(":%d" % bet)
     edits = []
 
     async def edit(text, **kw):
@@ -700,7 +700,7 @@ def test_screenshot_of_a_channel_pick_is_kept_as_a_pick(fresh_db, monkeypatch):
     asyncio.run(bot._process(NS(bot=Bot()), 1, UID, images=[(b"x", "image/png")]))
     p = db.recent_picks(UID, 1)[0]
     assert db.tipster(p["tipster_id"])["name"] == "Betinum" and p["home"] == "HC 05 Banska Bystrica"
-    assert shown[-1].startswith("📸 No es una apuesta hecha") and "Betinum" in shown[-1]
+    assert shown[-1].startswith("No es una apuesta hecha") and "Betinum" in shown[-1]
     # the next capture from that channel goes to Betinum too; one with no pick at all says so
     async def nothing(images=(), text=""):
         return []
@@ -840,7 +840,7 @@ def test_a_save_to_the_wrong_tipster_can_be_undone(fresh_db, monkeypatch):
     text, kb = bot.saved_view(UID, ids, "Gamester")                    # the two Krka lines get merged
     assert db.get_bet(UID, ids[0])["group_id"]
     undo = kb.inline_keyboard[-1][0]
-    assert undo.text == "↩️ Deshacer: no son de Gamester"
+    assert undo.text == "Deshacer: no son de Gamester"
     v = bot.undo_view(UID)
     assert "3 apuestas leídas" in v["text"]                            # the log of changes
     sent, edits = [], []
@@ -854,7 +854,7 @@ def test_a_save_to_the_wrong_tipster_can_be_undone(fresh_db, monkeypatch):
     q = NS(data=undo.callback_data, from_user=NS(id=UID), message=NS(chat_id=1, reply_markup=None),
            edit_message_text=edit, answer=lambda *a, **k: asyncio.sleep(0))
     asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=B(), user_data={})))
-    assert edits[0].startswith("↩️ 3 apuestas de vuelta")
+    assert edits[0].startswith("3 apuestas otra vez por guardar")
     bets = [db.get_bet(UID, i) for i in ids]
     assert all(b["state"] == "draft" and b["tipster_id"] is None and b["group_id"] is None for b in bets)
     with db.conn() as c:
@@ -889,26 +889,25 @@ def test_long_read_is_a_summary_and_a_viewer(fresh_db, monkeypatch):
     res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="R9")] + others, text="historial")
     m = bot.batch_message(UID, res)
     t = m["text"]
-    assert "<b>5 por guardar</b>" in t and "📌 1 de <b>Gamester</b>, por su pick" in t
-    assert "❓ 4 sin pick" in t and "⚠️ 1 a revisar" in t and "#" not in t      # no list of bets
-    assert "👉 <b>Qué hacer</b>" in t and "1. ✅ Guarda la reconocida" in t
+    assert "<b>5 por guardar</b>" in t and "1 de Gamester, por su pick" in t
+    assert "4 sin pick" in t and "⚠️ 1 a revisar" in t and "#" not in t      # no list of bets
     labels = [b.text for r in m["reply_markup"].inline_keyboard for b in r]
-    assert labels[:2] == ["✅ Guardar la reconocida", "👁 Ver una a una"]
+    assert labels[:2] == ["Guardar la reconocida", "Ver una a una"]
     assert not any(l in ("Gamester", "Betinum", "BetAlert") for l in labels)       # no stray one-tap "all to X"
     # the viewer: first bet, why it is Gamester's, a button per tipster
     text, kb = _cb("v:%d:0:a" % res["batch_id"])
-    assert text.startswith("<b>1 de 5</b>") and "📌 <b>Gamester</b>, por su pick: FC Barcelona vs Atl. Madrid" in text
+    assert text.startswith("<b>1 de 5</b>") and "Pick de <b>Gamester</b>: FC Barcelona vs Atl. Madrid" in text
     first = kb.inline_keyboard[0][0]
-    assert first.text == "✅ Es de Gamester"
+    assert first.text == "Es de Gamester"
     text, kb = _cb(first.callback_data)
-    assert text.startswith("✅ #") and "<b>1 de 4</b>" in text and "❓ <b>Sin pick que encaje.</b>" in text
-    assert kb.inline_keyboard[0][0].text == "↩️ Deshacer"
+    assert text.startswith("#") and "guardada como" in text and "<b>1 de 4</b>" in text and "Sin pick." in text
+    assert kb.inline_keyboard[0][0].text == "Deshacer"
     gid = db.recent_saves(UID)[0]
     assert gid["n"] == 1
     # undo, then OddsHub for one
     text, kb = _cb(kb.inline_keyboard[0][0].callback_data)
     assert "otra vez por guardar" in text and "<b>1 de 5</b>" in text
-    oh = next(b for r in kb.inline_keyboard for b in r if b.text == "🙈 OddsHub")
+    oh = next(b for r in kb.inline_keyboard for b in r if b.text == "OddsHub")
     text, kb = _cb(oh.callback_data)
     assert "de OddsHub" in text and "<b>1 de 4</b>" in text
     # only the ones to check

@@ -143,7 +143,7 @@ def test_pasted_history_is_a_check(fresh_db, monkeypatch):
 
     ids = db.save_batch(UID, res["batch_id"], db.add_tipster(UID, "T"))
     text, kb = bot.saved_view(UID, ids, "T")
-    assert "sin cuota" in text
+    assert "Falta la cuota" in text
     assert [b.callback_data for r in kb.inline_keyboard for b in r][:-1] == ["lbo:%d" % ids[0]]
 
     # nothing missing the next time

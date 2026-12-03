@@ -263,7 +263,7 @@ def last_open(user_id):
     return dict(r) if r else None
 
 
-UNDONE, REDONE = "↩️ Deshecho: ", "🔁 Rehecho: "
+UNDONE, REDONE = "Deshecho: ", "Rehecho: "
 
 
 class UndoError(Exception):

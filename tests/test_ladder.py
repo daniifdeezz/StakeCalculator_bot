@@ -158,8 +158,8 @@ def test_batch_message_shows_what_will_be_merged(fresh_db, monkeypatch):
     res = dict(_album(monkeypatch), history=False)       # screenshots, not a pasted history
     msg = bot.batch_message(UID, res)["text"]
     assert "4 apuestas nuevas</b> → <b>3 apuestas en Bet-Analytix" in msg
-    assert "🔗 <b>Se unirán en una</b>: <b>Más de 158.5 / 160.5</b> · 20,00 € · +16,40 € · 2 líneas" in msg
-    assert msg.count("🔗") == 1
+    assert "<b>Se unirán en una</b>: <b>Más de 158.5 / 160.5</b> · 20,00 € · +16,40 € · 2 líneas" in msg
+    assert msg.count("Se unirán en una") == 1
 
 
 def test_saved_view_and_split_button(fresh_db, monkeypatch):
@@ -167,10 +167,10 @@ def test_saved_view_and_split_button(fresh_db, monkeypatch):
     res = _album(monkeypatch)
     ids = db.save_batch(UID, res["batch_id"], db.add_tipster(UID, "Stilian"))
     text, kb = bot.saved_view(UID, ids, "Stilian")
-    assert "4 guardadas para Stilian</b> → <b>3 apuestas en Bet-Analytix" in text
-    assert "🔗 <b>Unidas</b> (grupo" in text
-    assert [b.text for r in kb.inline_keyboard for b in r] == ["✂️ Separar «Más de 158.5 / 160.5»",
-                                                             "↩️ Deshacer: no son de Stilian"]
+    assert "4 guardadas como Stilian</b> → <b>3 apuestas en Bet-Analytix" in text
+    assert "<b>Unidas</b>: " in text
+    assert [b.text for r in kb.inline_keyboard for b in r] == ["Separar «Más de 158.5 / 160.5»",
+                                                             "Deshacer: no son de Stilian"]
 
 
 def test_browser_lists_group_once(fresh_db, monkeypatch):

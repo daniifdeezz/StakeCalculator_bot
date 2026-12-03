@@ -22,19 +22,19 @@ def money(v):
 
 
 def fmt_bet(b, with_id=True):
-    head = ("<b>#%d</b> " % b["id"] if with_id else "") + esc(
-        b.get("event") or "¿partido?")
     sel = esc(b.get("selection") or b.get("market_raw") or "¿selección?")
     odds = "%.2f" % b["odds"] if b.get("odds") else "¿cuota?"
     stake = money(b["stake"]) if b.get("stake") else "¿stake?"
-    line = "%s\n    %s @ %s · %s · %s" % (head, sel, odds, stake, STATUS_ES.get(b["status"], b["status"]))
+    line = "%s<b>%s</b> @ %s · %s · %s" % ("#%d " % b["id"] if with_id else "", sel, odds, stake,
+                                          STATUS_ES.get(b["status"], b["status"]))
+    line += "\n" + esc(b.get("event") or "¿partido?")
     if b.get("placed_at"):
-        line += "\n    📅 " + fmt_when(b["placed_at"])
+        line += " · " + fmt_when(b["placed_at"])
     elif b.get("kickoff"):
-        line += "\n    📅 " + fmt_when(b["kickoff"]) + " (fecha del partido)"
+        line += " · " + fmt_when(b["kickoff"]) + " (partido)"
     else:
-        line += "\n    📅 " + (fmt_when(b.get("created_at")) or "hoy") + " (cuando la mandaste)"
-    tags = ["🏦 " + esc(b["bookmaker"])] if b.get("bookmaker") else []
+        line += " · " + (fmt_when(b.get("created_at")) or "hoy") + " (envío)"
+    tags = [esc(b["bookmaker"])] if b.get("bookmaker") else []
     if b.get("clv") is not None:
         tags.append("CLV %+.1f%%" % b["clv"] + (" (cierre %.2f)" % b["closing_odds"] if b.get("closing_odds") else ""))
     if b.get("is_live"):
@@ -47,13 +47,13 @@ def fmt_bet(b, with_id=True):
         line += " · " + ", ".join(tags)
     warnings, deduced = split_reasons(b)
     if deduced:
-        line += "\n    ℹ️ " + esc(deduced_note(deduced))
+        line += "\n<i>" + esc(deduced_note(deduced)) + "</i>"
     if warnings:
-        line += "\n    ⚠️ " + esc("; ".join(warnings))
+        line += "\n⚠️ " + esc("; ".join(warnings))
     return line
 
 
-def fmt_cluster(legs, label, title="🔗 <b>Una apuesta</b>"):
+def fmt_cluster(legs, label, title="<b>Una apuesta</b>"):
     """Several bets shown as the one bet they are (or will be) in Bet-Analytix:
     a header with the merged label, total stake and result, then each line."""
     first = legs[0]
@@ -63,23 +63,23 @@ def fmt_cluster(legs, label, title="🔗 <b>Una apuesta</b>"):
     if all(p is not None for p in profits):
         result = " · %s%s" % ("+" if sum(profits) >= 0 else "", money(sum(profits)))
     out = ["%s: <b>%s</b> · %s%s · %d líneas" % (title, esc(label), money(stake), result, len(legs)),
-           "    " + esc(first.get("event") or "¿partido?")]
+           esc(first.get("event") or "¿partido?")]
     dates = [l.get("placed_at") or l.get("kickoff") for l in legs if l.get("placed_at") or l.get("kickoff")]
     if dates:
-        out.append("    📅 " + fmt_when(min(dates)))
+        out[-1] += " · " + fmt_when(min(dates))
     for l in sorted(legs, key=lambda l: (l.get("line") is None, l.get("line") or 0, l["id"])):
-        out.append("    • #%d %s @ %s · %s · %s" % (
+        out.append("  #%d %s @ %s · %s · %s" % (
             l["id"], esc(l.get("selection") or l.get("market_raw") or "?"),
             "%.2f" % l["odds"] if l.get("odds") else "¿cuota?",
             money(l["stake"]) if l.get("stake") else "¿stake?", STATUS_ES.get(l["status"], l["status"])))
     deduced_any = [l for l in legs if split_reasons(l)[1]]
     if deduced_any:
-        out.append("    ℹ️ Partido/fecha de %s tomados de otra línea del mismo partido" % ", ".join(
+        out.append("<i>Partido/fecha de %s tomados de otra línea del mismo partido</i>" % ", ".join(
             "#%d" % l["id"] for l in deduced_any))
     for l in legs:
         warnings = split_reasons(l)[0]
         if warnings:
-            out.append("    ⚠️ #%d: %s" % (l["id"], esc("; ".join(warnings))))
+            out.append("⚠️ #%d: %s" % (l["id"], esc("; ".join(warnings))))
     return "\n".join(out)
 
 

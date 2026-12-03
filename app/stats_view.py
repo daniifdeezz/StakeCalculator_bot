@@ -43,14 +43,14 @@ def summary_lines(s):
 
 
 def format_report(rep):
-    out = ["📊 <b>%s</b>" % esc(rep["name"])]
+    out = ["<b>%s</b>" % esc(rep["name"])]
     out += summary_lines(rep["total"])
     l30 = rep["last30"]
     if l30["n"] and l30["n"] != rep["total"]["n"]:
         out.append("Últimos 30 días: %s (%d apuestas, yield %+.1f%%)" % (
             signed(l30["profit"]), l30["n"], l30["yield"]))
     if rep["pending"]:
-        out.append("⏳ %d pendiente%s · %s en juego" % (
+        out.append("%d pendiente%s · %s en juego" % (
             rep["pending"], "" if rep["pending"] == 1 else "s", money(rep["at_risk"])))
     if rep["tipster_id"] is None and len(rep["tipsters"]) > 1:
         out.append("\n<b>Ranking</b>")
@@ -88,7 +88,7 @@ def keyboard(user_id, current):
             row = []
     if row:
         rows.append(row)
-    rows.append([InlineKeyboardButton(("• " if current is None else "") + "📊 Todos", callback_data="es:0")])
+    rows.append([InlineKeyboardButton(("• " if current is None else "") + "Todos", callback_data="es:0")])
     return InlineKeyboardMarkup(rows)
 
 

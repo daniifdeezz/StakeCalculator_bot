@@ -22,10 +22,10 @@ def test_a_read_is_one_action_and_can_be_undone_and_redone(fresh_db, monkeypatch
     assert act["summary"] == "2 apuestas leídas"
     u = undo.undo(UID, act["id"])
     assert db.bets_where(UID) == []
-    assert u.summary == "↩️ Deshecho: 2 apuestas leídas"
+    assert u.summary == "Deshecho: 2 apuestas leídas"
     assert undo.recent(UID)[1]["undone_at"]                 # the read is marked undone
     r = undo.undo(UID, u.id)                                # redo
-    assert r.summary == "🔁 Rehecho: 2 apuestas leídas"
+    assert r.summary == "Rehecho: 2 apuestas leídas"
     assert [b["id"] for b in db.bets_where(UID)] == res["new"]
     assert not undo.get(UID, act["id"])["undone_at"]         # the read is on again
     with pytest.raises(undo.UndoError):
@@ -81,7 +81,7 @@ def test_web_changes_say_how_to_undo_them(fresh_db, monkeypatch):
     listed = c.get("/api/undo").json()["actions"]
     assert listed[0]["summary"] == "1 eliminada" and not listed[0]["undone"]
     r = c.post("/api/undo", json={"id": int(r.headers["X-Undo-Id"])}, headers=H)
-    assert r.status_code == 200 and r.json()["summary"].startswith("↩️")
+    assert r.status_code == 200 and r.json()["summary"].startswith("Deshecho")
     assert db.get_bet(UID, res["new"][0])["state"] == "draft"
 
 
@@ -111,9 +111,9 @@ def test_bot_buttons_are_recorded_and_undone_from_the_list(fresh_db, monkeypatch
     assert "1 guardada como Gamester" in bot.undo_view(UID)["text"]
     asyncio.run(press("ud:%d" % act["id"]))
     assert db.get_bet(UID, res["new"][0])["state"] == "draft"
-    assert edits[-1].startswith("✅ ↩️ Deshecho: 1 guardada como Gamester")
+    assert edits[-1].startswith("Deshecho: 1 guardada como Gamester")
     # the undo is one action (not also recorded again as the button's own change)
-    assert [a["summary"] for a in undo.recent(UID)][:2] == ["↩️ Deshecho: 1 guardada como Gamester",
+    assert [a["summary"] for a in undo.recent(UID)][:2] == ["Deshecho: 1 guardada como Gamester",
                                                             "1 guardada como Gamester"]
 
 

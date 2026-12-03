@@ -17,7 +17,7 @@ from .ui import RESULT_CODES, esc, fmt_bet, fmt_cluster, money
 PAGE_SIZE = 8
 ICON = {"pending": "⏳", "won": "✅", "lost": "❌", "void": "↩️",
         "half_won": "½✅", "half_lost": "½❌", "cashout": "💸"}
-SECTIONS = {"p": "⏳ Pendientes", "f": "✅ Resueltas", "a": "📋 Todas"}
+SECTIONS = {"p": "Pendientes", "f": "Resueltas", "a": "Todas"}
 MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 
 
@@ -119,14 +119,14 @@ def group_view(user_id, gid):
     if not g or not legs:
         return None
     t = db.tipster(legs[0]["tipster_id"]) if legs[0].get("tipster_id") else None
-    text = fmt_cluster(legs, g["label"], "🔗 <b>Apuesta unida</b> (grupo %d)" % gid)
+    text = fmt_cluster(legs, g["label"], "<b>Apuesta unida</b> (grupo %d)" % gid)
     text += "\n    👤 %s" % esc(t["name"] if t else "sin tipster")
     text += "\n\nEn Bet-Analytix va como <b>una sola apuesta</b>. Toca una línea para cambiar su resultado."
     rows = [[InlineKeyboardButton(button_label(l), callback_data="lb:%d" % l["id"])]
             for l in sorted(legs, key=lambda l: (l.get("line") is None, l.get("line") or 0, l["id"]))]
     if service.join_candidates(user_id, legs[0]["id"]):
-        rows.append([InlineKeyboardButton("➕ Añadir otra del mismo partido", callback_data="lj:%d" % legs[0]["id"])])
-    rows.append([InlineKeyboardButton("✂️ Separar en apuestas sueltas", callback_data="lgs:%d" % gid)])
+        rows.append([InlineKeyboardButton("Añadir otra del mismo partido", callback_data="lj:%d" % legs[0]["id"])])
+    rows.append([InlineKeyboardButton("Separar en apuestas sueltas", callback_data="lgs:%d" % gid)])
     rows.append([InlineKeyboardButton("« Volver a la lista", callback_data="lv")])
     return text, InlineKeyboardMarkup(rows)
 
@@ -153,7 +153,7 @@ def list_view(user_id, st):
 
     title = [SECTIONS[st["sec"]]]
     if st["month"]:
-        title.append("📅 " + month_label(st["month"]))
+        title.append(month_label(st["month"]))
     if st["tip"]:
         t = db.tipster(st["tip"])
         title.append("👤 " + (t["name"] if t else "?"))
@@ -197,7 +197,7 @@ def list_view(user_id, st):
         rows.append(nav)
     rows.append([InlineKeyboardButton(("• " if st["sec"] == k else "") + v, callback_data="ls:" + k)
                  for k, v in SECTIONS.items()])
-    rows.append([InlineKeyboardButton("📅 Mes", callback_data="lM"),
+    rows.append([InlineKeyboardButton("Mes", callback_data="lM"),
                  InlineKeyboardButton("👤 Tipster", callback_data="lT"),
                  InlineKeyboardButton("🔍 Buscar", callback_data="lS")])
     unpriced = sum(1 for b in db.bets_where(user_id, "state='saved' AND odds IS NULL"))
@@ -227,23 +227,23 @@ def detail_view(user_id, b):
         lines.append("    📤 Exportada a Bet-Analytix")
     i = b["id"]
     rows = [
-        [InlineKeyboardButton("✅ Ganada", callback_data="lr:%d:w" % i),
-         InlineKeyboardButton("❌ Perdida", callback_data="lr:%d:l" % i),
-         InlineKeyboardButton("↩️ Nula", callback_data="lr:%d:v" % i)],
+        [InlineKeyboardButton("Ganada", callback_data="lr:%d:w" % i),
+         InlineKeyboardButton("Perdida", callback_data="lr:%d:l" % i),
+         InlineKeyboardButton("Nula", callback_data="lr:%d:v" % i)],
         [InlineKeyboardButton("½ Ganada", callback_data="lr:%d:hw" % i),
          InlineKeyboardButton("½ Perdida", callback_data="lr:%d:hl" % i),
          InlineKeyboardButton("💸 Cashout", callback_data="lr:%d:co" % i)],
     ]
     if b["status"] != "pending":
-        rows.append([InlineKeyboardButton("⏳ Volver a pendiente", callback_data="lr:%d:p" % i)])
-    rows.append([InlineKeyboardButton("✏️ %s cuota" % ("Poner" if not b.get("odds") else "Cambiar"),
+        rows.append([InlineKeyboardButton("Volver a pendiente", callback_data="lr:%d:p" % i)])
+    rows.append([InlineKeyboardButton("%s cuota" % ("Poner" if not b.get("odds") else "Cambiar"),
                                       callback_data="lbo:%d" % i)])
     rows.append([InlineKeyboardButton("👤 Cambiar tipster", callback_data="lbt:%d" % i),
-                 InlineKeyboardButton("🗑 Borrar", callback_data="lbd:%d" % i)])
+                 InlineKeyboardButton("Borrar", callback_data="lbd:%d" % i)])
     if b.get("group_id"):
         rows.append([InlineKeyboardButton("« Volver a la apuesta unida", callback_data="lg:%d" % b["group_id"])])
     elif service.join_candidates(user_id, i):
-        rows.append([InlineKeyboardButton("🔗 Unir con otra del mismo partido", callback_data="lj:%d" % i)])
+        rows.append([InlineKeyboardButton("Unir con otra del mismo partido", callback_data="lj:%d" % i)])
     rows.append([InlineKeyboardButton("« Volver a la lista", callback_data="lv")])
     return "\n".join(lines), InlineKeyboardMarkup(rows)
 
@@ -256,7 +256,7 @@ def join_view(user_id, bet_id):
     rows.append([InlineKeyboardButton("« Volver", callback_data=back)])
     what = ("la apuesta unida «%s»" % esc(db.get_group(user_id, b["group_id"])["label"])
             if b.get("group_id") else "la #%d" % bet_id)
-    return ("🔗 <b>¿Con cuál unes %s?</b>\nApuestas del mismo partido (%s). Al unirlas pasan a ser una sola "
+    return ("<b>¿Con cuál unes %s?</b>\nApuestas del mismo partido (%s). Al unirlas pasan a ser una sola "
             "apuesta en Bet-Analytix, con el tipster de la que elijas." % (what, esc(b["event"])),
             InlineKeyboardMarkup(rows))
 
@@ -356,7 +356,7 @@ async def on_browse(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "lti":
         state(context, tip=int(parts[1]) or None, page=0)
     elif op == "lM":
-        await _edit(q, "📅 <b>Elige un mes</b>", month_picker(user_id))
+        await _edit(q, "<b>Elige un mes</b>", month_picker(user_id))
         return
     elif op == "lT":
         rows, back = tipster_picker(user_id, "lti", "lv")
@@ -387,7 +387,7 @@ async def on_browse(update: Update, context: ContextTypes.DEFAULT_TYPE):
             gid, f, label = service.make_group(user_id, others + [bet_id], allow_approx=True,
                                                align_tipster=True, force=True)
         except ValueError as e:
-            await _edit(q, "❌ %s" % esc(str(e)), InlineKeyboardMarkup(
+            await _edit(q, esc(str(e)), InlineKeyboardMarkup(
                 [[InlineKeyboardButton("« Volver", callback_data="lb:%d" % bet_id)]]))
             return
         await _edit(q, *group_view(user_id, gid))
@@ -396,7 +396,7 @@ async def on_browse(update: Update, context: ContextTypes.DEFAULT_TYPE):
         g = db.get_group(user_id, int(parts[1]))
         n = db.ungroup(user_id, int(parts[1]))
         text, kb = list_view(user_id, st)
-        note = ("✂️ «%s» separada en %d apuestas sueltas (no se volverán a unir solas).\n\n"
+        note = ("«%s» separada en %d apuestas sueltas (no se volverán a unir solas).\n\n"
                 % (esc(g["label"]), n)) if g and n else ""
         await _edit(q, note + text, kb)
         return
@@ -424,14 +424,14 @@ async def on_browse(update: Update, context: ContextTypes.DEFAULT_TYPE):
             service.set_tipster(user_id, bet_id, int(parts[2]))
             b = db.get_bet(user_id, bet_id)
         elif op == "lbd":
-            await _edit(q, fmt_bet(b) + "\n\n🗑 <b>¿Seguro que la borras?</b>", InlineKeyboardMarkup([[
+            await _edit(q, fmt_bet(b) + "\n\n<b>¿Seguro que la borras?</b>", InlineKeyboardMarkup([[
                 InlineKeyboardButton("Sí, borrar", callback_data="lbD:%d" % bet_id),
                 InlineKeyboardButton("No", callback_data="lb:%d" % bet_id)]]))
             return
         elif op == "lbD":
             service.discard_bets(user_id, [bet_id])
             text, kb = list_view(user_id, st)
-            await _edit(q, "🗑 Borrada la #%d.\n\n%s" % (bet_id, text), kb)
+            await _edit(q, "Borrada la #%d.\n\n%s" % (bet_id, text), kb)
             return
         text, kb = detail_view(user_id, b)
         await _edit(q, text, kb)
