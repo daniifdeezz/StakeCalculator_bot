@@ -88,6 +88,13 @@ CREATE TABLE IF NOT EXISTS picks (
 );
 CREATE INDEX IF NOT EXISTS picks_user_time ON picks (user_id, posted_at);
 -- Which tipster each Telegram channel belongs to (asked once).
+CREATE TABLE IF NOT EXISTS book_rules (          -- how a bookmaker's whole-line handicap works
+    user_id INTEGER NOT NULL,
+    book TEXT NOT NULL,
+    hcap TEXT NOT NULL,                             -- euro (3 outcomes: -1 = -1.5) | asian (push)
+    PRIMARY KEY (user_id, book)
+);
+
 CREATE TABLE IF NOT EXISTS channels (
     user_id INTEGER NOT NULL,
     title TEXT NOT NULL,
@@ -565,6 +572,17 @@ def count_live(user_id):
     with conn() as c:
         return c.execute("SELECT COUNT(*) FROM bets WHERE user_id=? AND state NOT IN ('discarded','oddshub')",
                          (user_id,)).fetchone()[0]
+
+
+def book_rules(user_id):
+    with conn() as c:
+        return {r["book"]: r["hcap"] for r in c.execute("SELECT book, hcap FROM book_rules WHERE user_id=?", (user_id,))}
+
+
+def set_book_rule(user_id, book, hcap):
+    with conn() as c:
+        c.execute("INSERT INTO book_rules (user_id, book, hcap) VALUES (?,?,?) "
+                  "ON CONFLICT(user_id, book) DO UPDATE SET hcap=excluded.hcap", (user_id, book, hcap))
 
 
 def live_before(user_id, cutoff):

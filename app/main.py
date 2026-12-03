@@ -25,6 +25,9 @@ async def lifespan(app: FastAPI):
     if not BOT_TOKEN:
         raise RuntimeError("Falta la variable BOT_TOKEN")
     db.init()
+    fixed = service.fix_handicaps()
+    if fixed:
+        log.info("Betfair handicaps moved to their Asian line (-1 -> -1.5): %d", fixed)
     dropped = service.drop_ticket_copies()
     if dropped:
         log.info("discarded %d copies of bets already stored (same reference)", dropped)

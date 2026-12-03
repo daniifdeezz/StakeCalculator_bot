@@ -283,6 +283,7 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
         res = await service.ingest(uid, images=images, text="\n\n".join(texts), source="web", note=note)
     except ExtractError as e:
         raise HTTPException(502, "No he podido leerlo: %s" % e)
+    out["ask_hcap"] = sorted(res.get("ask_hcap") or {})
     out.update({"new": len(res["new"]), "updated": len(res["updated"]),
                 "dups": res["dups"], "failed": res["failed"], "batch_id": res["batch_id"]})
     return out

@@ -61,6 +61,53 @@ def book_from_ticket(ticket):
     return None
 
 
+def fmt_hcap(x):
+    return ("%+.2f" % x).rstrip("0").rstrip(".")
+
+
+# How each bookmaker's whole-line handicap works, as the user told it: Betfair's
+# plain "Hándicap" has three outcomes ("Real Madrid -1" wins only by two or
+# more, the same as Asian -1.5: a one-goal win is the draw outcome, not a push);
+# Winamax's "-1" is a true Asian -1. Any other bookmaker is asked once.
+HCAP_PRESETS = {"Betfair": "euro", "Winamax": "asian"}
+
+
+def bet_book(b):
+    return b.get("bookmaker") or book_from_ticket(b.get("ticket_id"))
+
+
+def whole_line_handicap(b):
+    """A team handicap on a whole line (-1, +2, 0) read as Asian, not from a
+    market that says it is Asian: it depends on the bookmaker what it means."""
+    line = b.get("line")
+    return (b.get("market_type") == "ASIAN_HANDICAP" and line is not None
+            and b.get("team_side") in ("home", "away") and abs(line - round(line)) < 1e-9
+            and not re.search(r"asi[aá]t|asian", b.get("market_raw") or "", re.I))
+
+
+def betfair_handicap(b, bookmaker=None):
+    """Betfair's rule (HCAP_PRESETS) on one bet; True when it changed b."""
+    if (bookmaker or bet_book(b)) != "Betfair" or not whole_line_handicap(b):
+        return False
+    to_three_way(b)
+    return True
+
+
+def to_three_way(b):
+    """A whole-line handicap of a 3-outcome market as its Asian equivalent,
+    half a goal further: -1 -> -1.5, +1 -> +0.5, 0 -> -0.5."""
+    line = b["line"]
+    new = line - 0.5
+    sel = b.get("selection") or ""
+    printed = fmt_hcap(line)
+    shown = re.sub(r"(?<![\d.])[-+]?%s(?![\d.])" % re.escape(printed.lstrip("+-")),
+                   fmt_hcap(new), sel, count=1) if sel else ""
+    b["line"] = new
+    b["selection"] = ((shown if shown != sel else (sel + " " + fmt_hcap(new)).strip())
+                      + " (%s %s)" % (bet_book(b) or "casa", printed))[:200]
+    b["dedup_key"] = dedup_key(b)
+
+
 def split_event(event):
     """('home', 'away') from 'Home vs Away' / 'Home - Away'."""
     parts = re.split(r"\s+(?:vs\.?|v|-|–)\s+", event or "", maxsplit=1)

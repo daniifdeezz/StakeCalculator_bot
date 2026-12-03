@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db
-from .betlogic import book_from_ticket, clean_extracted, dedup_key, norm_text, realized_profit
+from .betlogic import (HCAP_PRESETS, bet_book, book_from_ticket, clean_extracted, to_three_way,
+                       whole_line_handicap, dedup_key, norm_text, realized_profit)
 from .config import now_local
 from .equivalence import Fit, axis_of, fit, fit_label, fmt_line
 from .export_betanalytix import bet_month, bet_row, build_csv, group_row, safe_filename
@@ -102,12 +103,16 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         failed += f
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
+    ask_hcap = {}                                      # bookmaker -> a bet: how is its handicap?
     srcs = [r.get("_src") for r in raw]
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
     for b, r in zip(cleaned, raw):
         # the extension says where it copied from; failing that, the shape of
         # the reference does ("O/14203801/0002512" is Betfair's)
         b["bookmaker"] = r.get("_book") or book_from_ticket(b["ticket_id"])
+        book = apply_hcap_rule(user_id, b)             # Betfair "-1" (3 outcomes) is -1.5
+        if book:
+            ask_hcap.setdefault(book, b.get("selection") or "")
     older = 0
     if since:
         keep = [i for i, b in enumerate(cleaned) if not (b["placed_at"] and b["placed_at"][:10] < since)]
@@ -170,6 +175,7 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
             "dups": dups, "failed": failed, "history": bool(text and text.strip()) and not images,
             "since": since, "older": older, "unreadable": unreadable, "waiting": sorted(waiting),
+            "ask_hcap": ask_hcap,
             "known": {names.get(t, "?"): n for t, n in sorted(known.items(), key=lambda x: -x[1])}}
 
 
@@ -532,6 +538,62 @@ def restore_bets(user_id, bet_ids):
         done.append(i)
     auto_merge(user_id, [i for i in done if db.get_bet(user_id, i)["state"] == "saved"])
     return done, skipped
+
+
+def hcap_rule(user_id, book):
+    """'euro' | 'asian' | None (not known yet: ask)."""
+    return db.book_rules(user_id).get(book) or HCAP_PRESETS.get(book) if book else None
+
+
+def apply_hcap_rule(user_id, b):
+    """Read the bet's whole-line handicap as its bookmaker means it. Returns
+    the bookmaker's name when it has to be asked first, else None."""
+    if not whole_line_handicap(b):
+        return None
+    book = bet_book(b)
+    rule = hcap_rule(user_id, book)
+    if rule == "euro":
+        to_three_way(b)
+    return book if book and not rule else None
+
+
+def set_hcap_rule(user_id, book, rule):
+    """The user's answer for a bookmaker; its stored bets follow it. Returns
+    how many bets changed."""
+    db.set_book_rule(user_id, book, rule)
+    return fix_handicaps(user_id) if rule == "euro" else 0
+
+
+def unknown_hcap_books(user_id):
+    """{bookmaker: a bet's selection} with whole-line handicaps and no rule yet."""
+    out = {}
+    for b in db.bets_where(user_id, "market_type='ASIAN_HANDICAP' AND state!='discarded'"):
+        book = bet_book(b)
+        if book and whole_line_handicap(b) and not hcap_rule(user_id, book):
+            out.setdefault(book, b.get("selection") or "")
+    return out
+
+
+def fix_handicaps(user_id=None):
+    """Stored whole-line handicaps of the bookmakers whose handicap has three
+    outcomes: the same correction as when reading them, once (afterwards the
+    line is no longer whole). Merged bets they are in are recomputed. Returns
+    how many changed."""
+    with db.conn() as c:
+        users = [user_id] if user_id else [r[0] for r in c.execute("SELECT DISTINCT user_id FROM bets")]
+    n = 0
+    for u in users:
+        groups = set()
+        for b in db.bets_where(u, "market_type='ASIAN_HANDICAP' AND state!='discarded'"):
+            if whole_line_handicap(b) and hcap_rule(u, bet_book(b)) == "euro":
+                to_three_way(b)
+                db.update_bet(u, b["id"], line=b["line"], selection=b["selection"], dedup_key=b["dedup_key"])
+                n += 1
+                if b.get("group_id"):
+                    groups.add(b["group_id"])
+        for gid in groups:
+            rebuild_group(u, gid)
+    return n
 
 
 def drop_ticket_copies():

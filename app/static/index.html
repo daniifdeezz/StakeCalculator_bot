@@ -700,6 +700,7 @@ $("#read-btn").addEventListener("click", async () => {
     if (r.updated) parts.push(`${r.updated} actualizada(s)`);
     if (r.dups) parts.push(`${r.dups} ya registrada(s)`);
     if (r.failed) parts.push(`⚠️ ${r.failed} parte(s) sin leer: vuelve a subirlas`);
+    if ((r.ask_hcap || []).length) parts.push(`❓ ¿Cómo es el hándicap de ${esc(r.ask_hcap.join(", "))}? Contéstalo en el bot con /handicap`);
     if (oh) parts.unshift(`📈 OddsHub: ${oh.rows} leída(s) · 🙈 no se guardan aquí, solo las recuerdo para no preguntarte por ellas al pegar el historial`);
     flash($("#import-msg"), parts.join(" · "));
     pickedFiles = []; addFiles([]); $("#paste").value = "";

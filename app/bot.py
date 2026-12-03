@@ -68,6 +68,7 @@ HELP = (
     "/borrar 12 — eliminar una apuesta\n"
     "/tipsters, /nuevotipster Nombre, /borrartipster Nombre\n"
     "<code>/estadisticas pepe</code> — solo un tipster\n"
+    "/handicap — cómo es el hándicap de línea entera de cada casa (Betfair -1 = -1.5)\n"
     "/backup — copia de la base de datos\n"
     "/borrartodo — borrar todas las apuestas y empezar de cero (pide confirmación y te manda antes una copia)"
 )
@@ -133,6 +134,43 @@ async def _process(context, chat_id, user_id, images=(), text="", source="telegr
         await status.edit_text("❌ Error inesperado al leer. Inténtalo otra vez.")
         return
     await status.edit_text(**batch_message(user_id, res), parse_mode=ParseMode.HTML)
+    for book, example in (res.get("ask_hcap") or {}).items():
+        await context.bot.send_message(chat_id, parse_mode=ParseMode.HTML, **hcap_question(book, example))
+
+
+# ── how each bookmaker's handicap works ─────────────────────────────────
+
+def hcap_question(book, example=""):
+    """Asked once per bookmaker, the first time a whole-line handicap
+    ("Real Madrid -1") comes from it."""
+    return {"text": ("❓ <b>%s</b>%s\n¿Cómo es su hándicap de línea entera?\n"
+                     "• <b>3 opciones</b> (hay empate): «-1» gana solo por 2 o más, como -1.5\n"
+                     "• <b>Asiático</b>: si gana por 1, se devuelve\n"
+                     "<i>Te lo pregunto solo esta vez para esta casa (cámbialo con /handicap).</i>") % (
+                         esc(book), ": «%s»" % esc(example) if example else ""),
+            "reply_markup": InlineKeyboardMarkup([[
+                InlineKeyboardButton("3 opciones (-1 = -1.5)", callback_data=("hc:e:" + book)[:64]),
+                InlineKeyboardButton("Asiático", callback_data=("hc:a:" + book)[:64])]])}
+
+
+def handicap_view(user_id):
+    rules = dict(service.HCAP_PRESETS, **db.book_rules(user_id))
+    pending = service.unknown_hcap_books(user_id)
+    lines = ["⚖️ <b>Hándicap de línea entera por casa</b>"]
+    kb = []
+    for book in sorted(set(rules) | set(pending)):
+        rule = rules.get(book)
+        lines.append("• <b>%s</b>: %s" % (esc(book), "3 opciones (-1 = -1.5)" if rule == "euro"
+                                           else "asiático" if rule == "asian" else "❓ sin decir"))
+        kb.append([InlineKeyboardButton("%s: 3 opciones" % book[:20], callback_data=("hc:e:" + book)[:64]),
+                   InlineKeyboardButton("%s: asiático" % book[:20], callback_data=("hc:a:" + book)[:64])])
+    lines.append("\n<i>Con «3 opciones», «Real Madrid -1» se guarda como -1.5 y «Empate (-1)» como el "
+                 "europeo: juntos son el asiático -1. Cambiar a asiático no deshace lo ya corregido.</i>")
+    return {"text": "\n".join(lines), "reply_markup": InlineKeyboardMarkup(kb)}
+
+
+async def cmd_handicap(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await reply(update.message, **handicap_view(update.message.from_user.id))
 
 
 def plural(n, word):
@@ -1015,6 +1053,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.edit_message_text("Ya estaban guardadas o descartadas.")
             return
         await _after_save(context, q.message.chat_id, user_id, saved, db.tipster(tid)["name"], query=q)
+    elif op == "hc":                     # how this bookmaker's whole-line handicap works
+        book, rule = data.split(":", 2)[2], {"e": "euro", "a": "asian"}[parts[1]]
+        n = service.set_hcap_rule(user_id, book, rule)
+        await q.edit_message_text(
+            ("✅ <b>%s</b>: hándicap de 3 opciones. «-1» = -1.5%s." % (
+                esc(book), " · %s corregida%s" % (plural(n, "apuesta"), "" if n == 1 else "s") if n else "")
+             if rule == "euro" else "✅ <b>%s</b>: hándicap asiático. No cambia nada." % esc(book)),
+            parse_mode=ParseMode.HTML)
     elif op == "bs":                     # the bets a pick explains -> that pick's tipster
         await _save_recognised(context, q, user_id, int(parts[1]))
     elif op == "pq":                     # the channel of pick X is tipster T's
@@ -1370,7 +1416,7 @@ COMMANDS = [
     ("estadisticas", "Estadísticas por tipster y canal"), ("web", "Abrir el panel web"),
     ("apuestas", "Buscador de apuestas"), ("pendientes", "Apuestas pendientes"),
     ("buscar", "Buscar por equipo o selección"),
-    ("exportar", "CSV para Bet-Analytix"), ("unir", "Juntar apuestas (EH+EH = AH)"),
+    ("exportar", "CSV para Bet-Analytix"), ("handicap", "Cómo es el hándicap de cada casa"), ("unir", "Juntar apuestas (EH+EH = AH)"),
     ("separar", "Deshacer un grupo"), ("editar", "Corregir una apuesta"),
     ("borrar", "Eliminar una apuesta"), ("tipsters", "Ver tipsters"),
     ("nuevotipster", "Crear tipster"), ("borrartipster", "Archivar tipster"),
@@ -1387,7 +1433,7 @@ def build_application(token, updater=True):
     app = builder.build()
     app.add_handler(TypeHandler(Update, access_gate), group=-1)
     for name, fn in [("start", cmd_start), ("ayuda", cmd_start), ("pendientes", browse.cmd_pending),
-                     ("apuestas", browse.cmd_bets), ("buscar", browse.cmd_search), ("exportar", cmd_export), ("editar", cmd_edit),
+                     ("apuestas", browse.cmd_bets), ("buscar", browse.cmd_search), ("exportar", cmd_export), ("handicap", cmd_handicap), ("editar", cmd_edit),
                      ("borrar", cmd_delete), ("unir", cmd_join), ("separar", cmd_split),
                      ("tipsters", cmd_tipsters), ("nuevotipster", cmd_add_tipster),
                      ("borrartipster", cmd_del_tipster), ("estadisticas", stats_view.cmd_stats),

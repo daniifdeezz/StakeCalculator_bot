@@ -473,3 +473,102 @@ def test_oddshub_button_never_takes_a_bet_with_a_pick(fresh_db, monkeypatch):
     assert db.bets_where(UID, "event='Lakers vs Celtics'")[0]["state"] == "oddshub"
     assert out[0] is not None and not any((b.callback_data or "").startswith("bk:")
                                           for row in out[0].inline_keyboard for b in row)
+
+
+KRKA_PICK = {"home": "Krka", "away": "Cedevita Olimpija", "market": "Krka Handicap -1.5", "line": -1.5,
+             "odds": 1.95, "sport": "Basketball", "date": None}
+
+
+def krka(line, ticket, **kw):
+    return dict(raw_bet(event="Krka vs Cedevita Olimpija", home="Krka", away="Cedevita Olimpija", sport="Basketball",
+                        market_raw="Apuestas con hándicap", market_type="ASIAN_HANDICAP", team_side="home",
+                        line=line, selection="Krka %+g" % line, odds=1.9, stake=10, placed_at="2026-12-02 15:10",
+                        ticket_id=ticket), _book="Betfair", **kw)
+
+
+def test_two_lines_of_one_alert_go_to_its_tipster_and_merge(fresh_db, monkeypatch):
+    from types import SimpleNamespace as NS
+    pick("BetAlert", "Line Divergence", "2026-12-02 15:00", KRKA_PICK)
+    # Betfair prints its 3-outcome handicap as -1 / -2: really -1.5 / -2.5
+    res = _ingest(monkeypatch, [krka(-1, "O/1/1"), krka(-2, "O/1/2")])
+    bets = [db.get_bet(UID, i) for i in res["new"]]
+    assert sorted(b["line"] for b in bets) == [-2.5, -1.5]
+    assert bets[0]["selection"].endswith("(Betfair -1)") or bets[1]["selection"].endswith("(Betfair -1)")
+    s = picks.suggestions(UID, bets)
+    assert all(s[b["id"]]["sure"] for b in bets)
+    clusters = bot.service.preview_clusters(UID, res["new"])
+    assert len(clusters) == 1 and len(clusters[0]) == 2                # one bet in Bet-Analytix
+    m = bot.batch_message(UID, res)
+    assert "Reconocidas por tus picks: 1 de 1</b> (BetAlert 1)" in m["text"]
+    edits = []
+
+    async def edit(text, **kw):
+        edits.append(text)
+
+    async def send(*a, **k):
+        pass
+    q = NS(data="bs:%d" % res["batch_id"], from_user=NS(id=UID), message=NS(chat_id=1), edit_message_text=edit,
+           answer=lambda *a, **k: asyncio.sleep(0))
+    asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=NS(send_message=send), user_data={})))
+    saved = [db.get_bet(UID, i) for i in res["new"]]
+    assert all(b["state"] == "saved" and b["channel"] == "Line Divergence" for b in saved)
+    assert saved[0]["group_id"] and saved[0]["group_id"] == saved[1]["group_id"]
+
+
+def test_betfair_handicap_rules():
+    from app.betlogic import betfair_handicap
+    def conv(book, line, raw=None, side="home", mt="ASIAN_HANDICAP"):
+        b = clean_extracted(raw_bet(market_type=mt, team_side=side, line=line, selection="Equipo %+g" % line,
+                                    market_raw=raw))
+        betfair_handicap(b, book)
+        return b["line"]
+    assert conv("Betfair", -1) == -1.5 and conv("Betfair", 1) == 0.5 and conv("Betfair", 0) == -0.5
+    assert conv("Betfair", -1, raw="Hándicap asiático") == -1             # a real Asian line stays
+    assert conv("Winamax", -1) == -1 and conv("Betfair", -1.5) == -1.5 and conv("Betfair", -1.25) == -1.25
+    assert conv(None, -1) == -1                                         # unknown bookmaker: untouched
+
+
+def test_stored_betfair_handicaps_are_fixed_once(fresh_db):
+    b = clean_extracted(raw_bet(market_type="ASIAN_HANDICAP", team_side="home", line=-1, selection="Krka -1",
+                                ticket_id="O/14203801/0000123"))
+    bid = db.insert_bet(UID, db.new_batch(UID, "t"), b)
+    assert service.fix_handicaps() == 1
+    assert db.get_bet(UID, bid)["line"] == -1.5 and service.fix_handicaps() == 0
+
+
+def test_unknown_bookmaker_handicap_is_asked_once(fresh_db, monkeypatch):
+    from types import SimpleNamespace as NS
+    row = lambda line, t: dict(krka(line, t), _book="Codere")
+    res = _ingest(monkeypatch, [row(-1, "C1")])
+    assert res["ask_hcap"] == {"Codere": "Krka -1"}
+    assert db.get_bet(UID, res["new"][0])["line"] == -1                # left as read until answered
+    m = bot.hcap_question("Codere", "Krka -1")
+    data = m["reply_markup"].inline_keyboard[0][0].callback_data
+    assert data == "hc:e:Codere"
+    edits = []
+
+    async def edit(text, **kw):
+        edits.append(text)
+    q = NS(data=data, from_user=NS(id=UID), message=NS(chat_id=1), edit_message_text=edit,
+           answer=lambda *a, **k: asyncio.sleep(0))
+    asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=None, user_data={})))
+    assert "1 apuesta corregida" in edits[0]
+    assert db.get_bet(UID, res["new"][0])["line"] == -1.5                # the stored one follows the answer
+    again = _ingest(monkeypatch, [row(-2, "C2")])
+    assert again["ask_hcap"] == {} and db.get_bet(UID, again["new"][0])["line"] == -2.5
+    assert service.unknown_hcap_books(UID) == {}
+    service.set_hcap_rule(UID, "Sportium", "asian")
+    sp = _ingest(monkeypatch, [dict(krka(-1, "S1"), _book="Sportium")])
+    assert sp["ask_hcap"] == {} and db.get_bet(UID, sp["new"][0])["line"] == -1
+
+
+def test_three_way_minus_one_and_its_draw_make_asian_minus_one(fresh_db, monkeypatch):
+    res = _ingest(monkeypatch, [
+        dict(krka(-1, "O/1/7"), odds=2.5, stake=15, event="Real Madrid vs Getafe", home="Real Madrid", away="Getafe",
+             sport="Football", selection="Real Madrid -1"),
+        dict(raw_bet(event="Real Madrid vs Getafe", home="Real Madrid", away="Getafe", market_type="EURO_HANDICAP",
+                     team_side="draw", home_handicap=-1, line=None, selection="Empate (Real Madrid -1)",
+                     odds=4.0, stake=5, placed_at="2026-12-02 15:11", ticket_id="O/1/8"), _book="Betfair")])
+    db.save_batch(UID, res["batch_id"], picks.tipster_named(UID, "Gamester"))
+    gid, f, label = service.make_group(UID, res["new"], allow_approx=False)
+    assert "-1" in label and "1.5" not in label and abs(f.odds - 1.875) < 1e-3 and abs(f.stake - 20) < 1e-6

@@ -106,6 +106,15 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   - **Por canal:** cada apuesta reconocida recuerda de qué canal venía. En
     Estadísticas (bot y web) sale la tabla «Por canal», para ver qué canales
     de BetAlert te dan dinero.
+- **Hándicap de línea entera según la casa:** en Betfair el «Hándicap» normal
+  tiene 3 opciones: «Real Madrid -1» solo gana por 2 o más, así que se guarda
+  como **-1.5** («Real Madrid -1.5 (Betfair -1)»); su «Empate (-1)» es el
+  europeo, y juntos (/unir, o la sugerencia 🔗) son el asiático -1. En Winamax
+  «-1» es asiático (si gana por 1, se devuelve). Con cualquier otra casa, la
+  primera vez que sale un hándicap de línea entera el bot pregunta cómo es
+  («3 opciones» o «Asiático») y lo recuerda; al contestar corrige también las
+  ya guardadas. `/handicap` lo muestra y lo cambia. Los mercados que dicen
+  «asiático» no se tocan.
 - `/exportar` → un CSV por tipster y mes (solo las resueltas que no habías exportado). `/exportar todo`, `/exportar oct`.
   Un solo tipster: `/exportar Gamester`, `/exportar Gamester todo`, `/exportar BetAlert oct` (en la web, el selector de tipster).
 - La **fecha** guardada es la de la apuesta (sale en cada tarjeta con 📅).
