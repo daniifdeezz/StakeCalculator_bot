@@ -110,6 +110,9 @@ def oddshub_message(user_id, res):
     return "\n".join(lines)
 
 
+_READ_LOCKS = {}                 # user id -> asyncio.Lock: that user's reads, one after another
+
+
 async def _process(context, chat_id, user_id, images=(), text="", source="telegram", note=""):
     from . import oddshub
     if text and not images and oddshub.looks_like(text):
@@ -122,14 +125,23 @@ async def _process(context, chat_id, user_id, images=(), text="", source="telegr
         await context.bot.send_message(chat_id, oddshub_message(user_id, res), parse_mode=ParseMode.HTML)
         return
     pieces = len(chunk_text(text)) if text else 0
+    reading = ("⏳ Leyendo el historial (%d partes, puede tardar un poco)…" % pieces
+               if pieces > 1 else "⏳ Leyendo…")
+    lock = _READ_LOCKS.setdefault(user_id, asyncio.Lock())
+    busy = lock.locked()
     status = await context.bot.send_message(
-        chat_id, "⏳ Leyendo el historial (%d partes, puede tardar un poco)…" % pieces
-        if pieces > 1 else "⏳ Leyendo…")
+        chat_id, "⏳ En cola: primero termino de leer lo que mandaste antes." if busy else reading)
     mid = getattr(status, "message_id", None)
     if mid:
         db.reading_start(chat_id, mid)
     try:
-        await _read_and_answer(context, status, chat_id, user_id, images, text, source, note)
+        # one read at a time per user (two histories sent together are read in
+        # turn, so the second sees what the first stored); the bot keeps
+        # answering everything else meanwhile (concurrent updates)
+        async with lock:
+            if busy:
+                await status.edit_text(reading)
+            await _read_and_answer(context, status, chat_id, user_id, images, text, source, note)
     finally:
         if mid:
             db.reading_end(chat_id, mid)
@@ -1465,7 +1477,9 @@ COMMANDS = [
 
 
 def build_application(token, updater=True):
-    builder = Application.builder().token(token)
+    # updates are handled concurrently: a history that takes minutes to read
+    # doesn't hold back buttons, picks or the next message
+    builder = Application.builder().token(token).concurrent_updates(True)
     if not updater:
         builder = builder.updater(None)
     app = builder.build()

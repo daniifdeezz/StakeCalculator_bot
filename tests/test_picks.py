@@ -797,3 +797,36 @@ def test_a_read_cut_by_a_restart_says_so(fresh_db):
     asyncio.run(bot.tell_cut_readings(NS(bot=B())))
     assert [(c, m) for c, m, _ in edited] == [(1, 55)] and "reinició" in edited[0][2]
     assert db.readings_cut() == []
+
+
+def test_two_histories_sent_together_are_read_one_after_another(fresh_db, monkeypatch):
+    order, texts = [], []
+
+    async def slow_ingest(user_id, images=(), text="", source="", note=""):
+        order.append(("start", text))
+        await asyncio.sleep(0.05)
+        order.append(("end", text))
+        return {"new": [], "updated": [], "dups": 0, "failed": 0, "batch_id": 1}
+
+    class Status:
+        def __init__(self, t):
+            texts.append(t)
+            self.message_id = len(texts)
+
+        async def edit_text(self, text=None, **kw):
+            texts.append(text)
+
+    class Bot:
+        async def send_message(self, chat_id, text, **kw):
+            return Status(text)
+    monkeypatch.setattr(service, "ingest", slow_ingest)
+    ctx = NS(bot=Bot())
+
+    async def both():
+        await asyncio.gather(bot._process(ctx, 1, UID, text="Betfair " + "1" * 40),
+                             bot._process(ctx, 1, UID, text="Winamax " + "2" * 40))
+    asyncio.run(both())
+    assert [o[0] for o in order] == ["start", "end", "start", "end"]          # never both at once
+    assert any("En cola" in t for t in texts if t) and db.readings_cut() == []
+    assert bot.build_application("1:x", updater=False).update_processor.max_concurrent_updates > 1
+    bot._READ_LOCKS.clear()
