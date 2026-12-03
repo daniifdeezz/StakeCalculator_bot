@@ -88,23 +88,21 @@ async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ── ingest ──────────────────────────────────────────────────────────────
 
 def oddshub_message(user_id, res):
-    """Summary of an OddsHub import."""
-    new = [db.get_bet(user_id, i) for i in res["new"]]
+    """Summary of an OddsHub import: its bets are only remembered, not kept."""
     lines = ["📈 <b>OddsHub</b>: %s leídas" % plural(res["rows"], "apuesta")]
     parts = []
     if res["new"]:
-        parts.append("➕ %d guardada%s como <b>%s</b>" % (len(res["new"]), "" if len(res["new"]) == 1 else "s", esc(res["tipster"])))
-    if res["dups"]:
-        parts.append("✅ %d ya las tenías" % res["dups"])
-    if res["updated"]:
-        parts.append("🔄 %d con resultado actualizado" % len(res["updated"]))
+        parts.append("🙈 %d nueva%s" % (len(res["new"]), "" if len(res["new"]) == 1 else "s"))
+    known = res["dups"] + len(res["updated"])
+    if known:
+        parts.append("%d ya las conocía" % known)
     lines.append(" · ".join(parts) or "Nada nuevo.")
-    clvs = [b["clv"] for b in new if b and b.get("clv") is not None]
-    if clvs:
-        lines.append("CLV medio de las nuevas: %+.2f%%" % (sum(clvs) / len(clvs)))
-    if res.get("merged"):
-        lines.append("🔗 %d unidas con otras líneas del mismo partido" % len(res["merged"]))
-    lines.append("Con su casa, cuota de cierre y CLV. Van al CSV de Bet-Analytix (columna Closing) con /exportar.")
+    if res.get("claimed"):
+        n = len(res["claimed"])
+        lines.append("📥 %s que esperaba%s tipster era%s de OddsHub: ya no te las pregunto." % (
+            plural(n, "apuesta"), "" if n == 1 else "n", "" if n == 1 else "n"))
+    lines.append("<i>No se guardan aquí (ni en estadísticas ni en /exportar): solo las recuerdo para "
+                 "reconocerlas cuando pegues el historial.</i>")
     return "\n".join(lines)
 
 
@@ -277,8 +275,8 @@ def batch_message(user_id, res):
         parts.append("\n¿De qué tipster %s?" % ("es" if len(bets) == 1 else "son"))
     unknown = len(clusters) - len(sure)
     if unknown:
-        parts.append("<i>¿Alguna es de OddsHub? No hace falta asignarla: pulsa ⏳ y, cuando me mandes el CSV de "
-                     "OddsHub, las suyas se guardan solas.</i>")
+        parts.append("<i>¿%s de OddsHub? Pulsa 🙈: no se guardan aquí, solo las recuerdo para no volver a "
+                     "preguntarte.</i>" % ("Las demás son" if sure else "Son"))
     if len(clusters) > 8:
         parts.append("<i>Si son de tipsters distintos, es más cómodo asignarlos en la tabla de /web.</i>")
     extra = [[InlineKeyboardButton("➕ Nuevo tipster", callback_data="bn:%d" % bid)]]
@@ -287,7 +285,7 @@ def batch_message(user_id, res):
         last.insert(0, InlineKeyboardButton("📝 Uno a uno", callback_data="b1:%d" % bid))
     extra.append(last)
     if unknown:
-        extra.append([InlineKeyboardButton("⏳ Dejar %s para OddsHub" % ("las demás" if sure else "estas"),
+        extra.append([InlineKeyboardButton("🙈 %s de OddsHub" % ("Las demás son" if sure else "Son"),
                                            callback_data="bk:%d" % bid)])
     kb = tipster_keyboard(user_id, "bt:%d" % bid, extra)
     if sure:
@@ -805,6 +803,14 @@ def saved_view(user_id, saved_ids, tipster_name):
 async def _after_save(context, chat_id, user_id, saved_ids, tipster_name, query=None):
     """Show what was saved, grouped (editing the tipster message when there
     is one), then offer any exact Asian-line combination left."""
+    if (tipster_name or "").lower() == db.OUTSIDE:  # not kept here, only remembered
+        text = ("🙈 %s de OddsHub: no se guardan aquí, y si vuelven a salir en un historial ya no te las "
+                "pregunto." % plural(len(saved_ids), "apuesta"))
+        if query:
+            await query.edit_message_text(text)
+        else:
+            await context.bot.send_message(chat_id, text)
+        return
     text, kb = saved_view(user_id, saved_ids, tipster_name)
     if query:
         await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
@@ -935,12 +941,19 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "td":
         db.discard(user_id, [int(parts[1])])
         await q.edit_message_text("🗑 Descartada.")
-    elif op == "bk":                     # keep them waiting: the OddsHub CSV will claim its own
-        await q.edit_message_reply_markup(None)
+    elif op == "bk":                     # the ones no pick explains are OddsHub's: remembered, not kept
+        bid = int(parts[1])
+        drafts = db.bets_where(user_id, "batch_id=? AND state='draft'", (bid,))
+        sugg = picks.suggestions(user_id, drafts)
+        rest = [b for b in drafts if not (sugg.get(b["id"]) or {}).get("sure")]
+        tid = picks.tipster_named(user_id, "OddsHub")
+        n = sum(len(db.save_batch(user_id, bid, tid, only_bet=b["id"])) for b in rest)
+        sure_left = len(rest) < len(drafts)
+        await q.edit_message_reply_markup(
+            InlineKeyboardMarkup(q.message.reply_markup.inline_keyboard[:1]) if sure_left else None)
         await q.message.reply_text(
-            "⏳ Se quedan en «Por guardar» (también en /web). Cuando me mandes el CSV de OddsHub, las suyas se "
-            "guardan solas como OddsHub. Las que queden te las vuelvo a enseñar la próxima vez que pegues el "
-            "historial o mandes su captura.")
+            "🙈 %s de OddsHub: no se guardan aquí, y si vuelven a salir en un historial ya no te las pregunto.%s" % (
+                plural(n, "apuesta"), "\nQuedan las reconocidas por tus picks: pulsa ✅ arriba." if sure_left else ""))
     elif op == "bs":                     # the bets a pick explains -> that pick's tipster
         await _save_recognised(context, q, user_id, int(parts[1]))
     elif op == "pq":                     # the channel of pick X is tipster T's

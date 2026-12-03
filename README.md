@@ -91,11 +91,10 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
     el mismo mensaje sustituye lo que guardó.
   - **Enlazar la apuesta con su pick, dos vías:** (1) manda la captura de la
     apuesta: si coincide con un pick sale «✅ Guardar con su tipster»; (2) pega
-    el historial entero: las que ya tenías (p. ej. las del CSV de OddsHub) se
+    el historial entero: las que ya conoce (las de OddsHub, las ya guardadas) se
     cuentan por tipster («✅ 9 ya las tenías (OddsHub 8 · Gamester 1)»), las de
-    tus picks salen reconocidas y las demás te las pregunta. «⏳ Dejar para
-    OddsHub» las deja en Por guardar: al mandar el CSV de OddsHub, las suyas se
-    guardan solas. Las que leyó antes y siguen sin tipster vuelven a salir
+    tus picks salen reconocidas y las demás te las pregunta. «🙈 Son de
+    OddsHub» las quita sin guardarlas. Las que leyó antes y siguen sin tipster vuelven a salir
     (con su 🎯 si ya tienen pick) cada vez que pegas el historial o su captura.
   - **Por canal:** cada apuesta reconocida recuerda de qué canal venía. En
     Estadísticas (bot y web) sale la tabla «Por canal», para ver qué canales
@@ -144,11 +143,12 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - **Eliminar se puede deshacer** (web): al eliminar apuestas sale «Deshacer»
   unos segundos, y después siguen en la **Papelera** (pestaña Importar), desde
   donde se recuperan a donde estaban. «Quitar marcas» solo desmarca.
-- **OddsHub** (oddshub.io): manda al bot (o sube en la web) el CSV que exporta
-  su tracker. Se lee directamente, sin IA, y cada apuesta se guarda con el
-  tipster **OddsHub**, su casa, la cuota de cierre y el CLV (la cuota de cierre
-  va a la columna Closing del CSV de Bet-Analytix). Volver a subir el mismo CSV
-  no duplica nada; las que estaban pendientes se actualizan.
+- **OddsHub** (oddshub.io): sus apuestas **no se guardan aquí** (ya se llevan en
+  OddsHub). El bot solo las recuerda para no preguntarte por ellas: no salen en
+  /apuestas, estadísticas ni /exportar. Dos formas: pulsar «🙈 Son de OddsHub»
+  (o elegir el tipster OddsHub) cuando te pregunta, o mandarle el CSV que
+  exporta OddsHub (se lee sin IA; repetirlo no duplica nada). Las que ya
+  estaban guardadas como OddsHub pasan solas a este estado.
 - `/borrartodo` — borra todas las apuestas para empezar de cero (pide
   confirmación y antes te manda una copia de la base de datos). En la web:
   Exportar → «Empezar de cero». Tipsters y filtros se quedan.

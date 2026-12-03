@@ -378,3 +378,30 @@ def test_pasting_again_shows_bets_still_without_tipster(fresh_db, monkeypatch):
     m = bot.batch_message(UID, res)
     assert "sigue sin tipster" in m["text"] and "Reconocidas por tus picks: 1 de 1" in m["text"]
     assert m["reply_markup"].inline_keyboard[0][0].callback_data == "bs:%d" % res["batch_id"]
+
+
+def test_the_rest_are_oddshub_keeps_the_recognised(fresh_db, monkeypatch):
+    from types import SimpleNamespace as NS
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    other = raw_bet(event="Lakers vs Celtics", home="Lakers", away="Celtics", sport="Basketball",
+                    placed_at="2026-12-02 20:00", ticket_id="T3")
+    res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2"), other])
+    m = bot.batch_message(UID, res)
+    assert any(b.text == "🙈 Las demás son de OddsHub" for row in m["reply_markup"].inline_keyboard for b in row)
+    sent = []
+
+    async def edit_markup(kb):
+        sent.append(kb)
+
+    async def reply_text(text, **kw):
+        sent.append(text)
+    q = NS(data="bk:%d" % res["batch_id"], from_user=NS(id=UID),
+           message=NS(chat_id=1, reply_markup=m["reply_markup"], reply_text=reply_text),
+           edit_message_reply_markup=edit_markup, answer=lambda *a, **k: asyncio.sleep(0))
+    asyncio.run(bot.on_callback(NS(callback_query=q, effective_user=NS(id=UID)), NS(bot=None, user_data={})))
+    lakers = db.bets_where(UID, "event='Lakers vs Celtics'")[0]
+    assert lakers["state"] == "oddshub"
+    shots = db.get_bet(UID, [i for i in res["new"] if i != lakers["id"]][0])
+    assert shots["state"] == "draft"                                   # still there for ✅
+    assert sent[0].inline_keyboard[0][0].callback_data == "bs:%d" % res["batch_id"]
+    assert "1 apuesta de OddsHub" in sent[1] and "pulsa ✅" in sent[1]

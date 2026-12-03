@@ -268,7 +268,7 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
             raise HTTPException(400, "Formato no soportado: %s" % f.filename)
     if not images and not texts:
         raise HTTPException(400, "Sube capturas o pega el historial.")
-    # OddsHub exports are read directly and saved under the tipster "OddsHub"
+    # OddsHub exports are read directly and only remembered (they live in OddsHub)
     from . import oddshub
     oh = {"rows": 0, "saved": 0, "dups": 0, "updated": 0}
     for t in [t for t in texts if oddshub.looks_like(t)]:

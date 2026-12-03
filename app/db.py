@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS bets (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
     batch_id INTEGER,
-    state TEXT NOT NULL DEFAULT 'draft',      -- draft | saved | discarded
+    state TEXT NOT NULL DEFAULT 'draft',      -- draft | saved | discarded | oddshub (kept only to recognise it)
     created_at TEXT NOT NULL,
     placed_at TEXT, bookmaker TEXT, ticket_id TEXT, sport TEXT,   -- bookmaker: from the extension
     competition TEXT, event TEXT, home TEXT, away TEXT, kickoff TEXT,
@@ -124,6 +124,13 @@ MIGRATIONS = [
 ]
 
 
+# OddsHub's bets are tracked in OddsHub itself. Here they are only remembered
+# (state 'oddshub') so a pasted history recognises them and doesn't ask: never
+# listed, counted in the stats or exported.
+OUTSIDE = "oddshub"
+_IS_OUTSIDE = "tipster_id IN (SELECT id FROM tipsters WHERE LOWER(name)='%s')" % OUTSIDE
+
+
 def init():
     os.makedirs(DATA_DIR, exist_ok=True)
     with conn() as c:
@@ -131,6 +138,13 @@ def init():
         for table, column, sql in MIGRATIONS:          # databases created before the column
             if column not in {r["name"] for r in c.execute("PRAGMA table_info(%s)" % table)}:
                 c.execute(sql)
+        # bets saved under OddsHub before they stopped being kept here
+        if "tipster_id" in {r["name"] for r in c.execute("PRAGMA table_info(bets)")}:
+            gone = c.execute("UPDATE bets SET state='oddshub', group_id=NULL WHERE state='saved' AND "
+                             + _IS_OUTSIDE).rowcount
+            if gone:                                   # their merged bets go with them
+                c.execute("DELETE FROM groups WHERE id NOT IN "
+                          "(SELECT group_id FROM bets WHERE group_id IS NOT NULL)")
         # filters used to live on the tipster row (one per tipster): move them out
         for r in c.execute("SELECT id, user_id, f_sport, f_stake FROM tipsters "
                            "WHERE f_sport IS NOT NULL OR f_stake IS NOT NULL").fetchall():
@@ -469,8 +483,10 @@ def save_batch(user_id, batch_id, tipster_id, only_bet=None):
         args.append(only_bet)
     with conn() as c:
         ids = [r["id"] for r in c.execute(q, args).fetchall()]
-        c.executemany("UPDATE bets SET state='saved', tipster_id=? WHERE id=?",
-                      [(tipster_id, i) for i in ids])
+        t = c.execute("SELECT name FROM tipsters WHERE id=?", (tipster_id,)).fetchone()
+        state = "oddshub" if t and t["name"].lower() == OUTSIDE else "saved"
+        c.executemany("UPDATE bets SET state=?, tipster_id=? WHERE id=?",
+                      [(state, tipster_id, i) for i in ids])
     touch_tipster(tipster_id)
     return ids
 
@@ -495,7 +511,8 @@ def discarded(user_id, limit=100):
 def restore(user_id, bet_id):
     """Back to where it was: saved if it had a tipster, else waiting for one."""
     with conn() as c:
-        c.execute("UPDATE bets SET state=CASE WHEN tipster_id IS NULL THEN 'draft' ELSE 'saved' END, "
+        c.execute("UPDATE bets SET state=CASE WHEN tipster_id IS NULL THEN 'draft' WHEN " + _IS_OUTSIDE +
+                  " THEN 'oddshub' ELSE 'saved' END, "
                   "discarded_at=NULL WHERE id=? AND user_id=? AND state='discarded'", (bet_id, user_id))
 
 
@@ -546,7 +563,7 @@ def ungroup(user_id, group_id, by_user=True):
 
 def count_live(user_id):
     with conn() as c:
-        return c.execute("SELECT COUNT(*) FROM bets WHERE user_id=? AND state!='discarded'",
+        return c.execute("SELECT COUNT(*) FROM bets WHERE user_id=? AND state NOT IN ('discarded','oddshub')",
                          (user_id,)).fetchone()[0]
 
 
@@ -555,7 +572,7 @@ def live_before(user_id, cutoff):
     `cutoff` ("YYYY-MM-DD HH:MM")."""
     with conn() as c:
         return [r["id"] for r in c.execute(
-            "SELECT id FROM bets WHERE user_id=? AND state!='discarded' AND created_at<? ORDER BY id",
+            "SELECT id FROM bets WHERE user_id=? AND state NOT IN ('discarded','oddshub') AND created_at<? ORDER BY id",
             (user_id, cutoff))]
 
 

@@ -41,16 +41,16 @@ def split_by_bookmaker(text):
 
 
 def import_oddshub(user_id, text):
-    """An OddsHub CSV export: read directly (no AI) and saved under the tipster
-    "OddsHub", with each bet's bookmaker, closing odds and CLV. Bets already
-    stored (an earlier export, or the same bet from a screenshot/history) are
-    completed and settled instead of added again."""
+    """An OddsHub CSV export, read directly (no AI). Its bets are tracked in
+    OddsHub, so here they are only remembered (state 'oddshub', see db.OUTSIDE):
+    a history pasted later recognises them instead of asking for a tipster.
+    Drafts it explains stop waiting; nothing is added twice."""
     from . import oddshub
     rows = oddshub.parse(text)
     tid = db.add_tipster(user_id, oddshub.TIPSTER)
     batch_id = db.new_batch(user_id, "oddshub")
     now = now_local()
-    saved, updated, dups, matched = [], [], 0, set()
+    saved, updated, dups, matched, claimed = [], [], 0, set(), []
     for raw in rows:
         b = clean_extracted(raw, now=now)
         b["bookmaker"] = raw.get("_bookmaker")
@@ -63,7 +63,7 @@ def import_oddshub(user_id, text):
             if b["closing_odds"]:                       # the latest closing line wins
                 db.update_bet(user_id, old["id"], closing_odds=b["closing_odds"], clv=b["clv"])
             if old["state"] == "draft":                 # waiting for a tipster: it is OddsHub's
-                db.save_batch(user_id, old["batch_id"], tid, only_bet=old["id"])
+                claimed += db.save_batch(user_id, old["batch_id"], tid, only_bet=old["id"])
             keep = old["status"] == "cashout" and b["status"] in ("won", "lost")
             if b["status"] != "pending" and b["status"] != old["status"] and not keep:
                 db.settle(user_id, old["id"], b["status"], b["payout"])
@@ -73,9 +73,8 @@ def import_oddshub(user_id, text):
             continue
         bid = db.insert_bet(user_id, batch_id, b)
         saved += db.save_batch(user_id, batch_id, tid, only_bet=bid)
-    merged = auto_merge(user_id, saved) if saved else []
-    return {"rows": len(rows), "new": saved, "updated": updated, "dups": dups,
-            "merged": merged, "tipster": oddshub.TIPSTER, "batch_id": batch_id}
+    return {"rows": len(rows), "new": saved, "updated": updated, "dups": dups, "claimed": claimed,
+            "merged": [], "tipster": oddshub.TIPSTER, "batch_id": batch_id}
 
 
 async def ingest(user_id, images=(), text="", source="telegram", note=""):
