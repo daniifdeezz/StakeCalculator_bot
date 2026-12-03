@@ -58,7 +58,7 @@ HELP = (
     "/pendientes — solo las pendientes\n"
     "/buscar madrid — buscar por equipo, selección o competición\n"
     "/exportar — CSV para Bet-Analytix (uno por tipster y mes). "
-    "<code>/exportar todo</code>, <code>/exportar oct</code>, <code>/exportar 2026-10</code>\n"
+    "<code>/exportar todo</code>, <code>/exportar oct</code>, <code>/exportar Gamester</code>\n"
     "/unir 12 13 — juntar apuestas en una (EH -1 + EH empate = AH -1; Más 2.5 + Más 3 = Más 2.75; "
     "o varias líneas del mismo partido). Las líneas del mismo partido, tipster y mercado se unen solas\n"
     "/separar 4 — deshacer un grupo\n"
@@ -1011,12 +1011,16 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update.message, HELP)
 
 
+MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+               "septiembre", "octubre", "noviembre", "diciembre"]
+
+
 def _parse_month(arg):
     m = re.fullmatch(r"(\d{4})-(\d{1,2})", arg)
     if m:
         return "%s-%02d" % (m.group(1), int(m.group(2)))
     key = arg[:3].lower()
-    if key in MONTHS_ES:
+    if key in MONTHS_ES and len(arg) >= 3 and any(n.startswith(arg.lower()) for n in MONTH_NAMES):
         now = now_local()
         month = MONTHS_ES[key]
         year = now.year if month <= now.month else now.year - 1
@@ -1024,20 +1028,44 @@ def _parse_month(arg):
     return None
 
 
+def find_tipster(user_id, name):
+    """An existing tipster by its name or the unique start of it; None if none."""
+    name = " ".join((name or "").split()).lower()
+    tips = db.tipsters(user_id)
+    exact = [t for t in tips if t["name"].lower() == name]
+    starts = [t for t in tips if t["name"].lower().startswith(name)]
+    hit = exact or (starts if len(starts) == 1 else [])
+    return hit[0] if name and hit else None
+
+
+def export_args(user_id, args):
+    """/exportar [tipster] [todo | mes] -> (mode, month, tipster or None, error)."""
+    mode, month, rest = "new", None, []
+    for a in args or []:
+        if a.lower() in ("todo", "all"):
+            mode = "all"
+        elif _parse_month(a):
+            mode, month = "month", _parse_month(a)
+        else:
+            rest.append(a)
+    tip = None
+    if rest:
+        tip = find_tipster(user_id, " ".join(rest))
+        if not tip:
+            names = ", ".join(t["name"] for t in db.tipsters(user_id)) or "ninguno todavía"
+            return mode, month, None, ("No entiendo «%s»: no es un mes ni uno de tus tipsters (%s).\n"
+                                       "Ej.: <code>/exportar Gamester</code>, <code>/exportar oct</code>, "
+                                       "<code>/exportar Gamester todo</code>." % (esc(" ".join(rest)), esc(names)))
+    return mode, month, tip, None
+
+
 async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.message.from_user.id
-    arg = (context.args[0] if context.args else "").lower()
-    mode, month = "new", None
-    if arg in ("todo", "all"):
-        mode = "all"
-    elif arg:
-        month = _parse_month(arg)
-        if not month:
-            await reply(update.message, "No entiendo el mes. Usa <code>/exportar oct</code> "
-                                        "o <code>/exportar 2026-10</code>.")
-            return
-        mode = "month"
-    files, pending = service.build_exports(user_id, mode, month)
+    mode, month, tip, err = export_args(user_id, context.args)
+    if err:
+        await reply(update.message, err)
+        return
+    files, pending = service.build_exports(user_id, mode, month, tip["id"] if tip else None)
     unpriced = service.missing_odds(user_id)
     note = ""
     if unpriced:
@@ -1048,8 +1076,9 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     ", ".join("#%d" % b["id"] for b in unpriced[:20]) + ("…" if len(unpriced) > 20 else ""),
                     unpriced[0]["id"]))
     if not files:
-        await reply(update.message, "No hay apuestas resueltas %s para exportar.%s%s" % (
+        await reply(update.message, "No hay apuestas resueltas %s%s para exportar.%s%s" % (
             "nuevas" if mode == "new" else "en ese periodo",
+            " de %s" % esc(tip["name"]) if tip else "",
             " (%d pendiente%s)" % (pending, "" if pending == 1 else "s") if pending else "", note))
         return
     sent = []

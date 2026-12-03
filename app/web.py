@@ -471,7 +471,8 @@ async def export(body: dict, uid: int = Depends(current_user)):
     month = body.get("month") or None
     if mode not in ("new", "all", "month") or (mode == "month" and not month):
         raise HTTPException(400, "Modo no válido.")
-    files, pending = service.build_exports(uid, mode, month)
+    tipster_id = int(body.get("tipster_id") or 0) or None
+    files, pending = service.build_exports(uid, mode, month, tipster_id)
     unpriced = service.missing_odds(uid)
     if not files:
         raise HTTPException(404, "No hay apuestas resueltas para exportar%s.%s" % (

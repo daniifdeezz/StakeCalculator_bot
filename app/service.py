@@ -704,8 +704,9 @@ def missing_odds(user_id):
             if not b.get("odds") or not b.get("stake")]
 
 
-def build_exports(user_id, mode="new", month=None):
-    """CSV files for Bet-Analytix, one per tipster and month.
+def build_exports(user_id, mode="new", month=None, tipster_id=None):
+    """CSV files for Bet-Analytix, one per tipster and month (only that
+    tipster's with `tipster_id`).
     mode: 'new' (settled, not yet exported) | 'all' | 'month' (needs month
     'YYYY-MM'). Returns [(filename, bytes, n_rows, bet_ids)] and the number of
     bets left out because they (or part of their group) are still pending."""
@@ -737,6 +738,8 @@ def build_exports(user_id, mode="new", month=None):
         if any(not l.get("odds") or not l.get("stake") for l in legs):
             continue                                   # see missing_odds(): never export a made-up price
         ref = single or min(legs, key=lambda l: l.get("placed_at") or l["created_at"])
+        if tipster_id and ref["tipster_id"] != tipster_id:
+            continue
         m = bet_month(ref.get("placed_at"), ref.get("kickoff"), ref["created_at"])
         if mode == "new" and all(l.get("exported_at") for l in legs):
             continue

@@ -467,6 +467,7 @@ select.st option { color: var(--ink); background: var(--surface); }
     <div class="card">
       <p style="margin-top:0">Descarga un ZIP con <b>un CSV por tipster y mes</b>. Importa cada archivo en Bet-Analytix.
         Solo se exportan apuestas resueltas.</p>
+      <div class="row" style="margin-bottom:10px"><select id="e-tip" aria-label="Tipster"><option value="0">Todos los tipsters</option></select></div>
       <div class="row">
         <button class="btn primary" data-export="new">Nuevas (sin exportar)</button>
         <button class="btn" data-export="all">Todas</button>
@@ -626,6 +627,7 @@ function refreshTipsterSelects() {
   const keep = (sel, ph) => { const v = sel.value; sel.innerHTML = `<option value="0">${ph}</option>` + tipsterOptions(null, {allowNew: false}); sel.value = v; };
   keep($("#f-tip"), "Todos los tipsters");
   keep($("#s-tip"), "Todos los tipsters");
+  keep($("#e-tip"), "Todos los tipsters");
 }
 
 /* ── editable cells ───────────────────────────────────── */
@@ -1326,7 +1328,7 @@ function niceStep(raw) {
 /* ── export ───────────────────────────────────────────── */
 $$("[data-export]").forEach(b => b.addEventListener("click", async () => {
   const mode = b.dataset.export;
-  const body = {mode, month: mode === "month" ? $("#e-month").value : null};
+  const body = {mode, month: mode === "month" ? $("#e-month").value : null, tipster_id: +$("#e-tip").value || null};
   if (mode === "month" && !body.month) return;
   try {
     const r = await api("/api/export", {method: "POST", json: body});

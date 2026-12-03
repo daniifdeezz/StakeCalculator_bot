@@ -47,3 +47,21 @@ def test_pending_then_settled(fresh_db):
     assert b["status"] == "pending"
     r = service.import_oddshub(UID, CSV)
     assert len(r["updated"]) == 1 and db.get_bet(UID, b["id"])["status"] == "won"
+
+
+def test_export_one_tipster(fresh_db):
+    from app.bot import export_args, _parse_month
+    service.import_oddshub(UID, CSV)
+    other = db.add_tipster(UID, "Gamester")
+    b = next(x for x in db.bets_where(UID, "state='saved'") if x["selection"].startswith("Pelle Larsson"))
+    db.update_bet(UID, b["id"], tipster_id=other)
+    files, _ = service.build_exports(UID, "all", tipster_id=other)
+    assert len(files) == 1 and files[0][0].startswith("betanalytix_Gamester_") and files[0][3] == [b["id"]]
+    every, _ = service.build_exports(UID, "all")
+    assert any("OddsHub" in f[0] for f in every) and any("Gamester" in f[0] for f in every)
+    # /exportar game · /exportar Gamester oct · /exportar oddshub todo · a month is not a tipster
+    assert export_args(UID, ["game"])[2]["id"] == other
+    mode, month, tip, err = export_args(UID, ["Gamester", "oct"])
+    assert mode == "month" and month.endswith("-10") and tip["id"] == other and not err
+    assert export_args(UID, ["oddshub", "todo"])[:1] == ("all",)
+    assert export_args(UID, ["nadie"])[3] and _parse_month("marathon") is None and _parse_month("marzo")

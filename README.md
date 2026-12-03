@@ -100,7 +100,8 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
   - **Por canal:** cada apuesta reconocida recuerda de qué canal venía. En
     Estadísticas (bot y web) sale la tabla «Por canal», para ver qué canales
     de BetAlert te dan dinero.
-- `/exportar` → un CSV por tipster y mes. `/exportar todo`, `/exportar oct`.
+- `/exportar` → un CSV por tipster y mes (solo las resueltas que no habías exportado). `/exportar todo`, `/exportar oct`.
+  Un solo tipster: `/exportar Gamester`, `/exportar Gamester todo`, `/exportar BetAlert oct` (en la web, el selector de tipster).
 - La **fecha** guardada es la de la apuesta (sale en cada tarjeta con 📅).
   Si no aparece en el ticket se avisa con ⚠️; corrígela con
   `/editar 12 fecha 30/10 22:35`.
