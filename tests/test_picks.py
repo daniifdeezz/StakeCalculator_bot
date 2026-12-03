@@ -619,3 +619,55 @@ def test_draw_placed_later_joins_the_handicap_already_saved(fresh_db, monkeypatc
         team_side="draw", home_handicap=-1, line=None, selection="Empate (Real Madrid -1)", odds=4.0, stake=5,
         placed_at="2026-12-02 18:40", ticket_id="L/2"), _book="Betfair")])
     assert [m[1] for m in _save_all(draw)] == ["Real Madrid AH -1"]
+
+
+# ── An OddsHub bet (Real Madrid to win) and an alert's two Betfair handicaps on the same match ──
+
+HEAD = "Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+OH_CSV = HEAD + "2026-12-02T14:00:00.000Z,Football,Spain - LaLiga,Getafe v Real Madrid,ML,away,,Betfair,1.55,10,pending,,,\n"
+RM_PICK = {"home": "Getafe", "away": "Real Madrid", "market": "Real Madrid Handicap -1", "line": -1.0,
+        "odds": 2.4, "sport": "Football", "date": None}
+
+
+def rm_bf(**kw):
+    base = dict(event="Getafe v Real Madrid", home="Getafe", away="Real Madrid", sport="Football",
+                placed_at="2026-12-02 15:20", stake=10)
+    base.update(kw)
+    return dict(raw_bet(**base), _book="Betfair")
+
+
+RM_ML = lambda: rm_bf(market_raw="Cuotas de partido", market_type="MATCH_1X2", team_side="away", line=None,
+                selection="Real Madrid", odds=1.55, placed_at="2026-12-02 15:00", ticket_id="O/9/1")
+RM_H1 = lambda: rm_bf(market_raw="Apuestas con hándicap", market_type="ASIAN_HANDICAP", team_side="away", line=-1,
+                selection="Real Madrid -1", odds=2.4, ticket_id="O/9/2")
+RM_H2 = lambda: rm_bf(market_raw="Apuestas con hándicap", market_type="ASIAN_HANDICAP", team_side="away", line=-2,
+                selection="Real Madrid -2", odds=4.2, ticket_id="O/9/3", placed_at="2026-12-02 15:21")
+
+
+
+
+def _alert_shape(res):
+    sg = picks.suggestions(UID, [db.get_bet(UID, i) for i in res["new"]])
+    return {db.get_bet(UID, i)["selection"]: (sg.get(i) or {}).get("tipster_id") for i in res["new"]}
+
+
+def test_oddshub_bet_on_the_alert_match_when_the_csv_came_first(fresh_db, monkeypatch):
+    service.import_oddshub(UID, OH_CSV)
+    pick("BetAlert", "Line Divergence", "2026-12-02 15:15", RM_PICK)
+    res = _ingest(monkeypatch, [RM_ML(), RM_H1(), RM_H2()])
+    alert = picks.tipster_named(UID, "BetAlert")
+    assert res["dups"] == 1 and res["known"] == {"OddsHub": 1}               # remembered, not asked
+    assert _alert_shape(res) == {"Real Madrid -1.5 (Betfair -1)": alert, "Real Madrid -2.5 (Betfair -2)": alert}
+    assert "Real Madrid AH -2.5 / -1.5" in bot.batch_message(UID, res)["text"]
+
+
+def test_oddshub_bet_on_the_alert_match_when_the_history_came_first(fresh_db, monkeypatch):
+    pick("BetAlert", "Line Divergence", "2026-12-02 15:15", RM_PICK)
+    res = _ingest(monkeypatch, [RM_ML(), RM_H1(), RM_H2()])
+    alert = picks.tipster_named(UID, "BetAlert")
+    # Betfair's "Cuotas de partido" is the match winner: not the handicap alert's bet
+    assert _alert_shape(res) == {"Real Madrid": None, "Real Madrid -1.5 (Betfair -1)": alert,
+                                 "Real Madrid -2.5 (Betfair -2)": alert}
+    ml = next(i for i in res["new"] if db.get_bet(UID, i)["selection"] == "Real Madrid")
+    assert service.import_oddshub(UID, OH_CSV)["claimed"] == [ml]
+    assert db.get_bet(UID, ml)["state"] == db.OUTSIDE

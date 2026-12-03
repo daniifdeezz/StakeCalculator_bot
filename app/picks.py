@@ -40,8 +40,14 @@ FAMILIES = [
     ("handicap", re.compile(r"h[aá]ndicap|handicap|\bspread\b|\b[ae]h\b", re.I)),
     ("total", re.compile(r"m[aá]s\s+de|menos\s+de|\bover\b|\bunder\b|\btotal\b", re.I)),
     ("winner", re.compile(r"ganador|\b1x2\b|\bx2\b|\b1x\b|home\s+win|away\s+win|\bdraw\b|empate|moneyline|"
-                          r"resultado|doble\s+oportunidad|sin\s+empate|\bdnb\b|\bml\b", re.I)),
+                          r"resultado|doble\s+oportunidad|sin\s+empate|\bdnb\b|\bml\b|"
+                          r"cuotas?\s+de\s+partido|match\s+odds", re.I)),
 ]
+# When the bookmaker's words name no family ("Real Madrid" under Betfair's
+# "Cuotas de partido"), the market type read from the slip does.
+TYPE_FAMILY = {"MATCH_1X2": "winner", "DNB": "winner", "DOUBLE_CHANCE": "winner",
+               "ASIAN_HANDICAP": "handicap", "EURO_HANDICAP": "handicap",
+               "TOTAL": "total", "ASIAN_TOTAL": "total", "BTTS": "btts"}
 
 
 def guess_tipster(title):
@@ -165,6 +171,8 @@ def same_fixture(b, p):
 def market_fit(b, p):
     """None: the markets are different bets; else a bonus for agreeing."""
     mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
+    if not mine and TYPE_FAMILY.get(b.get("market_type")):
+        mine = [TYPE_FAMILY[b["market_type"]]]
     text = p.get("market") or ((p.get("text") or "") if len(p.get("text") or "") < 400 else "")
     theirs = families(text)
     if mine and theirs and mine[0] not in theirs:
