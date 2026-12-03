@@ -65,6 +65,7 @@ HELP = (
     "/unir 12 13 — juntar apuestas en una (EH -1 + EH empate = AH -1; Más 2.5 + Más 3 = Más 2.75; "
     "o varias líneas del mismo partido). Las líneas del mismo partido, tipster y mercado se unen solas\n"
     "/separar 4 — deshacer un grupo\n"
+    "/deshacer — si guardaste apuestas con el tipster equivocado: vuelven a «por guardar»\n"
     "/editar 12 cuota 2.10 — corregir (fecha, cuota, stake, estado, pago, seleccion, partido, tipster, casa)\n"
     "/borrar 12 — eliminar una apuesta\n"
     "/tipsters, /nuevotipster Nombre, /borrartipster Nombre\n"
@@ -897,6 +898,44 @@ def odds_button(b):
                                 callback_data="lbo:%d" % b["id"])
 
 
+def undo_button(user_id, saved_ids, tipster_name):
+    """'↩️ No son de X': the save back to drafts, to choose again."""
+    b = db.get_bet(user_id, saved_ids[0])
+    return InlineKeyboardButton("↩️ Deshacer: no son de %s" % (tipster_name or "?")[:30],
+                                callback_data="un:%d:%d" % (b["batch_id"] or 0, b["tipster_id"] or 0))
+
+
+async def show_undo(context, q, user_id, batch_id, tid):
+    ids = service.unsave(user_id, batch_id, tid)
+    if not ids:
+        await q.edit_message_text("Ya no se puede deshacer: esas apuestas ya no están guardadas así "
+                                  "(o ya se exportaron; cámbialas con /editar).")
+        return
+    await q.edit_message_text("↩️ %s de vuelta a «por guardar», sin tipster." % plural(len(ids), "apuesta"))
+    m = batch_message(user_id, {"new": ids, "batch_id": batch_id, "updated": [], "dups": 0, "failed": 0})
+    await context.bot.send_message(q.message.chat_id, parse_mode=ParseMode.HTML, **m)
+
+
+def undo_view(user_id):
+    saves = db.recent_saves(user_id)
+    if not saves:
+        return {"text": "No hay nada que deshacer: no tienes apuestas guardadas sin exportar."}
+    names = {t["id"]: t["name"] for t in db.tipsters(user_id)}
+    day = lambda d: "%s/%s" % (d[8:10], d[5:7]) if d else "?"
+    lines, kb = ["↩️ <b>Últimos guardados</b> (sin exportar). Toca uno para devolverlo a «por guardar»:"], []
+    for g in saves:
+        name = names.get(g["tipster_id"], "?")
+        span = day(g["first"]) + ("–" + day(g["last"]) if day(g["first"]) != day(g["last"]) else "")
+        lines.append("• %s a <b>%s</b> (%s)" % (plural(g["n"], "apuesta"), esc(name), span))
+        kb.append([InlineKeyboardButton(("↩️ %d · %s · %s" % (g["n"], name, span))[:60],
+                                        callback_data="un:%d:%d" % (g["batch_id"], g["tipster_id"] or 0))])
+    return {"text": "\n".join(lines), "reply_markup": InlineKeyboardMarkup(kb)}
+
+
+async def cmd_undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(parse_mode=ParseMode.HTML, **undo_view(update.effective_user.id))
+
+
 def saved_view(user_id, saved_ids, tipster_name):
     """Merge the saved bets with their other lines on the same match, then
     describe the result grouped exactly as it goes to Bet-Analytix, with a
@@ -929,6 +968,7 @@ def saved_view(user_id, saved_ids, tipster_name):
         head += "\n⚠️ %s sin cuota: tócala%s para ponerla." % (
             plural(len(unpriced), "apuesta"), "" if len(unpriced) == 1 else "s")
         rows += [[odds_button(b)] for b in unpriced[:10]]
+    rows.append([undo_button(user_id, saved_ids, tipster_name)])
     return "\n\n".join([head] + body), (InlineKeyboardMarkup(rows) if rows else None)
 
 
@@ -938,10 +978,11 @@ async def _after_save(context, chat_id, user_id, saved_ids, tipster_name, query=
     if (tipster_name or "").lower() == db.OUTSIDE:  # not kept here, only remembered
         text = ("🙈 %s de OddsHub: no se guardan aquí, y si vuelven a salir en un historial ya no te las "
                 "pregunto." % plural(len(saved_ids), "apuesta"))
+        kb = InlineKeyboardMarkup([[undo_button(user_id, saved_ids, "OddsHub")]])
         if query:
-            await query.edit_message_text(text)
+            await query.edit_message_text(text, reply_markup=kb)
         else:
-            await context.bot.send_message(chat_id, text)
+            await context.bot.send_message(chat_id, text, reply_markup=kb)
         return
     text, kb = saved_view(user_id, saved_ids, tipster_name)
     if query:
@@ -1161,6 +1202,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         await q.edit_message_text("✅ Grupo %d: <b>%s @ %.3f</b> · %s" % (
             gid, esc(label), f.odds, money(f.stake)), parse_mode=ParseMode.HTML)
+    elif op == "un":                     # undo a save: back to drafts
+        tid = int(parts[2]) or None
+        await show_undo(context, q, user_id, int(parts[1]), tid)
     elif op == "gs":                     # undo an automatic merge
         gid = int(parts[1])
         g = db.get_group(user_id, gid)
@@ -1467,7 +1511,7 @@ COMMANDS = [
     ("apuestas", "Buscador de apuestas"), ("pendientes", "Apuestas pendientes"),
     ("buscar", "Buscar por equipo o selección"),
     ("exportar", "CSV para Bet-Analytix"), ("handicap", "Cómo es el hándicap de cada casa"), ("unir", "Juntar apuestas (EH+EH = AH)"),
-    ("separar", "Deshacer un grupo"), ("editar", "Corregir una apuesta"),
+    ("separar", "Deshacer un grupo"), ("deshacer", "Devolver lo último guardado a «por guardar»"), ("editar", "Corregir una apuesta"),
     ("borrar", "Eliminar una apuesta"), ("tipsters", "Ver tipsters"),
     ("nuevotipster", "Crear tipster"), ("borrartipster", "Archivar tipster"),
     ("backup", "Copia de la base de datos"),
@@ -1485,7 +1529,7 @@ def build_application(token, updater=True):
     app = builder.build()
     app.add_handler(TypeHandler(Update, access_gate), group=-1)
     for name, fn in [("start", cmd_start), ("ayuda", cmd_start), ("pendientes", browse.cmd_pending),
-                     ("apuestas", browse.cmd_bets), ("buscar", browse.cmd_search), ("exportar", cmd_export), ("handicap", cmd_handicap), ("editar", cmd_edit),
+                     ("apuestas", browse.cmd_bets), ("buscar", browse.cmd_search), ("exportar", cmd_export), ("handicap", cmd_handicap), ("deshacer", cmd_undo), ("editar", cmd_edit),
                      ("borrar", cmd_delete), ("unir", cmd_join), ("separar", cmd_split),
                      ("tipsters", cmd_tipsters), ("nuevotipster", cmd_add_tipster),
                      ("borrartipster", cmd_del_tipster), ("estadisticas", stats_view.cmd_stats),

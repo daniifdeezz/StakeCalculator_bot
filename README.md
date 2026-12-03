@@ -183,6 +183,9 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 - `/borrartodo` — borra todas las apuestas para empezar de cero (pide
   confirmación y antes te manda una copia de la base de datos). En la web:
   Exportar → «Empezar de cero». Tipsters y filtros se quedan.
+- **¿Guardadas con el tipster equivocado?** El mensaje de «guardadas» trae
+  «↩️ Deshacer: no son de X», y `/deshacer` lista los últimos guardados (sin
+  exportar): vuelven a «por guardar» sin tipster, para elegir otra vez.
 - `/unir 12 13`, `/separar 4`, `/editar 12 cuota 2.10`, `/borrar 12`,
   `/resumen`, `/backup`, `/ayuda`.
 

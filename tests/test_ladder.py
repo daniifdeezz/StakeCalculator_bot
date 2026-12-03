@@ -169,7 +169,8 @@ def test_saved_view_and_split_button(fresh_db, monkeypatch):
     text, kb = bot.saved_view(UID, ids, "Stilian")
     assert "4 guardadas para Stilian</b> → <b>3 apuestas en Bet-Analytix" in text
     assert "🔗 <b>Unidas</b> (grupo" in text
-    assert [b.text for r in kb.inline_keyboard for b in r] == ["✂️ Separar «Más de 158.5 / 160.5»"]
+    assert [b.text for r in kb.inline_keyboard for b in r] == ["✂️ Separar «Más de 158.5 / 160.5»",
+                                                             "↩️ Deshacer: no son de Stilian"]
 
 
 def test_browser_lists_group_once(fresh_db, monkeypatch):

@@ -891,3 +891,19 @@ def build_exports(user_id, mode="new", month=None, tipster_id=None):
         ids = [i for e in entries for i in e[2]]
         out.append((name, build_csv([e[1] for e in entries]), len(entries), ids))
     return out, pending
+
+
+def unsave(user_id, batch_id, tipster_id):
+    """Undo a save: the bets of `batch_id` given `tipster_id` (not exported
+    yet) go back to drafts without tipster, pick or merge; the merged bets
+    they were in are recomputed with the lines left. Returns their ids."""
+    rows = db.unsave_rows(user_id, batch_id, tipster_id)
+    ids = [b["id"] for b in rows]
+    if not ids:
+        return []
+    groups = {b["group_id"] for b in rows if b.get("group_id")}
+    for i in ids:
+        db.update_bet(user_id, i, state="draft", tipster_id=None, pick_id=None, channel=None, group_id=None)
+    for gid in groups:
+        rebuild_group(user_id, gid)
+    return ids

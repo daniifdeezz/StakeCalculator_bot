@@ -759,3 +759,21 @@ def readings_cut():
         rows = [(r["chat_id"], r["message_id"]) for r in c.execute("SELECT chat_id, message_id FROM readings")]
         c.execute("DELETE FROM readings")
     return rows
+
+
+def recent_saves(user_id, limit=6):
+    """The latest saves still undoable (not exported): [{batch_id, tipster_id,
+    n, first, last}], newest first. A save is the bets of one batch given one
+    tipster."""
+    with conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT batch_id, tipster_id, COUNT(*) AS n, MIN(placed_at) AS first, MAX(placed_at) AS last "
+            "FROM bets WHERE user_id=? AND state IN ('saved', ?) AND exported_at IS NULL AND batch_id IS NOT NULL "
+            "GROUP BY batch_id, tipster_id ORDER BY batch_id DESC, MAX(id) DESC LIMIT ?",
+            (user_id, OUTSIDE, limit)).fetchall()]
+
+
+def unsave_rows(user_id, batch_id, tipster_id):
+    """Bets of that save that can go back to drafts (not exported yet)."""
+    return bets_where(user_id, "batch_id=? AND tipster_id IS ? AND state IN ('saved', ?) AND exported_at IS NULL",
+                      (batch_id, tipster_id, OUTSIDE))

@@ -830,3 +830,33 @@ def test_two_histories_sent_together_are_read_one_after_another(fresh_db, monkey
     assert any("En cola" in t for t in texts if t) and db.readings_cut() == []
     assert bot.build_application("1:x", updater=False).update_processor.max_concurrent_updates > 1
     bot._READ_LOCKS.clear()
+
+
+def test_a_save_to_the_wrong_tipster_can_be_undone(fresh_db, monkeypatch):
+    res = _ingest(monkeypatch, [krka(-1, "U/1"), krka(-2, "U/2"), dict(raw_bet(**SHOTS_BET), ticket_id="U/3")])
+    tid = picks.tipster_named(UID, "Gamester")
+    ids = db.save_batch(UID, res["batch_id"], tid)
+    text, kb = bot.saved_view(UID, ids, "Gamester")                    # the two Krka lines get merged
+    assert db.get_bet(UID, ids[0])["group_id"]
+    undo = kb.inline_keyboard[-1][0]
+    assert undo.text == "↩️ Deshacer: no son de Gamester"
+    v = bot.undo_view(UID)
+    assert "3 apuestas a <b>Gamester</b>" in v["text"]
+    sent, edits = [], []
+
+    async def edit(text, **kw):
+        edits.append(text)
+
+    class B:
+        async def send_message(self, chat_id, text, **kw):
+            sent.append(text)
+    q = NS(data=undo.callback_data, from_user=NS(id=UID), message=NS(chat_id=1, reply_markup=None),
+           edit_message_text=edit, answer=lambda *a, **k: asyncio.sleep(0))
+    asyncio.run(bot.on_callback(NS(callback_query=q), NS(bot=B(), user_data={})))
+    assert edits[0].startswith("↩️ 3 apuestas de vuelta")
+    bets = [db.get_bet(UID, i) for i in ids]
+    assert all(b["state"] == "draft" and b["tipster_id"] is None and b["group_id"] is None for b in bets)
+    with db.conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 0
+    assert sent and "Krka" in sent[0]                                   # shown again to choose
+    assert bot.undo_view(UID)["text"].startswith("No hay nada que deshacer")
