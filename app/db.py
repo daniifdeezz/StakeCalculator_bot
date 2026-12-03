@@ -617,6 +617,15 @@ def delete_message_picks(user_id, channel, posted_at):
                          (user_id, channel, posted_at)).rowcount
 
 
+def update_pick(user_id, pick_id, **fields):
+    fields = {k: v for k, v in fields.items() if k in PICK_FIELDS}
+    if not fields:
+        return 0
+    with conn() as c:
+        return c.execute("UPDATE picks SET %s WHERE id=? AND user_id=?" % ", ".join(k + "=?" for k in fields),
+                         list(fields.values()) + [pick_id, user_id]).rowcount
+
+
 def set_pick_tipster(user_id, pick_id, tipster_id):
     with conn() as c:
         c.execute("UPDATE picks SET tipster_id=? WHERE id=? AND user_id=?", (tipster_id, pick_id, user_id))

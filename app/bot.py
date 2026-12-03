@@ -39,7 +39,9 @@ HELP = (
     "<b>1. Cuando apuestes un pick</b>\n"
     "📨 <b>Gamester, BetAlert…</b>: reenvíame el mensaje del canal. Nada más.\n"
     "📸 <b>Una captura</b> (tweet, story): mándamela con el pie de foto <code>pick Gamester</code>.\n"
-    "📋 <b>Una lista</b> (Betinum): <code>/lista Betinum</code> y pégala.\n\n"
+    "📋 <b>Una lista</b> (Betinum): <code>/lista Betinum</code> y pégala.\n"
+    "✏️ ¿Cogiste otra línea o cuota? Desliza mi respuesta para contestarla y escribe lo que cogiste "
+    "(<code>Over 229.5 @ 1.85</code>), o pulsa ✏️ Editar.\n\n"
     "<b>2. Al final del día</b>\n"
     "Copia tus apuestas con la extensión (o manda capturas) y pégalas aquí. Las que coincidan con un pick "
     "salen con 🎯 y su tipster: pulsa <b>✅ Guardar las reconocidas</b> y solo te pregunto por el resto.\n\n"
@@ -335,6 +337,10 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if pending:
         await _answer_prompt(update, context, pending)
         return
+    rp = replied_pick(user_id, msg)
+    if rp:                                              # an answer to a pick: what you actually took
+        await _edit_pick(msg, user_id, rp["id"], msg.text or "")
+        return
     text = msg.text or ""
     paste = context.chat_data.setdefault("paste", {"parts": [], "ver": 0})
     m = PICK_NOTE.match(text.split("\n", 1)[0]) if not paste["parts"] else None
@@ -389,6 +395,8 @@ async def _answer_prompt(update, context, pending):
             return
         _assign_pick(user_id, pick, db.add_tipster(user_id, value))
         await reply(msg, **pick_message(user_id, db.get_pick(user_id, pick["id"])))
+    elif kind == "pick_edit":
+        await _edit_pick(msg, user_id, pending[1], value)
     elif kind == "tipster_list":
         if not value:
             await reply(msg, "Nombre vacío; cancelado.")
@@ -500,8 +508,32 @@ def pick_message(user_id, pick, extra=()):
     ch = pick.get("channel") or ""
     return {"text": "🎯 <b>%s</b>%s · %s" % (esc(name), " (%s)" % esc(ch) if ch and ch.lower() != name.lower() else "", what),
             "reply_markup": InlineKeyboardMarkup([[
-                InlineKeyboardButton("✏️ No es de %s" % name[:30], callback_data="pt:%d" % pick["id"]),
-                InlineKeyboardButton("🗑 Borrar", callback_data="pdm:%d" % pick["id"])]])}
+                InlineKeyboardButton("✏️ Editar", callback_data="pe:%d" % pick["id"]),
+                InlineKeyboardButton("👤 No es de %s" % name[:24], callback_data="pt:%d" % pick["id"]),
+                InlineKeyboardButton("🗑", callback_data="pdm:%d" % pick["id"])]])}
+
+
+def replied_pick(user_id, msg):
+    """The pick of the bot's message this one answers (Telegram «Responder»),
+    found through that message's buttons."""
+    r = getattr(msg, "reply_to_message", None)
+    kb = getattr(getattr(r, "reply_markup", None), "inline_keyboard", None) if r else None
+    for row in kb or ():
+        for b in row:
+            m = re.fullmatch(r"(?:pe|pt|pdm|pq):(\d+)(?::\d+)?", b.callback_data or "")
+            if m:
+                return db.get_pick(user_id, int(m.group(1)))
+    return None
+
+
+async def _edit_pick(msg, user_id, pick_id, text):
+    p = picks.edit(user_id, pick_id, text)
+    if not p:
+        await reply(msg, "No lo entiendo. Escribe la línea y la cuota que cogiste, p. ej. <code>Over 229.5 @ 1.85</code>.")
+        return
+    m = pick_message(user_id, p)
+    m["text"] = "✏️ " + m["text"]
+    await reply(msg, **m)
 
 
 async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -895,6 +927,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "pqn":
         context.user_data["await"] = ("tipster_pick", int(parts[1]))
         await q.message.reply_text("Escribe el nombre del tipster:")
+    elif op == "pe":                     # edit: what you actually took
+        context.user_data["await"] = ("pick_edit", int(parts[1]))
+        await q.message.reply_text(
+            "✏️ ¿Qué cogiste? Escribe la línea y la cuota, p. ej. <code>Over 229.5 @ 1.85</code>, "
+            "<code>Más de 2,5 1,90</code> o <code>Krka -3.5 @ 1.95</code>.\n"
+            "<i>Más rápido: desliza un pick para responderle y escríbelo ahí.</i>", parse_mode=ParseMode.HTML)
     elif op == "pt":                     # "not this tipster": choose another
         pick = db.get_pick(user_id, int(parts[1]))
         if pick:

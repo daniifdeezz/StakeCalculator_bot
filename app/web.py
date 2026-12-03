@@ -211,6 +211,17 @@ async def add_picks(files: list[UploadFile] = File(default=[]), text: str = Form
     return {"saved": len(read), "failed": failed}
 
 
+@router.patch("/api/picks/{pick_id}")
+async def edit_pick(pick_id: int, body: dict, uid: int = Depends(current_user)):
+    """What you actually took: 'Over 229.5 @ 1.85'."""
+    if not db.get_pick(uid, pick_id):
+        raise HTTPException(404, "Ese pick ya no existe.")
+    p = picks.edit(uid, pick_id, body.get("text") or "")
+    if not p:
+        raise HTTPException(400, "Escribe la línea y la cuota, p. ej. «Over 229.5 @ 1.85».")
+    return {"what": picks.describe(p)}
+
+
 @router.delete("/api/picks/{pick_id}")
 async def delete_pick(pick_id: int, uid: int = Depends(current_user)):
     return {"deleted": db.delete_pick(uid, pick_id)}

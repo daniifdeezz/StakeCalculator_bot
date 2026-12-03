@@ -79,6 +79,12 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
     pregunta solo por el resto. Si dos tipsters dieron lo mismo, te pregunta
     entre los dos. En la web, la barra «🎯 N reconocidas → Guardar» y el
     tipster sugerido el primero en cada fila.
+  - **Cogiste otra línea o cuota** (la alerta era Over 227.5 y tú cogiste
+    229.5): en Telegram, desliza la respuesta del bot a ese pick para
+    contestarla y escribe lo que cogiste (`Over 229.5 @ 1.85`, `Más de 2,5
+    1,90`), o pulsa **✏️ Editar**. En la web, «Editar» en la pestaña Picks. El
+    partido no cambia, así que la apuesta se sigue reconociendo (lo hace
+    igual aunque no lo edites: basta con el mismo partido y tipo de mercado).
   - **Ver y borrar picks:** `/picks` en el bot (los 10 últimos, con 🗑), o la
     pestaña **Picks** de la web: subir capturas o pegar listas, ver los últimos
     picks, cuáles ya tienen su apuesta (✓ #12) y borrarlos. Reenviar otra vez

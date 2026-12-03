@@ -227,7 +227,7 @@ def test_forwarding_again_replaces_and_delete_button(fresh_db, monkeypatch):
     for _ in range(2):
         asyncio.run(bot._save_forward(None, msg, "GAMESTER🦈", "2026-12-02 15:22", [], "x"))
     assert len(db.recent_picks(UID)) == 1
-    assert sent[-1].inline_keyboard[0][1].callback_data.startswith("pdm:")
+    assert sent[-1].inline_keyboard[0][-1].callback_data.startswith("pdm:")
     p = db.recent_picks(UID)[0]
     assert db.delete_message_picks(UID, p["channel"], p["posted_at"]) == 1
 
@@ -292,3 +292,40 @@ def test_wipe_keeps_what_was_just_uploaded(fresh_db):
     n, rows = bot.wipe_options(UID, now=datetime(2026, 12, 2, 23, 50))
     assert n == 2 and rows[0][1] == 1 and rows[0][2] == "wipe:before:202612022250"
     assert db.live_before(UID, "2026-12-02 22:50") == [old["id"]]
+
+
+def test_edit_pick_to_what_you_took(fresh_db):
+    assert picks.parse_edit("Over 229.5 @ 1.85") == ("Over 229.5", 229.5, 1.85)
+    assert picks.parse_edit("Más de 2,5 1,90") == ("Más de 2,5", 2.5, 1.9)
+    assert picks.parse_edit("Krka -3.5 @1.95") == ("Krka -3.5", -3.5, 1.95)
+    assert picks.parse_edit("Home win 1.70") == ("Home win", None, 1.7)
+    assert picks.parse_edit("Más de 2.5") == ("Más de 2.5", 2.5, None)
+    assert picks.parse_edit("Over 229.5 cuota 1,85") == ("Over 229.5", 229.5, 1.85)
+    # the alert said Over 227.5; you took 229.5 at another price: the bet is still found
+    pid = pick("BetAlert", "Divergence LIVE Hard", "2026-12-02 22:58", text=BETALERT_TEXT)
+    p = picks.edit(UID, pid, "Over 229.5 @ 1.85")
+    assert p["market"] == "Over 229.5" and p["line"] == 229.5 and p["odds"] == 1.85
+    b = draft(sport="Basketball", event="Cleveland Cavaliers vs Miami Heat", home="Cleveland Cavaliers",
+              away="Miami Heat", market_raw="Total de puntos - Más de 229,5", market_type="TOTAL",
+              selection="Más de 229.5", team_side="over", line=229.5, home_handicap=None,
+              placed_at="2026-12-02 23:01", odds=1.85)
+    assert sugg(b)["pick_id"] == pid
+    assert picks.edit(UID, pid, "   ") is None
+
+
+def test_reply_to_a_pick_finds_it(fresh_db):
+    pid = pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    m = bot.pick_message(UID, db.get_pick(UID, pid))
+    datas = [b.callback_data for b in m["reply_markup"].inline_keyboard[0]]
+    assert datas[0] == "pe:%d" % pid
+    msg = NS(reply_to_message=NS(reply_markup=m["reply_markup"]))
+    assert bot.replied_pick(UID, msg)["id"] == pid
+    assert bot.replied_pick(UID, NS(reply_to_message=None)) is None
+
+
+def test_web_edit_pick(client):
+    tid = db.add_tipster(WEB_UID, "BetAlert")
+    pid = picks.store(WEB_UID, [GAMESTER], tid, "Betfair Hard", "2026-12-02 15:22", None)[0]
+    r = client.patch("/api/picks/%d" % pid, json={"text": "Menos de 28,5 @ 1.80"}, headers=H)
+    assert r.status_code == 200 and r.json()["what"].endswith("Menos de 28,5 @ 1.8")
+    assert client.patch("/api/picks/%d" % pid, json={"text": ""}, headers=H).status_code == 400

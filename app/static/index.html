@@ -203,6 +203,7 @@ select.st option { color: var(--ink); background: var(--surface); }
 .howto { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0 0 14px; }
 .howto > div { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; line-height: 1.45; }
 #pk-text { min-height: 110px; }
+.nowrap { white-space: nowrap; }
 .used { color: var(--pos, #16a34a); font-weight: 600; }
 .qtips select { max-width: 9.5em; font-size: 13px; }
 #tip-filters table td { white-space: nowrap; }
@@ -794,12 +795,23 @@ async function loadPicks() {
       <td data-label="Tipster">${esc(p.tipster || "¿?")}${p.channel && p.channel.toLowerCase() !== (p.tipster || "").toLowerCase() ? `<div class="muted small">${esc(p.channel)}</div>` : ""}</td>
       <td data-label="Pick" class="wide">${esc(p.what)}</td>
       <td data-label="Apuesta">${p.bets.length ? `<span class="used">✓ ${p.bets.map(i => "#" + i).join(", ")}</span>` : `<span class="muted small">—</span>`}</td>
-      <td><button class="link small neg" title="Borrar este pick">Borrar</button></td></tr>`).join("") + "</tbody>";
-  $$("tbody tr", t).forEach(tr => $("button", tr).addEventListener("click", async () => {
-    await api(`/api/picks/${tr.dataset.pk}`, {method: "DELETE"});
-    tr.remove();
-    loadDrafts();
-  }));
+      <td class="nowrap"><button class="link small pk-edit" title="Cambiar la línea o la cuota a lo que cogiste">Editar</button> · <button class="link small neg pk-del" title="Borrar este pick">Borrar</button></td></tr>`).join("") + "</tbody>";
+  $$("tbody tr", t).forEach(tr => {
+    $(".pk-del", tr).addEventListener("click", async () => {
+      await api(`/api/picks/${tr.dataset.pk}`, {method: "DELETE"});
+      tr.remove();
+      loadDrafts();
+    });
+    $(".pk-edit", tr).addEventListener("click", async () => {
+      const text = prompt("¿Qué cogiste? Línea y cuota, p. ej. «Over 229.5 @ 1.85» o «Más de 2,5 1,90».");
+      if (!text || !text.trim()) return;
+      try {
+        const r = await getJSON(`/api/picks/${tr.dataset.pk}`, {method: "PATCH", json: {text}});
+        $("td.wide", tr).textContent = r.what;
+        toast(`<span class="pos">✓</span> Pick cambiado`);
+      } catch (e) { if (e.message !== "401") alert(e.message); }
+    });
+  });
 }
 loaders.picks = loadPicks;
 $("#to-picks").addEventListener("click", e => { e.preventDefault(); showTab("picks"); });

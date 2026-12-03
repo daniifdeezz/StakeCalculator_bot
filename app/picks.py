@@ -244,6 +244,51 @@ def stamp(user_id, bet_ids):
         db.update_bet(user_id, b["id"], pick_id=pick_id, channel=channel)
 
 
+NUM = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
+
+
+def _f(s):
+    return float(s.replace(",", "."))
+
+
+def parse_edit(text):
+    """What you actually took, written your way -> (market, line, odds):
+    'Over 229.5 @ 1.85' -> ('Over 229.5', 229.5, 1.85); 'Más de 2,5 1,90' ->
+    ('Más de 2,5', 2.5, 1.9); 'Home win 1.70' -> ('Home win', None, 1.7)."""
+    t = " ".join((text or "").split())
+    odds = None
+    m = re.search(r"(?:@|\bcuota\b:?)\s*(\d+(?:[.,]\d+)?)", t, re.I)
+    if m:
+        odds = _f(m.group(1))
+        t = (t[:m.start()] + t[m.end():]).strip()
+    else:
+        nums = NUM.findall(t)
+        last = nums[-1] if nums else None
+        lined = {"total", "handicap"} & set(families(t))
+        if last and re.fullmatch(r"\d+[.,]\d+", last) and 1.01 <= _f(last) <= 100 and (len(nums) >= 2 or not lined):
+            odds = _f(last)
+            cut = t.rfind(last)
+            t = (t[:cut] + t[cut + len(last):]).strip()
+    m = NUM.search(t)
+    line = _f(m.group(0)) if m else None
+    return t.strip(" -·@,") or None, line, odds
+
+
+def edit(user_id, pick_id, text):
+    """Change a pick to what you actually took (another line, other odds).
+    The match stays, so the bet is still found."""
+    market, line, odds = parse_edit(text)
+    if not market and odds is None:
+        return None
+    changes = {"line": line}
+    if market:
+        changes["market"] = market[:120]
+    if odds is not None:
+        changes["odds"] = odds
+    db.update_pick(user_id, pick_id, **changes)
+    return db.get_pick(user_id, pick_id)
+
+
 def describe(p):
     """One line: 'FC Barcelona vs Atl. Madrid · Número de tiros Menos de 29,5 @ 1.72'."""
     parts = [p.get("event") or ""]
