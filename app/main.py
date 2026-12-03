@@ -9,7 +9,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from telegram import Update
 
 from . import db, service, web
-from .bot import build_application, publish_commands
+from .bot import build_application, publish_commands, tell_cut_readings
 from .config import BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
     await tg.initialize()
     await tg.start()
     await publish_commands(tg)
+    await tell_cut_readings(tg)
     if PUBLIC_URL:
         url = PUBLIC_URL.rstrip("/") + "/telegram"
         await tg.bot.set_webhook(url, secret_token=SECRET, drop_pending_updates=False,

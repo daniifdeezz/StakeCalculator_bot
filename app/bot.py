@@ -125,6 +125,17 @@ async def _process(context, chat_id, user_id, images=(), text="", source="telegr
     status = await context.bot.send_message(
         chat_id, "⏳ Leyendo el historial (%d partes, puede tardar un poco)…" % pieces
         if pieces > 1 else "⏳ Leyendo…")
+    mid = getattr(status, "message_id", None)
+    if mid:
+        db.reading_start(chat_id, mid)
+    try:
+        await _read_and_answer(context, status, chat_id, user_id, images, text, source, note)
+    finally:
+        if mid:
+            db.reading_end(chat_id, mid)
+
+
+async def _read_and_answer(context, status, chat_id, user_id, images, text, source, note):
     try:
         res = await service.ingest(user_id, images=images, text=text, source=source, note=note)
     except ExtractError as e:
@@ -1485,3 +1496,14 @@ def build_application(token, updater=True):
 
 async def publish_commands(app):
     await app.bot.set_my_commands([BotCommand(n, d) for n, d in COMMANDS])
+
+
+async def tell_cut_readings(tg):
+    """After a restart: the reads it cut short say so instead of 'Leyendo…' forever."""
+    for chat_id, message_id in db.readings_cut():
+        try:
+            await tg.bot.edit_message_text(
+                "⚠️ El bot se reinició mientras leía esto y no terminó. Vuelve a mandarlo "
+                "(lo que ya estuviera guardado no se repite).", chat_id=chat_id, message_id=message_id)
+        except Exception as e:
+            log.info("could not mark cut read %s/%s: %s", chat_id, message_id, e)

@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS picks (
 );
 CREATE INDEX IF NOT EXISTS picks_user_time ON picks (user_id, posted_at);
 -- Which tipster each Telegram channel belongs to (asked once).
+CREATE TABLE IF NOT EXISTS readings (            -- "⏳ Leyendo…" messages of reads in progress
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    started TEXT NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+);
 CREATE TABLE IF NOT EXISTS book_rules (          -- how a bookmaker's whole-line handicap works
     user_id INTEGER NOT NULL,
     book TEXT NOT NULL,
@@ -734,3 +740,22 @@ def set_channel_tipster(user_id, title, tipster_id):
                   "ON CONFLICT (user_id, title) DO UPDATE SET tipster_id=excluded.tipster_id",
                   (user_id, title, tipster_id))
         c.execute("UPDATE picks SET tipster_id=? WHERE user_id=? AND channel=?", (tipster_id, user_id, title))
+
+
+def reading_start(chat_id, message_id):
+    with conn() as c:
+        c.execute("INSERT OR REPLACE INTO readings VALUES (?,?,datetime('now'))", (chat_id, message_id))
+
+
+def reading_end(chat_id, message_id):
+    with conn() as c:
+        c.execute("DELETE FROM readings WHERE chat_id=? AND message_id=?", (chat_id, message_id))
+
+
+def readings_cut():
+    """Reads a restart interrupted (every push redeploys): [(chat_id, message_id)],
+    forgotten once returned."""
+    with conn() as c:
+        rows = [(r["chat_id"], r["message_id"]) for r in c.execute("SELECT chat_id, message_id FROM readings")]
+        c.execute("DELETE FROM readings")
+    return rows

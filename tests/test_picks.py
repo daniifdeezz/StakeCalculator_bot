@@ -783,3 +783,17 @@ def test_oddshub_csv_sent_again_claims_the_history_read_since(fresh_db, monkeypa
     assert len(res["new"]) == 2
     r = service.import_oddshub(UID, OH_UNITS)
     assert sorted(r["claimed"]) == sorted(res["new"]) and r["new"] == []
+
+
+def test_a_read_cut_by_a_restart_says_so(fresh_db):
+    db.reading_start(1, 55)
+    db.reading_start(1, 56)
+    db.reading_end(1, 56)                                  # finished normally
+    edited = []
+
+    class B:
+        async def edit_message_text(self, text, chat_id, message_id):
+            edited.append((chat_id, message_id, text))
+    asyncio.run(bot.tell_cut_readings(NS(bot=B())))
+    assert [(c, m) for c, m, _ in edited] == [(1, 55)] and "reinició" in edited[0][2]
+    assert db.readings_cut() == []
