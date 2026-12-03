@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuración</title>
+<style>
+  :root {
+    --bg: #0f1114; --card: #161a1f; --card2: #1b2026; --line: rgba(255,255,255,.06); --line2: rgba(255,255,255,.1);
+    --muted: #8b949e; --text: #e6e6e6; --accent: #3ec5e0; --good: #3ecf8e; --bad: #ff6b6b; --field: #0c0e11; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; }
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; margin-bottom: 18px; }
+  header .ttl { flex: 1; min-width: 220px; }
+  h1 { font-size: 22px; margin: 0 0 2px; font-weight: 650; }
+  .sub { color: var(--muted); margin: 0; font-size: 13px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 13px; padding: 4px 10px; border: 1px solid var(--line2); border-radius: 999px; }
+  nav a:hover { color: var(--text); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 20px; margin-bottom: 16px; scroll-margin-top: 12px; }
+  h2 { font-size: 15px; margin: 12px 0 2px; font-weight: 600; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid var(--line); }
+  .opt:first-of-type { border-top: 0; }
+  .opt .lbl { flex: 1; min-width: 0; }
+  .opt .lbl b { font-weight: 500; display: block; }
+  .opt .lbl span { color: var(--muted); font-size: 12px; }
+  input[type=number], input[type=text], select {
+    background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 10px; font: inherit; width: 120px; text-align: right; }
+  select { text-align: left; width: auto; max-width: 260px; }
+  input:focus, select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.2); }
+  .sw { position: relative; width: 40px; height: 22px; flex: none; }
+  .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .sw i { position: absolute; inset: 0; background: #3a4049; border-radius: 999px; transition: background .15s; cursor: pointer; }
+  .sw i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .sw input:checked + i { background: #2563eb; }
+  .sw input:checked + i::after { transform: translateX(18px); }
+  .sw input:focus-visible + i { box-shadow: 0 0 0 3px rgba(59,130,246,.35); }
+  button { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 13px; font: inherit; cursor: pointer; }
+  button.link { background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; }
+  ul.learned { list-style: none; margin: 0; padding: 0; }
+  ul.learned li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  ul.learned li:first-child { border-top: 0; }
+  #diagText { white-space: pre-wrap; color: #c9d1d9; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--field); border-radius: 8px; padding: 10px 12px; margin: 8px 0; overflow-x: auto; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #1f6f43; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+  #toast.err { background: #8b2d2d; }
+  @media (max-width: 520px) { .opt { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="ttl">
+      <h1>Configuración</h1>
+      <p class="sub" id="ver"></p>
+    </div>
+    <button type="button" id="openCasas">Casas y saldos →</button>
+  </header>
+  <nav>
+    <a href="#general">General</a><a href="#stake">Stake</a><a href="#casas">En las casas</a>
+    <a href="#saldos">Casas y saldos</a><a href="#diag">Diagnóstico</a>
+  </nav>
+
+  <section id="general">
+    <h2>General</h2>
+    <div class="opt"><div class="lbl"><b>Extensión activada</b><span>Apagada no toca OddsHub ni las casas.</span></div>
+      <label class="sw"><input type="checkbox" id="enabled"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Abrir «Track bet» al pulsar el enlace</b><span>En OddsHub, al abrir la casa desde una apuesta.</span></div>
+      <label class="sw"><input type="checkbox" id="autoTrack"><i></i></label></div>
+  </section>
+
+  <section id="stake">
+    <h2>Stake</h2>
+    <p class="hint" id="plan"></p>
+    <div class="opt"><div class="lbl"><b>Valor de 1 unidad</b><span>Solo si no lo tienes puesto en OddsHub. 0 = usar el de OddsHub.</span></div>
+      <input type="number" id="unitValue" min="0" step="0.5" placeholder="0"></div>
+    <div class="opt"><div class="lbl"><b>Moneda</b></div>
+      <input type="text" id="currency" maxlength="4"></div>
+    <div class="opt"><div class="lbl"><b>EV mínimo para apostar (%)</b><span>Por debajo, «no apostar». 0 = sin mínimo.</span></div>
+      <input type="number" id="evMin" min="0" step="0.5" placeholder="0"></div>
+    <div class="opt"><div class="lbl"><b>EV máximo para el stake (%)</b><span>Con más EV, el stake se calcula como si fuera este. 0 = sin tope.</span></div>
+      <input type="number" id="evCap" min="0" step="1" placeholder="0"></div>
+    <div class="opt"><div class="lbl"><b>Avisar con cuota mayor de</b><span>0 = sin aviso.</span></div>
+      <input type="number" id="oddsWarn" min="0" step="0.5" placeholder="0"></div>
+  </section>
+
+  <section id="casas">
+    <h2>En las casas</h2>
+    <div class="opt"><div class="lbl"><b>Copiar el stake</b><span>Al abrir el boleto, el importe va al portapapeles.</span></div>
+      <label class="sw"><input type="checkbox" id="bookieCopy"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Mostrar la apuesta en la casa</b><span>Tarjeta con la apuesta de OddsHub, cuota y stake.</span></div>
+      <label class="sw"><input type="checkbox" id="overlay"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Cuadro «En juego · Saldo · Leer»</b></div>
+      <label class="sw"><input type="checkbox" id="autoCash"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Ocultar avisos de la DGOJ</b><span>Solo en este navegador.</span></div>
+      <label class="sw"><input type="checkbox" id="hideRegBanners"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Retabet → madrid.retabet.es</b></div>
+      <label class="sw"><input type="checkbox" id="retabetMadrid"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Luckia → www.luckia.es/apuestas</b></div>
+      <label class="sw"><input type="checkbox" id="luckiaWww"><i></i></label></div>
+  </section>
+
+  <section id="saldos">
+    <h2>Casas y saldos</h2>
+    <div class="opt"><div class="lbl"><b>Saldos en</b></div>
+      <select id="balanceUnit"><option value="eur">€</option><option value="u">unidades</option></select></div>
+    <div class="opt"><div class="lbl"><b>Bet-Analytix: importes en</b></div>
+      <select id="baUnit"><option value="eur">€ (valor de la unidad de cada fecha)</option><option value="u">unidades</option></select></div>
+    <div class="opt"><div class="lbl"><b>Bet-Analytix: fecha de cada apuesta</b><span>La tabla por días de OddsHub usa la del partido.</span></div>
+      <select id="baDate"><option value="placed">cuando la hiciste</option><option value="kickoff">la del partido (como OddsHub)</option></select></div>
+    <div class="opt"><div class="lbl"><b>Apuestas ya exportadas a Bet-Analytix</b><span id="baDoneInfo"></span></div>
+      <button type="button" id="baForget">Olvidar</button></div>
+  </section>
+
+  <section id="diag">
+    <h2>Diagnóstico</h2>
+    <p class="hint">Qué hizo cada paso la última vez. Si algo falla, cópialo y pégalo en el chat.</p>
+    <div id="diagText"></div>
+    <div class="opt"><div class="lbl"><b>Copia de todo (ajustes incluidos)</b></div>
+      <button type="button" id="diagCopy">Copiar diagnóstico</button></div>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+<script src="ajustes.js"></script>
+</body>
+</html>

@@ -195,8 +195,16 @@ fondo oscuro que la acompaña). Los que salen como ventana unos segundos se ocul
 que aparecen. Solo quita el bloque del aviso y los contenedores que no tienen
 nada más (o la ventana entera si lo único que añade es "Cerrar" o la cuenta
 atrás); nunca el resto de la página.
-Se puede desactivar en el icono de la extensión ("Ocultar avisos de la DGOJ en
-las casas").
+Reconoce también los mensajes de la resolución de la DGOJ de 18/09/2026 (BOE
+6/10/2026, obligatorios desde el 5/12/2026): «La probabilidad de ser un
+jugador que pierde dinero es del 75 %», «Las pérdidas del total de jugadores
+superan en 4 veces sus ganancias» y «El juego es un riesgo», en el recuadro
+nuevo de 4-5 líneas (cada línea puede ser un elemento aparte: se oculta el
+recuadro entero, no línea a línea). En PokerStars quita la franja de arriba
+(`.top-rg-banner`) y la ventana que sale al entrar, y devuelve el scroll a la
+página (su ventana la bloquea mientras está abierta).
+Se puede desactivar en Configuración → En las casas → «Ocultar avisos de la
+DGOJ».
 
 ## PokerStars: mercados de tarjetas
 Para "Over 5.5 Bookings" PokerStars usa "MÁS/MENOS DE 5.5 PUNTOS POR TARJETAS
@@ -240,14 +248,24 @@ Al actualizar la extensión, las pestañas de OddsHub abiertas se recargan solas
 para usar la versión nueva. Si alguna no lo hace, sale un aviso naranja
 "recarga la página (F5)".
 
-Si algo no funciona, abre el icono → **Diagnóstico casa de apuestas**: dice en qué
-paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al chat.
+Si algo no funciona, abre el icono → **⚙️ Configuración → Diagnóstico**: dice en
+qué paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al chat.
 
-## Ajustes (icono de la extensión)
-EV mínimo para apostar (5 % por defecto, 0 = desactivado), EV máximo para el stake (0 = desactivado), cuota a partir de la que avisa
-(0 = desactivado), abrir Track al pulsar el enlace, copiar el stake en la casa
-y la redirección de Retabet. El valor de la unidad del icono solo se usa si no
-lo tienes puesto en OddsHub.
+## Configuración
+Icono de la extensión → **⚙️ Configuración** (o clic derecho en el icono →
+Opciones): todos los ajustes en una página, que se guardan solos al cambiarlos.
+El icono solo tiene el interruptor de encendido, el plan de OddsHub, el último
+stake calculado y los botones de Casas y saldos y Configuración.
+- **General:** extensión activada; abrir Track al pulsar el enlace.
+- **Stake:** valor de la unidad (solo si no lo tienes en OddsHub), moneda, EV
+  mínimo para apostar (5 % por defecto), EV máximo para el stake (20 %), aviso
+  de cuota alta (5). 0 = desactivado.
+- **En las casas:** copiar el stake, mostrar la apuesta en la casa, cuadro «En
+  juego · Saldo · Leer», ocultar avisos de la DGOJ, Retabet → Madrid, Luckia →
+  www.
+- **Casas y saldos:** saldos en € o unidades; Bet-Analytix en € o unidades y
+  con qué fecha; olvidar las apuestas ya exportadas.
+- **Diagnóstico.**
 
 ## Instalación
 1. Descarga esta carpeta (`oddshub-stake-extension/`).

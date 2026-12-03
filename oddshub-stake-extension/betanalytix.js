@@ -204,6 +204,8 @@ $('baForget').addEventListener('click', () => {
   if (confirm('¿Olvidar las apuestas ya exportadas? La próxima conversión las incluirá todas otra vez.')) chrome.storage.local.set({ baDone: [] });
 });
 try { const v = localStorage.getItem('baDate'); if (v) $('baDate').value = v; } catch (e) { /* no storage */ }
+try { const v = localStorage.getItem('baUnit'); if (v) $('baUnit').value = v; } catch (e) { /* no storage */ }
+$('baUnit').addEventListener('change', () => { try { localStorage.setItem('baUnit', $('baUnit').value); } catch (e) { /* no storage */ } });
 $('baDate').addEventListener('change', () => { try { localStorage.setItem('baDate', $('baDate').value); } catch (e) { /* no storage */ } baRender(); });
 for (const id of ['baUnit', 'baNew', 'baPending']) $(id).addEventListener('change', baRender);
 $('baBtn').addEventListener('click', () => $('baCsv').click());

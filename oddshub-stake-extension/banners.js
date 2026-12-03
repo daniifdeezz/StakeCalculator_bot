@@ -10,17 +10,29 @@
 (() => {
   if (window.__ohRegBanners) return;
   window.__ohRegBanners = true;
-  const REG_SEL = ['.regulatory-header-block'];
+  const REG_SEL = ['.regulatory-header-block', '.top-rg-banner'];  // Betfair's, PokerStars' top bars
   // Sofascore's pop-up is an image under the title "Juego más seguro".
-  const REG_TEXT = /ludopat[ií]a|riesgo del juego|jugar sin control|puede (causar|generar|provocar) adicci[oó]n|solo para mayores de 18|juegoseguro\.es|juego m[aá]s seguro|juega con responsabilidad/i;
+  // The texts of the DGOJ resolution of 18/09/2026 (BOE 6/10/2026, in force
+  // from 5/12/2026) and the older ones.
+  const REG_TEXT = /ludopat[ií]a|riesgo del juego|el juego es un riesgo|pierde dinero es del 75|superan en 4 veces sus ganancias|jugar sin control|puede (causar|generar|provocar) adicci[oó]n|solo para mayores de 18|juegoseguro\.es|juego m[aá]s seguro|juega con responsabilidad/i;
+  // Whole mandatory messages: not counted as "other content" when climbing
+  // from one line of a notice to the box that holds all its lines. Compared
+  // on letters and digits only, since each line may be its own element with
+  // no space between them ("…de ser" + "un jugador…").
+  const squash = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, '');
+  const PHRASES = ['la ludopatia es un riesgo del juego', 'la probabilidad de ser un jugador que pierde dinero es del 75',
+    'las perdidas del total de jugadores superan en 4 veces sus ganancias', 'el juego es un riesgo',
+    'solo para mayores de 18 anos', 'juega con responsabilidad', 'juego mas seguro',
+    'https www juegoseguro es', 'http www juegoseguro es', 'www juegoseguro es', 'juegoseguro es'].map(squash);
   const textOf = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  const restOf = (el) => PHRASES.reduce((t, p) => t.split(p).join(''), squash(textOf(el))).length;
   // On until the settings say otherwise, so a pop-up at page load is caught too.
   let on = true, style = null;
 
   function blockFor(start) {
     let el = start;
     while (el.parentElement && el.parentElement !== document.body &&
-      textOf(el.parentElement).length - textOf(el).length <= 15 && textOf(el.parentElement).length <= 300) el = el.parentElement;
+      restOf(el.parentElement) - restOf(el) <= 15 && textOf(el.parentElement).length <= 300) el = el.parentElement;
     const own = textOf(el).length;
     if (own > 300 || el === document.body || el === document.documentElement) return null;
     // A floating layer around it (pop-up) whose only other text is "Cerrar", "4"…
@@ -35,6 +47,7 @@
     if (!el || el.closest('[data-oh-reg]')) return;
     el.setAttribute('data-oh-reg', '1');
     el.style.setProperty('display', 'none', 'important');
+    if (el.matches('.modal, .modal *') || el.querySelector('.modal-dialog')) document.documentElement.setAttribute('data-oh-regmodal', '1');
     const bds = [];
     backdrops.set(el, bds);
     // A pop-up's dark backdrop is often a separate empty layer next to it.
@@ -69,16 +82,21 @@
       if (el.isConnected && (REG_TEXT.test(el.textContent) || el.querySelector('a[href*="juegoseguro.es"]'))) continue;
       unhide(el); bds.forEach(unhide); backdrops.delete(el);
     }
+    if (![...backdrops.keys()].some((el) => el.matches('.modal, .modal *') || el.querySelector('.modal-dialog')))
+      document.documentElement.removeAttribute('data-oh-regmodal');
   }
   function apply() {
     if (on && !style && document.documentElement) {
       style = document.createElement('style');
-      style.textContent = REG_SEL.join(',') + '{display:none!important}';
+      style.textContent = REG_SEL.join(',') + '{display:none!important}' +
+        // a hidden Bootstrap modal (PokerStars' pop-up) must not keep the page locked
+        'html[data-oh-regmodal] body.modal-open{overflow:auto!important;padding-right:0!important}';
       (document.head || document.documentElement).appendChild(style);
     } else if (!on && style) { style.remove(); style = null; }
     if (!on) {
       document.querySelectorAll('[data-oh-reg]').forEach(unhide);
       backdrops.clear();
+      document.documentElement.removeAttribute('data-oh-regmodal');
       return;
     }
     recheck();

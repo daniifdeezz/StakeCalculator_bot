@@ -3,40 +3,32 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { font: 13px system-ui, sans-serif; margin: 0; padding: 14px; width: 250px; background: #161616; color: #eee; }
-  h1 { font-size: 14px; margin: 0 0 12px; }
-  label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
-  input[type=number], input[type=text] { width: 70px; background: #222; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 4px; }
-  details { margin-top: 8px; font-size: 12px; }
-  summary { cursor: pointer; color: #aaa; }
-  #diagText { white-space: pre-wrap; margin: 6px 0; color: #ccc; line-height: 1.4; }
-  #diagCopy { background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 4px 8px; cursor: pointer; }
-  .plan { font-size: 12px; color: #bbb; margin: 0 0 10px; line-height: 1.4; }
+  body { font: 13px system-ui, sans-serif; margin: 0; padding: 14px; width: 260px; background: #161616; color: #eee; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  h1 { font-size: 14px; margin: 0; }
+  .sw { position: relative; width: 40px; height: 22px; flex: none; }
+  .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .sw i { position: absolute; inset: 0; background: #3a4049; border-radius: 999px; cursor: pointer; transition: background .15s; }
+  .sw i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .sw input:checked + i { background: #2563eb; }
+  .sw input:checked + i::after { transform: translateX(18px); }
+  .plan, .last { font-size: 12px; color: #bbb; margin: 0 0 10px; line-height: 1.4; }
+  .last { color: #9fd8e6; }
+  button { width: 100%; margin: 0 0 8px; border-radius: 6px; padding: 8px; cursor: pointer; font: inherit; border: 1px solid #444; background: #222; color: #eee; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
   #status { color: #3ec5e0; font-size: 12px; min-height: 16px; }
 </style>
 </head>
 <body>
-  <h1>OddsHub Stake Cap</h1>
-  <label>Activado <input type="checkbox" id="enabled"></label>
+  <div class="top">
+    <h1>OddsHub Stake Cap</h1>
+    <label class="sw" title="Activar o apagar la extensión"><input type="checkbox" id="enabled"><i></i></label>
+  </div>
   <div id="plan" class="plan"></div>
-  <label>Valor de 1 unidad, si no lo tienes en OddsHub <input type="number" id="unitValue" min="0" step="0.5" placeholder="0 = off"></label>
-  <label>Moneda <input type="text" id="currency" maxlength="4"></label>
-  <label>EV mínimo para apostar (%) <input type="number" id="evMin" min="0" step="0.5" placeholder="0 = off"></label>
-  <label>EV máx. para el stake (%) <input type="number" id="evCap" min="0" step="1" placeholder="0 = off"></label>
-  <label>Aviso cuota mayor de <input type="number" id="oddsWarn" min="0" step="0.5" placeholder="0 = off"></label>
-  <label>Abrir Track al pulsar el enlace <input type="checkbox" id="autoTrack"></label>
-  <label>Mostrar la apuesta en la casa <input type="checkbox" id="overlay"></label>
-  <label>Cuadro "En juego · Saldo · Leer" en las casas <input type="checkbox" id="autoCash"></label>
-  <label>Ocultar avisos de la DGOJ en las casas <input type="checkbox" id="hideRegBanners"></label>
-  <label>Copiar stake en la casa <input type="checkbox" id="bookieCopy"></label>
-  <label>Retabet → madrid.retabet.es <input type="checkbox" id="retabetMadrid"></label>
-  <label>Luckia → www.luckia.es/apuestas <input type="checkbox" id="luckiaWww"></label>
-  <button id="openCasas" type="button" style="width:100%;margin:4px 0 8px;background:#2563eb;color:#fff;border:0;border-radius:6px;padding:7px;cursor:pointer">Casas y saldos</button>
+  <div id="last" class="last"></div>
+  <button id="openCasas" class="primary" type="button">Casas y saldos</button>
+  <button id="openAjustes" type="button">⚙️ Configuración</button>
   <div id="status"></div>
-  <details id="diag"><summary>Diagnóstico casa de apuestas</summary>
-    <div id="diagText"></div>
-    <button id="diagCopy" type="button">Copiar diagnóstico</button>
-  </details>
   <script src="popup.js"></script>
 </body>
 </html>
