@@ -118,6 +118,7 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     # without one can't take the stored bet that the reference identifies.
     order = sorted(range(len(cleaned)), key=lambda i: (not cleaned[i]["ticket_id"], i))
     matched, inserted_from, unreadable = set(), {}, 0
+    waiting, known = [], {}                            # drafts read again; tipsters of the bets already saved
     seen_tickets = []                                  # references already handled in this upload
     for i in order:
         b = cleaned[i]
@@ -140,6 +141,10 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         if old:
             matched.add(old["id"])
             fill_gaps(user_id, old, b)
+            if old["state"] == "draft":
+                waiting.append(old["id"])              # read before, still without a tipster: ask again
+            elif old.get("tipster_id"):
+                known[old["tipster_id"]] = known.get(old["tipster_id"], 0) + 1
             # a later read that misses the cash-out (plain won/lost) doesn't undo it
             keep = old["status"] == "cashout" and b["status"] in ("won", "lost")
             if b["status"] != "pending" and b["status"] != old["status"] and not keep:
@@ -158,10 +163,15 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         inserted_from[bid] = srcs[i]
         new_ids.append(bid)
     new_ids.sort()                                     # reading order, whatever the matching order
+    # drafts read again join this batch, so its buttons (and its picks) cover them
+    for i in waiting:
+        db.update_bet(user_id, i, batch_id=batch_id)
+    names = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
             "dups": dups, "failed": failed, "history": bool(text and text.strip()) and not images,
-            "since": since, "older": older, "unreadable": unreadable}
+            "since": since, "older": older, "unreadable": unreadable, "waiting": sorted(waiting),
+            "known": {names.get(t, "?"): n for t, n in sorted(known.items(), key=lambda x: -x[1])}}
 
 
 # Fields one read may have and another lack (a Winamax history has no odds, a

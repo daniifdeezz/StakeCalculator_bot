@@ -329,3 +329,52 @@ def test_web_edit_pick(client):
     r = client.patch("/api/picks/%d" % pid, json={"text": "Menos de 28,5 @ 1.80"}, headers=H)
     assert r.status_code == 200 and r.json()["what"].endswith("Menos de 28,5 @ 1.8")
     assert client.patch("/api/picks/%d" % pid, json={"text": ""}, headers=H).status_code == 400
+
+
+# ── linking: a photo of the bet, or the whole history ──
+from app import service  # noqa: E402
+from tests.test_flow import fake_extract  # noqa: E402
+
+
+def _ingest(monkeypatch, rows, text="x", images=()):
+    monkeypatch.setattr(service, "extract", fake_extract([dict(r, _src=("txt", 0)) for r in rows]))
+    return asyncio.run(service.ingest(UID, text=text, images=images))
+
+
+def test_photo_of_the_bet_comes_out_with_its_tipster(fresh_db, monkeypatch):
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    res = _ingest(monkeypatch, [raw_bet(**SHOTS_BET)], text="", images=[(b"x", "image/png")])
+    m = bot.batch_message(UID, res)
+    assert "Reconocidas por tus picks: 1 de 1</b> (Gamester 1)" in m["text"]
+    assert m["reply_markup"].inline_keyboard[0][0].text == "✅ Guardar con su tipster"
+
+
+def test_history_tells_oddshub_from_picks_and_asks_the_rest(fresh_db, monkeypatch):
+    oh = picks.tipster_named(UID, "OddsHub")
+    # already tracked from the OddsHub CSV
+    tracked = raw_bet(event="Betis vs Sevilla", home="Betis", away="Sevilla", ticket_id="T1",
+                      placed_at="2026-12-02 12:00")
+    r = _ingest(monkeypatch, [tracked])
+    db.save_batch(UID, r["batch_id"], oh)
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    # the whole history: the OddsHub bet, the Gamester one, and one of nobody yet
+    other = raw_bet(event="Lakers vs Celtics", home="Lakers", away="Celtics", sport="Basketball",
+                    placed_at="2026-12-02 20:00", ticket_id="T3")
+    res = _ingest(monkeypatch, [tracked, dict(raw_bet(**SHOTS_BET), ticket_id="T2"), other])
+    m = bot.batch_message(UID, res)
+    assert "✅ 1 ya la tenías (OddsHub 1)" in m["text"] and "➕ <b>2 faltaban</b>" in m["text"]
+    assert "Reconocidas por tus picks: 1 de 2</b> (Gamester 1)" in m["text"]
+    datas = [b.callback_data for row in m["reply_markup"].inline_keyboard for b in row]
+    assert datas[0] == "bs:%d" % res["batch_id"] and "bk:%d" % res["batch_id"] in datas
+
+
+def test_pasting_again_shows_bets_still_without_tipster(fresh_db, monkeypatch):
+    # pasted before forwarding the pick: left without a tipster
+    first = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2")])
+    pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    res = _ingest(monkeypatch, [dict(raw_bet(**SHOTS_BET), ticket_id="T2")])
+    assert res["new"] == [] and res["waiting"] == first["new"]
+    assert db.get_bet(UID, first["new"][0])["batch_id"] == res["batch_id"]
+    m = bot.batch_message(UID, res)
+    assert "sigue sin tipster" in m["text"] and "Reconocidas por tus picks: 1 de 1" in m["text"]
+    assert m["reply_markup"].inline_keyboard[0][0].callback_data == "bs:%d" % res["batch_id"]

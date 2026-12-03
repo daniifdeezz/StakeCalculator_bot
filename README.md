@@ -89,6 +89,14 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
     pestaña **Picks** de la web: subir capturas o pegar listas, ver los últimos
     picks, cuáles ya tienen su apuesta (✓ #12) y borrarlos. Reenviar otra vez
     el mismo mensaje sustituye lo que guardó.
+  - **Enlazar la apuesta con su pick, dos vías:** (1) manda la captura de la
+    apuesta: si coincide con un pick sale «✅ Guardar con su tipster»; (2) pega
+    el historial entero: las que ya tenías (p. ej. las del CSV de OddsHub) se
+    cuentan por tipster («✅ 9 ya las tenías (OddsHub 8 · Gamester 1)»), las de
+    tus picks salen reconocidas y las demás te las pregunta. «⏳ Dejar para
+    OddsHub» las deja en Por guardar: al mandar el CSV de OddsHub, las suyas se
+    guardan solas. Las que leyó antes y siguen sin tipster vuelven a salir
+    (con su 🎯 si ya tienen pick) cada vez que pegas el historial o su captura.
   - **Por canal:** cada apuesta reconocida recuerda de qué canal venía. En
     Estadísticas (bot y web) sale la tabla «Por canal», para ver qué canales
     de BetAlert te dan dinero.
