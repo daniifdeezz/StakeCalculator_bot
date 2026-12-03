@@ -1053,9 +1053,13 @@ def test_team_total_pick_is_not_the_match_total(fresh_db):
             "sport": "Football", "date": None})
         team = draft(**dict(GOZ, market_raw="Goles de Goztepe", market_type="TEAM_TOTAL",
                             selection="Goztepe Más de 2.5", team_side="over", line=2.5, odds=1.5))
+        # the slip may be read as a plain total: still the team's
+        team2 = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
+                             selection="Goztepe Más de 2.5", team_side="over", line=2.5, odds=1.5))
         match = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
                              selection="Más de 3.5", team_side="over", line=3.5, odds=1.8))
         assert sugg(team)["sure"] and sugg(team)["pick_id"] == pid
+        assert sugg(team2)["sure"] and sugg(team2)["pick_id"] == pid, market
         m = sugg(match)
         assert m and not m["sure"] and (m["other_market"] or m["doubt"]), market   # to look at, not saved
         db.delete_pick(UID, pid)
@@ -1083,3 +1087,17 @@ def test_oddshub_export_claims_the_betfair_bet_with_initials(fresh_db, monkeypat
            "2026-12-03T16:36:03.194Z,Football,Turkiye - Turkiye Kupasi,Goztepe Izmir v Erciyes 38 Futbol Kulubu Spor,"
            "Totals,over,3.5,Betfair ES,1.8,1.7,won,1.36,1.515,11.32\n")
     assert service.import_oddshub(UID, csv)["claimed"] == res["new"]
+
+
+def test_team_total_read_as_plain_total_still_leaves_the_match_total_in_doubt(fresh_db):
+    """The user's case: both read as TOTAL, the pick only says 'Over 2.5'."""
+    pid = pick("BetAlert", "Prelive Hard", "2026-12-03 17:20", {
+        "home": "Goztepe", "away": "Erciyes 38 FSK", "market": "Over 2.5", "line": 2.5, "odds": 1.5,
+        "sport": "Football", "date": None})
+    match = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
+                         selection="Más de 3.5", team_side="over", line=3.5, odds=1.8))
+    team = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL", placed_at="2026-12-03 17:40",
+                        selection="Goztepe Más de 2.5", team_side="over", line=2.5, odds=1.5))
+    got = picks.suggestions(UID, [match, team])
+    assert got[team["id"]]["sure"] and got[team["id"]]["pick_id"] == pid
+    assert not got[match["id"]]["sure"] and got[match["id"]]["doubt"]

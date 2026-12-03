@@ -301,6 +301,15 @@ def suggestions(user_id, bets):
     return out
 
 
+def _kind(b, p):
+    """What kind of bet, whatever the slip's reading called it: the market
+    family, and for totals whether it is one team's ("Goztepe más de 2.5" read
+    as TOTAL is still a team total)."""
+    mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
+    fam = mine[0] if mine else TYPE_FAMILY.get(b.get("market_type")) or b.get("market_type") or ""
+    return (fam, _bet_one_team(b, p) if fam in COUNTED else None)
+
+
 def _doubts(user_id, bets, times, out, tops):
     """One pick, two bets of its match of different kinds ("Goztepe más de 2.5"
     and the match's "más de 3.5"): the one that fits it best is its; the other
@@ -323,7 +332,7 @@ def _doubts(user_id, bets, times, out, tops):
         near = timed[bisect_left(keys, bt - timedelta(days=1)):bisect_right(keys, bt + timedelta(days=1))]
         for o in (pool[i] for _, i in near):
             if o["id"] == bid or (b.get("group_id") and o.get("group_id") == b["group_id"]) \
-                    or (o.get("market_type") or "") == (b.get("market_type") or ""):
+                    or _kind(o, p) == _kind(b, p):
                 continue
             c = candidates(o, [p])
             if c and c[0][0] > score:
