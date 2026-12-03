@@ -341,9 +341,10 @@ async def extract(images=(), text="", note=""):
 PICK_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["from_image", "date", "sport", "home", "away", "market", "line", "odds"],
+    "required": ["from_image", "source", "date", "sport", "home", "away", "market", "line", "odds"],
     "properties": {
         "from_image": {"type": "boolean"},
+        "source": _nullable("string"),
         "date": _nullable("string"),
         "sport": _nullable("string"),
         "home": _nullable("string"),
@@ -368,6 +369,8 @@ PICK_PROMPT = """You read betting tips (picks) and alerts that a tipster posted,
 - sport: Football, Basketball, Tennis, ... in English.
 - date: the day of the match or of the pick if it is written ("YYYY-MM-DD", resolve weekday names and dates without year against the current date), else null.
 - A message with an IMAGE (a bet card / slip): its main pick is what the image shows — read the teams, every market line and the odds from it (from_image true), and list it first. The text under the image may add other bets on the same match, e.g. a ladder ("escalera", 🪜, "3 de Baumgartner, 2 de Nusa, 1 de Baku (c. 5,30)"): list each as its own pick too (from_image false), with the match of the image, market starting "Escalera: " for a ladder, and its odds ("c. 5,30" -> 5.3). A message without an image has its picks in the text (from_image false).
+- source: in a screenshot of a posted message (Telegram, X, WhatsApp...), the channel, group or account name shown at its top ("PREMIUM - BETINUM"); null if none is shown.
+- A screenshot of a bookmaker's bet slip that was NOT placed (a "Place Bet" / "Apostar" button, no stake or bet reference) is a pick: the selection on the slip.
 - Not picks: prose, analysis, bookmaker promotions and links.
 - A list with several picks: one entry per pick. If there is no pick, return {"picks": []}."""
 

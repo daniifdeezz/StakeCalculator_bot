@@ -51,7 +51,8 @@ HELP = (
     "/estadisticas — beneficio y yield por tipster (y por canal de BetAlert)\n"
     "/picks — tus últimos picks, para comprobarlos o borrarlos\n"
     "/web — el panel web (lo mismo, en grande)\n\n"
-    "<i>Una captura sin «pick» es una apuesta tuya. Si escribes algo en el pie de foto "
+    "<i>Una captura sin «pick» es una apuesta tuya; si no tiene ninguna apuesta hecha pero sí un pick "
+    "(la captura del mensaje del canal, un boleto sin apostar), la guardo como pick. Si escribes algo en el pie de foto "
     "(p. ej. «mismo partido», «en directo») lo tengo en cuenta al leerla. Cuando se resuelvan, "
     "vuelve a pegar el historial y las actualizo.</i>\n\n"
     "<b>Más comandos</b>\n"
@@ -133,9 +134,35 @@ async def _process(context, chat_id, user_id, images=(), text="", source="telegr
         log.exception("ingest failed")
         await status.edit_text("❌ Error inesperado al leer. Inténtalo otra vez.")
         return
+    if images and not text.strip() and not (res["new"] or res["updated"] or res["dups"] or res["failed"]
+                                            or res.get("waiting")):
+        if await _photo_pick(context, status, chat_id, user_id, images):
+            return
     await status.edit_text(**batch_message(user_id, res), parse_mode=ParseMode.HTML)
     for book, example in (res.get("ask_hcap") or {}).items():
         await context.bot.send_message(chat_id, parse_mode=ParseMode.HTML, **hcap_question(book, example))
+
+
+async def _photo_pick(context, status, chat_id, user_id, images):
+    """A screenshot with no placed bet in it may be a tipster's pick (a capture
+    of the channel's message, an unplaced slip): kept as a pick, its tipster
+    taken from the channel name at the top ("PREMIUM - BETINUM") or asked.
+    False if there is no pick either."""
+    try:
+        read = [p for p in await extract_picks(images=images) if p.get("home")]
+    except Exception as e:
+        log.warning("pick not read: %s", e)
+        return False
+    if not read:
+        return False
+    source = next((" ".join(p["source"].split()) for p in read if (p.get("source") or "").strip()), None)
+    tid = picks.tipster_of_channel(user_id, source) if source else None
+    ids = picks.store(user_id, read, tid, source, now_local().strftime("%Y-%m-%d"), "", dated=True)
+    m = pick_message(user_id, db.get_pick(user_id, ids[0]), extra=[db.get_pick(user_id, i) for i in ids[1:]])
+    m["text"] = "📸 No es una apuesta hecha: lo guardo como <b>pick</b>.\n" + m["text"]
+    await status.edit_text(parse_mode=ParseMode.HTML, **m)
+    await _offer_waiting(context, chat_id, user_id, ids)
+    return True
 
 
 # ── how each bookmaker's handicap works ─────────────────────────────────

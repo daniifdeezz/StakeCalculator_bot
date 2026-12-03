@@ -77,6 +77,10 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
     texto: `pick Gamester` en la primera línea y el pick debajo. Cuenta para
     el día en que lo mandas (o el del partido si sale), así que da igual
     mandarlo antes o después de apostar.
+  - **Una captura sin pie de foto** que no tiene ninguna apuesta hecha pero sí
+    un pick (la captura del mensaje del canal, un boleto de bet365 sin apostar)
+    se guarda como pick. El tipster sale del nombre del canal que se ve arriba
+    («PREMIUM - BETINUM» → Betinum); si no se ve, el bot pregunta.
   - **Al importar tus apuestas** (captura o historial), cada una se busca entre
     los picks: el mismo partido (aunque cada uno escriba los equipos a su
     manera), publicado antes de apostar (hasta 4 días; en las listas, el día

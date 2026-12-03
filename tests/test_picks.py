@@ -671,3 +671,38 @@ def test_oddshub_bet_on_the_alert_match_when_the_history_came_first(fresh_db, mo
     ml = next(i for i in res["new"] if db.get_bet(UID, i)["selection"] == "Real Madrid")
     assert service.import_oddshub(UID, OH_CSV)["claimed"] == [ml]
     assert db.get_bet(UID, ml)["state"] == db.OUTSIDE
+
+
+def test_screenshot_of_a_channel_pick_is_kept_as_a_pick(fresh_db, monkeypatch):
+    """A capture of Betinum's message (an unplaced bet365 slip) has no bet in it:
+    it becomes a pick, Betinum's by the channel name at the top."""
+    shown = []
+
+    async def no_bets(*a, **k):
+        return [], 0
+
+    async def fake_read(images=(), text=""):
+        return [{"from_image": True, "source": "PREMIUM - BETINUM", "date": "2026-12-04", "sport": "Ice Hockey",
+                 "home": "HC 05 Banska Bystrica", "away": "Spisska Nova Ves",
+                 "market": "Draw No Bet HC 05 Banska Bystrica", "line": None, "odds": 1.8}]
+
+    class Status:
+        async def edit_text(self, text=None, **kw):
+            shown.append(text)
+
+    class Bot:
+        async def send_message(self, chat_id, text, **kw):
+            shown.append(text)
+            return Status()
+    monkeypatch.setattr(service, "extract", no_bets)
+    monkeypatch.setattr(bot, "extract_picks", fake_read)
+    asyncio.run(bot._process(NS(bot=Bot()), 1, UID, images=[(b"x", "image/png")]))
+    p = db.recent_picks(UID, 1)[0]
+    assert db.tipster(p["tipster_id"])["name"] == "Betinum" and p["home"] == "HC 05 Banska Bystrica"
+    assert shown[-1].startswith("📸 No es una apuesta hecha") and "Betinum" in shown[-1]
+    # the next capture from that channel goes to Betinum too; one with no pick at all says so
+    async def nothing(images=(), text=""):
+        return []
+    monkeypatch.setattr(bot, "extract_picks", nothing)
+    asyncio.run(bot._process(NS(bot=Bot()), 1, UID, images=[(b"x", "image/png")]))
+    assert shown[-1] == "No he encontrado ninguna apuesta."
