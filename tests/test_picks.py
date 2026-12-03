@@ -1114,3 +1114,25 @@ def test_any_worse_fit_on_the_same_pick_is_to_review(fresh_db):
                          selection="Menos de 3.5", team_side="under", line=3.5, odds=1.4))
     got = picks.suggestions(UID, [over, under])
     assert got[over["id"]]["sure"] and got[under["id"]]["doubt"]
+
+
+def test_same_pick_without_line_two_bets_both_to_review(fresh_db):
+    """The pick read without its line: nothing tells them apart, so neither is taken."""
+    for market in ("Over", None):
+        pid = pick("BetAlert", "Prelive Hard", "2026-12-03 17:20", {
+            "home": "Goztepe", "away": "Erciyes", "market": market, "line": None, "odds": 1.5,
+            "sport": "Football", "date": None})
+        match = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
+                             selection="Más de 3.5", team_side="over", line=3.5, odds=1.8))
+        team = draft(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL", placed_at="2026-12-03 17:40",
+                            selection="Goztepe Más de 2.5", team_side="over", line=2.5, odds=1.5))
+        got = picks.suggestions(UID, [match, team])
+        assert got[match["id"]]["doubt"] and got[team["id"]]["doubt"], market
+        db.delete_pick(UID, pid)
+        db.discard(UID, [match["id"], team["id"]])
+
+
+def test_line_inside_the_market_counts(fresh_db):
+    assert picks.pick_line({"market": "Total Over (2.5)", "line": None}) == 2.5
+    assert picks.pick_line({"market": "Erciyes 38 Over 2,5", "line": None}) == 2.5
+    assert picks.pick_line({"market": "Over 2.5", "line": 3.0}) == 3.0

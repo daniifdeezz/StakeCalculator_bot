@@ -224,6 +224,15 @@ def _pick_one_team(p, b):
     return None
 
 
+def pick_line(p):
+    """The pick's line, or the last number of its market when it wasn't read
+    apart ("Total Over (2.5)" -> 2.5; "Erciyes 38 Over 2.5" -> 2.5)."""
+    if p.get("line") is not None:
+        return p["line"]
+    nums = re.findall(r"[-+]?\d+(?:[.,]\d+)?", p.get("market") or "")
+    return float(nums[-1].replace(",", ".")) if nums else None
+
+
 def market_fit(b, p):
     """None: the markets are different bets; else a bonus for agreeing."""
     mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
@@ -238,7 +247,8 @@ def market_fit(b, p):
         if theirs_one is not None and theirs_one != _bet_one_team(b, p):
             return None
     score = 1 if mine and theirs else 0
-    if b.get("line") is not None and p.get("line") is not None and abs(abs(b["line"]) - abs(p["line"])) < 0.01:
+    pl = pick_line(p)
+    if b.get("line") is not None and pl is not None and abs(abs(b["line"]) - abs(pl)) < 0.01:
         score += 1
     return score
 
@@ -297,7 +307,7 @@ def suggestions(user_id, bets):
                         "others": tips if rivals else [top[2]["tipster_id"]], "other_market": other,
                         "doubt": False}
         tops[b["id"]] = (top[0], top[2])
-    _doubts(user_id, bets, times, out, tops)
+    _doubts(user_id, bets, times, out, tops, picks)
     return out
 
 
@@ -310,7 +320,7 @@ def _kind(b, p):
     return (fam, _bet_one_team(b, p) if fam in COUNTED else None)
 
 
-def _doubts(user_id, bets, times, out, tops):
+def _doubts(user_id, bets, times, out, tops, picks):
     """One pick, several bets of its match: the one that fits it best is its
     ("Goztepe más de 2.5" for "Goztepe over 2.5", not the match's "más de
     3.5"); any that fits it worse is left in doubt, for you to look at, never
@@ -338,9 +348,13 @@ def _doubts(user_id, bets, times, out, tops):
                     and _kind(b, p)[0] in ("handicap", "total"):
                 continue                               # lines of one bet, merged into one (-1.5 / -2.5)
             c = candidates(o, [p])
-            if c and c[0][0] > score:
-                out[bid].update(sure=False, doubt=True)
-                break
+            if not c or c[0][0] < score:
+                continue                               # fits it worse: this one is the pick's
+            best = candidates(o, picks)
+            if best and best[0][0] > c[0][0]:
+                continue                               # it is another pick's bet
+            out[bid].update(sure=False, doubt=True)    # fits it as well or better: you decide
+            break
 
 
 def late_link(user_id, pick_ids):
