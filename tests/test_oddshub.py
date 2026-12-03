@@ -23,7 +23,8 @@ def test_recognised_and_parsed():
     under = next(r for r in rows if r["selection"] == "Menos de 151.5")
     assert under["market_type"] == "TOTAL" and under["status"] == "void" and under["payout"] == 2.0
     spread = next(r for r in rows if r["market_type"] == "ASIAN_HANDICAP" and r["away"] == "PAOK BC")
-    assert spread["selection"] == "PAOK BC +12.5" and spread["line"] == 12.5
+    # OddsHub writes the home side's line: "away 12.5" is PAOK -12.5 (the favourite away)
+    assert spread["selection"] == "PAOK BC -12.5" and spread["line"] == -12.5
 
 
 def test_import_is_remembered_not_kept_and_twice_adds_nothing(fresh_db):

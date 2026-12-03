@@ -27,6 +27,9 @@ async def lifespan(app: FastAPI):
     db.init()
     from . import picks
     picks.repair_divergence()
+    spreads = service.fix_oddshub_away_spreads()
+    if spreads:
+        log.info("OddsHub away spreads given their own line: %d", spreads)
     fixed = service.fix_handicaps()
     if fixed:
         log.info("Betfair handicaps moved to their Asian line (-1 -> -1.5): %d", fixed)

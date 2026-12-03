@@ -16,7 +16,10 @@ from .betlogic import norm_text, split_event
 
 # words that say nothing about which club it is
 GENERIC = {"fc", "cf", "cd", "ud", "sd", "sc", "ac", "afc", "as", "ss", "us", "bc", "bk", "cb", "kk", "fk", "sk",
-           "if", "club", "clube", "de", "del", "la", "el", "le", "les", "du", "des", "the", "and", "y", "et"}
+           "if", "club", "clube", "de", "del", "la", "el", "le", "les", "du", "des", "the", "and", "y", "et",
+           # Brazil / Portugal: "EC" Esporte Clube, "SE" Sociedade Esportiva, "CR" Clube de Regatas...
+           "ec", "esporte", "se", "sociedade", "esportiva", "associacao", "ca", "cr", "regatas",
+           "do", "da", "dos", "das"}
 # words that make it ANOTHER team of the same club
 RESERVES = {"b", "ii", "iii", "res", "reserve", "reserves", "reservas", "amateur", "amateurs"}
 WOMEN = {"w", "women", "woman", "fem", "femenino", "femenina", "feminas", "feminin", "feminines", "ladies", "damen"}

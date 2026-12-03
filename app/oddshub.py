@@ -85,6 +85,8 @@ def _pick(market, selection, line, home, away):
     if m in ("draw no bet", "dnb"):
         return "DNB", side if team else "other", (team or s) + " (empate no válido)", None
     if m in ("spread", "handicap", "asian handicap", "ah", "run line", "puck line"):
+        if side == "away" and line is not None:
+            line = -line        # OddsHub writes the home side's handicap: "away -11.5" is the away team +11.5
         return "ASIAN_HANDICAP", side if side in ("home", "away") else "other", \
             "%s %s" % (team or s, _fmt_line(line)), line
     if m in ("totals", "total", "over/under", "goals", "points"):

@@ -729,7 +729,7 @@ def test_screenshot_of_a_channel_pick_is_kept_as_a_pick(fresh_db, monkeypatch):
 OH_UNITS = HEAD + ("2026-12-03T09:02:00.000Z,Football,India - Bangalore,FC Agniputhra v SC Bengaluru,ML,away,,"
                    "Betfair ES,1.62,1.25,won,0.77,,\n"
                    "2026-12-02T21:10:00.000Z,Basketball,Brazil - NBB,Esporte Clube Uniao Corinthians v Fortaleza Basquete Cearense,"
-                   "Spread,away,11.5,Betfair ES,1.85,1.12,lost,-1.12,,\n")
+                   "Spread,away,-11.5,Betfair ES,1.85,1.12,lost,-1.12,,\n")          # the home side's line, as exported
 AGNI_ML = lambda: dict(raw_bet(event="FC Agniputhra vs Sporting Club Bengaluru", home="FC Agniputhra",
                                away="Sporting Club Bengaluru", market_raw="Cuotas de partido", market_type="MATCH_1X2",
                                team_side="away", line=None, selection="Sporting Club Bengaluru", odds=1.60, stake=12.5,
@@ -1167,3 +1167,43 @@ def test_saved_line_alerts_are_repaired(fresh_db):
     picks.repair_divergence()
     p = db.get_pick(UID, pid)
     assert p["odds"] is None and p["line"] == 3.0
+
+
+FORT_ROW = ("2026-12-02T21:12:15.806Z,Basketball,Brazil - NBB,EC Uniao Corinthians v Fortaleza Basquete Cearense,"
+            "Spread,away,-11.5,Betfair ES,1.85,1.87,lost,-1.87,2.19,-23.37\n")
+OH_HEAD = "Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+
+
+def fortaleza_draft(monkeypatch):
+    return _ingest(monkeypatch, [dict(raw_bet(
+        event="Esporte Clube Uniao Cor vs Fortaleza Basquete Cear", home="Esporte Clube Uniao Cor",
+        away="Fortaleza Basquete Cear", sport="Basketball", market_raw="Hándicap asiático",
+        market_type="ASIAN_HANDICAP", selection="Fortaleza Basquete Cear AH +11.5", team_side="away", line=11.5,
+        odds=1.85, stake=11.2, placed_at="2026-12-02 22:12", ticket_id="O/7/7"), _book="Betfair")])
+
+
+def test_oddshub_away_spread_is_the_away_teams_line(fresh_db, monkeypatch):
+    """OddsHub 'away -11.5' is Fortaleza +11.5 (the home side's line); 'EC' is 'Esporte Clube'."""
+    from app import oddshub
+    r = oddshub.parse(OH_HEAD + FORT_ROW)[0]
+    assert r["line"] == 11.5 and r["selection"] == "Fortaleza Basquete Cearense +11.5"
+    res = fortaleza_draft(monkeypatch)
+    assert service.import_oddshub(UID, OH_HEAD + FORT_ROW)["claimed"] == res["new"]
+
+
+def test_oddshub_away_spreads_imported_before_are_fixed_once(fresh_db, monkeypatch):
+    from app import oddshub
+    real_pick = oddshub._pick
+    # imported as it was read before: the home side's line kept as the away team's
+    monkeypatch.setattr(oddshub, "_pick", lambda m, s, line, h, a: real_pick(m, "AWAY", line, h, a)[:1]
+                        + ("away", "%s %+g" % (a, line), line))
+    service.import_oddshub(UID, OH_HEAD + FORT_ROW)
+    monkeypatch.setattr(oddshub, "_pick", real_pick)
+    old = db.bets_where(UID, "state=?", (db.OUTSIDE,))[0]
+    assert old["line"] == -11.5
+    res = fortaleza_draft(monkeypatch)
+    assert db.get_bet(UID, res["new"][0])["state"] == "draft"
+    assert service.fix_oddshub_away_spreads() == 1
+    assert db.get_bet(UID, old["id"])["line"] == 11.5
+    assert db.get_bet(UID, res["new"][0])["state"] == db.OUTSIDE            # recognised as OddsHub's now
+    assert service.fix_oddshub_away_spreads() == 0                           # once

@@ -675,6 +675,38 @@ def fix_handicaps(user_id=None):
     return n
 
 
+def fix_oddshub_away_spreads():
+    """OddsHub exports a spread on the away team with the home side's line
+    ("away -11.5" for the away team +11.5). Rows imported before that was
+    known get their own line back (the export's number stays in market_raw,
+    so each is fixed once), and the bookmaker's copy still waiting for a
+    tipster is now recognised as OddsHub's. Returns how many were fixed."""
+    from .oddshub import TIPSTER
+    n = 0
+    with db.conn() as c:
+        users = [r[0] for r in c.execute("SELECT DISTINCT user_id FROM bets")]
+    for u in users:
+        rows = db.bets_where(u, "market_type='ASIAN_HANDICAP' AND team_side='away' AND line IS NOT NULL AND "
+                                "market_raw LIKE 'Spread · away %' AND batch_id IN "
+                                "(SELECT id FROM batches WHERE source='oddshub')")
+        tid = None
+        for b in rows:
+            m = re.search(r"away\s+([-+]?\d+(?:\.\d+)?)\s*$", b["market_raw"] or "")
+            if not m or abs(b["line"] - float(m.group(1))) > 1e-9 or b["line"] == 0:
+                continue                                   # already its own line
+            b["line"] = -b["line"]
+            b["selection"] = "%s %+g" % (b.get("away") or "", b["line"])
+            b["dedup_key"] = dedup_key(b)
+            db.update_bet(u, b["id"], line=b["line"], selection=b["selection"], dedup_key=b["dedup_key"])
+            n += 1
+            if b["state"] == db.OUTSIDE:
+                draft = db.find_unit_twin(u, b, "draft")
+                if draft:
+                    tid = tid or db.add_tipster(u, TIPSTER)
+                    db.save_batch(u, draft["batch_id"], tid, only_bet=draft["id"])
+    return n
+
+
 def drop_ticket_copies():
     """Copies of one bet (the same bookmaker reference) stored before uploads
     were de-duplicated by reference, e.g. Betfair texts with every card x4.
