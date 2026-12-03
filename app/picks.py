@@ -34,6 +34,10 @@ LIST_AFTER = timedelta(days=1)
 # Market families, most specific first. Two bets of different families on the
 # same match are different bets (shots vs the winner).
 FAMILIES = [
+    ("fouls", re.compile(r"\bfaltas?\b|\bfouls?\b|infracci", re.I)),
+    ("offsides", re.compile(r"fueras?\s+de\s+juego|\boffsides?\b", re.I)),
+    ("scorer", re.compile(r"goleador|\bscorer\b|to\s+score|anytime|marca\s+(un\s+)?gol|primer\s+gol", re.I)),
+    ("assists", re.compile(r"asistencias?\b|\bassists?\b", re.I)),
     ("shots", re.compile(r"\btiros?\b|remate|\bshots?\b|disparo|\btirs?\b", re.I)),
     ("corners", re.compile(r"c[oó]rner|esquina", re.I)),
     ("cards", re.compile(r"tarjeta|\bcards?\b|amonesta", re.I)),
@@ -282,6 +286,16 @@ def pick_line(p):
     return float(nums[-1].replace(",", ".")) if nums else None
 
 
+# a player's bet: "Lamine Yamal 2+ faltas", "Baumgartner 3+ tiros"; a pick about players: "3 de Baumgartner"
+PLAYER_BET = re.compile(r"\b\d+\+(?!\d)|\bjugador|\bplayer\b", re.I)
+PLAYER_PICK = re.compile(r"\b\d+\+(?!\d)|\bjugador|\bplayer\b|escalera", re.I)
+
+
+def _is_player(b):
+    return b.get("market_type") == "PLAYER_PROP" or bool(PLAYER_BET.search(
+        " ".join(x for x in (b.get("market_raw"), b.get("selection")) if x)))
+
+
 def market_fit(b, p):
     """None: the markets are different bets; else a bonus for agreeing."""
     mine = families(" ".join(x for x in (b.get("market_raw"), b.get("selection")) if x))
@@ -291,6 +305,10 @@ def market_fit(b, p):
     theirs = families(text)
     if mine and theirs and mine[0] not in theirs and not _winner_for_handicap(b, mine[0], theirs, p):
         return None
+    if theirs and not mine:
+        return None                    # a market not known (fouls of a player...) is not the pick's on its own
+    if p.get("market") and _is_player(b) != bool(PLAYER_PICK.search(p["market"])):
+        return None                    # a player's shots are not the match's shots
     if mine and mine[0] in COUNTED:
         theirs_one = _pick_one_team(p, b)
         if theirs_one is not None and theirs_one != _bet_one_team(b, p):
@@ -458,16 +476,31 @@ def stamp(user_id, bet_ids):
     picks = None
     for b in bets:
         s = sugg.get(b["id"])
-        if not s or b["tipster_id"] not in s["others"]:
-            continue
+        if not s or s.get("other_market") or b["tipster_id"] not in s["others"]:
+            continue                                   # a pick of another market is not this bet's
         pick_id, channel = s["pick_id"], s["channel"]
         if s["tipster_id"] != b["tipster_id"]:          # chose the other tipster: its own pick
             picks = picks if picks is not None else db.picks_between(user_id, "0000", "9999")
-            mine = [p for _, _, p in candidates(b, picks) if p["tipster_id"] == b["tipster_id"]]
+            mine = [p for score, _, p in candidates(b, picks) if p["tipster_id"] == b["tipster_id"] and score >= 0]
             if not mine:
                 continue
             pick_id, channel = mine[0]["id"], mine[0].get("channel")
         db.update_bet(user_id, b["id"], pick_id=pick_id, channel=channel)
+
+
+def unlink_wrong_picks():
+    """Saved bets linked to a pick of another market (before markets such as
+    a player's fouls were told apart): the link goes; the tipster stays."""
+    with db.conn() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM bets WHERE state='saved' AND pick_id IS NOT NULL")]
+    n = 0
+    for b in rows:
+        p = db.get_pick(b["user_id"], b["pick_id"])
+        if p and market_fit(b, p) is None:
+            db.update_bet(b["user_id"], b["id"], pick_id=None,
+                          channel=None if b.get("channel") == p.get("channel") else b.get("channel"))
+            n += 1
+    return n
 
 
 NUM = re.compile(r"[-+]?\d+(?:[.,]\d+)?")

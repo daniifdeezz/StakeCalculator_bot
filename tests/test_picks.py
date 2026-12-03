@@ -126,6 +126,40 @@ def test_saved_bet_keeps_its_pick_and_channel(fresh_db):
     assert b["pick_id"] == pid and b["channel"] == "Divergence LIVE Hard"
 
 
+YAMAL = dict(SHOTS_BET, market_raw="Lamine Yamal - Faltas recibidas", market_type="PLAYER_PROP",
+             selection="Lamine Yamal 2+ faltas recibidas", team_side=None, line=None, odds=1.9,
+             placed_at="2026-12-02 20:49")
+
+
+def test_a_players_fouls_are_not_the_matchs_shots(fresh_db):
+    pid = pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    b = draft(**YAMAL)
+    s = sugg(b)
+    assert not s or (not s["sure"] and s["other_market"])
+    tid = picks.tipster_named(UID, "Gamester")
+    db.save_batch(UID, b["batch_id"], tid, only_bet=b["id"])
+    picks.stamp(UID, [b["id"]])
+    assert db.get_bet(UID, b["id"])["pick_id"] is None
+    # a player's shots are not the match's shots either
+    shots = draft(**dict(YAMAL, market_raw="Lamine Yamal - Tiros", selection="Lamine Yamal 3+ tiros"))
+    s = sugg(shots)
+    assert not s or s.get("pick_id") != pid or not s["sure"]
+
+
+def test_saved_bets_linked_to_another_markets_pick_are_unlinked(fresh_db):
+    pid = pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
+    tid = picks.tipster_named(UID, "Gamester")
+    wrong, right = draft(**YAMAL), draft(**SHOTS_BET)
+    for b in (wrong, right):
+        db.save_batch(UID, b["batch_id"], tid, only_bet=b["id"])
+        db.update_bet(UID, b["id"], pick_id=pid, channel="GAMESTER🦈")
+    assert picks.unlink_wrong_picks() == 1
+    w, r = db.get_bet(UID, wrong["id"]), db.get_bet(UID, right["id"])
+    assert w["pick_id"] is None and w["tipster_id"] == tid
+    assert r["pick_id"] == pid and r["channel"] == "GAMESTER🦈"
+    assert picks.unlink_wrong_picks() == 0
+
+
 def test_assigning_a_channel_moves_its_picks(fresh_db):
     pid = pick("Pepe", "Canal de Pepe", "2026-12-02 15:22", GAMESTER)
     db.set_pick_tipster(UID, pid, None)
