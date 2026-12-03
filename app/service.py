@@ -77,6 +77,13 @@ def import_oddshub(user_id, text):
                 continue
         if old:
             matched.add(old["id"])
+            # imported before: a bookmaker's history read since may hold the
+            # same bet in euros, still waiting for a tipster
+            draft = db.find_unit_twin(user_id, b, "draft", exclude=matched | set(saved)) \
+                if old["state"] == db.OUTSIDE else None
+            if draft:
+                matched.add(draft["id"])
+                claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
             fill_gaps(user_id, old, b)
             if b["closing_odds"]:                       # the latest closing line wins
                 db.update_bet(user_id, old["id"], closing_odds=b["closing_odds"], clv=b["clv"])

@@ -769,3 +769,17 @@ def test_reader_doubt_about_a_betfair_minus_one_push_is_dropped(fresh_db, monkey
                                      status="lost", payout=0)])
     b = db.get_bet(UID, res["new"][0])
     assert b["line"] == -1.5 and "nulo" not in (b["review_reasons"] or "") and not b["needs_review"]
+
+
+def test_oddshub_csv_sent_again_claims_the_history_read_since(fresh_db, monkeypatch):
+    service.import_oddshub(UID, OH_UNITS)                                # first: nothing to claim yet
+    # a history read in between that didn't know them (as before the fix): drafts in euros
+    real = db.find_unit_twin
+    db.find_unit_twin = lambda *a, **k: None
+    try:
+        res = _ingest(monkeypatch, [AGNI_ML(), FORT()])
+    finally:
+        db.find_unit_twin = real
+    assert len(res["new"]) == 2
+    r = service.import_oddshub(UID, OH_UNITS)
+    assert sorted(r["claimed"]) == sorted(res["new"]) and r["new"] == []
