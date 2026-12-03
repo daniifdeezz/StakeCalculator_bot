@@ -338,7 +338,7 @@ def compact_message(user_id, res, ids, bets, clusters):
     for name, k in sure.items():
         lines.append("%d de %s, por su pick" % (k, esc(name)))
     if unsure:
-        lines.append("%s entre dos tipsters" % n(unsure, "dudosa", "dudosas"))
+        lines.append("%s: revisa de quién son" % n(unsure, "dudosa", "dudosas"))
     if other_mk:
         lines.append("%d con pick del partido en otro mercado" % other_mk)
     if unknown:
@@ -384,6 +384,9 @@ def _why(user_id, s):
     p = db.get_pick(user_id, s["pick_id"]) or {}
     if s.get("other_market"):
         return "Pick de <b>%s</b> del partido, pero en otro mercado: %s. ¿Es suya?" % (
+            esc(names[0]), esc(picks.describe(p) or (p.get("text") or "")[:80]))
+    if s.get("doubt"):
+        return "Puede ser del pick de <b>%s</b> (%s), pero otra apuesta del partido encaja mejor con él. ¿Es suya?" % (
             esc(names[0]), esc(picks.describe(p) or (p.get("text") or "")[:80]))
     if not s["sure"]:
         return "Encaja con picks de <b>%s</b>: elige." % esc(" y ".join(names))

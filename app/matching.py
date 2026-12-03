@@ -98,8 +98,9 @@ def same_team(x, y):
     if not left:
         return True
     # initials: "psg" / "paris saint germain", "paris sg" / "paris saint germain"
+    # in any order: "FSK" / "Futbol Kulubu Spor"
     if len(left) == 1 and 2 <= len(left[0]) <= 4 and len(free) >= 2:
-        return left[0] == "".join(u[0] for u in free)
+        return sorted(left[0]) == sorted(u[0] for u in free)
     return False
 
 

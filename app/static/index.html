@@ -1183,6 +1183,8 @@ function renderTipCell(tr, b, fitted) {
       ? `<b>Pick de ${esc(tipName(fromPick[0]))} del ${esc(shortDate(b.pick.posted))}</b>${b.pick.what ? "<br>" + esc(b.pick.what) : ""}${b.pick.channel ? `<br><span class="muted">${esc(b.pick.channel)}</span>` : ""}`
       : b.pick.other_market && fromPick.length
       ? `<b>Pick de ${esc(tipName(fromPick[0]))} del mismo partido, en otro mercado</b>${b.pick.what ? "<br>" + esc(b.pick.what) : ""}<br>Si la cogiste por ese pick, toca ${esc(tipName(fromPick[0]))}.`
+      : b.pick.doubt && fromPick.length
+      ? `<b>¿Pick de ${esc(tipName(fromPick[0]))}?</b>${b.pick.what ? "<br>" + esc(b.pick.what) : ""}<br>Otra apuesta de este partido encaja mejor con ese pick. Si esta también es suya, toca ${esc(tipName(fromPick[0]))}.`
       : `Encaja con picks de ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige tú.`, !(b.pick.sure && fromPick.length)) : "") + `</div>`;
   const id = +tr.dataset.id;
   $$(".qtip[data-tip]", cell).forEach(btn => btn.addEventListener("click", () => saveItems([{id, tipster_id: +btn.dataset.tip}])));

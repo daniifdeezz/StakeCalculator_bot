@@ -1046,7 +1046,7 @@ GOZ = dict(event="Goztepe vs Erciyes 38 FSK", home="Goztepe", away="Erciyes 38 F
 
 def test_team_total_pick_is_not_the_match_total(fresh_db):
     """BetAlert: Goztepe over 2.5 (its goals). The match's over 3.5 was OddsHub's."""
-    for market in ("Goztepe Total Over (2.5)", "Home Total Over 2.5"):
+    for market in ("Goztepe Total Over (2.5)", "Home Total Over 2.5", "Over 2.5", "Goztepe vs Erciyes 38 FSK: Over 2.5"):
         db.init()
         pid = pick("BetAlert", "Prelive Hard", "2026-12-03 17:20", {
             "home": "Goztepe", "away": "Erciyes 38 FSK", "market": market, "line": 2.5, "odds": 1.5,
@@ -1057,7 +1057,7 @@ def test_team_total_pick_is_not_the_match_total(fresh_db):
                              selection="Más de 3.5", team_side="over", line=3.5, odds=1.8))
         assert sugg(team)["sure"] and sugg(team)["pick_id"] == pid
         m = sugg(match)
-        assert m and not m["sure"] and m["other_market"]          # to look at, not saved with it
+        assert m and not m["sure"] and (m["other_market"] or m["doubt"]), market   # to look at, not saved
         db.delete_pick(UID, pid)
 
 
@@ -1072,3 +1072,14 @@ def test_names_with_letters_the_bookmaker_drops(fresh_db):
               placed_at="2026-12-03 17:47")
     s = sugg(b)
     assert s and s["sure"] and s["pick_id"] == pid
+
+
+def test_oddshub_export_claims_the_betfair_bet_with_initials(fresh_db, monkeypatch):
+    """OddsHub 'Erciyes 38 Futbol Kulubu Spor', Betfair 'Erciyes 38 FSK'."""
+    res = _ingest(monkeypatch, [dict(raw_bet(**dict(GOZ, market_raw="Más/menos goles", market_type="TOTAL",
+                                                   selection="Más de 3.5", team_side="over", line=3.5, odds=1.8,
+                                                   stake=10)), ticket_id="O/1/1")])
+    csv = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+           "2026-12-03T16:36:03.194Z,Football,Turkiye - Turkiye Kupasi,Goztepe Izmir v Erciyes 38 Futbol Kulubu Spor,"
+           "Totals,over,3.5,Betfair ES,1.8,1.7,won,1.36,1.515,11.32\n")
+    assert service.import_oddshub(UID, csv)["claimed"] == res["new"]

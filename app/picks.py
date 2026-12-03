@@ -10,6 +10,7 @@ is offered as the bet's, so the user doesn't have to remember it.
 Everything here is deterministic: the AI only reads the picks (extract_picks)."""
 
 import re
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta
 
 from . import db
@@ -50,7 +51,8 @@ TYPE_FAMILY = {"MATCH_1X2": "winner", "DNB": "winner", "DOUBLE_CHANCE": "winner"
                "TOTAL": "total", "ASIAN_TOTAL": "total", "TEAM_TOTAL": "total", "BTTS": "btts"}
 # "Goztepe más de 2.5" (the goals of one team) is not "más de 3.5" (the match's)
 ONE_TEAM = re.compile(r"team\s*total|\b(home|away)\s+(team\s+)?(total|over|under|goals)|goles\s+del?\s+(local|visitante)|"
-                      r"\b(local|visitante)\s+(m[aá]s|menos)|\btt\b|individual", re.I)
+                      r"\b(local|visitante)\s+(m[aá]s|menos)|\btt\b|\b(it|tt|ti)\s?[12]\b|\btotal\s+[12]\b|"
+                      r"individual", re.I)
 COUNTED = {"total", "shots", "corners", "cards"}
 
 
@@ -189,17 +191,37 @@ def _winner_for_handicap(b, mine, theirs, p):
     return eq is not None and line is not None and abs(line - eq) <= 0.25 + 1e-9
 
 
-def _one_team(text, b, p):
-    """True: the total is of one team; False: of the match; None: can't tell."""
-    if not text:
-        return None
-    if ONE_TEAM.search(text):
-        return True
+def _sides_named(text, b, p):
+    """How many sides of the match the text names: 0, 1 or 2."""
     words = _words(text)
     teams = {t for t in (*teams_of(b), p.get("home"), p.get("away")) if t}
-    named = [t for t in teams if _named_in(t, words)]
-    sides = {same_team(t, teams_of(b)[0]) for t in named}       # home named / away named
-    return len(sides) == 1
+    return len({same_team(t, teams_of(b)[0]) for t in teams if _named_in(t, words)})
+
+
+def _bet_one_team(b, p):
+    """True: the bet is on one team's total; False: the match's."""
+    if b.get("market_type") == "TEAM_TOTAL":
+        return True
+    text = " ".join(x for x in (b.get("market_raw"), b.get("selection")) if x)
+    return bool(ONE_TEAM.search(text)) or _sides_named(text, b, p) == 1
+
+
+MATCH_TOTAL = re.compile(r"total\s+(del\s+)?partido|goles\s+del\s+partido|match\s+total|game\s+total|"
+                         r"total\s+(goals|points)\b", re.I)
+
+
+def _pick_one_team(p, b):
+    """The same for a pick, from its market or the alert's words ("Home total
+    over"); None when it doesn't say, as when it only names the match (then
+    the line and the other bets of the match decide)."""
+    market, text = p.get("market") or "", (p.get("text") or "")[:600]
+    if ONE_TEAM.search(market) or ONE_TEAM.search(text):
+        return True
+    if _sides_named(market, b, p) == 1:
+        return True
+    if MATCH_TOTAL.search(market) or MATCH_TOTAL.search(text):
+        return False
+    return None
 
 
 def market_fit(b, p):
@@ -211,10 +233,9 @@ def market_fit(b, p):
     theirs = families(text)
     if mine and theirs and mine[0] not in theirs and not _winner_for_handicap(b, mine[0], theirs, p):
         return None
-    if mine and mine[0] in COUNTED and p.get("market"):
-        bet_one = True if b.get("market_type") == "TEAM_TOTAL" else _one_team(
-            " ".join(x for x in (b.get("market_raw"), b.get("selection")) if x), b, p)
-        if bet_one is not None and bet_one != _one_team(p["market"], b, p):
+    if mine and mine[0] in COUNTED:
+        theirs_one = _pick_one_team(p, b)
+        if theirs_one is not None and theirs_one != _bet_one_team(b, p):
             return None
     score = 1 if mine and theirs else 0
     if b.get("line") is not None and p.get("line") is not None and abs(abs(b["line"]) - abs(p["line"])) < 0.01:
@@ -259,6 +280,7 @@ def suggestions(user_id, bets):
     if not picks:
         return {}
     out = {}
+    tops = {}
     for b in bets:
         c = candidates(b, picks)
         if not c:
@@ -272,8 +294,41 @@ def suggestions(user_id, bets):
         other = top[0] < 0
         out[b["id"]] = {"tipster_id": top[2]["tipster_id"], "pick_id": top[2]["id"],
                         "channel": top[2].get("channel"), "sure": not rivals and not other,
-                        "others": tips if rivals else [top[2]["tipster_id"]], "other_market": other}
+                        "others": tips if rivals else [top[2]["tipster_id"]], "other_market": other,
+                        "doubt": False}
+        tops[b["id"]] = (top[0], top[2])
+    _doubts(user_id, bets, times, out, tops)
     return out
+
+
+def _doubts(user_id, bets, times, out, tops):
+    """One pick, two bets of its match of different kinds ("Goztepe más de 2.5"
+    and the match's "más de 3.5"): the one that fits it best is its; the other
+    is left in doubt, for you to look at, never saved with it on its own.
+    Two lines of the same market (a handicap split in -1 and -2) both stay."""
+    sure = {bid for bid, s in out.items() if s["sure"]}
+    if not sure:
+        return
+    lo = (min(times) - timedelta(days=1)).strftime("%Y-%m-%d")
+    hi = (max(times) + timedelta(days=1)).strftime("%Y-%m-%d 23:59")
+    pool = {b["id"]: b for b in db.bets_where(
+        user_id, "state IN ('draft','saved') AND COALESCE(placed_at, kickoff, created_at) BETWEEN ? AND ?", (lo, hi))}
+    pool.update({b["id"]: b for b in bets})
+    timed = sorted((t, o["id"]) for o in pool.values() for t in [bet_time(o)[0]] if t)
+    keys = [t for t, _ in timed]
+    for bid in sure:
+        b = pool[bid]
+        score, p = tops[bid]
+        bt = bet_time(b)[0]
+        near = timed[bisect_left(keys, bt - timedelta(days=1)):bisect_right(keys, bt + timedelta(days=1))]
+        for o in (pool[i] for _, i in near):
+            if o["id"] == bid or (b.get("group_id") and o.get("group_id") == b["group_id"]) \
+                    or (o.get("market_type") or "") == (b.get("market_type") or ""):
+                continue
+            c = candidates(o, [p])
+            if c and c[0][0] > score:
+                out[bid].update(sure=False, doubt=True)
+                break
 
 
 def late_link(user_id, pick_ids):
