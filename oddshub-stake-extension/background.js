@@ -108,3 +108,43 @@ chrome.storage.onChanged.addListener((ch, area) => {
   const st = ch.bookieStatus && ch.bookieStatus.newValue;
   if (st && (st.state === 'otro-evento' || st.state === 'suspendida' || st.state === 'previa')) badge('?', '#f5a623', st.detail);
 });
+
+// ---- Copiar historial (historial.js, from BetTracker): real mouse clicks for
+// sites that ignore clicks made by scripts. The page script sends viewport
+// coordinates and this clicks there through the browser's debugger (the
+// browser shows a "being debugged" bar while it's attached, only during a
+// copy the user started from the popup).
+const debugged = new Set();
+chrome.debugger.onDetach.addListener((src) => debugged.delete(src.tabId));
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  const tabId = sender.tab && sender.tab.id;
+  if (!msg || !tabId) return;
+  if (msg.trustedDone) {
+    if (debugged.has(tabId)) chrome.debugger.detach({ tabId }).catch(() => {});
+    debugged.delete(tabId);
+    return;
+  }
+  if (!msg.trustedClick && !msg.trustedWheel) return;
+  (async () => {
+    try {
+      if (!debugged.has(tabId)) {
+        await chrome.debugger.attach({ tabId }, '1.3');
+        debugged.add(tabId);
+      }
+      const { x, y } = msg.trustedClick || msg.trustedWheel;
+      const send = (type, extra) => chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent',
+        Object.assign({ type, x, y }, extra));
+      await send('mouseMoved', {});
+      if (msg.trustedWheel) {                     // a real mouse-wheel turn (lists that load more on scrolling)
+        await send('mouseWheel', { deltaX: 0, deltaY: msg.trustedWheel.dy || 600 });
+      } else {
+        await send('mousePressed', { button: 'left', clickCount: 1 });
+        await send('mouseReleased', { button: 'left', clickCount: 1 });
+      }
+      reply({ ok: true });
+    } catch (e) {
+      reply({ ok: false, error: String((e && e.message) || e) });
+    }
+  })();
+  return true;            // reply asynchronously
+});

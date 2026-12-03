@@ -83,6 +83,33 @@ $('baForget').addEventListener('click', () => {
   chrome.storage.local.set({ baDone: [] }, () => { showDone([]); toast('Olvidadas'); });
 });
 
+// Copiar historial: what historial.js learned on each site (the expand
+// toggle, the "next page" button, and how clicks work there).
+const LEARNED = { 'sig:': 'botón de desplegar', 'next:': 'botón «página siguiente»', 'click2:': 'tipo de clic' };
+function showLearned() {
+  chrome.storage.local.get(null, (all) => {
+    const ul = $('learned');
+    ul.innerHTML = '';
+    const keys = Object.keys(all).filter((k) => Object.keys(LEARNED).some((p) => k.startsWith(p))).sort((x, y) =>
+      x.slice(x.indexOf(':') + 1).localeCompare(y.slice(y.indexOf(':') + 1)));
+    if (!keys.length) { ul.innerHTML = '<li><span class="hint" style="margin:0">Nada aprendido todavía.</span></li>'; return; }
+    for (const k of keys) {
+      const prefix = k.slice(0, k.indexOf(':') + 1);
+      const li = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = k.slice(prefix.length) + ' · ' + LEARNED[prefix];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'link';
+      btn.textContent = 'olvidar';
+      btn.addEventListener('click', () => chrome.storage.local.remove(k, () => { toast('Olvidado'); showLearned(); }));
+      li.append(label, btn);
+      ul.appendChild(li);
+    }
+  });
+}
+showLearned();
+
 // Diagnostics: what each step of the bookmaker flow last did.
 function ago(ts) {
   if (!ts) return '';

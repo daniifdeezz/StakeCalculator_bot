@@ -241,7 +241,8 @@ llevar.
 4. Vuelve a OddsHub: Track bet ya tiene la cuota real y el stake apostado.
 
 En la casa la extensión solo **lee** la página: no escribe, no pulsa nada y no
-añade nada. Funciona durante 30 minutos desde que pulsas el enlace en OddsHub,
+añade nada (la única excepción es **Copiar historial**, y solo cuando lo lanzas
+tú desde el icono). Funciona durante 30 minutos desde que pulsas el enlace en OddsHub,
 y necesita el valor de la unidad para calcular el importe.
 
 Al actualizar la extensión, las pestañas de OddsHub abiertas se recargan solas
@@ -250,6 +251,25 @@ para usar la versión nueva. Si alguna no lo hace, sale un aviso naranja
 
 Si algo no funciona, abre el icono → **⚙️ Configuración → Diagnóstico**: dice en
 qué paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al chat.
+
+## Copiar historial (para BetTracker)
+Lo que hacía la extensión aparte de BetTracker, ahora aquí (ya puedes quitar
+aquella). Abre **Mis apuestas** en la casa y pulsa el icono:
+- **Betfair: desplegar apuestas** — «Desde la nº» y «Cuántas» (la nº 1 es la
+  más reciente) → **Empezar**. Despliega cada apuesta y copia su texto.
+  «🔢 Numerar» pone el número a cada una; si el desplegable es una flecha,
+  «🎯 Enseñar el botón de desplegar» y pulsas en el de una apuesta.
+- **Winamax: pasar páginas** — «Cuántas páginas» → **Pasar páginas y
+  copiar**, desde la página en la que estés. Si no encuentra el botón,
+  «🎯 Enseñar el botón «página siguiente»».
+
+El panel sale arriba a la derecha (no tapa la tarjeta de OddsHub) y al
+terminar tiene **Copiar** y **Descargar .txt**: lo pegas en el bot o en /web de
+BetTracker. Lleva delante el nombre de la casa (`BETTRACKER_CASA: Betfair`).
+Cuando la casa no hace caso a un clic hecho por la extensión, pulsa con un clic
+real a través del depurador del navegador: mientras copia sale la barra «se
+está depurando este navegador», y se quita al acabar. Lo aprendido en cada casa
+se ve y se olvida en Configuración → Copiar historial.
 
 ## Configuración
 Icono de la extensión → **⚙️ Configuración** (o clic derecho en el icono →
@@ -265,6 +285,7 @@ stake calculado y los botones de Casas y saldos y Configuración.
   www.
 - **Casas y saldos:** saldos en € o unidades; Bet-Analytix en € o unidades y
   con qué fecha; olvidar las apuestas ya exportadas.
+- **Copiar historial:** los botones aprendidos en cada casa, para olvidarlos.
 - **Diagnóstico.**
 
 ## Instalación

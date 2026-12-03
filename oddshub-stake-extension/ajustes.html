@@ -61,7 +61,7 @@
   </header>
   <nav>
     <a href="#general">General</a><a href="#stake">Stake</a><a href="#casas">En las casas</a>
-    <a href="#saldos">Casas y saldos</a><a href="#diag">Diagnóstico</a>
+    <a href="#saldos">Casas y saldos</a><a href="#historial">Copiar historial</a><a href="#diag">Diagnóstico</a>
   </nav>
 
   <section id="general">
@@ -113,6 +113,12 @@
       <select id="baDate"><option value="placed">cuando la hiciste</option><option value="kickoff">la del partido (como OddsHub)</option></select></div>
     <div class="opt"><div class="lbl"><b>Apuestas ya exportadas a Bet-Analytix</b><span id="baDoneInfo"></span></div>
       <button type="button" id="baForget">Olvidar</button></div>
+  </section>
+
+  <section id="historial">
+    <h2>Copiar historial</h2>
+    <p class="hint">Se lanza desde el icono, con «Mis apuestas» abierto. Aquí, lo que ha aprendido en cada casa: olvídalo si la casa cambia su página y deja de funcionar.</p>
+    <ul class="learned" id="learned"></ul>
   </section>
 
   <section id="diag">

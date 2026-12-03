@@ -17,6 +17,16 @@
   button { width: 100%; margin: 0 0 8px; border-radius: 6px; padding: 8px; cursor: pointer; font: inherit; border: 1px solid #444; background: #222; color: #eee; }
   button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
   #status { color: #3ec5e0; font-size: 12px; min-height: 16px; }
+  #hstatus { color: #ff8a8a; font-size: 12px; }
+  h2 { font-size: 13px; margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid #333; }
+  h3 { font-size: 12px; margin: 10px 0 6px; color: #ccc; font-weight: 600; }
+  .row { display: flex; gap: 8px; }
+  .row label { flex: 1; display: flex; flex-direction: column; gap: 3px; color: #aaa; font-size: 12px; }
+  .row input { background: #222; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 5px 6px; font: inherit; width: 100%; box-sizing: border-box; }
+  .small { font-size: 11px; color: #999; margin: 0 0 8px; line-height: 1.4; }
+  button.mini { padding: 6px; font-size: 12px; }
+  .learned { font-size: 11px; color: #9fd8e6; margin: -2px 0 8px; }
+  .learned button { width: auto; margin: 0 0 0 4px; padding: 0; border: 0; background: none; color: #3ec5e0; font-size: 11px; text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -29,6 +39,26 @@
   <button id="openCasas" class="primary" type="button">Casas y saldos</button>
   <button id="openAjustes" type="button">⚙️ Configuración</button>
   <div id="status"></div>
+
+  <h2>Copiar historial (BetTracker)</h2>
+  <p class="small">Abre antes «Mis apuestas» en la casa. El panel de la página hace el resto: puedes cerrar esto.</p>
+  <h3>Betfair: desplegar apuestas</h3>
+  <div class="row">
+    <label>Desde la nº <input type="number" id="histStart" min="1" value="1"></label>
+    <label>Cuántas <input type="number" id="histCount" min="1" value="20"></label>
+  </div>
+  <p class="small">La nº 1 es la más reciente (arriba del todo).</p>
+  <button class="primary" id="histRun" type="button">Empezar</button>
+  <button class="mini" id="histNumber" type="button">🔢 Numerar las apuestas en la página</button>
+  <button class="mini" id="histLearn" type="button">🎯 Enseñar el botón de desplegar</button>
+  <div class="learned" id="learnedSig"></div>
+  <h3>Winamax: pasar páginas</h3>
+  <div class="row"><label>Cuántas páginas <input type="number" id="histPages" min="1" value="5"></label></div>
+  <p class="small">Empieza en la página en la que estés.</p>
+  <button class="primary" id="histPaginate" type="button">Pasar páginas y copiar</button>
+  <button class="mini" id="histLearnNext" type="button">🎯 Enseñar el botón «página siguiente»</button>
+  <div class="learned" id="learnedNext"></div>
+  <div id="hstatus"></div>
   <script src="popup.js"></script>
 </body>
 </html>
