@@ -887,11 +887,16 @@ def _assign_pick(user_id, pick, tipster_id):
             db.set_pick_tipster(user_id, pid, tipster_id)
 
 
-async def _offer_waiting(context, chat_id, user_id, pick_ids):
-    """The pick came after its bet: offer to save the bets it now explains."""
+async def _offer_waiting(context, chat_id, user_id, pick_ids, explain=False):
+    """The pick came after its bet: offer to save the bets it now explains.
+    `explain` (a pick you edited): when none, say why."""
     async with undo.action(user_id, "bot"):              # it may bring back bets marked as OddsHub
         found, tid = picks.late_link(user_id, pick_ids)
     if not found:
+        if explain:
+            p = db.get_pick(user_id, pick_ids[0])
+            if p and getattr(context, "bot", None):
+                await context.bot.send_message(chat_id, "🔎 " + esc(picks.why_not(user_id, p)), parse_mode=ParseMode.HTML)
         return
     name = (db.tipster(tid) or {}).get("name", "?")
     ids, data = [], "pw:%d:" % tid
@@ -967,9 +972,8 @@ async def _edit_pick(context, msg, user_id, pick_id, text):
         await reply(msg, "No lo entiendo. Escribe la línea y la cuota que cogiste, p. ej. <code>Over 229.5 @ 1.85</code>.")
         return
     m = pick_message(user_id, p)
-    m["text"] = "" + m["text"]
     await reply(msg, **m)
-    await _offer_waiting(context, msg.chat_id, user_id, [pick_id])
+    await _offer_waiting(context, msg.chat_id, user_id, [pick_id], explain=True)
 
 
 async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1330,7 +1334,7 @@ async def _fix_pick(context, msg, user_id, pick_id, text):
     m = pick_message(user_id, db.get_pick(user_id, pick_id), extra=[db.get_pick(user_id, i) for i in ids[1:]])
     m["text"] = "✏️ Corregido.\n" + m["text"]
     await reply(msg, **m)
-    await _offer_waiting(context, msg.chat_id, user_id, ids)
+    await _offer_waiting(context, msg.chat_id, user_id, ids, explain=True)
 
 
 async def _fix_bets(context, msg, user_id, batch_id, anchor, text):
@@ -1735,18 +1739,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 plural(n, "apuesta"), " Quedan las que coinciden con tus picks." if left else ""))
     elif op == "pw":                     # bets sent before their pick -> the pick's tipster
         tid = int(parts[1])
-        saved = []
-        for i in [int(x) for x in parts[2].split(",") if x]:
-            b = db.get_bet(user_id, i)
-            if b and b["state"] == "saved" and b["tipster_id"] != tid:     # saved by hand with another tipster
-                saved += service.set_tipster(user_id, i, tid)
-                continue
-            if not b or b["state"] != "draft":
-                continue
-            legs = [b] + ([o for o in db.bets_where(user_id, "state='draft' AND group_id=?", (b["group_id"],))
-                           if o["id"] != b["id"]] if b.get("group_id") else [])
-            for leg in legs:
-                saved += db.save_batch(user_id, leg["batch_id"], tid, only_bet=leg["id"])
+        saved = service.save_found(user_id, tid, [int(x) for x in parts[2].split(",") if x])
         if not saved:
             await q.edit_message_text("Ya estaban guardadas o descartadas.")
             return

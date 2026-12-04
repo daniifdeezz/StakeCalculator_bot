@@ -311,10 +311,41 @@ async def edit_pick(pick_id: int, body: dict, uid: int = Depends(current_user)):
     """What you actually took: 'Over 229.5 @ 1.85'."""
     if not db.get_pick(uid, pick_id):
         raise HTTPException(404, "Ese pick ya no existe.")
-    p = picks.edit(uid, pick_id, body.get("text") or "")
-    if not p:
-        raise HTTPException(400, "Escribe la línea y la cuota, p. ej. «Over 229.5 @ 1.85».")
-    return {"what": picks.describe(p)}
+    text = (body.get("text") or "").strip()
+    # the whole pick written again (match, market, odds): read like ✏️ Corregir
+    # in the bot; only a line and odds ("Over 229.5 @ 1.85") change just that
+    read = []
+    if len(text.split()) >= 3:
+        try:
+            read = [x for x in await extract_picks(text=text) if x.get("home")]
+        except Exception:
+            read = []
+    async with undo.action(uid, "web"):
+        p = picks.rewrite(uid, pick_id, read[0], text) if read else picks.edit(uid, pick_id, text)
+        if not p:
+            raise HTTPException(400, "Escribe la línea y la cuota, p. ej. «Over 229.5 @ 1.85».")
+        # its bet, looked for again with the pick as it is now
+        found, tid = picks.late_link(uid, [pick_id])
+    out = {"what": picks.describe(p), "tipster_id": tid,
+           "tipster": (db.tipster(tid) or {}).get("name", "") if tid else "",
+           "found": [{"id": b["id"], "state": b["state"], "selection": b.get("selection") or "",
+                      "saved_as": (db.tipster(b["tipster_id"]) or {}).get("name", "") if b["state"] == "saved" else ""}
+                     for b in found]}
+    if not found:
+        out["why"] = picks.why_not(uid, p)
+    return out
+
+
+@router.post("/api/picks/{pick_id}/save")
+async def save_pick_bets(pick_id: int, body: dict, uid: int = Depends(current_user)):
+    """The bets an edited pick found, saved with its tipster."""
+    tid = int(body.get("tipster_id") or 0)
+    if tid not in {t["id"] for t in db.tipsters(uid)}:
+        raise HTTPException(400, "Ese tipster no existe.")
+    async with undo.action(uid, "web"):
+        saved = service.save_found(uid, tid, [int(i) for i in body.get("ids") or []])
+        picks.stamp(uid, saved)
+    return {"saved": len(saved)}
 
 
 @router.delete("/api/picks/{pick_id}")

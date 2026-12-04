@@ -872,6 +872,48 @@ def late_link(user_id, pick_ids):
     return [b for t, b in found if t == tid], tid
 
 
+def _when_text(t):
+    return t.strftime("%d/%m %H:%M") if t else "?"
+
+
+def why_not(user_id, pick):
+    """Why a pick finds no bet to offer: the bet of its match nearest in time
+    and what keeps them apart, in a sentence for you."""
+    if not pick.get("tipster_id"):
+        return "El pick no tiene tipster: elígelo primero."
+    pt, _ = _parse(pick.get("posted_at"))
+    if not pt:
+        return "El pick no tiene fecha."
+    lo = (pt - timedelta(days=7)).strftime("%Y-%m-%d")
+    hi = (pt + timedelta(days=7)).strftime("%Y-%m-%d 23:59")
+    rows = db.bets_where(user_id, "state IN ('draft','saved','oddshub') AND %s BETWEEN ? AND ?" % BET_TIME, (lo, hi))
+    same = [b for b in rows if same_fixture(b, pick)]
+    match = pick.get("event") or " vs ".join(x for x in (pick.get("home"), pick.get("away")) if x) or "ese partido"
+    if not same:
+        return "No encuentro ninguna apuesta de %s en la semana del pick (mira que los equipos se llamen parecido)." % match
+    far = lambda b: abs(((bet_time(b)[0] or pt) - pt).total_seconds())
+    fits = [b for b in same if in_window(*bet_time(b), pick) and market_fit(b, pick) is not None]
+    b = min(fits or same, key=far)
+    name = "#%d %s" % (b["id"], (b.get("selection") or b.get("market_raw") or "").strip())
+    bt, btimed = bet_time(b)
+    if not in_window(bt, btimed, pick):
+        return ("La apuesta %s es del %s y el pick del %s: solo cuentan las apuestas de 30 min antes del pick "
+                "a 4 días después." % (name, _when_text(bt), _when_text(pt)))
+    if market_fit(b, pick) is None:
+        return "La apuesta %s es de otro mercado, del otro lado o de otra línea que el pick (%s)." % (
+            name, pick.get("market") or "sin mercado")
+    if b["state"] == "saved" and b.get("pick_id") == pick["id"]:
+        return "Ya está enlazada: apuesta %s." % name
+    if b["state"] == "saved":
+        who = (db.tipster(b["tipster_id"]) or {}).get("name", "?")
+        if b["tipster_id"] == pick["tipster_id"]:
+            return "La apuesta %s ya está guardada con %s, con otro pick suyo." % (name, who)
+        return "La apuesta %s está guardada con %s, y otro pick encaja igual o mejor." % (name, who)
+    if b["state"] == db.OUTSIDE:
+        return "La apuesta %s está en OddsHub (viene de su CSV): no se cambia sola." % name
+    return "La apuesta %s encaja, pero otro pick de otro tipster encaja igual de bien: elige tú en Por guardar." % name
+
+
 def stamp(user_id, bet_ids):
     """Saved bets get the pick of their tipster that explains them, and its
     channel (stats per BetAlert channel): the best one, or, when another

@@ -807,6 +807,24 @@ def drop_ticket_copies():
     return dropped
 
 
+def save_found(user_id, tipster_id, ids):
+    """Bets a pick explains (picks.late_link) saved with its tipster: those
+    waiting, with their slip mates, and those you saved with another tipster."""
+    saved = []
+    for i in ids:
+        b = db.get_bet(user_id, i)
+        if b and b["state"] == "saved" and b["tipster_id"] != tipster_id:     # saved by hand with another tipster
+            saved += set_tipster(user_id, i, tipster_id)
+            continue
+        if not b or b["state"] != "draft":
+            continue
+        legs = [b] + ([o for o in db.bets_where(user_id, "state='draft' AND group_id=?", (b["group_id"],))
+                       if o["id"] != b["id"]] if b.get("group_id") else [])
+        for leg in legs:
+            saved += db.save_batch(user_id, leg["batch_id"], tipster_id, only_bet=leg["id"])
+    return saved
+
+
 def set_tipster(user_id, bet_id, tipster_id):
     """A merged bet has one tipster: changing it on a line changes all lines."""
     b = db.get_bet(user_id, bet_id)

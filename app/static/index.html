@@ -1033,12 +1033,21 @@ async function loadPicks() {
       loadDrafts();
     });
     $(".pk-edit", tr).addEventListener("click", async () => {
-      const text = prompt("¿Qué cogiste? Línea y cuota, p. ej. «Over 229.5 @ 1.85» o «Más de 2,5 1,90».");
+      const text = prompt("¿Qué cogiste? Línea y cuota («Over 229.5 @ 1.85», «Más de 2,5 1,90»), o el pick entero con el partido («Estudiantes vs Metaleros menos de 2,5 @ 2.30»).");
       if (!text || !text.trim()) return;
       try {
         const r = await getJSON(`/api/picks/${tr.dataset.pk}`, {method: "PATCH", json: {text}});
         $("td.wide", tr).textContent = r.what;
-        toast(`Pick cambiado`);
+        lastUndo = null;
+        if (r.found?.length) {
+          const list = r.found.map(b => `#${b.id} ${esc(b.selection.slice(0, 30))}${b.saved_as ? ` (guardada como ${esc(b.saved_as)})` : ""}`).join(", ");
+          toast(`Pick cambiado. Encaja con ${list}`, 12000, {label: `Guardar con ${r.tipster}`, run: async () => {
+            const s = await getJSON(`/api/picks/${tr.dataset.pk}/save`, {method: "POST", json: {tipster_id: r.tipster_id, ids: r.found.map(b => b.id)}});
+            toast(s.saved ? `${s.saved === 1 ? "Guardada" : s.saved + " guardadas"} con ${esc(r.tipster)}` : "Ya estaban guardadas o descartadas");
+            loadPicks();
+          }});
+        } else toast(`Pick cambiado. ${esc(r.why || "")}`, 12000);
+        loadPicks();
       } catch (e) { if (e.message !== "401") alert(e.message); }
     });
   });
