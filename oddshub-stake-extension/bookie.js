@@ -377,6 +377,8 @@
     const list = (splitPlaced[splitKey(p)] || []).filter((x) => x.book !== bookie.name && Date.now() - x.ts < 6 * 3600 * 1000);
     return { units: list.reduce((a, x) => a + x.units, 0), books: list.map((x) => x.book) };
   }
+  // "12" for whole euros, else "12,3" / "12.3" (the casa's decimal separator).
+  const eurosText = (e) => Number.isInteger(e) ? String(e) : e.toFixed(1).replace('.', bookie.decimal || ',');
   function computeStake(odds) {
     const ev = odds / fairFor(pending) - 1;
     const evCap = cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
@@ -393,13 +395,15 @@
     let euros = null;
     if (units > 0 && uv > 0) {
       const raw = units * uv;
-      euros = bookie.integer
-        ? Math.min(Math.round(raw), Math.floor(plan.maxUnits * uv + 1e-9))
+      // Whole euros: always where the field takes no decimals (Retabet), and
+      // with "Importes en euros enteros" from 5 € (below, a euro is too much
+      // of the stake: one decimal). Never above the cap, never 0.
+      euros = bookie.integer || (cfg.roundEuros && raw >= 5)
+        ? Math.max(1, Math.min(Math.round(raw), Math.floor(plan.maxUnits * uv + 1e-9)))
         : Math.min(Math.round(raw * 10) / 10, Math.floor(plan.maxUnits * uv * 10 + 1e-9) / 10); // one decimal
     }
     // Text to paste in the stake field.
-    const copyText = euros == null ? null
-      : bookie.integer ? String(euros) : euros.toFixed(1).replace('.', bookie.decimal || ',');
+    const copyText = euros == null ? null : eurosText(euros);
     return { ev, units, euros, copyText, belowMin: ev > 0 && ev < evMin - 1e-9, done };
   }
 
@@ -892,7 +896,7 @@
   let pos = { ...POS_DEFAULT };
 
   const fmtN = (v, d = 2) => String(parseFloat(v.toFixed(d)));
-  const moneyText = (s) => (s.euros == null ? '' : ' · ' + (bookie.integer ? String(s.euros) : s.euros.toFixed(1).replace('.', bookie.decimal || ',')) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency));
+  const moneyText = (s) => (s.euros == null ? '' : ' · ' + eurosText(s.euros) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency));
 
   function removeOverlay() {
     if (ov) ov.host.remove();
@@ -1514,7 +1518,7 @@
   if (window === window.top) chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'cardsTop') { cardsFoundTs = Date.now(); renderOverlay(); } });
 
   const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true, hideRegBanners: true,
-    cardsRule: true, cardsRuleStake: true, houseRules: [] };
+    cardsRule: true, cardsRuleStake: true, houseRules: [], roundEuros: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
   chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin', 'cardPos', 'splitPlaced'], (o) => {
@@ -1527,7 +1531,7 @@
   });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area === 'sync') for (const k of Object.keys(ch)) cfg && (cfg[k] = ch[k].newValue);
-    if (area === 'sync' && (ch.houseRules || ch.cardsRule || ch.cardsRuleStake) && ov) ov.pendingTs = null;
+    if (area === 'sync' && (ch.houseRules || ch.cardsRule || ch.cardsRuleStake || ch.roundEuros) && ov) ov.pendingTs = null;
     if (area === 'local' && ch.ohPlan) { setPlan(ch.ohPlan.newValue); lastSent = ''; }
     if (area === 'local' && ch.splitPlaced) { splitPlaced = ch.splitPlaced.newValue || {}; lastSent = ''; if (ov) updateCalc(); }
     if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; slipOdds = null; }

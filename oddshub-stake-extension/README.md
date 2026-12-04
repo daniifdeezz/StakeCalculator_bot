@@ -219,7 +219,13 @@ superan en 4 veces sus ganancias» y «El juego es un riesgo», en el recuadro
 nuevo de 4-5 líneas (cada línea puede ser un elemento aparte: se oculta el
 recuadro entero, no línea a línea). En PokerStars quita la franja de arriba
 (`.top-rg-banner`) y la ventana que sale al entrar, y devuelve el scroll a la
-página (su ventana la bloquea mientras está abierta).
+página (su ventana la bloquea mientras está abierta). También cuando el
+aviso de esa ventana es una imagen (el recuadro gris con el texto): se
+reconoce por su texto alternativo o el nombre del archivo, y solo dentro de
+una ventana, nunca una imagen de la página. Nunca esconde lo que sirve para
+entrar o registrarse («Acceder», «Entrar», «Regístrate», «Alta» o la casilla
+de contraseña): si el aviso está en la misma barra (Luckia), se quita solo
+el texto del aviso y la barra se queda.
 Se puede desactivar en Configuración → En las casas → «Ocultar avisos de la
 DGOJ».
 
@@ -257,8 +263,12 @@ llevar.
 2. En la casa añade la selección al boleto. La extensión busca en el boleto la
    selección de ese mismo partido (por el número de evento del enlace), lee su
    cuota, calcula el stake (Kelly 25 % de 100u, EV máx. 20 %, tope 2u) y
-   **copia el importe** al portapapeles: en euros enteros en Retabet (no admite
-   decimales) y con un decimal en PokerStars y Betfair (`12.3`) y Luckia (`12,3`).
+   **copia el importe** al portapapeles, en euros enteros (`12`): parece más
+   de jugador normal que `12,3`. Por debajo de 5 € va con un decimal, porque
+   ahí un euro es mucho del stake (en Retabet siempre entero: no admite
+   decimales). Se quita en Configuración → «Importes en euros enteros», y
+   entonces va con un decimal: `12.3` en PokerStars y Betfair, `12,3` en Luckia.
+   Lo que pasa a OddsHub es el importe redondeado, el que apuestas.
    Si la cuota del boleto se aleja más de un 35 % de la de OddsHub, se toma
    por otra apuesta (otro mercado) y no se copia. El icono muestra el
    importe (`9€`), `NO` si a esa cuota ya no hay valor, o `?` si el boleto no

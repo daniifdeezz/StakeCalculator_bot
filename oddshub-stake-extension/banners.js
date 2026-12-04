@@ -39,6 +39,24 @@
     return t ? CLOSE_RX.test(t) : /close|cerrar|dismiss/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('class') || ''));
   };
   const RG_IMG = /juegoseguro|jugarbien|dgoj|mayores|\+18|18\+|responsab|autorizad|rg[-_]/i;
+  // The notice drawn as a picture (PokerStars' pop-up: a grey box with the
+  // text in it): its alt text, or a file name that says what it is.
+  const NOTICE_IMG = /ludopat|juegoseguro|juego-?seguro|riesgo-?del-?juego|jugarbien|dgoj/i;
+  const noticeImg = (img) => REG_TEXT.test(img.getAttribute('alt') || '') || REG_TEXT.test(img.getAttribute('title') || '') ||
+    NOTICE_IMG.test(img.getAttribute('src') || '');
+  // What lets you log in or sign up is never hidden with a notice (Luckia's
+  // top bar): "Acceder", "Entrar", "Regístrate"… or a password box.
+  const LOGIN_RX = /^(acceder|accede|entrar|entra|iniciar sesi[oó]n|inicia sesi[oó]n|identif[ií]cate|reg[ií]strate|registrarse|registro|reg[ií]strese|[uú]nete|alta|darse de alta|login|log in|sign in|sign up|mi cuenta)$/i;
+  function hasLogin(box, el) {
+    if (box.querySelector('input[type="password"]')) return true;
+    for (const n of box.querySelectorAll('a,button,[role=button],span,div,li')) {
+      if (el && el.contains(n)) continue;
+      if (n.children.length <= 2 && LOGIN_RX.test(textOf(n))) return true;
+    }
+    return false;
+  }
+  const hasNotice = (el) => REG_TEXT.test(el.textContent) || !!el.querySelector('a[href*="juegoseguro.es"]') ||
+    (el.tagName === 'IMG' ? noticeImg(el) : [...el.querySelectorAll('img')].some(noticeImg));
   // Something in `box`, outside `el`, that belongs to the page and not to the
   // notice: a logo, a menu, a login button, a search box… The bar or header
   // the notice sits in has them, so it is never taken for the notice.
@@ -63,12 +81,13 @@
     let el = start;
     while (el.parentElement && el.parentElement !== document.body &&
       restOf(el.parentElement) - restOf(el) <= 15 && textOf(el.parentElement).length <= 300 &&
-      !richOutside(el.parentElement, el)) el = el.parentElement;
+      !richOutside(el.parentElement, el) && !hasLogin(el.parentElement, el)) el = el.parentElement;
+    if (el !== start && hasLogin(el, null)) el = start;
     const own = textOf(el).length;
     if (own > 300 || el === document.body || el === document.documentElement) return null;
     // A floating layer around it (pop-up) whose only other text is "Cerrar", "4"…
     for (let a = el.parentElement, i = 0; a && a !== document.body && i < 8; a = a.parentElement, i++) {
-      if (isPopup(a) && textOf(a).length - own <= 40 && !a.querySelector('nav,input,[role=navigation]')) { el = a; break; }
+      if (isPopup(a) && textOf(a).length - own <= 40 && !a.querySelector('nav,input,[role=navigation]') && !hasLogin(a, el)) { el = a; break; }
     }
     return el;
   }
@@ -102,6 +121,10 @@
     if (root.nodeType !== 1) return;
     if (root.matches && root.matches('a[href*="juegoseguro.es"]')) hide(blockFor(root));
     root.querySelectorAll && root.querySelectorAll('a[href*="juegoseguro.es"]').forEach((a) => hide(blockFor(a)));
+    // the notice as a picture: its pop-up goes (only a pop-up: a picture in a
+    // page bar is left alone, it may be a logo)
+    const imgs = root.tagName === 'IMG' ? [root] : root.querySelectorAll ? root.querySelectorAll('img') : [];
+    for (const img of imgs) if (noticeImg(img)) { const b = blockFor(img); if (b && b !== img && isPopup(b)) hide(b); }
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = w.nextNode())) if (n.nodeValue.length < 300 && REG_TEXT.test(n.nodeValue) && n.parentElement) hide(blockFor(n.parentElement));
@@ -110,7 +133,7 @@
   // reused for something else) is shown again, with its backdrop.
   function recheck() {
     for (const [el, bds] of [...backdrops]) {
-      if (el.isConnected && (REG_TEXT.test(el.textContent) || el.querySelector('a[href*="juegoseguro.es"]'))) continue;
+      if (el.isConnected && hasNotice(el)) continue;
       unhide(el); bds.forEach(unhide); backdrops.delete(el);
     }
     if (![...backdrops.keys()].some((el) => el.matches('.modal, .modal *') || el.querySelector('.modal-dialog')))
