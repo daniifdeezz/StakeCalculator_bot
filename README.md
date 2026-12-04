@@ -253,8 +253,10 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
 - **Cómo sabe de quién es una apuesta:** busca un pick que sea del mismo
   partido (los nombres pueden estar escritos distinto), de un mercado parecido
   (hándicap con hándicap, totales con totales; ganador vale para un hándicap
-  -0.25/-0.75) y publicado antes de apostar (hasta 30 min después por los
-  relojes, y hasta 4 días antes). El pick dice el tipster: por el canal del que
+  -0.25/-0.75) y de fechas cercanas: la apuesta de hasta 3 días antes del
+  pick a 4 días después (la hora del pick es la del mensaje, y lo puedes
+  reenviar o escribir horas después de apostar). Si hay varias, la más
+  cercana en el tiempo. El pick dice el tipster: por el canal del que
   lo reenvías (Betinum, BetAlert, Gamester se reconocen solos), por el nombre
   que se ve en la captura, o por `pick Betinum`. Si encajan picks de dos
   tipsters, pregunta.

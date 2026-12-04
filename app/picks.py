@@ -28,7 +28,7 @@ KNOWN = [
                             r"late\s+prematch|teams\s+tracker", re.I)),
 ]
 
-EARLY = timedelta(minutes=30)        # clocks differ: a bet "before" the pick by this much still counts
+EARLY = timedelta(days=3)            # a pick's time is its message's (forwarded or written later): bets up to 3 days before count
 LATE = timedelta(days=4)             # a bet this long after the pick is not from it
 LIST_BEFORE = timedelta(days=3)      # list picks carry a day (often the match's): bets up to 3 days earlier
 LIST_AFTER = timedelta(days=1)
@@ -908,7 +908,7 @@ def why_not_offer(user_id, pick):
     if not in_window(bt, btimed, pick):
         early = bt and bt < pt and pt - bt <= timedelta(days=1) and market_fit(b, pick) is not None \
             and not (b["state"] == "saved" and b.get("pick_id") == pick["id"])
-        return ("La apuesta %s es del %s y el pick del %s: solo cuentan las apuestas de 30 min antes del pick "
+        return ("La apuesta %s es del %s y el pick del %s: solo cuentan las apuestas de 3 días antes del pick "
                 "a 4 días después." % (name, _when_text(bt), _when_text(pt))
                 + (" Si es suya igualmente, guárdala con el botón." if early else "")), b if early else None
     if market_fit(b, pick) is None:

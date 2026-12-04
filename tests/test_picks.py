@@ -77,11 +77,14 @@ def test_same_market_pick_wins_over_another_market(fresh_db):
     assert s["pick_id"] == pid and s["sure"] and not s["other_market"]
 
 
-def test_bet_before_the_pick_or_days_later_is_not_from_it(fresh_db):
+def test_bet_days_before_the_pick_or_days_later_is_not_from_it(fresh_db):
     pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", GAMESTER)
-    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-12-02 13:00"))) is None
+    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-11-28 13:00"))) is None
     assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-12-08 13:00"))) is None
     assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-12-02 15:10")))    # clocks: a few minutes early is fine
+    # the pick's time is its message's: forwarded or written hours after you bet
+    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-12-02 11:43")))
+    assert sugg(draft(**dict(SHOTS_BET, placed_at="2026-11-30 20:00")))
 
 
 def test_alert_not_read_is_matched_on_its_words(fresh_db):
