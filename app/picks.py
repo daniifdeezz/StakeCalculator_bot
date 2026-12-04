@@ -498,8 +498,14 @@ def _bet_position(b, fam, p):
 def _pick_position(text, fam, p, b):
     """(side, line as a handicap, sign known) of a winner or handicap pick."""
     side = _side_in(text, b, p)
+    if side is None:
+        # a pick naming one team ("Mashhad" · "Apuesta sin empate"): that team
+        one = [t for t in (p.get("home"), p.get("away")) if t]
+        if len(one) == 1 and b:
+            side = _side_in(one[0], b, p)
     if fam == "winner":
-        if side is None and not DC.search(text) and DRAW.search(text):
+        # "sin empate" names the draw only to rule it out
+        if side is None and not DC.search(text) and not DNB.search(text) and DRAW.search(text):
             return "draw", None, True
         return side, _winner_line(text), True
     line = pick_line(p)

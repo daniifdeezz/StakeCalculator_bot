@@ -1368,3 +1368,18 @@ def test_old_betalert_reference_lines_are_dropped(fresh_db):
         c.execute("UPDATE tipsters SET name='BetAlert' WHERE id=?", (tid,))
     assert picks.drop_betalert_refs() == 1
     assert db.get_pick(UID, ids[0]) and not db.get_pick(UID, ids[1])
+
+
+def test_a_one_team_draw_no_bet_pick_is_not_a_draw_pick(fresh_db):
+    """SUS tg: "Mashhad" · "Apuesta sin empate", placed as Mashhad 7.5 @ 2.10 +
+    draw 3 @ 3.50. "sin empate" names the draw to rule it out: the team bet is
+    the pick's, and the draw with it."""
+    pick("SUS tg", "SUS tg", "2026-12-04 12:20", {"home": "Mashhad", "away": None, "market": "Apuesta sin empate",
+                                                  "line": None, "odds": None, "sport": "Football", "date": None})
+    base = dict(event="FC Tzofi Haifa vs FC Mashhad", home="FC Tzofi Haifa", away="FC Mashhad",
+                market_type="MATCH_1X2", line=None, home_handicap=None, placed_at="2026-12-04 12:36")
+    team = draft(**base, market_raw="Cuotas de partido", selection="FC Mashhad", team_side="away", odds=2.1, stake=7.5)
+    draw = draft(**base, market_raw="Cuotas de partido", selection="Empate", team_side="draw", odds=3.5, stake=3)
+    got = picks.suggestions(UID, [team, draw])
+    assert got[team["id"]]["sure"] and not got[team["id"]]["other_market"]
+    assert got[draw["id"]]["sure"] and got[draw["id"]].get("covers") == team["id"]
