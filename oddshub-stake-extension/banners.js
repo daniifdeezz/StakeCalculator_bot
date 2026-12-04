@@ -104,7 +104,10 @@
     if (getComputedStyle(el).position === 'fixed' || el.tagName === 'DIALOG') {
       for (let a = el; a && a !== document.documentElement; a = a.parentElement) {
         for (const sib of a.parentElement ? a.parentElement.children : []) {
-          if (sib !== a && !sib.hasAttribute('data-oh-reg') && !textOf(sib) && !sib.querySelector('img,video,canvas,iframe,svg') &&
+          // a backdrop is an empty layer: one with boxes, buttons or links
+          // (a login bar of only icons and fields) is not
+          if (sib !== a && !sib.hasAttribute('data-oh-reg') && !textOf(sib) &&
+            !sib.querySelector('img,video,canvas,iframe,svg,input,button,select,textarea,a[href],form,[role=button]') &&
             getComputedStyle(sib).position === 'fixed') {
             sib.setAttribute('data-oh-reg', 'bd');
             sib.style.setProperty('display', 'none', 'important');
