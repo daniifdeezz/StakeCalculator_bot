@@ -1276,7 +1276,7 @@ def test_one_line_pick_with_known_tipster(fresh_db, monkeypatch):
     reads = []
     sent, msg = _note_env(monkeypatch, reads)
     assert asyncio.run(bot._note_pick(None, msg, "asia lions -2.5 sus tg"))
-    assert reads == ["asia lions -2.5"]
+    assert reads == ["asia lions -2.5 sus tg"]          # the whole line: the reader confirms the name
     p = db.recent_picks(UID)[0]
     assert p["tipster_id"] == tid and "Pick de sus tg" in sent[0]
 

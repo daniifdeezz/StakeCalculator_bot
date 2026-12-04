@@ -50,7 +50,7 @@ BET_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": [
-        "ticket_id", "placed_at", "sport", "competition", "event",
+        "ticket_id", "bookmaker", "placed_at", "sport", "competition", "event",
         "home", "away", "kickoff", "is_live", "market_raw", "market_type",
         "selection", "team_side", "line", "home_handicap", "odds", "stake",
         "currency", "is_freebet", "status", "status_raw", "payout", "is_parlay", "legs",
@@ -58,6 +58,7 @@ BET_SCHEMA = {
     ],
     "properties": {
         "ticket_id": _nullable("string"),
+        "bookmaker": _nullable("string"),
         "placed_at": _nullable("string"),
         "sport": {"type": "string", "enum": SPORTS},
         "competition": _nullable("string"),
@@ -102,6 +103,7 @@ doubts: null unless you are unsure about something the user must check: odds, st
 Collapsed bets (Betfair "Mostrar información de selección") show only the result, "Simple @ odds", the selection, stake and returns. Read them fully anyway: "Más de +158.5" / "Menos de +158.5" -> TOTAL, over/under, line 158.5 (sport and match from the other bets on that match); "Rae Koss -10" -> ASIAN_HANDICAP on Rae Koss, line -10 (team_side home unless you can see that team plays away); "Rae Koss" alone -> MATCH_1X2 for that team.
 
 Fields
+- bookmaker: the bookmaker the bet was placed at if its name or logo is shown or written ("b365" -> "Bet365", "wina" -> "Winamax", "pinna" -> "Pinnacle"), else null.
 - ticket_id: the bet/ticket reference if shown (e.g. "Ref: 6KRPIBA4 / 2964925619" -> "6KRPIBA4 / 2964925619").
 - placed_at (IMPORTANT): the date and time the bet was placed, as printed on the slip — usually in the footer next to the reference ("22:35 - 30 octubre 2026"), or labelled "Fecha de la apuesta" / "Realizada" (Betfair: "Realizada 30 de octubre de 2026 a las 21:48" -> "2026-10-30 21:48"; always keep the time when one is printed). "Asentada(s)" / "Liquidada" is when the bet was settled, NOT when it was placed: never use it for placed_at. Do not use the match date for it unless the slip shows no other date. kickoff: match start if shown (often a date/time above the teams). Both "YYYY-MM-DD HH:MM" (24h), or "YYYY-MM-DD" if no time is shown. Never guess a date: null if none is visible. Month names are Spanish (ene, feb, mar, abr, may, jun, jul, ago, sep/sept, oct, nov, dic). The current date is given in the user message; resolve "hoy", "ayer", weekday names and dates without a year against it.
 - event: "Home vs Away" exactly as the teams appear on THAT bet ("Sampaense Basket - Academica" -> "Sampaense Basket vs Academica"); home and away separately too. For tennis etc. use "Player A vs Player B". If a bet's match is not visible (e.g. Betfair's collapsed "Mostrar información de selección"), set event, home, away and competition to null: never copy the match from another bet, even if it looks related — unless the user's note says the bets are on the same match, in which case use that match for all of them.
@@ -129,6 +131,8 @@ market_type, team_side, line, home_handicap
 - line is never the odds: a number after "@", "Cuota" or in the odds box is the odds; the line is the number in the selection, and the selection shows the same signed number as line.
 - Numeric dates are day/month[/year] (01/11/2026 = 1 November).
 For non-football sports use the closest type (e.g. tennis match winner -> MATCH_1X2 home/away; game handicap -> ASIAN_HANDICAP; total games -> TOTAL).
+
+Bets typed by hand (the message says so): the user's own words, usually one bet per line, e.g. "Betis over 2.5 a 1.90 10€ en Bet365", "asia lions -2.5 1.85 20 euros winamax", "combi Betis gana + Madrid gana @3.20 10€". Every line with a selection and odds or a stake is a placed bet. A number after "@", "a", "x" or "cuota" is the odds; one with "€", "e", "eur", "euros", "pavos" or after "stake" is the stake; "2u" is 2 units: stake 2, currency "u". A single team written ("Betis over 2.5") goes in home, with event and away null — never invent the rival. "ganada"/"✅", "perdida"/"❌", "nula"/"void", "cashout 15" are the status (payout 15). placed_at only if a day is written ("ayer", "el sábado" -> the last one, "hoy"); an hour alone ("20:45") or "esta noche" is the kickoff. "en vivo"/"live" -> is_live.
 
 Copied text histories (often a whole "Mis apuestas" page pasted from a bookmaker's website, table columns separated by tabs or line breaks) list many bets in a row: return each one with its own date. "ID de la apuesta" / "Ref." is ticket_id. Ignore headers, filters, totals and summary rows ("Total", "Beneficio neto", "Mostrar más"...). The text you get may be one piece of a longer history.
 Never guess odds: if the history doesn't show them (Winamax's doesn't), odds = null — the app works them out from the return when it can.
@@ -283,7 +287,7 @@ def split_half(chunk):
     return "\n".join(lines[:cut]), "\n".join(lines[cut:])
 
 
-async def extract(images=(), text="", note=""):
+async def extract(images=(), text="", note="", typed=False):
     """(bets, failed_requests) for the given images (list of (bytes, mime))
     and/or text. Each image and each text chunk is one request, run
     concurrently; raises ExtractError only if every request failed.
@@ -309,8 +313,9 @@ async def extract(images=(), text="", note=""):
                 return await _call(client, content, max_tokens=max_tokens)
 
         async def read_text(piece, depth=0):
-            content = [{"type": "text", "text": _intro(
-                hint + "Transcribe las apuestas de este historial copiado:") + "\n\n" + piece}]
+            ask = ("Apuestas que el usuario ha escrito a mano, no un historial copiado:" if typed
+                   else "Transcribe las apuestas de este historial copiado:")
+            content = [{"type": "text", "text": _intro(hint + ask) + "\n\n" + piece}]
             try:
                 return await call(content, max_tokens=32000)
             except TooLongError:

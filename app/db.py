@@ -481,6 +481,9 @@ def _conflict(b, row):
     wb, wr = _when(b), _when(row)
     if wb and wr and abs((wb - wr).total_seconds()) > 48 * 3600:
         return True                                    # same fixture another season / week
+    if not b.get("event") and not row.get("event") and b.get("home") and row.get("home") \
+            and not _same_team(b["home"], row["home"]):
+        return True                                    # typed by hand with one team each: other teams
     tb_, tr_ = set(norm_text(b.get("selection")).split()), set(norm_text(row.get("selection")).split())
     return any((tb_ & p and tr_ & q) or (tb_ & q and tr_ & p) for p, q in OPPOSITES)
 
@@ -793,6 +796,15 @@ def update_pick(user_id, pick_id, **fields):
 def set_pick_tipster(user_id, pick_id, tipster_id):
     with conn() as c:
         c.execute("UPDATE picks SET tipster_id=? WHERE id=? AND user_id=?", (tipster_id, pick_id, user_id))
+
+
+def sibling_picks(user_id, pick):
+    """The picks saved with this one from the same written message (no
+    channel: same text, same moment, same tipster), itself included."""
+    with conn() as c:
+        return [r[0] for r in c.execute(
+            "SELECT id FROM picks WHERE user_id=? AND channel IS NULL AND created_at=? AND text IS ? "
+            "AND tipster_id IS ?", (user_id, pick["created_at"], pick["text"], pick["tipster_id"]))]
 
 
 def delete_pick(user_id, pick_id):

@@ -61,6 +61,32 @@ def book_from_ticket(ticket):
     return None
 
 
+# How people write the bookmakers they use ("b365", "wina", "pinna"): the
+# brand as the extension and the stats name it.
+BOOK_ALIASES = {
+    "bet365": "Bet365", "b365": "Bet365", "365": "Bet365",
+    "winamax": "Winamax", "wina": "Winamax", "wmx": "Winamax",
+    "pinnacle": "Pinnacle", "pinna": "Pinnacle", "pinny": "Pinnacle",
+    "betfair": "Betfair", "bf": "Betfair", "retabet": "Retabet", "reta": "Retabet",
+    "codere": "Codere", "bwin": "Bwin", "sportium": "Sportium", "williamhill": "William Hill",
+    "william hill": "William Hill", "wh": "William Hill", "888": "888sport", "888sport": "888sport",
+    "marcaapuestas": "Marca Apuestas", "marca apuestas": "Marca Apuestas", "luckia": "Luckia",
+    "betway": "Betway", "kirolbet": "Kirolbet", "interwetten": "Interwetten", "betsson": "Betsson",
+    "leovegas": "LeoVegas", "paf": "Paf", "versus": "Versus", "tonybet": "TonyBet", "dafabet": "Dafabet",
+}
+# (not the short or ambiguous ones: "365", "bf", "reta", "versus" are also plain words)
+BOOK_IN_TEXT = re.compile(r"\b(" + "|".join(sorted((re.escape(k) for k in BOOK_ALIASES if len(k) > 3 and k not in (
+    "reta", "versus")), key=len, reverse=True)) + r")\b", re.I)
+
+
+def canonical_book(name):
+    """'b365' -> 'Bet365', 'wina' -> 'Winamax'; any other name as written."""
+    n = " ".join((name or "").split())
+    if not n:
+        return None
+    return BOOK_ALIASES.get(n.lower().replace(".", ""), n[:40])
+
+
 def fmt_hcap(x):
     return ("%+.2f" % x).rstrip("0").rstrip(".")
 
@@ -228,6 +254,8 @@ def clean_extracted(raw, now=None):
     if not b["stake"] or b["stake"] <= 0:
         reasons.append("stake no leído")
         b["stake"] = b["stake"] if b["stake"] and b["stake"] > 0 else None
+    elif not re.fullmatch(r"(?i)eur|€|euros?", b["currency"]):
+        reasons.append("stake en %s, no en euros: pon el importe" % b["currency"][:12])
     if b["market_type"] == "EURO_HANDICAP" and b["home_handicap"] is None:
         reasons.append("hándicap europeo sin línea")
     if b["market_type"] in ("ASIAN_HANDICAP", "TOTAL", "ASIAN_TOTAL") and b["line"] is None:

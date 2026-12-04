@@ -6,6 +6,8 @@ import io
 import logging
 import re
 import time
+import unicodedata
+import difflib
 from datetime import timedelta
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -16,11 +18,11 @@ from telegram.ext import (
 )
 
 from . import browse, db, picks, service, stats_view, undo, web
-from .betlogic import STATUS_ES, dedup_key, parse_date, split_reasons
+from .betlogic import BOOK_IN_TEXT, BOOK_ALIASES, STATUS_ES, dedup_key, parse_date, split_reasons
 from .config import ALLOWED_USERS, LOCAL_TZ, PUBLIC_URL, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
-from .extract import ExtractError, chunk_text, extract_picks
+from .extract import BET_START, ExtractError, chunk_text, extract_picks
 from .ui import esc, fmt_bet, fmt_cluster, fmt_when, money, reply, tipster_keyboard
 
 log = logging.getLogger(__name__)
@@ -32,8 +34,25 @@ MIN_TEXT_FOR_BETS = 15
 # arrive one after another; they are joined back before reading.
 PASTE_WAIT = 4.0            # seconds of silence that end a paste
 NOTE_WAIT = 2.5             # a short text may be the comment of a forward that follows it
-NOTE_MAX = 80
+NOTE_MAX = 160             # a pick written on one line, with its tipster
 PASTE_SPLIT_LEN = 3000      # a message this long may be the first piece of a paste
+
+# What only a bet you placed has, never a tipster's pick: money ("10€", "10 e",
+# "10eur", "20 euros", "10 pavos"), a result, or the bookmaker you placed it at.
+MONEY = re.compile(r"€|\d\s*(?:e|eur|euros?|pavos|lereles)\b|\beur(?:os?)?\b", re.I)
+RESULT = re.compile(r"\b(?:ganad[ao]|perdid[ao]|nul[ao]|void|anulad[ao]|reembolsad[ao]|cash\s*-?\s*out)\b|[✅❌]", re.I)
+
+
+def placed_bet_hint(text):
+    """The words that make a short line your own bet rather than a pick."""
+    return bool(MONEY.search(text or "") or RESULT.search(text or "") or BOOK_IN_TEXT.search(text or ""))
+
+
+def typed_by_hand(text):
+    """A few lines written in the chat, not a history copied from a website."""
+    lines = [l for l in (text or "").splitlines() if l.strip()]
+    return (0 < len(lines) <= 20 and "\t" not in text and all(len(l) <= 160 for l in lines)
+            and not any(BET_START.search(l) for l in lines))
 
 MONTHS_ES = {m: i + 1 for i, m in enumerate(
     ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"])}
@@ -60,7 +79,8 @@ HELP = (
     "la captura con el pie <code>pick Betinum</code>. O escríbelo sin más, con el tipster al final: "
     "<code>asia lions -2.5 sus tg</code>.\n\n"
     "<b>Apuestas</b>: lo que tú apuestas. Pega el historial o manda capturas; las que coinciden "
-    "con un pick se guardan con un toque.\n\n"
+    "con un pick se guardan con un toque. O escríbela con el importe y la casa: "
+    "<code>Betis over 2.5 a 1.90 10€ b365</code>.\n\n"
     "¿Cogiste otro mercado que el del pick? Al reenviarlo, añade un comentario con lo que cogiste: "
     "<code>over local</code>, <code>Real Madrid gana 1.70</code>…\n\n"
     "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"
@@ -142,6 +162,13 @@ async def _read_and_answer(context, status, chat_id, user_id, images, text, sour
     try:
         res = await service.ingest(user_id, images=images, text=text, source=source, note=note)
     except ExtractError as e:
+        if source == service.TYPED and text.strip():
+            async with undo.action(user_id, "bot"):
+                n = len(service.keep_unread(user_id, text))
+            await status.edit_text("No he podido leerlo (%s). Lo he dejado en /web, en «Por guardar» "
+                                   "(%s sin leer): complétal%s allí o vuelve a mandarlo." % (
+                                       e, plural(n, "apuesta"), "a" if n == 1 else "as"))
+            return
         await status.edit_text("No he podido leerlo: %s" % e)
         return
     except Exception:
@@ -643,6 +670,10 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     user_id = msg.from_user.id
     pending = context.user_data.pop("await", None)
+    if pending and pending[0] in NAME_PROMPTS and _not_a_name(msg.text):
+        pending = None                                  # a bet written instead: the question is dropped
+    if pending and pending[0] in ("odds", "cashout") and _num(msg.text) is None and placed_bet_hint(msg.text):
+        pending = None
     if pending and pending[0] == "picklist":
         _collect_list(context, msg, pending)
         return
@@ -650,8 +681,15 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _answer_prompt(update, context, pending)
         return
     rp = replied_pick(user_id, msg)
-    if rp:                                              # an answer to a pick: what you actually took
-        await _edit_pick(msg, user_id, rp["id"], msg.text or "")
+    if rp and _asks_tipster(msg):                       # the answer to "¿De qué tipster es?": its name
+        await _name_pick_tipster(context, msg, rp, (msg.text or "").strip())
+        return
+    if rp and not MONEY.search(msg.text or ""):        # an answer to a pick: what you actually took
+        await _edit_pick(context, msg, user_id, rp["id"], msg.text or "")
+        return
+    if rp:                                              # with money: the bet you placed on it
+        await _process(context, msg.chat_id, user_id, text=msg.text, source=service.TYPED,
+                       note="Es una apuesta sobre %s." % (picks.describe(rp) or rp.get("text") or ""))
         return
     text = msg.text or ""
     paste = context.chat_data.setdefault("paste", {"parts": [], "ver": 0})
@@ -661,11 +699,16 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if not paste["parts"] and len(text) < PASTE_SPLIT_LEN:
         async def as_usual():
-            if len(text) < MIN_TEXT_FOR_BETS or not re.search(r"\d", text):
+            if not re.search(r"\d", text) or (len(text) < MIN_TEXT_FOR_BETS and not placed_bet_hint(text)):
                 await reply(msg, HELP)
                 return
-            await _process(context, msg.chat_id, user_id, text=text, source="text")
-        if "\n" in text.strip() or len(text) > NOTE_MAX:
+            await _process(context, msg.chat_id, user_id, text=text,
+                           source=service.TYPED if typed_by_hand(text) else "text")
+        lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
+        # several picks written one per line, each with one of your tipsters
+        written = 1 < len(lines) <= 10 and all(len(x) <= NOTE_MAX and tipster_in_line(user_id, x)
+                                               and not (MONEY.search(x) or RESULT.search(x)) for x in lines)
+        if not written and ("\n" in text.strip() or len(text) > NOTE_MAX):
             await as_usual()
             return
         # Telegram sends the comment of a forward just before it: wait for it
@@ -676,9 +719,13 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await asyncio.sleep(NOTE_WAIT)
             if note["used"]:
                 return
+            note["used"] = True                            # too late now to be a forward's comment
             # one line on its own ("asia lions -2.5 sus tg"): a pick you write
             # yourself when the tipster's message can't be forwarded
-            if not await _note_pick(context, msg, note["text"]):
+            if written:
+                for x in lines:
+                    await _note_pick(context, msg, x)
+            elif not await _note_pick(context, msg, note["text"]):
                 await as_usual()
         context.application.create_task(later())
         return
@@ -695,6 +742,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         paste["parts"] = []
         await _process(context, chat_id, user_id, text=full, source="text")
     context.application.create_task(flush())
+
+
+NAME_PROMPTS = ("tipster_batch", "tipster_bet", "tipster_cluster", "tipster_pick", "tipster_list")
+
+
+def _not_a_name(text):
+    t = (text or "").strip()
+    return "\n" in t or len(t) > 40 or (bool(re.search(r"\d", t)) and placed_bet_hint(t))
 
 
 @tracked
@@ -723,11 +778,9 @@ async def _answer_prompt(update, context, pending):
         if not value or not pick:
             await reply(msg, "Cancelado.")
             return
-        _assign_pick(user_id, pick, picks.tipster_named(user_id, value))
-        await reply(msg, **pick_message(user_id, db.get_pick(user_id, pick["id"])))
-        await _offer_waiting(context, msg.chat_id, user_id, [pick["id"]])
+        await _name_pick_tipster(context, msg, pick, value)
     elif kind == "pick_edit":
-        await _edit_pick(msg, user_id, pending[1], value)
+        await _edit_pick(context, msg, user_id, pending[1], value)
     elif kind == "tipster_list":
         if not value:
             await reply(msg, "Nombre vacío; cancelado.")
@@ -780,10 +833,9 @@ def parse_user_date(s):
 
 
 def _num(s):
-    try:
-        return float(str(s).replace(",", ".").replace("€", "").strip())
-    except ValueError:
-        return None
+    """'1,90', '@1.90', 'a 1.9', 'x1.9', '15 €', '15 euros', '15e' -> the number."""
+    m = re.fullmatch(r"\s*(?:@|a\b|x|cuota:?)?\s*(\d+(?:[.,]\d+)?)\s*(?:€|e|eur|euros?)?\s*", str(s or ""), re.I)
+    return float(m.group(1).replace(",", ".")) if m else None
 
 
 # ── tipsters' picks ─────────────────────────────────────────────────────
@@ -819,7 +871,8 @@ def _assign_pick(user_id, pick, tipster_id):
     if pick.get("channel"):
         db.set_channel_tipster(user_id, pick["channel"], tipster_id)   # its other picks too, and the next ones
     else:
-        db.set_pick_tipster(user_id, pick["id"], tipster_id)
+        for pid in db.sibling_picks(user_id, pick) or [pick["id"]]:     # every pick of that written line
+            db.set_pick_tipster(user_id, pid, tipster_id)
 
 
 async def _offer_waiting(context, chat_id, user_id, pick_ids):
@@ -872,14 +925,31 @@ def replied_pick(user_id, msg):
     kb = getattr(getattr(r, "reply_markup", None), "inline_keyboard", None) if r else None
     for row in kb or ():
         for b in row:
-            m = re.fullmatch(r"(?:pe|pt|pdm|pq):(\d+)(?::\d+)?", b.callback_data or "")
+            m = re.fullmatch(r"(?:pe|pt|pdm|pq|pqn|pd):(\d+)(?::\d+)?", b.callback_data or "")
             if m:
                 return db.get_pick(user_id, int(m.group(1)))
     return None
 
 
+def _asks_tipster(msg):
+    """The replied message is the question "¿De qué tipster es?" (its «Nuevo tipster» button)."""
+    kb = getattr(getattr(msg.reply_to_message, "reply_markup", None), "inline_keyboard", None) or ()
+    return any((b.callback_data or "").startswith("pqn:") for row in kb for b in row)
+
+
 @tracked
-async def _edit_pick(msg, user_id, pick_id, text):
+async def _name_pick_tipster(context, msg, pick, name):
+    user_id = msg.from_user.id
+    if not name:
+        await reply(msg, "Cancelado.")
+        return
+    _assign_pick(user_id, pick, picks.tipster_named(user_id, name))
+    await reply(msg, **pick_message(user_id, db.get_pick(user_id, pick["id"])))
+    await _offer_waiting(context, msg.chat_id, user_id, [pick["id"]])
+
+
+@tracked
+async def _edit_pick(context, msg, user_id, pick_id, text):
     p = picks.edit(user_id, pick_id, text)
     if not p:
         await reply(msg, "No lo entiendo. Escribe la línea y la cuota que cogiste, p. ej. <code>Over 229.5 @ 1.85</code>.")
@@ -950,6 +1020,10 @@ async def _save_forward(context, msg, title, posted, images, text, comment=None)
         m["text"] += "\nCogiste: <b>%s</b>" % esc(comment)
     await reply(msg, **m)
     await _offer_waiting(context, msg.chat_id, user_id, ids)
+    if comment and MONEY.search(comment):       # "over 2.5 a 1.85 10€ b365": the bet itself, too
+        p = db.get_pick(user_id, ids[0])
+        await _process(context, msg.chat_id, user_id, text=comment, source=service.TYPED,
+                       note="Es una apuesta sobre %s." % (picks.describe(p) or text[:200]))
 
 
 # A pick you send yourself (a screenshot of a tweet, a story...): a photo with
@@ -958,17 +1032,22 @@ PICK_NOTE = re.compile(r"^\s*(?:pick\b|🎯|📌)[\s:]*(.*?)\s*$", re.I)
 
 
 def _tipster_by_name(user_id, name):
-    """An existing tipster by its name or the start of it ("game" -> Gamester);
-    a new one if none."""
+    """An existing tipster by its name (whatever the case or accents), the
+    start of it ("game" -> Gamester) or a typo of it ("betinun"); a new one if none."""
     name = " ".join(name.split())
     if not name:
         return None
     tips = db.tipsters(user_id)
+    f = _fold(name)
     for t in tips:
-        if t["name"].lower() == name.lower():
+        if _fold(t["name"]) == f:
             return t["id"]
-    starts = [t for t in tips if t["name"].lower().startswith(name.lower())]
-    return starts[0]["id"] if len(starts) == 1 else db.add_tipster(user_id, name)
+    starts = [t for t in tips if _fold(t["name"]).startswith(f)]
+    if len(starts) == 1:
+        return starts[0]["id"]
+    close = [t for t in tips if len(f) >= 5 and not re.search(r"\d", f + t["name"])
+             and difflib.SequenceMatcher(None, _fold(t["name"]), f).ratio() >= 0.85]
+    return close[0]["id"] if len(close) == 1 else db.add_tipster(user_id, name)
 
 
 def split_pick_note(user_id, line):
@@ -994,7 +1073,10 @@ async def _save_manual_pick(context, msg, name, images, text):
     user_id = msg.from_user.id
     line = name
     name, rest = split_pick_note(user_id, line)
-    known = any(t["name"].lower() == name.lower() for t in db.tipsters(user_id))
+    known = any(_fold(t["name"]) == _fold(name) for t in db.tipsters(user_id))
+    hit = None if known else tipster_in_line(user_id, line)
+    if hit:                                          # "📌 betis over 2.5 betinum": the name at the end
+        name, rest, known = db.tipster(hit[0])["name"], hit[1], True
     guess = not known and bool(rest.strip())         # a new tipster: maybe more than one word
     text = "\n".join(x for x in ((line if guess else rest), text) if x and x.strip())
     if not images and not text.strip():
@@ -1007,9 +1089,8 @@ async def _save_manual_pick(context, msg, name, images, text):
         log.warning("pick not read: %s", e)
         read = []
     if guess:
-        seen = next((n for n in (_written_name(p.get("source"), line) for p in read) if n), None)
-        if seen and line.lower().startswith(seen.lower()):
-            name = seen
+        # only a name the reader saw written, never the line's first word ("📌 betis ...")
+        name = next((n for n in (_written_name(p.get("source"), line) for p in read) if n), "")
     tid = _tipster_by_name(user_id, name)
     # you may send it after betting: it counts for its day (or the match's, if it shows one)
     ids = picks.store(user_id, read, tid, None, now_local().strftime("%Y-%m-%d"), text, dated=True)
@@ -1024,37 +1105,110 @@ async def _save_manual_pick(context, msg, name, images, text):
 
 
 # A pick written on one line, its tipster at the end or at the start:
-# "asia lions -2.5 sus tg", "sus tg: asia lions -2.5", "asia lions -2.5 → sus tg".
-_NOTE_GLUE = re.compile(r"^[\s\-–—→>:|,(]*(?:(?:de|para|por|by|from|via)\s+)?|(?:\s+(?:de|para|por|by|from|via))?[\s\-–—→>:|,)]*$", re.I)
+# "asia lions -2.5 sus tg", "sus tg: asia lions -2.5", "asia lions -2.5 → (sus tg)".
+_GLUE_WORDS = {"de", "para", "por", "by", "from", "via"}
+# what joins the name to the pick; a "-" before a number is its sign, not glue
+_NOTE_GLUE = re.compile(r"^(?:[\s–—→>:|,(\[]|-(?![\d.]))*(?:(?:de|para|por|by|from|via)\s+)?"
+                        r"|(?:\s+(?:de|para|por|by|from|via))?[\s\-–—→>:|,)\]]*$", re.I)
+_NOT_A_NAME = re.compile(r"[-+@x]?\d+(?:[.,]\d+)?(?:u|%)?")      # a line, odds or units
+
+
+def _fold(s):
+    """Lower case, no accents, single spaces: 'Análisis  Total' -> 'analisis total'."""
+    s = unicodedata.normalize("NFKD", s or "")
+    return " ".join("".join(ch for ch in s if not unicodedata.combining(ch)).lower().split())
+
+
+def _tokens(line):
+    """[(word, start, end)]: the words of the line folded and without the
+    punctuation around them ('(Sus' -> 'sus', 'tg.' -> 'tg'); emojis dropped."""
+    out = []
+    for m in re.finditer(r"\S+", line or ""):
+        w = re.sub(r"^\W+|\W+$", "", _fold(m.group()))
+        if w:
+            out.append((w, m.start(), m.end()))
+    return out
 
 
 def tipster_in_line(user_id, line):
     """(tipster id, the pick without the name) when one of your tipsters is
-    named at the end or at the start of the line (the longest name wins; at
-    the start the unique beginning of a name also counts, as in "pick beti").
-    None if none is."""
-    words = (line or "").split()
-    names = {" ".join(t["name"].lower().split()): t["id"] for t in db.tipsters(user_id)}
-    low = [w.lower() for w in words]
-    for k in range(len(words) - 1, 0, -1):          # the longest name first; something must be left
-        tail = " ".join(low[-k:]).strip("()[]")
+    named at the end or at the start of the line (the longest name wins),
+    whatever the case, accents or punctuation around it. None if none is."""
+    names = {_fold(t["name"]): t["id"] for t in db.tipsters(user_id)}
+    toks = _tokens(line)
+    words = [w for w, _, _ in toks]
+    for k in range(len(toks) - 1, 0, -1):          # the longest name first; something must be left
+        tail = " ".join(words[-k:])
         if tail in names:
-            return names[tail], _NOTE_GLUE.sub("", " ".join(words[:-k]))
-        head = " ".join(low[:k]).rstrip(":,").strip("()[]")
-        if head in names:
-            return names[head], _NOTE_GLUE.sub("", " ".join(words[k:]))
+            return names[tail], _NOTE_GLUE.sub("", line[:toks[-k][1]])
+        for skip in (0, 1):                         # "de sus tg: ..."
+            if skip and words[0] not in _GLUE_WORDS or skip + k >= len(toks):
+                continue
+            if " ".join(words[skip:skip + k]) in names:
+                return names[" ".join(words[skip:skip + k])], _NOTE_GLUE.sub("", line[toks[skip + k - 1][2]:])
     return None
 
 
-def _written_name(source, line):
+def _written_name(source, line, anywhere=False):
     """The tipster name the reader saw, if it is really written at the start
-    or the end of the line (not a guess)."""
-    s = " ".join((source or "").lower().split()).strip()
-    t = " ".join((line or "").lower().split())
-    t = _NOTE_GLUE.sub("", t)
-    if len(s) < 2 or s == t or re.search(r"\d", s):
+    or the end of the line (anywhere, for one of your tipsters), not a guess."""
+    s = [w for w, _, _ in _tokens(source)]
+    words = [w for w, _, _ in _tokens(line)]
+    if not s or len(" ".join(s)) < 2 or len(s) >= len(words) or any(_NOT_A_NAME.fullmatch(w) for w in s):
         return None
-    return source.strip() if (t.endswith(" " + s) or t.startswith(s + " ")) else None
+    if " ".join(s).replace(".", "") in BOOK_ALIASES:
+        return None                                  # "... codere": where it was placed, not who
+    starts = [0, 1] if words[0] in _GLUE_WORDS else [0]
+    spots = range(len(words) - len(s) + 1) if anywhere else starts + [len(words) - len(s)]
+    return source.strip(" ()[]:.,") if any(words[i:i + len(s)] == s for i in spots) else None
+
+
+def _tipster_of_read(user_id, p, line):
+    """The tipster the reader read in the line for this pick: one of yours
+    named anywhere in it, or a new one written at its start or end."""
+    src = p.get("source")
+    if not src:
+        return None
+    for t in db.tipsters(user_id):
+        if _fold(t["name"]) == _fold(src) and _written_name(src, line, anywhere=True):
+            return t["id"]
+    name = _written_name(src, line)
+    return _tipster_by_name(user_id, name) if name else None
+
+
+_TEAM_SEP = re.compile(r"\b(?:vs?|contra|a)\b|\s[-–—/]\s", re.I)
+
+
+def _name_not_team(p, line, known=None):
+    """The reader took the tipster for a team: 'lakers -4.5 juanma' -> away
+    'Juanma'. A side that is the tipster named in the line, or an 'away'
+    written last, after the numbers, with nothing joining it to the home
+    team, is the tipster."""
+    p = dict(p)
+    for side in ("home", "away"):
+        t = _fold(p.get(side))
+        if not t:
+            continue
+        other = p.get("away" if side == "home" else "home")
+        before = _fold(line)[:-len(t)] if _fold(line).endswith(t) else None
+        # what is written between the home team and this name: numbers, and nothing like "vs" or " - "
+        gap = before.split(_fold(p["home"]).split()[-1], 1)[-1] if before is not None and p.get("home") else ""
+        if (t == known and other) or (side == "away" and re.search(r"\d", gap) and not _TEAM_SEP.search(gap)):
+            p["source"] = p.get("source") or p[side]
+            p[side] = None
+    if not p.get("home") and p.get("away"):
+        p["home"], p["away"] = p["away"], None
+    return p
+
+
+def _confirmed(name, read):
+    """A tipster named in the line that the reader saw as part of the pick
+    ('over 2.5 betis - real madrid' with a tipster 'Madrid') is not it."""
+    n = _fold(name)
+    if any(_fold(p.get("source")) == n for p in read):
+        return True
+    rx = re.compile(r"(?<!\w)%s(?!\w)" % re.escape(n))
+    return not any(rx.search(_fold(" ".join(str(p.get(k) or "") for k in ("home", "away", "market")))) for p in read)
 
 
 async def _note_pick(context, msg, line):
@@ -1062,34 +1216,44 @@ async def _note_pick(context, msg, line):
     tipster is the one written in it (one of yours, or a new one), else asked.
     False if it is not a pick (then it is read as bets, as before)."""
     user_id = msg.from_user.id
+    if MONEY.search(line) or RESULT.search(line):
+        return False                                 # money or a result: a bet you placed
     known = tipster_in_line(user_id, line)
-    tid, text = known if known else (None, line)
-    if not known and re.search(r"€|\beur(?:os?)?\b", line, re.I):
-        return False                                 # money in it: a bet you placed, read as before
-    try:
-        read = [p for p in await extract_picks(text=text) if p.get("home")]
+    if not known and BOOK_IN_TEXT.search(line):
+        return False                                 # "… 1.95 codere": where you placed it, no tipster
+    kname = _fold((db.tipster(known[0]) or {}).get("name")) if known else None
+    try:                                             # the whole line: the reader says what is the name
+        read = [_name_not_team(p, line, kname) for p in await extract_picks(text=line)]
     except Exception as e:
         log.warning("pick not read: %s", e)
-        read = []
+        if not known:
+            return False
+        async with undo.action(user_id, "bot"):      # kept on its words, as a forward is
+            ids = picks.store(user_id, [], known[0], None, now_local().strftime("%Y-%m-%d"), line, dated=True)
+        await reply(msg, **pick_message(user_id, db.get_pick(user_id, ids[0])))
+        return True
+    read = [p for p in read if p.get("home")]
+    if known and not _confirmed(kname, read):        # "Madrid", "Over": part of the pick, not its tipster
+        known = None
     if not read:
         if known:
             await reply(msg, "No veo el partido en «%s»: escribe los equipos y lo que coges, "
-                             "p. ej. <code>Asia Lions -2.5 sus tg</code>." % esc(text))
+                             "p. ej. <code>Asia Lions -2.5 sus tg</code>." % esc(known[1]))
             return True
         return False
     async with undo.action(user_id, "bot"):
-        new = None
-        if tid is None:
-            name = next((_written_name(p.get("source"), line) for p in read if _written_name(p.get("source"), line)), None)
-            if name:
-                before = {t["id"] for t in db.tipsters(user_id)}
-                tid = _tipster_by_name(user_id, name)
-                new = name if tid not in before else None
-        # you may write it after betting: it counts for its day (or the match's)
-        ids = picks.store(user_id, read, tid, None, now_local().strftime("%Y-%m-%d"), line, dated=True)
+        before = {t["id"] for t in db.tipsters(user_id)}
+        groups = {}                                  # each pick with the tipster written next to it
+        for p in read:
+            groups.setdefault(_tipster_of_read(user_id, p, line) or (known[0] if known else None), []).append(p)
+        ids = []
+        for tid, ps in groups.items():
+            # you may write it after betting: it counts for its day (or the match's)
+            ids += picks.store(user_id, ps, tid, None, now_local().strftime("%Y-%m-%d"), line, dated=True)
+        new = [db.tipster(t)["name"] for t in groups if t and t not in before]
     m = pick_message(user_id, db.get_pick(user_id, ids[0]), extra=[db.get_pick(user_id, i) for i in ids[1:]])
     if new:
-        m["text"] += "\n<i>Tipster nuevo: %s. Si no es él, toca «No es de %s».</i>" % (esc(new), esc(new[:24]))
+        m["text"] += "\n<i>Tipster nuevo: %s. Si no es él, toca «No es de %s».</i>" % (esc(new[0]), esc(new[0][:24]))
     await reply(msg, **m)
     await _offer_waiting(context, msg.chat_id, user_id, ids)
     return True
@@ -1525,8 +1689,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(parse_mode=ParseMode.HTML, **picks_view(user_id))
     elif op == "pdm":                    # every pick of that forwarded message
         pick = db.get_pick(user_id, int(parts[1]))
-        n = db.delete_message_picks(user_id, pick["channel"], pick["posted_at"]) if pick and pick.get("channel") \
-            else db.delete_pick(user_id, int(parts[1]))
+        if pick and pick.get("channel"):
+            n = db.delete_message_picks(user_id, pick["channel"], pick["posted_at"])
+        else:
+            n = sum(db.delete_pick(user_id, i) for i in (db.sibling_picks(user_id, pick) if pick else [int(parts[1])]))
         await q.edit_message_text("Borrado%s." % (" (%d picks)" % n if n > 1 else "") if n else "Ya estaba borrado.")
     elif op == "pl":                     # /lista: the list's tipster
         context.user_data["await"] = ("picklist", int(parts[1]))

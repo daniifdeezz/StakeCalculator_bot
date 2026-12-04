@@ -926,9 +926,9 @@ def edit(user_id, pick_id, text):
     market, line, odds = parse_edit(text)
     if not market and odds is None:
         return None
-    changes = {"line": line}
-    if market:
-        changes["market"] = market[:120]
+    changes = {}
+    if market:                                   # only the odds ("@ 1.85"): the line stays
+        changes.update(market=market[:120], line=line)
     if odds is not None:
         changes["odds"] = odds
     db.update_pick(user_id, pick_id, **changes)

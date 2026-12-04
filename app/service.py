@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db, undo
-from .betlogic import (HCAP_PRESETS, bet_book, drop_hcap_doubts, book_from_ticket, clean_extracted, to_three_way,
+from .betlogic import (HCAP_PRESETS, bet_book, drop_hcap_doubts, book_from_ticket, canonical_book, clean_extracted, to_three_way,
                        whole_line_handicap, dedup_key, norm_text, realized_profit)
 from .config import now_local
 from .equivalence import Fit, axis_of, fit, fit_label, fmt_line
@@ -105,6 +105,9 @@ def import_oddshub(user_id, text):
             "merged": [], "tipster": oddshub.TIPSTER, "batch_id": batch_id}
 
 
+TYPED = "typed"                # source of bets the user wrote by hand in the chat
+
+
 async def ingest(user_id, images=(), text="", source="telegram", note=""):
     """Read bets, drop duplicates, update bets that were pending and now come
     back settled, and store the rest as drafts of a new batch (they become
@@ -122,7 +125,8 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     for k, (book, part) in enumerate(split_by_bookmaker(text)):
         if not part.strip() and (k or not images):
             continue
-        got, f = await extract(images=images if k == 0 else (), text=part, note=note)
+        got, f = await extract(images=images if k == 0 else (), text=part, note=note,
+                               **({"typed": True} if source == TYPED else {}))
         for r in got:
             if book:
                 r["_book"] = book
@@ -134,6 +138,41 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
         return _store_read(user_id, raw, failed, since, source, text, images)
 
 
+def _typed_result_of(user_id, b, exclude):
+    """"Betis over 2.5 ganada": the result of a bet typed before, written
+    without its odds or stake. The latest pending bet on that team, market,
+    side and line."""
+    if not (b.get("home") or b.get("event")):
+        return None
+    rows = db.bets_where(user_id, "status='pending' AND state IN ('draft','saved') AND market_type=? AND team_side=?",
+                         (b["market_type"], b["team_side"]), order="id DESC")
+    for r in rows:
+        if r["id"] in exclude or (b.get("line") is not None and r.get("line") != b["line"]):
+            continue
+        if b.get("odds") and r.get("odds") and abs(b["odds"] - r["odds"]) > 0.02:
+            continue
+        if b.get("stake") and r.get("stake") and abs(b["stake"] - r["stake"]) > 0.011:
+            continue
+        if (b.get("event") and same_match(b["event"], r.get("event") or "")) or \
+                (b.get("home") and r.get("home") and db._same_team(b["home"], r["home"])):
+            return r
+    return None
+
+
+def keep_unread(user_id, text):
+    """Bets typed by hand that could not be read: one draft per line, with the
+    words as written, so nothing the user wrote is lost (completed in /web)."""
+    batch_id = db.new_batch(user_id, TYPED)
+    now = now_local()
+    ids = []
+    for line in [l.strip() for l in (text or "").splitlines() if l.strip()]:
+        b = clean_extracted({"market_raw": line[:200], "selection": line[:200],
+                             "placed_at": now.strftime("%Y-%m-%d %H:%M"),
+                             "doubts": "no la he podido leer: complétala"}, now=now)
+        ids.append(db.insert_bet(user_id, batch_id, b))
+    return ids
+
+
 def _store_read(user_id, raw, failed, since, source, text, images):
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
@@ -143,7 +182,14 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     for b, r in zip(cleaned, raw):
         # the extension says where it copied from; failing that, the shape of
         # the reference does ("O/14203801/0002512" is Betfair's)
-        b["bookmaker"] = r.get("_book") or book_from_ticket(b["ticket_id"])
+        b["bookmaker"] = r.get("_book") or canonical_book(r.get("bookmaker")) or book_from_ticket(b["ticket_id"])
+        if source == TYPED and not b["placed_at"] and b["status"] == "pending":
+            # written as it is placed: its bet date is now (a settled one without a
+            # date is more likely the result of one written before: left to match it)
+            b["placed_at"] = now_local().strftime("%Y-%m-%d %H:%M")
+            b["review_reasons"] = "; ".join(_drop_reasons(b, *DATE_REASONS))
+            b["needs_review"] = 1 if b["review_reasons"] else 0
+            b["dedup_key"] = dedup_key(b)
         book = apply_hcap_rule(user_id, b)             # Betfair "-1" (3 outcomes) is -1.5
         if book:
             ask_hcap.setdefault(book, b.get("selection") or "")
@@ -176,6 +222,8 @@ def _store_read(user_id, raw, failed, since, source, text, images):
         same_shot = {bid for bid, s in inserted_from.items()
                      if s == srcs[i] or (is_text and isinstance(s, tuple) and s[0] == "txt")}
         old = db.find_existing(user_id, b, exclude=matched | same_shot)
+        if not old and source == TYPED and b["status"] != "pending":
+            old = _typed_result_of(user_id, b, matched | same_shot)
         if not old:
             twin = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched)
             if twin:                                   # an OddsHub bet (its export counts in units)
@@ -214,7 +262,8 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     names = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
-            "dups": dups, "failed": failed, "history": bool(text and text.strip()) and not images,
+            "dups": dups, "failed": failed,
+            "history": bool(text and text.strip()) and not images and source != TYPED,
             "since": since, "older": older, "unreadable": unreadable, "waiting": sorted(waiting),
             "ask_hcap": ask_hcap,
             "known": {names.get(t, "?"): n for t, n in sorted(known.items(), key=lambda x: -x[1])}}

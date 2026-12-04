@@ -98,8 +98,25 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
     `asia lions -2.5 sus tg`, `sus tg: Asia Lions -2.5 @ 1.90`. Se guarda
     como pick de ese tipster; si aún no lo tienes, se crea (con un botón
     «No es de…» por si el nombre no era ese). Sin nombre, te pregunta de qué
-    tipster es. Una línea sin partido se lee como apuesta, como siempre.
-    También vale con `pick` delante: `pick sus tg asia lions -2.5`.
+    tipster es. Da igual mayúsculas, tildes, puntos o paréntesis alrededor
+    del nombre (`(Sus TG)`, `de sus tg:`), y una errata pequeña en un
+    tipster que ya tienes («betinun») no crea otro. Varios picks, uno por
+    línea, cada uno con su tipster. También vale con `pick` delante:
+    `pick sus tg asia lions -2.5`. Si respondes («Responder») a la pregunta
+    «¿De qué tipster es?» con el nombre, se asigna; si respondes a un pick con
+    otra línea o cuota, se corrige (solo la cuota deja la línea como estaba).
+  - **Pick o apuesta:** una línea con dinero (`10€`, `10e`, `20 euros`) o con
+    el resultado (`ganada`, `void`) es una apuesta tuya, no un pick. Una casa
+    sin tipster (`Madrid -1 1.95 codere`) también; una casa nunca se toma por
+    tipster. Si el lector no responde, el pick de un tipster que ya tienes se
+    guarda igual, con su texto.
+  - **Una apuesta tuya escrita:** `Betis over 2.5 a 1.90 10€ b365`, una por
+    línea. Guarda la casa (b365, wina, pinna, reta… se entienden), la fecha
+    de hoy si no pones otra y te avisa si el importe va en unidades (`2u`).
+    Escribir después `Betis over 2.5 ganada` liquida esa apuesta. Si
+    respondes a un pick con `lo cogí a 1.85 10€ en bet365`, se guarda la
+    apuesta y el pick queda como estaba. Si el lector falla, cada línea queda
+    en /web («Por guardar») para completarla: no se pierde nada.
   - **Una captura** (un tweet, una story): mándala al bot con el pie de foto
     `pick Gamester` (vale el principio del nombre: `pick game`). Un pick en
     texto: `pick Gamester` en la primera línea y el pick debajo. Cuenta para
