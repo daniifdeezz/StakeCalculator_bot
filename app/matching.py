@@ -154,7 +154,16 @@ def same_team(x, y):
     # initials: "psg" / "paris saint germain", "psg" / "paris sg"
     # in any order: "FSK" / "Futbol Kulubu Spor"
     if len(left) == 1 and 2 <= len(left[0]) <= 4 and len(free) >= 2:
-        return sorted(left[0]) == sorted("".join(u if len(u) <= 2 else u[0] for u in free))
+        if sorted(left[0]) == sorted("".join(u if len(u) <= 2 else u[0] for u in free)):
+            return True
+        # a club's own initials next to the name the other side spells out
+        # ("WSV Broncos" / "Wipptal Broncos Weihenstephan": Wipptaler
+        # SportVerein): the acronym starts like the long name's first word and
+        # a distinctive word is shared. Only when the long name has words to
+        # spare ("Atlético MG" is never "Atlético Madrid").
+        shared = [t for t in short if t not in left]
+        return long[0] in free and long[0][0] == left[0][0] and len(long) >= 3 and \
+            any(len(t) >= 5 for t in shared)
     return False
 
 

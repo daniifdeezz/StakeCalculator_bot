@@ -7,6 +7,7 @@ from app import picks
 from app.matching import same_team
 
 DIFFERENT = [
+    ("Atletico MG", "Atletico Madrid"), ("SKA St Petersburg", "Zenit St Petersburg"), ("RB Leipzig", "Lok Leipzig"),
     ("Real Madrid", "Real Madrid Castilla"), ("Barcelona", "Barcelona Atlètic"), ("Ajax", "Jong Ajax"),
     ("Sevilla", "Sevilla Atlético"), ("Inter", "Inter Primavera"), ("Hoffenheim", "Hoffenheim 2"),
     ("Bayern München", "Bayern München Frauen"), ("Barcelona", "Barcelona Femení"), ("Juventus", "Juventus Femminile"),
@@ -26,6 +27,7 @@ SAME = [
     ("Bayern München", "Bayern Munich"), ("Sevilla", "Seville"), ("Atl. Madrid", "Atlético de Madrid"),
     ("Man Utd", "Manchester United"), ("SC Bengaluru", "Sporting Club Bengaluru"), ("Hørsholm", "Horsholm"),
     ("Atleti", "Atlético Madrid"), ("Olympiacos", "Olympiakos"), ("Lyon", "Olympique Lyonnais"),
+    ("WSV Broncos", "Wipptal Broncos Weihenstephan"),
 ]
 
 
