@@ -319,6 +319,18 @@ qué paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al ch
 ## Copiar historial (para BetTracker)
 Lo que hacía la extensión aparte de BetTracker, ahora aquí (ya puedes quitar
 aquella). Abre **Mis apuestas** en la casa y pulsa el icono:
+- **📥 Copiar apuestas nuevas** — copia solo lo que no copiaste antes en esa
+  casa. Al pulsar **Copiar** o **Descargar .txt** la extensión apunta la
+  referencia de cada apuesta copiada (Betfair «O/…/…», Winamax «6KTB7WAW /
+  2967…», o cualquier «ID de la apuesta» / «Ref:»). La siguiente vez baja
+  desde arriba: coge las que no tiene, vuelve a coger las que copió
+  **pendientes** y ya están resueltas (el tracker las actualiza), se salta las
+  ya copiadas y para tras 5 ya copiadas seguidas sin pendientes por encontrar
+  (15 como mucho). En Betfair despliega tarjetas; en Winamax pasa páginas
+  (hasta 30). La primera vez en una casa copia lo de «Cuántas» (o las páginas)
+  y desde ahí se acuerda. Bajo el botón pone la fecha de la última copia en
+  esa casa, con «olvidar» para empezar de cero. Si una apuesta se cuela dos
+  veces no pasa nada: el tracker no la duplica.
 - **Betfair: desplegar apuestas** — «Desde la nº» y «Cuántas» (la nº 1 es la
   más reciente) → **Empezar**. Despliega cada apuesta y copia su texto.
   «🔢 Numerar» pone el número a cada una; si el desplegable es una flecha,

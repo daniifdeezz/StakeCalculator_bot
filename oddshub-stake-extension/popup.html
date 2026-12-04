@@ -26,6 +26,7 @@
   .small { font-size: 11px; color: #999; margin: 0 0 8px; line-height: 1.4; }
   button.mini { padding: 6px; font-size: 12px; }
   .learned { font-size: 11px; color: #9fd8e6; margin: -2px 0 8px; }
+  .small button.link { width: auto; margin: 0; padding: 0; border: 0; background: none; color: #3ec5e0; font-size: 11px; text-decoration: underline; }
   .learned button { width: auto; margin: 0 0 0 4px; padding: 0; border: 0; background: none; color: #3ec5e0; font-size: 11px; text-decoration: underline; }
 </style>
 </head>
@@ -42,6 +43,8 @@
 
   <h2>Copiar historial (BetTracker)</h2>
   <p class="small">Abre antes «Mis apuestas» en la casa. El panel de la página hace el resto: puedes cerrar esto.</p>
+  <button class="primary" id="histNew" type="button">📥 Copiar apuestas nuevas</button>
+  <p class="small" id="histMark"></p>
   <h3>Betfair: desplegar apuestas</h3>
   <div class="row">
     <label>Desde la nº <input type="number" id="histStart" min="1" value="1"></label>

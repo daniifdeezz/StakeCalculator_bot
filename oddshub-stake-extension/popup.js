@@ -63,11 +63,36 @@ $('histPaginate').addEventListener('click', () => {
   call('pages', [{ pages: $('histPages').value }]);
 });
 $('histLearnNext').addEventListener('click', () => call('learnNext'));
+// "Copiar apuestas nuevas": from the top until the first bet already copied
+// on this site (historial.js remembers them when you press Copiar/Descargar).
+// Winamax goes page by page; the rest open their bets one by one.
+$('histNew').addEventListener('click', async () => {
+  let host = '';
+  try { host = new URL((await activeTab()).url).hostname; } catch (_) {}
+  if (/winamax/.test(host)) call('pages', [{ newOnly: true, pages: $('histPages').value }]);
+  else call('run', [{ newOnly: true, count: $('histCount').value }]);
+});
 // Buttons taught on this site, with a way to forget them.
 (async () => {
   try {
     const tab = await activeTab();
     const host = new URL(tab.url).hostname.replace(/^www\./, '');
+    const mk = 'copied:' + host;
+    chrome.storage.local.get(mk, (v) => {
+      const m = v[mk], el = $('histMark');
+      if (!m || !m.ts) {
+        el.textContent = 'Aún no has copiado en ' + host + ': la primera vez copia las de «Cuántas» (o las páginas) y desde ahí se acuerda.';
+        return;
+      }
+      const when = new Date(m.ts).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      el.textContent = 'Última copia en ' + host + ': ' + when + ' (' + m.last + ' apuesta' + (m.last === 1 ? '' : 's') + '). ';
+      const forget = document.createElement('button');
+      forget.type = 'button';
+      forget.className = 'link';
+      forget.textContent = 'olvidar';
+      forget.addEventListener('click', () => chrome.storage.local.remove(mk, () => (el.textContent = 'Olvidado: la próxima vez copiará como la primera.')));
+      el.appendChild(forget);
+    });
     for (const [prefix, box, what] of [['sig:', 'learnedSig', 'Desplegable'], ['next:', 'learnedNext', 'Botón siguiente']]) {
       const key = prefix + host;
       chrome.storage.local.get(key, (v) => {
