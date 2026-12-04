@@ -1241,3 +1241,69 @@ def test_oddshub_away_spreads_imported_before_are_fixed_once(fresh_db, monkeypat
     assert db.get_bet(UID, old["id"])["line"] == 11.5
     assert db.get_bet(UID, res["new"][0])["state"] == db.OUTSIDE            # recognised as OddsHub's now
     assert service.fix_oddshub_away_spreads() == 0                           # once
+
+
+def _note_env(monkeypatch, reads):
+    sent = []
+
+    async def fake_read(images=(), text=""):
+        reads.append(text)
+        if "asia" not in text.lower():
+            return []
+        return [{"from_image": False, "source": "sus tg" if "sus tg" in text.lower() else None, "date": None,
+                 "sport": "Basketball", "home": "Asia Lions", "away": None, "market": "Asia Lions -2.5",
+                 "line": -2.5, "odds": None}]
+
+    async def fake_reply(message, text, **kw):
+        sent.append(text)
+    monkeypatch.setattr(bot, "extract_picks", fake_read)
+    monkeypatch.setattr(bot, "reply", fake_reply)
+    return sent, NS(from_user=NS(id=UID), chat_id=1)
+
+
+def test_tipster_in_line(fresh_db):
+    tid = picks.tipster_named(UID, "Sus TG")
+    assert bot.tipster_in_line(UID, "asia lions -2.5 sus tg") == (tid, "asia lions -2.5")
+    assert bot.tipster_in_line(UID, "asia lions -2.5 de sus tg") == (tid, "asia lions -2.5")
+    assert bot.tipster_in_line(UID, "Asia Lions -2.5 → (Sus TG)") == (tid, "Asia Lions -2.5")
+    assert bot.tipster_in_line(UID, "sus tg: asia lions -2.5") == (tid, "asia lions -2.5")
+    assert bot.tipster_in_line(UID, "asia lions -2.5") is None
+    assert bot.tipster_in_line(UID, "sus tg") is None
+
+
+def test_one_line_pick_with_known_tipster(fresh_db, monkeypatch):
+    tid = picks.tipster_named(UID, "sus tg")
+    reads = []
+    sent, msg = _note_env(monkeypatch, reads)
+    assert asyncio.run(bot._note_pick(None, msg, "asia lions -2.5 sus tg"))
+    assert reads == ["asia lions -2.5"]
+    p = db.recent_picks(UID)[0]
+    assert p["tipster_id"] == tid and "Pick de sus tg" in sent[0]
+
+
+def test_one_line_pick_with_new_tipster(fresh_db, monkeypatch):
+    sent, msg = _note_env(monkeypatch, [])
+    assert asyncio.run(bot._note_pick(None, msg, "asia lions -2.5 sus tg"))
+    p = db.recent_picks(UID)[0]
+    assert db.tipster(p["tipster_id"])["name"] == "sus tg" and "Tipster nuevo" in sent[0]
+
+
+def test_one_line_pick_without_tipster_asks(fresh_db, monkeypatch):
+    sent, msg = _note_env(monkeypatch, [])
+    assert asyncio.run(bot._note_pick(None, msg, "asia lions -2.5"))
+    assert db.recent_picks(UID)[0]["tipster_id"] is None and "¿De qué tipster es?" in sent[0]
+
+
+def test_one_line_that_is_not_a_pick(fresh_db, monkeypatch):
+    reads = []
+    sent, msg = _note_env(monkeypatch, reads)
+    assert not asyncio.run(bot._note_pick(None, msg, "over local"))
+    assert not asyncio.run(bot._note_pick(None, msg, "asia lions -2.5 a 1.90 10€"))   # a bet: read as before
+    assert reads == ["over local"] and not db.recent_picks(UID)
+
+
+def test_pick_prefix_with_new_two_word_tipster(fresh_db, monkeypatch):
+    sent, msg = _note_env(monkeypatch, [])
+    asyncio.run(bot._save_manual_pick(None, msg, "sus tg asia lions -2.5", [], ""))
+    p = db.recent_picks(UID)[0]
+    assert db.tipster(p["tipster_id"])["name"] == "sus tg"

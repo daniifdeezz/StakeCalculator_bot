@@ -57,7 +57,8 @@ def tracked(fn):
 
 HELP = (
     "<b>Picks</b>: lo que publican tus tipsters. Reenvíame el mensaje del canal o, si no se puede, "
-    "la captura con el pie <code>pick Betinum</code>.\n\n"
+    "la captura con el pie <code>pick Betinum</code>. O escríbelo sin más, con el tipster al final: "
+    "<code>asia lions -2.5 sus tg</code>.\n\n"
     "<b>Apuestas</b>: lo que tú apuestas. Pega el historial o manda capturas; las que coinciden "
     "con un pick se guardan con un toque.\n\n"
     "¿Cogiste otro mercado que el del pick? Al reenviarlo, añade un comentario con lo que cogiste: "
@@ -673,7 +674,11 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         async def later():
             await asyncio.sleep(NOTE_WAIT)
-            if not note["used"]:
+            if note["used"]:
+                return
+            # one line on its own ("asia lions -2.5 sus tg"): a pick you write
+            # yourself when the tipster's message can't be forwarded
+            if not await _note_pick(context, msg, note["text"]):
                 await as_usual()
         context.application.create_task(later())
         return
@@ -987,9 +992,11 @@ def split_pick_note(user_id, line):
 @tracked
 async def _save_manual_pick(context, msg, name, images, text):
     user_id = msg.from_user.id
-    name, rest = split_pick_note(user_id, name)
-    text = "\n".join(x for x in (rest, text) if x and x.strip())
-    tid = _tipster_by_name(user_id, name)
+    line = name
+    name, rest = split_pick_note(user_id, line)
+    known = any(t["name"].lower() == name.lower() for t in db.tipsters(user_id))
+    guess = not known and bool(rest.strip())         # a new tipster: maybe more than one word
+    text = "\n".join(x for x in ((line if guess else rest), text) if x and x.strip())
     if not images and not text.strip():
         await reply(msg, "Manda la captura con el pie de foto <code>pick Gamester</code>, o escribe "
                          "<code>pick Gamester</code> y debajo el pick.")
@@ -999,6 +1006,11 @@ async def _save_manual_pick(context, msg, name, images, text):
     except Exception as e:
         log.warning("pick not read: %s", e)
         read = []
+    if guess:
+        seen = next((n for n in (_written_name(p.get("source"), line) for p in read) if n), None)
+        if seen and line.lower().startswith(seen.lower()):
+            name = seen
+    tid = _tipster_by_name(user_id, name)
     # you may send it after betting: it counts for its day (or the match's, if it shows one)
     ids = picks.store(user_id, read, tid, None, now_local().strftime("%Y-%m-%d"), text, dated=True)
     first = db.get_pick(user_id, ids[0])
@@ -1009,6 +1021,78 @@ async def _save_manual_pick(context, msg, name, images, text):
         return
     await reply(msg, **pick_message(user_id, first, extra=[db.get_pick(user_id, i) for i in ids[1:]]))
     await _offer_waiting(context, msg.chat_id, user_id, ids)
+
+
+# A pick written on one line, its tipster at the end or at the start:
+# "asia lions -2.5 sus tg", "sus tg: asia lions -2.5", "asia lions -2.5 → sus tg".
+_NOTE_GLUE = re.compile(r"^[\s\-–—→>:|,(]*(?:(?:de|para|por|by|from|via)\s+)?|(?:\s+(?:de|para|por|by|from|via))?[\s\-–—→>:|,)]*$", re.I)
+
+
+def tipster_in_line(user_id, line):
+    """(tipster id, the pick without the name) when one of your tipsters is
+    named at the end or at the start of the line (the longest name wins; at
+    the start the unique beginning of a name also counts, as in "pick beti").
+    None if none is."""
+    words = (line or "").split()
+    names = {" ".join(t["name"].lower().split()): t["id"] for t in db.tipsters(user_id)}
+    low = [w.lower() for w in words]
+    for k in range(len(words) - 1, 0, -1):          # the longest name first; something must be left
+        tail = " ".join(low[-k:]).strip("()[]")
+        if tail in names:
+            return names[tail], _NOTE_GLUE.sub("", " ".join(words[:-k]))
+        head = " ".join(low[:k]).rstrip(":,").strip("()[]")
+        if head in names:
+            return names[head], _NOTE_GLUE.sub("", " ".join(words[k:]))
+    return None
+
+
+def _written_name(source, line):
+    """The tipster name the reader saw, if it is really written at the start
+    or the end of the line (not a guess)."""
+    s = " ".join((source or "").lower().split()).strip()
+    t = " ".join((line or "").lower().split())
+    t = _NOTE_GLUE.sub("", t)
+    if len(s) < 2 or s == t or re.search(r"\d", s):
+        return None
+    return source.strip() if (t.endswith(" " + s) or t.startswith(s + " ")) else None
+
+
+async def _note_pick(context, msg, line):
+    """A short line sent alone: kept as a pick when it names a match. Its
+    tipster is the one written in it (one of yours, or a new one), else asked.
+    False if it is not a pick (then it is read as bets, as before)."""
+    user_id = msg.from_user.id
+    known = tipster_in_line(user_id, line)
+    tid, text = known if known else (None, line)
+    if not known and re.search(r"€|\beur(?:os?)?\b", line, re.I):
+        return False                                 # money in it: a bet you placed, read as before
+    try:
+        read = [p for p in await extract_picks(text=text) if p.get("home")]
+    except Exception as e:
+        log.warning("pick not read: %s", e)
+        read = []
+    if not read:
+        if known:
+            await reply(msg, "No veo el partido en «%s»: escribe los equipos y lo que coges, "
+                             "p. ej. <code>Asia Lions -2.5 sus tg</code>." % esc(text))
+            return True
+        return False
+    async with undo.action(user_id, "bot"):
+        new = None
+        if tid is None:
+            name = next((_written_name(p.get("source"), line) for p in read if _written_name(p.get("source"), line)), None)
+            if name:
+                before = {t["id"] for t in db.tipsters(user_id)}
+                tid = _tipster_by_name(user_id, name)
+                new = name if tid not in before else None
+        # you may write it after betting: it counts for its day (or the match's)
+        ids = picks.store(user_id, read, tid, None, now_local().strftime("%Y-%m-%d"), line, dated=True)
+    m = pick_message(user_id, db.get_pick(user_id, ids[0]), extra=[db.get_pick(user_id, i) for i in ids[1:]])
+    if new:
+        m["text"] += "\n<i>Tipster nuevo: %s. Si no es él, toca «No es de %s».</i>" % (esc(new), esc(new[:24]))
+    await reply(msg, **m)
+    await _offer_waiting(context, msg.chat_id, user_id, ids)
+    return True
 
 
 def picks_view(user_id):

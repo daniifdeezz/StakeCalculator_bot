@@ -93,6 +93,13 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
     tipster, el bot avisa «🧾 Ya me habías mandado su apuesta» con «✅ Guardar
     con Gamester»; si ya la habías guardado con ese tipster, le pone el pick y
     el canal sin preguntar.
+  - **Escrito sin más**, cuando no puedes reenviar el mensaje: una línea con
+    el partido, lo que coges y el tipster al final (o al principio):
+    `asia lions -2.5 sus tg`, `sus tg: Asia Lions -2.5 @ 1.90`. Se guarda
+    como pick de ese tipster; si aún no lo tienes, se crea (con un botón
+    «No es de…» por si el nombre no era ese). Sin nombre, te pregunta de qué
+    tipster es. Una línea sin partido se lee como apuesta, como siempre.
+    También vale con `pick` delante: `pick sus tg asia lions -2.5`.
   - **Una captura** (un tweet, una story): mándala al bot con el pie de foto
     `pick Gamester` (vale el principio del nombre: `pick game`). Un pick en
     texto: `pick Gamester` en la primera línea y el pick debajo. Cuenta para
