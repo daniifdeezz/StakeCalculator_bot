@@ -350,7 +350,7 @@
   }
 
   function computeStake(odds) {
-    const ev = odds / pending.fair - 1;
+    const ev = odds / fairFor(pending) - 1;
     const evCap = cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
     const kellyUnits = (plan.bankroll * plan.kelly) / 100;
     const evMin = cfg.evMin > 0 ? cfg.evMin / 100 : 0;
@@ -860,6 +860,10 @@
     .match { color: #9aa3ad; font-size: 12px; }
     .ref { font-size: 12px; color: #c9ced6; }
     .ref b { color: #fff; }
+    .rule { font-size: 12px; line-height: 1.35; color: #f5a623; border-left: 2px solid #f5a623; padding-left: 7px; }
+    .rule:empty { display: none; }
+    .rule div + div { margin-top: 4px; }
+    .rule b { color: #ffc861; }
     .row { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
     .row label { font-size: 12px; color: #9aa3ad; }
     .row input { all: unset; width: 70px; padding: 4px 8px; border: 1px solid #3a414c; border-radius: 6px;
@@ -897,12 +901,12 @@
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `<style>${CSS}</style>
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
-      <div class="bd"><div class="bet"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div>
+      <div class="bd"><div class="bet"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div><div class="rule"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
       <div class="src"></div><div class="res"></div><div class="cp"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
       <div class="pill"></div>`;
     const q = (s) => root.querySelector(s);
-    const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'),
+    const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'), rule: q('.rule'),
       input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find'), go: q('.go'), cards: q('.cards'),
       cp: q('.cp') };
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
@@ -1090,7 +1094,18 @@
       ov.el.ref.append('OddsHub ');
       const b = document.createElement('b'); b.textContent = p.price ? fmtN(p.price) : '—';
       ov.el.ref.append(b, ' · fair ' + fmtN(p.fair) + (ev != null ? ' · EV ' + (ev >= 0 ? '+' : '') + fmtN(ev * 100, 1) + '%' : ''));
-      const minOdds = p.fair * (1 + (cfg.evMin > 0 ? cfg.evMin / 100 : 0));
+      const hr = houseRule(p);
+      ov.el.rule.textContent = '';
+      if (hr) {
+        for (const n of hr.notes) { const d = document.createElement('div'); d.textContent = n; ov.el.rule.append(d); }
+        if (hr.info) {
+          const d = document.createElement('div');
+          const b2 = document.createElement('b'); b2.textContent = hr.info;
+          d.append(b2, hr.fair ? '. El stake se calcula con él.' : '');
+          ov.el.rule.append(d);
+        }
+      }
+      const minOdds = fairFor(p) * (1 + (cfg.evMin > 0 ? cfg.evMin / 100 : 0));
       ov.el.hint.textContent = 'Cuota mínima para apostar: ' + fmtN(minOdds) +
         (cfg.evMin > 0 ? ' (EV ' + cfg.evMin + ' %)' : '') + '.';
       ov.el.input.value = '';
@@ -1284,6 +1299,76 @@
       re: new RegExp('^' + (team ? 'EQUIPO ' + team + ' ?: ?' : '') + 'MAS ?/ ?MENOS DE ' + lineRe + ' PUNTOS POR TARJETAS'),
     };
   }
+  // ---------- rules that differ from Pinnacle ----------
+  // Pinnacle "Bookings": a yellow is 1, a red 2, a second yellow is ignored
+  // (3 at most per player). PokerStars' football rules count cards: a straight
+  // red is 1, two yellows and the red are 2 (its market says "MÁX. 2 POR
+  // JUGADOR"; Pinnacle's cap is 3). So every red counts one less at
+  // PokerStars: its "Más" are worth less than OddsHub's fair (Pinnacle's)
+  // says, and its "Menos" more. How much: OddsHub's fair gives the expected
+  // yellows (Poisson), with usual red-card rates per match.
+  const REDS = { match: { second: 0.09, straight: 0.08 }, team: { second: 0.045, straight: 0.04 } };
+  function poisson(l, n) { const p = [Math.exp(-l)]; for (let k = 1; k <= n; k++) p.push((p[k - 1] * l) / k); return p; }
+  // P(yellows + w2 · second-yellow reds + w1 · straight reds > line)
+  function cardsOver(lambda, line, reds, w2, w1) {
+    const y = poisson(lambda, 60), a = poisson(reds.second, 4), b = poisson(reds.straight, 4);
+    let p = 0;
+    for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+      const need = Math.floor(line - w2 * i - w1 * j) + 1;          // yellows still needed
+      let tail = 1;
+      for (let k = 0; k < need && k <= 60; k++) tail -= y[k];
+      p += a[i] * b[j] * (need <= 0 ? 1 : Math.max(0, tail));
+    }
+    return p;
+  }
+  // OddsHub's fair for this bet -> its fair under PokerStars' count (.5 lines).
+  function pokerstarsCardsFair(ct, fair) {
+    const line = parseFloat(ct.line);
+    if (!(fair > 1) || Math.abs((line % 1) - 0.5) > 1e-9) return null;
+    const reds = ct.team ? REDS.team : REDS.match;
+    const pOver = ct.side === 'over' ? 1 / fair : 1 - 1 / fair;
+    let lo = 0.01, hi = 30;
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2;
+      if (cardsOver(mid, line, reds, 3, 2) < pOver) lo = mid; else hi = mid;
+    }
+    const ps = cardsOver((lo + hi) / 2, line, reds, 2, 1);
+    const p = ct.side === 'over' ? ps : 1 - ps;
+    return p > 0.001 && p < 0.999 ? Math.round((1 / p) * 1000) / 1000 : null;
+  }
+  // What this casa settles differently, for the bet on the card: notes to
+  // show and, for PokerStars' cards, the fair the stake should use.
+  let ruleCache = null;
+  function houseRule(p) {
+    if (!p || !cfg) return null;
+    const key = p.ts + '|' + p.fair + '|' + JSON.stringify(cfg.houseRules || []) + cfg.cardsRule + cfg.cardsRuleStake;
+    if (ruleCache && ruleCache.key === key) return ruleCache.r;
+    const r = { notes: [], fair: null, info: '' };
+    const ct = cfg.cardsRule !== false ? cardsTarget(p) : null;
+    if (ct) {
+      const f = pokerstarsCardsFair(ct, p.fair);
+      r.notes.push('PokerStars cuenta tarjetas: roja directa = 1, doble amarilla = 2. Pinnacle (el fair de OddsHub) ' +
+        'cuenta roja = 2 y doble amarilla = 3: aquí cada roja suma uno menos.');
+      if (f) {
+        const lower = f > p.fair;            // a higher fair = less value
+        r.info = 'Fair con su regla ≈ ' + fmtN(f) + (lower ? ' (vale menos)' : ' (vale algo más)');
+        // only made smaller: the red-card rate is a guess, so it never raises a stake
+        if (lower && cfg.cardsRuleStake !== false) r.fair = f;
+      }
+    }
+    const where = (location.hostname + ' ' + (p.bookName || '')).toLowerCase();
+    const what = ((p.bet || '') + ' ' + (p.match || '')).toLowerCase();
+    for (const u of cfg.houseRules || []) {
+      const casa = String(u.casa || '').trim().toLowerCase();
+      const terms = String(u.has || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
+      if (!u.text || !terms.length || (casa && !where.includes(casa))) continue;
+      if (terms.some((x) => what.includes(x))) r.notes.push(String(u.text));
+    }
+    ruleCache = { key, r: r.notes.length ? r : null };
+    return ruleCache.r;
+  }
+  const fairFor = (p) => { const r = houseRule(p); return (r && r.fair) || p.fair; };
+
   let cardsFoundTs = 0, cardsScrolledFor = null, cardsFrame = null, cardsEls = null;
   function findCardsMarket() {
     const ct = cardsTarget(pending);
@@ -1360,7 +1445,8 @@
   }
   if (window === window.top) chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'cardsTop') { cardsFoundTs = Date.now(); renderOverlay(); } });
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true, hideRegBanners: true };
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true, hideRegBanners: true,
+    cardsRule: true, cardsRuleStake: true, houseRules: [] };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
   chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin', 'cardPos'], (o) => {
@@ -1372,6 +1458,7 @@
   });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area === 'sync') for (const k of Object.keys(ch)) cfg && (cfg[k] = ch[k].newValue);
+    if (area === 'sync' && (ch.houseRules || ch.cardsRule || ch.cardsRuleStake) && ov) ov.pendingTs = null;
     if (area === 'local' && ch.ohPlan) { setPlan(ch.ohPlan.newValue); lastSent = ''; }
     if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; slipOdds = null; }
     if (area === 'local' && ch.overlayDismissed) dismissedTs = ch.overlayDismissed.newValue || 0;

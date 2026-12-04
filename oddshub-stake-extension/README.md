@@ -208,6 +208,24 @@ página (su ventana la bloquea mientras está abierta).
 Se puede desactivar en Configuración → En las casas → «Ocultar avisos de la
 DGOJ».
 
+## Reglas de las casas
+Cuando la casa liquida distinto que Pinnacle (de donde sale el fair de OddsHub),
+la tarjeta de la apuesta lo avisa en naranja.
+- **PokerStars, tarjetas:** cuenta tarjetas, como mucho 2 por jugador (lo pone
+  el propio mercado: «MÁX. 2 POR JUGADOR»): roja directa = 1, doble amarilla y
+  roja = 2. Pinnacle cuenta «bookings»: amarilla 1, roja 2, la segunda amarilla
+  no cuenta, hasta 3 por jugador. Cada roja suma uno menos en PokerStars, así
+  que sus «Más» valen menos que lo que dice OddsHub y sus «Menos», algo más.
+  La tarjeta calcula el fair con la regla de PokerStars (Poisson con las
+  amarillas que da el fair de OddsHub y una tasa de rojas habitual: 0,17 por
+  partido) y, para los «Más», calcula el stake con él: Más de 4.5 del partido
+  ≈ −4 % de EV, Más de 5.5 ≈ −7 %, Más de 2.5 de un equipo ≈ −3 %. Los «Menos»
+  solo lo enseñan (no se sube ningún stake). Se puede quitar en Configuración
+  → Reglas de las casas.
+- **Tus avisos:** en Configuración → Reglas de las casas, casa (parte de su web
+  o nombre, vacío = todas), palabras que debe tener la apuesta o el partido y
+  el texto del aviso.
+
 ## PokerStars: mercados de tarjetas
 Para "Over 5.5 Bookings" PokerStars usa "MÁS/MENOS DE 5.5 PUNTOS POR TARJETAS
 (MÁX. 2 POR JUGADOR)", y para un equipo "EQUIPO 1: …" (local) o "EQUIPO 2: …"

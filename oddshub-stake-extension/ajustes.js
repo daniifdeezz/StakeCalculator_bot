@@ -4,8 +4,9 @@
 const $ = (id) => document.getElementById(id);
 
 // chrome.storage.sync: read by content.js (OddsHub), bookie.js and banners.js (bookmakers).
-const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true, overlay: true, autoCash: true, hideRegBanners: true };
-const SWITCHES = ['enabled', 'autoTrack', 'bookieCopy', 'overlay', 'autoCash', 'hideRegBanners'];
+const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true, overlay: true, autoCash: true, hideRegBanners: true,
+  cardsRule: true, cardsRuleStake: true };
+const SWITCHES = ['enabled', 'autoTrack', 'bookieCopy', 'overlay', 'autoCash', 'hideRegBanners', 'cardsRule', 'cardsRuleStake'];
 const NUMBERS = ['unitValue', 'evMin', 'evCap', 'oddsWarn'];
 
 let toastTimer = null;
@@ -37,6 +38,36 @@ for (const k of NUMBERS) {
 }
 $('currency').addEventListener('change', () => {
   chrome.storage.sync.set({ currency: $('currency').value.trim() || '€' }, () => toast('Guardado'));
+});
+
+// Your own notes per casa: { casa, has, text }, read by bookie.js.
+function drawRules(list) {
+  const tb = $('rulesBody');
+  tb.textContent = '';
+  list.forEach((r, i) => {
+    const tr = document.createElement('tr');
+    for (const [k, ph] of [['casa', 'todas'], ['has', 'corners, córners'], ['text', 'Qué cambia en esta casa']]) {
+      const td = document.createElement('td'), inp = document.createElement('input');
+      inp.type = 'text'; inp.value = r[k] || ''; inp.placeholder = ph;
+      inp.addEventListener('change', () => { list[i][k] = inp.value.trim(); saveRules(list); });
+      td.append(inp); tr.append(td);
+    }
+    const td = document.createElement('td'), del = document.createElement('button');
+    del.type = 'button'; del.className = 'link'; del.textContent = 'Borrar';
+    del.addEventListener('click', () => { list.splice(i, 1); saveRules(list); drawRules(list); });
+    td.append(del); tr.append(td);
+    tb.append(tr);
+  });
+}
+function saveRules(list) {
+  chrome.storage.sync.set({ houseRules: list.filter((r) => r.text || r.has || r.casa) }, () => {
+    if (chrome.runtime.lastError) toast('No se pudo guardar: ' + chrome.runtime.lastError.message, true); else toast('Guardado');
+  });
+}
+chrome.storage.sync.get({ houseRules: null }, ({ houseRules }) => {
+  const list = houseRules || [];
+  drawRules(list);
+  $('ruleAdd').addEventListener('click', () => { list.push({ casa: '', has: '', text: '' }); drawRules(list); $('rulesBody').lastChild.querySelector('input').focus(); });
 });
 
 // OddsHub's staking plan, as last read from its settings panel.

@@ -47,6 +47,12 @@
   #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #1f6f43; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   #toast.on { opacity: 1; }
   #toast.err { background: #8b2d2d; }
+  table.rules { width: 100%; border-collapse: collapse; margin: 4px 0; }
+  table.rules th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 4px 6px 4px 0; }
+  table.rules td { padding: 4px 6px 4px 0; vertical-align: top; }
+  table.rules input { width: 100%; text-align: left; }
+  table.rules td:nth-child(1) { width: 18%; } table.rules td:nth-child(2) { width: 26%; } table.rules td:last-child { width: 1%; }
+  table.rules:has(tbody:empty) thead { display: none; }
   @media (max-width: 520px) { .opt { flex-wrap: wrap; } }
 </style>
 </head>
@@ -61,7 +67,7 @@
   </header>
   <nav>
     <a href="#general">General</a><a href="#stake">Stake</a><a href="#casas">En las casas</a>
-    <a href="#saldos">Casas y saldos</a><a href="#historial">Copiar historial</a><a href="#diag">Diagnóstico</a>
+    <a href="#reglas">Reglas de las casas</a><a href="#saldos">Casas y saldos</a><a href="#historial">Copiar historial</a><a href="#diag">Diagnóstico</a>
   </nav>
 
   <section id="general">
@@ -103,6 +109,18 @@
       <label class="sw"><input type="checkbox" id="luckiaWww"><i></i></label></div>
   </section>
 
+  <section id="reglas">
+    <h2>Reglas de las casas</h2>
+    <p class="hint">Cuando una casa liquida distinto que Pinnacle (de donde sale el fair de OddsHub), la tarjeta de la apuesta lo avisa en naranja.</p>
+    <div class="opt"><div class="lbl"><b>PokerStars: tarjetas</b><span>Cuenta roja directa = 1 y doble amarilla = 2; Pinnacle, 2 y 3. Avisa y calcula el fair con su regla.</span></div>
+      <label class="sw"><input type="checkbox" id="cardsRule"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>…y bajar el stake de los «Más»</b><span>Con su regla valen menos. Los «Menos» valen algo más, pero su stake no se sube.</span></div>
+      <label class="sw"><input type="checkbox" id="cardsRuleStake"><i></i></label></div>
+    <h2 style="margin-top:14px">Tus avisos</h2>
+    <p class="hint">Casa: parte de su web o nombre (vacío = todas). Si la apuesta o el partido contiene alguna de las palabras (separadas por comas), sale el aviso.</p>
+    <table class="rules"><thead><tr><th>Casa</th><th>Si contiene</th><th>Aviso</th><th></th></tr></thead><tbody id="rulesBody"></tbody></table>
+    <div class="opt"><div class="lbl"></div><button type="button" id="ruleAdd">Añadir aviso</button></div>
+  </section>
   <section id="saldos">
     <h2>Casas y saldos</h2>
     <div class="opt"><div class="lbl"><b>Saldos en</b></div>
