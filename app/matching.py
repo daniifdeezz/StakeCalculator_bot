@@ -128,11 +128,33 @@ def _token_match(p, q):
     return 3 <= len(short) <= 4 and len(long) >= 5 and short[0] == long[0] and _subsequence(short, long)
 
 
+# Names you (or the AI, searching the web) said are, or are not, the same team:
+# {frozenset((plain a, plain b)): True / False}. Loaded from db.team_names.
+KNOWN_NAMES = {}
+
+
+def name_pair(x, y):
+    return frozenset((_plain((x or "").translate(TRANSLIT)), _plain((y or "").translate(TRANSLIT))))
+
+
+def set_known_names(rows):
+    """[(a, b, same)] from the database: what was settled about two names."""
+    KNOWN_NAMES.clear()
+    for a, b, same in rows:
+        if same in (0, 1):
+            KNOWN_NAMES[name_pair(a, b)] = bool(same)
+    same_team.cache_clear()
+    loose_same_team.cache_clear()
+
+
 @lru_cache(maxsize=100000)
 def same_team(x, y):
     """Strict on purpose: every word of the shorter name must have its own
     counterpart in the longer one, and reserves / women / youth sides are
     other teams."""
+    known = KNOWN_NAMES.get(name_pair(x, y))
+    if known is not None:
+        return known
     qa, a = team_key(x)
     qb, b = team_key(y)
     if not a or not b or qa != qb:
@@ -192,6 +214,24 @@ def fixture_orientation(a, b):
     return 0
 
 
+@lru_cache(maxsize=100000)
+def loose_same_team(x, y):
+    """same_team, but a side only one of the names marks ('Spar Uni Girona
+    (F)' / 'Uni Girona Cb': OddsHub and BetAlert leave the women's mark out)
+    is not another team. Reserves ('Jong Ajax', 'Barcelona B') are always
+    written, so those stay other teams."""
+    if same_team(x, y):
+        return True
+    known = KNOWN_NAMES.get(name_pair(x, y))
+    if known is not None:
+        return known
+    qa, a = team_key(x)
+    qb, b = team_key(y)
+    if (qa - {"women"}) != (qb - {"women"}) or not a or not b:
+        return False
+    return same_team(" ".join(a), " ".join(b))
+
+
 def _shares_word(x, y):
     """The same kind of side (not reserves, women, youth) and a word of its
     own in common: 'Broncos' in 'WSV Broncos' / 'Wipptal Broncos Weihenstephan'."""
@@ -213,11 +253,21 @@ def loose_orientation(a, b):
     hb, ab = teams_of(b)
     if not (ha and aa and hb and ab):
         return 0
-    if (same_team(ha, hb) and _shares_word(aa, ab)) or (same_team(aa, ab) and _shares_word(ha, hb)):
+    st = loose_same_team
+    near = lambda x, y: st(x, y) or _shares_word_free(x, y)
+    if (st(ha, hb) and near(aa, ab)) or (st(aa, ab) and near(ha, hb)):
         return 1
-    if (same_team(ha, ab) and _shares_word(aa, hb)) or (same_team(aa, hb) and _shares_word(ha, ab)):
+    if (st(ha, ab) and near(aa, hb)) or (st(aa, hb) and near(ha, ab)):
         return -1
     return 0
+
+
+def _shares_word_free(x, y):
+    """_shares_word, the side marks aside ('Rutronik Stars Keltern (F)' / 'Stars Keltern')."""
+    (qa, a), (qb, b) = team_key(x), team_key(y)
+    if (qa - {"women"}) != (qb - {"women"}):
+        return False
+    return bool(a and b and any(len(t) >= 4 and not t.isdigit() and any(_token_match(t, u) for u in b) for t in a))
 
 
 def side_of(bet):
