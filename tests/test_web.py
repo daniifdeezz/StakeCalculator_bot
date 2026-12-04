@@ -68,15 +68,22 @@ def test_web_flow(client, monkeypatch):
     assert r["saved"] == 2 and [m["label"] for m in r["merged"]] == ["Real Madrid AH -1"] and r["suggestions"] == []
 
     bets = client.get("/api/bets?sec=p").json()
-    assert len(bets["bets"]) == 2 and bets["months"] == ["2026-10"]
-    assert bets["bets"][0]["group"]["label"] == "Real Madrid AH -1"
+    # the merged pair is ONE row: summed stake, combined odds, its lines underneath
+    assert len(bets["bets"]) == 1 and bets["months"] == ["2026-10"] and bets["counts"]["p"] == 1
+    g = bets["bets"][0]
+    assert g["kind"] == "group" and g["selection"] == "Real Madrid AH -1" and g["group"]["label"] == "Real Madrid AH -1"
+    assert len(g["legs"]) == 2 and g["stake"] == round(sum(l["stake"] for l in g["legs"]), 2)
+    assert g["odds"] == g["group"]["odds"] and g["status"] == "pending" and g["profit"] is None
 
     # settle: Madrid won by exactly 1 -> push for the group
-    home = next(x for x in bets["bets"] if x["selection"].startswith("Real Madrid"))
-    draw = next(x for x in bets["bets"] if x["selection"].startswith("Empate"))
+    home = next(x for x in g["legs"] if x["selection"].startswith("Real Madrid"))
+    draw = next(x for x in g["legs"] if x["selection"].startswith("Empate"))
     client.patch("/api/bets/%d" % home["id"], json={"status": "lost"}, headers=H)
     client.patch("/api/bets/%d" % draw["id"], json={"status": "won"}, headers=H)
 
+    g = client.get("/api/bets?sec=f").json()["bets"][0]
+    assert g["kind"] == "group" and g["status"] == "void" and abs(g["profit"]) < 0.02
+    assert client.get("/api/bets?sec=p").json()["bets"] == []
     st = client.get("/api/stats").json()
     assert st["total"]["n"] == 1 and st["total"]["pushes"] == 1     # group counts once
     assert st["months"][0]["month"] == "2026-10"

@@ -189,6 +189,16 @@ select.st-cashout { background-color: var(--accent-soft); color: var(--accent); 
 select.st option { color: var(--ink); background: var(--surface); }
 .pos { color: var(--pos); } .neg { color: var(--neg); }
 .warn { display: inline-block; margin-top: 3px; background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 1px 8px; font-size: 12px; white-space: normal; }
+span.st { display: inline-block; font-weight: 650; font-size: 14px; padding: 6px 14px; border-radius: 10px; background: var(--surface-2, #eee); }
+span.st-won { background: var(--pos-soft); color: var(--pos); }
+span.st-lost { background: var(--neg-soft); color: var(--neg); }
+span.st-pending { background: var(--amber-soft); color: var(--amber); }
+#bets tr.grow .gsel { font-weight: 650; }
+#bets tr.grow .gev { color: var(--ink-2); }
+#bets tr.grow .gnum { font-weight: 650; }
+#bets tr.leg { background: var(--accent-soft); }
+#bets tr.leg > td:first-child { border-left: 3px solid var(--accent); }
+#bets tr.leg-off { display: none !important; }
 .badge { display: inline-block; border-radius: 8px; padding: 1px 8px; font-size: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 .fit { display: inline-block; margin-top: 2px; border-radius: 8px; padding: 0 8px; font-size: 12px; background: var(--fill); color: var(--ink-2); }
 .fit.many { background: var(--warn-bg); color: var(--warn-ink); }
@@ -361,6 +371,10 @@ td.betcell { white-space: normal; min-width: 240px; }
   /* the numbers: big, labels small above */
   #drafts td[data-label="Cuota"], #bets td[data-label="Cuota"] { grid-column: span 3; order: 5; }
   #drafts td[data-label="Stake"], #bets td[data-label="Stake"] { grid-column: span 3; order: 6; }
+  #bets tr.grow .gsel { font-weight: 700; font-size: 20px; line-height: 1.25; }
+  #bets tr.grow .gev { font-size: 15px; }
+  #bets tr.grow .gnum { display: block; font-size: 24px; font-weight: 750; line-height: 1.2; text-align: left; }
+  #bets tr.leg { margin-left: 14px; }
   #bets td[data-label="Beneficio"] { grid-column: span 6; order: 7; text-align: right; font-size: 24px; font-weight: 750; line-height: 1.2; letter-spacing: -.01em; }
   #drafts td[data-label="Cuota"], #drafts td[data-label="Stake"], #bets td[data-label="Cuota"], #bets td[data-label="Stake"], #bets td[data-label="Beneficio"] { margin-top: 14px; }
   #drafts td[data-label="Cuota"]::before, #drafts td[data-label="Stake"]::before,
@@ -842,11 +856,11 @@ document.addEventListener("click", async e => {
   }
   toast(`Copiado: ${esc(btn.dataset.copy)}`);
 });
-function betCells(b) {
+function betCells(b, leg = false) {
   return `
     <td class="cardhead"><span class="ch-left"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${DATE_TIP(b)}">${b.date_source !== "slip" ? `<span class="ch-note">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</span>` : ""}</span><input type="text" class="w-book ch-book" data-f="bookmaker" value="${esc(b.bookmaker)}" size="${Math.max(4, (b.bookmaker || "").length)}" placeholder="casa" title="Casa de apuestas"><span class="ch-id">#${b.id}</span></td>
     <td data-label="Fecha"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${DATE_TIP(b)}">${b.date_source !== "slip" ? `<div class="muted small">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</div>` : ""}</td>
-    <td class="wide betcell" data-label="Apuesta"><textarea class="w-sel" data-f="selection" rows="1" title="La apuesta (selección)">${esc(b.selection)}</textarea><div class="evline"><textarea class="w-ev" data-f="event" rows="1" title="Partido">${esc(b.event)}</textarea><button type="button" class="link small cp-pick" data-copy="${esc(pickText(b))}" title="Copia partido, apuesta y cuota para corregir un pick en el bot (responde al pick con ✏️ Corregir y pégalo)">Copiar</button><input type="text" class="w-book ev-book" data-f="bookmaker" value="${esc(b.bookmaker)}" placeholder="casa" title="Casa de apuestas"></div>${b.deduced ? `<div class="muted small">${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge" title="Varias apuestas unidas en una línea: cuentan como una sola">Unida: ${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
+    <td class="wide betcell" data-label="Apuesta"><textarea class="w-sel" data-f="selection" rows="1" title="La apuesta (selección)">${esc(b.selection)}</textarea><div class="evline"><textarea class="w-ev" data-f="event" rows="1" title="Partido">${esc(b.event)}</textarea><button type="button" class="link small cp-pick" data-copy="${esc(pickText(b))}" title="Copia partido, apuesta y cuota para corregir un pick en el bot (responde al pick con ✏️ Corregir y pégalo)">Copiar</button><input type="text" class="w-book ev-book" data-f="bookmaker" value="${esc(b.bookmaker)}" placeholder="casa" title="Casa de apuestas"></div>${b.deduced ? `<div class="muted small">${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">${esc(b.review)}</div>` : ""}${b.group && !leg ? `<div><span class="badge" title="Varias apuestas unidas en una línea: cuentan como una sola">Unida: ${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
     <td class="num" data-label="Cuota"><input type="text" class="w-odds" data-f="odds" value="${b.odds ?? ""}"></td>
     <td class="num" data-label="Stake"><input type="text" class="w-stake" data-f="stake" value="${b.stake ?? ""}"></td>
     <td data-label="Estado"><select data-f="status" class="st st-${b.status}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === b.status ? "selected" : ""}>${v}</option>`).join("")}</select></td>`;
@@ -1472,22 +1486,63 @@ function renderBets() {
   const shown = list.slice(page * PAGE, (page + 1) * PAGE);
   const t = $("#bets");
   t.innerHTML = `<thead><tr><th></th><th>#</th><th>Fecha</th><th>Apuesta</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th><th class="num">Beneficio</th></tr></thead><tbody>` +
-    (shown.length ? shown.map(b => `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td><td class="muted small">#${b.id}</td>${betCells(b)}
+    (shown.length ? shown.map(b => b.kind === "group" ? groupRows(b) : `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td><td class="muted small">#${b.id}</td>${betCells(b)}
       <td data-label="Tipster"><div class="tipwrap"><select data-f="tipster_id" aria-label="Tipster de esta apuesta" title="Tipster de esta apuesta">${tipsterOptions(b.tipster_id, {allowNew: false})}</select>${whyLine(b)}</div></td>
       <td class="num ${cls(b.profit)}" data-label="Beneficio">${b.profit == null ? "—" : signed(b.profit)}</td></tr>`).join("")
       : `<tr><td colspan="10" class="muted">No hay apuestas con estos filtros.</td></tr>`) + "</tbody>";
   $$("tbody tr[data-id]", t).forEach(tr => {
     const id = +tr.dataset.id;
     wireRow(tr, id, () => loadBets());
-    $("[data-f=tipster_id]", tr).addEventListener("change", e => saveCell(e.target, id, () => loadBets()));
-    $(".pick", tr).addEventListener("change", e => { tr.classList.toggle("selected", e.target.checked); updateBulk(); });
+    $("[data-f=tipster_id]", tr)?.addEventListener("change", e => saveCell(e.target, id, () => loadBets()));
   });
+  $$("tbody tr.grow", t).forEach(tr => {
+    const gid = +tr.dataset.group, legs = $$(`tr.leg[data-of="${gid}"]`, t), btn = $("[data-legs]", tr);
+    btn.addEventListener("click", () => {
+      const open = !openGroups.has(gid);
+      open ? openGroups.add(gid) : openGroups.delete(gid);
+      legs.forEach(l => { l.classList.toggle("leg-off", !open); if (open) $$("textarea", l).forEach(fitHeight); });
+      btn.textContent = btn.textContent.replace(/^[▸▾] (Ver|Ocultar)/, open ? "▾ Ocultar" : "▸ Ver");
+    });
+    $("[data-ungroup]", tr).addEventListener("click", async () => {
+      await api(`/api/groups/${gid}`, {method: "DELETE"});
+      openGroups.delete(gid);
+      loadBets();
+    });
+    // one pick: its lines change tipster together
+    $("[data-gtip]", tr).addEventListener("change", async e => {
+      e.target.disabled = true;
+      try { for (const id of tr.dataset.ids.split(",")) await getJSON(`/api/bets/${id}`, {method: "PATCH", json: {tipster_id: e.target.value}}); }
+      catch (err) { if (err.message !== "401") alert(err.message); }
+      loadBets();
+    });
+  });
+  $$("tbody tr .pick", t).forEach(cb => cb.addEventListener("change", () => { cb.closest("tr").classList.toggle("selected", cb.checked); updateBulk(); }));
   $("#pager").innerHTML = pages > 1 ? `<button class="btn" id="pg-prev" ${page ? "" : "disabled"}>‹ Anterior</button><span class="muted">${page + 1} de ${pages}</span><button class="btn" id="pg-next" ${page < pages - 1 ? "" : "disabled"}>Siguiente ›</button>` : "";
   $("#pg-prev")?.addEventListener("click", () => { page--; renderBets(); });
   $("#pg-next")?.addEventListener("click", () => { page++; renderBets(); });
   updateBulk();
 }
-const pickedBets = () => $$("#bets tbody tr[data-id]").filter(tr => $(".pick", tr).checked).map(tr => +tr.dataset.id);
+const pickedBets = () => $$("#bets tbody tr").filter(tr => $(".pick", tr)?.checked)
+  .flatMap(tr => tr.dataset.ids ? tr.dataset.ids.split(",").map(Number) : [+tr.dataset.id]);
+/* a merged group: one row (its stake, combined odds and profit), its lines in a dropdown */
+const openGroups = new Set();
+const num = v => v == null ? "" : String(+(+v).toFixed(2));
+function groupRows(b) {
+  const g = b.group, n = b.legs.length, open = openGroups.has(g.id);
+  const mixed = b.legs.some(l => l.status === "pending") && b.legs.some(l => l.status !== "pending");
+  return `<tr class="grow" data-group="${g.id}" data-ids="${b.legs.map(l => l.id).join(",")}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td><td class="muted small" title="Apuesta unida">🔗${n}</td>
+    <td class="cardhead"><span class="ch-left small">${esc(fmtDate(b.date))}</span><span class="ch-book"><b>${esc(b.bookmaker || "")}</b></span><span class="ch-id">🔗 ${n} unidas</span></td>
+    <td data-label="Fecha">${esc(fmtDate(b.date))}</td>
+    <td class="wide betcell" data-label="Apuesta"><div class="gsel">${esc(b.selection)}</div><div class="gev">${esc(b.event)}</div>${b.review ? `<div class="warn">${esc(b.review)}</div>` : ""}
+      <div class="small"><span class="badge" title="Varias apuestas del mismo pick unidas: cuentan como una sola (stake sumado y cuota combinada)">Unida</span> <button type="button" class="link" data-legs>${open ? "▾ Ocultar" : "▸ Ver"} las ${n} apuestas</button> · <button type="button" class="link" data-ungroup>separar</button></div></td>
+    <td class="num" data-label="Cuota"><span class="gnum" title="Cuota combinada de las ${n} apuestas">${b.odds.toFixed(2)}</span>${g.exact ? "" : `<span class="muted small" title="Cuota aproximada: al exportar se usa el beneficio real">aprox.</span>`}</td>
+    <td class="num" data-label="Stake"><span class="gnum" title="Stake sumado">${num(b.stake)}</span></td>
+    <td data-label="Estado"><span class="st st-${b.status}">${mixed ? "En curso" : STATUS[b.status]}</span></td>
+    <td data-label="Tipster"><div class="tipwrap"><select data-gtip aria-label="Tipster de esta apuesta" title="Tipster de esta apuesta">${tipsterOptions(b.tipster_id, {allowNew: false})}</select>${whyLine(b)}</div></td>
+    <td class="num ${cls(b.profit)}" data-label="Beneficio">${b.profit == null ? "—" : signed(b.profit)}</td></tr>`
+    + b.legs.map(l => `<tr class="leg${open ? "" : " leg-off"}" data-id="${l.id}" data-of="${g.id}"><td></td><td class="muted small">#${l.id}</td>${betCells(l, true)}
+    <td data-label="Tipster"></td><td class="num ${cls(l.profit)}" data-label="Beneficio">${l.profit == null ? "—" : signed(l.profit)}</td></tr>`).join("");
+}
 function updateBulk() {
   const n = pickedBets().length;
   $("#join-btn").disabled = n < 2; $("#del-btn").disabled = n < 1;
@@ -1495,7 +1550,7 @@ function updateBulk() {
   if (n) $("#bets-count").textContent = `${n} marcada${n === 1 ? "" : "s"}`;
 }
 $("#clear-btn").addEventListener("click", () => {
-  $$("#bets tbody tr[data-id]").forEach(tr => { $(".pick", tr).checked = false; tr.classList.remove("selected"); });
+  $$("#bets tbody tr .pick").forEach(cb => { cb.checked = false; cb.closest("tr").classList.remove("selected"); });
   updateBulk();
 });
 $("#join-btn").addEventListener("click", async () => {

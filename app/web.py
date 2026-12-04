@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 
 from . import browse, db, doubts, picks, service, stats, undo
-from .betlogic import STATUSES, deduced_note, dedup_key, parse_date, realized_profit, split_reasons
+from .betlogic import STATUSES, MONEY_EPS, deduced_note, dedup_key, parse_date, realized_profit, split_reasons
 from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
 from .equivalence import fit_label
 from .extract import ExtractError, extract_picks
@@ -206,14 +206,68 @@ async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = 
     months = sorted({browse.bet_date(b)[:7] for b in every if len(browse.bet_date(b)) >= 7}, reverse=True)
     sports = sorted({b.get("sport") for b in every if b.get("sport")})
     # how many in each state with the other filters: "Pendientes (7)"
-    counts = {k: len(browse.filtered(uid, dict(st, sec=k))) for k in ("a", "p", "f")}
+    counts = {k: len(_entries(browse.filtered(uid, dict(st, sec=k)), every, k)) for k in ("a", "p", "f")}
     cache = {}
     out = []
-    for b in bets:
-        j = bet_json(b, tips, groups)
-        j["why"] = why_json(uid, b, cache, tips)
+    for kind, b in _entries(bets, every, st["sec"]):
+        if kind == "bet":
+            j = bet_json(b, tips, groups)
+            j["why"] = why_json(uid, b, cache, tips)
+        else:
+            j = group_json(b, groups[b[0]["group_id"]], tips, uid, cache)
         out.append(j)
     return {"bets": out, "months": months, "sports": sports, "counts": counts}
+
+
+def _entries(bets, every, sec):
+    """The list as you see it: a merged group is ONE entry holding all its
+    lines (also those the filters left out), where its first line would be.
+    [('bet', b) | ('group', legs)]"""
+    legs = {}
+    for b in every:
+        if b.get("group_id"):
+            legs.setdefault(b["group_id"], []).append(b)
+    out, seen = [], set()
+    for b in bets:
+        gid = b.get("group_id")
+        if not gid or gid not in legs:
+            out.append(("bet", b))
+            continue
+        if gid in seen:
+            continue
+        seen.add(gid)
+        pending = any(l["status"] == "pending" for l in legs[gid])
+        if (sec == "p" and not pending) or (sec == "f" and pending):
+            continue
+        out.append(("group", sorted(legs[gid], key=lambda l: l["id"])))
+    return out
+
+
+def group_json(legs, g, tips, uid, cache):
+    """A merged group as one row: its stake, its combined odds and the profit
+    of its lines together, with each line underneath."""
+    rows = []
+    for l in legs:
+        j = bet_json(l, tips, {g["id"]: g})
+        j["why"] = why_json(uid, l, cache, tips)
+        rows.append(j)
+    pending = any(l["status"] == "pending" for l in legs)
+    profit = None if pending else round(sum(r["profit"] or 0 for r in rows), 2)
+    status = ("pending" if pending else "won" if profit > MONEY_EPS
+              else "lost" if profit < -MONEY_EPS else "void")
+    books = list(dict.fromkeys(r["bookmaker"] for r in rows if r["bookmaker"]))
+    first = rows[0]
+    return {
+        "kind": "group", "id": first["id"], "group": first["group"], "legs": rows,
+        "date": min(r["date"] for r in rows), "event": first["event"], "selection": g["label"],
+        "sport": first["sport"], "bookmaker": books[0] if len(books) == 1 else " + ".join(books),
+        "odds": g["odds"], "stake": round(sum(r["stake"] or 0 for r in rows), 2),
+        "status": status, "profit": profit,
+        "is_freebet": all(r["is_freebet"] for r in rows),
+        "tipster_id": first["tipster_id"], "tipster": first["tipster"],
+        "why": next((r["why"] for r in rows if r["why"] and r["why"]["kind"] != "manual"), first["why"]),
+        "review": "; ".join(r["review"] for r in rows if r["review"]),
+    }
 
 
 def why_json(uid, b, cache, names):
