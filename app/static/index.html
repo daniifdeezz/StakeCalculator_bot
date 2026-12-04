@@ -413,9 +413,10 @@ td.betcell { white-space: normal; min-width: 240px; }
     <nav id="tabs" role="tablist" class="seg instant">
       <span class="thumb"></span>
       <button role="tab" data-tab="upload">Subir</button>
-      <button role="tab" data-tab="import" aria-selected="true">Por guardar<span class="tabn" id="tab-draft-n"></span></button>
+      <button role="tab" data-tab="import" aria-selected="true"><span class="long">Por guardar</span><span class="short">Guardar</span><span class="tabn" id="tab-draft-n"></span></button>
       <button role="tab" data-tab="bets">Apuestas</button>
       <button role="tab" data-tab="stats"><span class="long">Estadísticas</span><span class="short">Stats</span></button>
+      <button role="tab" data-tab="doubts" hidden>Dudas<span class="tabn" id="tab-doubt-n"></span></button>
       <button role="tab" data-tab="picks">Picks</button>
       <button role="tab" data-tab="export">Exportar</button>
     </nav>
@@ -501,6 +502,13 @@ td.betcell { white-space: normal; min-width: 240px; }
   </section>
 
   <!-- PICKS -->
+  <section id="tab-doubts" hidden>
+    <h2>Dudas</h2>
+    <p class="muted" style="margin-top:0">Apuestas por guardar que serían de OddsHub o de un pick si dos nombres fueran el mismo equipo. Primero lo busca la IA en internet: lo que tiene claro se guarda solo; lo que no, te lo pregunta aquí. Lo que contestes se recuerda para las próximas.</p>
+    <div class="row" style="margin-bottom:12px"><button class="btn" id="dq-check">Buscar en internet</button><span class="muted small" id="dq-msg"></span></div>
+    <div id="doubts"></div>
+  </section>
+
   <section id="tab-picks" hidden>
     <h2>Picks</h2>
     <p class="muted" style="margin-top:0">Lo que publican los tipsters. Lo normal es reenviar sus mensajes al bot; aquí puedes verlos y corregirlos.</p>
@@ -938,7 +946,9 @@ const filterName = f => tipName(f.tipster_id) || "Sin tipster";
 const amount = v => nf.format(v) + " €";
 
 async function loadDrafts() {
-  drafts = (await getJSON("/api/drafts")).bets;
+  const dr = await getJSON("/api/drafts");
+  drafts = dr.bets;
+  doubtCount(dr.doubts);
   $("#draft-count").textContent = drafts.length ? `(${drafts.length})` : "";
   $("#tab-draft-n").textContent = drafts.length || "";
   moveThumb($("#tabs"));
@@ -1072,6 +1082,65 @@ async function loadPicks() {
   });
 }
 loaders.picks = loadPicks;
+
+/* ── dudas: names that may be the same team ───────────── */
+let doubtsChecking = false;
+/* the tab is there only while there are doubts (or you are on it) */
+function doubtCount(n) {
+  const b = $('#tabs button[data-tab="doubts"]');
+  $("#tab-doubt-n").textContent = n || "";
+  b.hidden = !n && b.getAttribute("aria-selected") !== "true";
+  moveThumb($("#tabs"));
+}
+function renderDoubts(list) {
+  doubtCount(list.length);
+  const box = $("#doubts");
+  if (!list.length) { box.innerHTML = `<p class="muted">No hay dudas: todo lo que podía emparejarse está emparejado.</p>`; return; }
+  const side = (x, title) => `<div><div class="muted small">${title}</div><b>${esc(x.event || "")}</b><div>${esc(x.selection || "")}${x.odds ? ` @ ${String(x.odds).replace(".", ",")}` : ""}${x.stake != null && title.startsWith("Tu") ? ` · ${money(x.stake)}` : ""}</div><div class="muted small">${esc(shortDate(x.when))}${x.bookmaker ? " · " + esc(x.bookmaker) : ""}</div></div>`;
+  box.innerHTML = list.map((d, i) => `<div class="card dq" data-i="${i}" style="margin-bottom:12px">
+      <div class="small muted" style="margin-bottom:8px">#${d.bet.id} · ${d.kind === "oddshub" ? "¿Es esta apuesta de OddsHub?" : `¿Es del pick de ${esc(d.other.who || "¿?")}${d.other.channel && d.other.channel !== d.other.who ? " (" + esc(d.other.channel) + ")" : ""}?`}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+        ${side(d.bet, "Tu apuesta")}${side(d.other, d.kind === "oddshub" ? "En el CSV de OddsHub" : "El pick")}
+      </div>
+      <ul class="small" style="margin:10px 0 0;padding-left:18px">${d.names.map(n => `<li>«${esc(n.a)}» / «${esc(n.b)}»: <span class="muted">${n.asked ? esc(n.why || "la IA no está segura") : "aún no lo ha buscado la IA"}</span></li>`).join("")}</ul>
+      <div class="row" style="margin-top:10px"><button class="btn primary dq-yes">Es la misma${d.kind === "oddshub" ? ": guardar como OddsHub" : `: guardar con ${esc(d.other.who || "su tipster")}`}</button><button class="btn dq-no">No es esa</button></div>
+    </div>`).join("");
+  $$(".dq", box).forEach(card => {
+    const d = list[+card.dataset.i];
+    const send = async same => {
+      $$("button", card).forEach(b => b.disabled = true);
+      try {
+        const r = await getJSON("/api/doubts/answer", {method: "POST", json: {kind: d.kind, bet_id: d.bet.id, other_id: d.other.id, same}});
+        toast(same ? (r.saved ? `#${d.bet.id} guardada${d.kind === "oddshub" ? " como OddsHub" : " con " + esc(d.other.who || "su tipster")}. Me acordaré de esos nombres.` : "Ya no estaba por guardar")
+                   : `Vale: #${d.bet.id} no es esa. No te lo vuelvo a preguntar.`);
+        renderDoubts(r.doubts);
+        loadDrafts().catch(() => {});
+      } catch (e) { if (e.message !== "401") { toast(esc(e.message), 7000); loadDoubts(); } }
+    };
+    $(".dq-yes", card).addEventListener("click", () => send(true));
+    $(".dq-no", card).addEventListener("click", () => send(false));
+  });
+}
+async function checkDoubts(auto) {
+  if (doubtsChecking) return;
+  doubtsChecking = true;
+  const btn = $("#dq-check"), msg = $("#dq-msg");
+  btn.disabled = true; msg.textContent = "Buscando en internet…";
+  try {
+    const r = await getJSON("/api/doubts/check", {method: "POST"});
+    msg.textContent = r.asked ? `Buscados ${pl(r.asked, "par de nombres", "pares de nombres")}${r.saved ? `; ${pl(r.saved, "apuesta guardada", "apuestas guardadas")} sola${r.saved === 1 ? "" : "s"}` : ""}.` : auto ? "" : "No había nombres nuevos que buscar.";
+    renderDoubts(r.doubts);
+    if (r.saved) loadDrafts().catch(() => {});
+  } catch (e) { if (e.message !== "401") msg.textContent = "No he podido buscar: " + e.message; }
+  finally { btn.disabled = false; doubtsChecking = false; }
+}
+async function loadDoubts() {
+  const r = await getJSON("/api/doubts");
+  renderDoubts(r.doubts);
+  if (r.unasked) checkDoubts(true);       // names the AI hasn't looked at: it looks now
+}
+$("#dq-check").addEventListener("click", () => checkDoubts(false));
+loaders.doubts = loadDoubts;
 
 function renderViews() {
   // the sport / stake selects list only what the pending bets have

@@ -1,0 +1,147 @@
+"""Team names that don't tell: a missing women's mark is tolerated, the AI
+settles the rest (searching the web) and what it isn't sure of waits in the
+Dudas tab, where your answer is remembered."""
+import asyncio
+
+from app import db, doubts, extract, picks, service
+from app.betlogic import clean_extracted
+from app.matching import loose_orientation, loose_same_team
+from tests.test_flow import raw_bet
+
+UID = 13
+HEAD = "Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+KELTERN = ('2026-12-02T18:39:06.879Z,Basketball,"International - EuroCup, Women, Group K",'
+           'Uni Girona Cb v Stars Keltern,Spread,away,-20.5,Winamax ES,1.92,2,lost,-2,1.90,1.05\n')
+UNICS = ('2026-12-03T17:10:00.000Z,Basketball,Russia - VTB,Krasnodar v Unics Kazan,'
+         'Spread,away,4.5,Winamax ES,1.90,2,won,1.8,1.88,1.06\n')  # the home side's line: Unics -4.5
+
+
+def winamax(**kw):
+    b = clean_extracted(raw_bet(**kw))
+    b["bookmaker"] = "Winamax"
+    return db.insert_bet(UID, db.new_batch(UID, "t"), b)
+
+
+def unics_draft():
+    return winamax(placed_at="2026-12-03 18:11", sport="Basketball", event="Lokomotiv Kuban vs Unics Kazan",
+                   home="Lokomotiv Kuban", away="Unics Kazan", market_raw="Hándicap - Unics Kazan -4.5",
+                   market_type="ASIAN_HANDICAP", selection="Unics Kazan -4.5", team_side="away", line=-4.5,
+                   home_handicap=None, odds=1.88, stake=12, status="won", payout=22.56)
+
+
+def fake_ai(monkeypatch, answer):
+    asked = []
+
+    async def same_teams(pairs):
+        asked.extend(pairs)
+        return {i: answer for i in range(len(pairs))}
+    monkeypatch.setattr(extract, "same_teams", same_teams)
+    return asked
+
+
+def test_a_missing_womens_mark_is_the_same_team():
+    assert loose_same_team("Stars Keltern", "Rutronik Stars Keltern (F)")
+    assert loose_orientation({"event": "Uni Girona Cb v Stars Keltern"},
+                             {"event": "Spar Uni Girona (F) vs Rutronik Stars Keltern (F)"}) == 1
+    # reserves are always written: other teams
+    assert not loose_same_team("Barcelona", "Barcelona B") and not loose_same_team("Ajax", "Jong Ajax")
+
+
+def test_keltern_draft_goes_to_its_oddshub_row(fresh_db):
+    service.import_oddshub(UID, HEAD + KELTERN)
+    bid = winamax(placed_at="2026-12-02 19:38", sport="Basketball", event="Spar Uni Girona (F) vs Rutronik Stars Keltern (F)",
+                  home="Spar Uni Girona (F)", away="Rutronik Stars Keltern (F)",
+                  market_raw="Hándicap - Rutronik Stars Keltern (F) +20.5", market_type="ASIAN_HANDICAP",
+                  selection="Rutronik Stars Keltern (F) +20.5", team_side="away", line=20.5, home_handicap=None,
+                  odds=1.86, stake=12, status="lost", payout=0)
+    assert service.recheck_oddshub(UID) == [bid]
+
+
+def test_the_ai_settles_a_name_and_the_bet_is_saved(fresh_db, monkeypatch):
+    service.import_oddshub(UID, HEAD + UNICS)
+    bid = unics_draft()
+    assert service.recheck_oddshub(UID) == []          # 'Lokomotiv Kuban' / 'Krasnodar': the names don't tell
+    found = doubts.find(UID)
+    assert [(f["kind"], f["bet"]["id"], f["pairs"]) for f in found] == [("oddshub", bid, [("Lokomotiv Kuban", "Krasnodar")])]
+    asked = fake_ai(monkeypatch, (1, "Lokomotiv Kuban juega en Krasnodar"))
+    r = asyncio.run(doubts.check(UID))
+    assert r["asked"] == 1 and r["saved"] == [bid] and r["left"] == 0
+    assert asked[0]["date"] == "2026-12-03" and asked[0]["sport"] == "Basketball"
+    assert db.get_bet(UID, bid)["state"] == "oddshub"
+    assert loose_same_team("Krasnodar", "Lokomotiv Kuban")             # remembered
+    assert asyncio.run(doubts.check(UID))["asked"] == 0
+
+
+def test_unsure_waits_in_the_tab_and_you_decide(fresh_db, monkeypatch):
+    service.import_oddshub(UID, HEAD + UNICS)
+    bid = unics_draft()
+    fake_ai(monkeypatch, (None, "No encuentro el partido"))
+    r = asyncio.run(doubts.check(UID))
+    assert r["asked"] == 1 and r["saved"] == [] and r["left"] == 1
+    v = doubts.view(UID)
+    assert v[0]["names"][0]["why"] == "No encuentro el partido" and v[0]["other"]["who"] == "OddsHub"
+    assert asyncio.run(doubts.check(UID))["asked"] == 0   # not asked again the same day
+    twin = v[0]["other"]["id"]
+    assert doubts.answer(UID, bid, "oddshub", twin, True) == [bid]
+    assert db.get_bet(UID, bid)["state"] == "oddshub" and doubts.find(UID) == []
+    assert db.team_name("Krasnodar", "Lokomotiv Kuban")["source"] == "user"
+    # what you said is never overwritten by the AI
+    db.set_team_name("Krasnodar", "Lokomotiv Kuban", 0, "ai", "otro club")
+    assert db.team_name("Krasnodar", "Lokomotiv Kuban")["same"] == 1
+
+
+def test_no_is_remembered_for_that_bet(fresh_db, monkeypatch):
+    service.import_oddshub(UID, HEAD + UNICS)
+    bid = unics_draft()
+    twin = doubts.find(UID)[0]["other"]["id"]
+    assert doubts.answer(UID, bid, "oddshub", twin, False) == []
+    assert doubts.find(UID) == [] and db.get_bet(UID, bid)["state"] == "draft"
+
+
+def test_the_ai_saying_no_drops_the_doubt(fresh_db, monkeypatch):
+    service.import_oddshub(UID, HEAD + UNICS)
+    bid = unics_draft()
+    fake_ai(monkeypatch, (0, "Son dos clubes distintos"))
+    r = asyncio.run(doubts.check(UID))
+    assert r["saved"] == [] and r["left"] == 0 and db.get_bet(UID, bid)["state"] == "draft"
+
+
+def test_a_pick_named_otherwise_is_a_doubt(fresh_db, monkeypatch):
+    tid = picks.tipster_named(UID, "Gamester")
+    # 30 hours before: more than a day, so one team alike is not enough on its own
+    pid = db.add_pick(UID, tipster_id=tid, channel="Gamester", posted_at="2026-12-02 12:00", sport="Basketball",
+                      home="Krasnodar", away="Unics Kazan", event="Krasnodar vs Unics Kazan",
+                      market="Unics Kazan -4.5", line=-4.5, odds=1.90, text="Krasnodar vs Unics Kazan\nUnics -4.5 @1.90")
+    bid = unics_draft()
+    assert picks.suggestions(UID, [db.get_bet(UID, bid)]) == {}
+    found = doubts.find(UID)
+    assert [(f["kind"], f["other"]["id"]) for f in found] == [("pick", pid)]
+    fake_ai(monkeypatch, (1, "Mismo club"))
+    r = asyncio.run(doubts.check(UID))
+    assert r["saved"] == [bid]
+    b = db.get_bet(UID, bid)
+    assert b["state"] == "saved" and b["tipster_id"] == tid and b["pick_id"] == pid
+
+
+def test_web_tab(fresh_db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import web
+    monkeypatch.setattr(web, "ALLOWED_USERS", {UID})
+    monkeypatch.setattr(web, "PUBLIC_URL", "https://example.up.railway.app")
+    app = FastAPI()
+    app.include_router(web.router)
+    c = TestClient(app, base_url="https://testserver")
+    c.get(web.login_link(UID).replace("https://example.up.railway.app", ""), follow_redirects=False)
+    service.import_oddshub(UID, HEAD + UNICS)
+    bid = unics_draft()
+    r = c.get("/api/doubts").json()
+    assert r["unasked"] == 1 and r["doubts"][0]["bet"]["id"] == bid
+    assert c.get("/api/drafts").json()["doubts"] == 1
+    fake_ai(monkeypatch, (None, "No lo sé"))
+    r = c.post("/api/doubts/check", headers={"X-BT": "1"}).json()
+    assert r["asked"] == 1 and r["saved"] == 0 and len(r["doubts"]) == 1
+    twin = r["doubts"][0]["other"]["id"]
+    r = c.post("/api/doubts/answer", headers={"X-BT": "1"},
+               json={"kind": "oddshub", "bet_id": bid, "other_id": twin, "same": True}).json()
+    assert r["saved"] == 1 and r["doubts"] == []

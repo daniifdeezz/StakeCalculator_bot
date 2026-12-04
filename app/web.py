@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 
-from . import browse, db, picks, service, stats, undo
+from . import browse, db, doubts, picks, service, stats, undo
 from .betlogic import STATUSES, deduced_note, dedup_key, parse_date, realized_profit, split_reasons
 from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
 from .equivalence import fit_label
@@ -37,7 +37,7 @@ _KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_
 
 # Routes that read with the AI first: they record their own change once the
 # reading is done (so a slow read doesn't hold back the rest).
-SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list"}
+SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check"}
 UNTRACKED = {"/api/logout", "/api/undo", "/api/export"}
 
 
@@ -254,7 +254,7 @@ async def drafts(uid: int = Depends(current_user)):
                      # what the pick said and when: why the bet is taken for that tipster's
                      "what": picks.describe(pk) if pk else "", "posted": (pk or {}).get("posted_at") or ""} if s else None
         out.append(j)
-    return {"bets": out}
+    return {"bets": out, "doubts": len(doubts.find(uid))}
 
 
 @router.get("/api/picks")
@@ -435,6 +435,37 @@ async def drafts_oddshub(uid: int = Depends(current_user)):
     saved = service.recheck_oddshub(uid)
     picks.stamp(uid, saved)
     return {"saved": len(saved)}
+
+
+@router.get("/api/doubts")
+async def doubts_list(uid: int = Depends(current_user)):
+    """The Dudas tab: bets that would be OddsHub's or a pick's if two team
+    names were the same club; `unasked`: pairs the AI hasn't looked at yet."""
+    found = doubts.find(uid)
+    return {"doubts": doubts.view(uid), "unasked": len(doubts.to_ask(found))}
+
+
+@router.post("/api/doubts/check")
+async def doubts_check(uid: int = Depends(current_user)):
+    """Ask the AI (it searches the web) about the names in doubt."""
+    r = await doubts.check(uid, saving=undo.action(uid, "web"))
+    if r["error"] and not r["saved"]:
+        raise HTTPException(502, r["error"])
+    return {"asked": r["asked"], "saved": len(r["saved"]), "doubts": doubts.view(uid)}
+
+
+@router.post("/api/doubts/answer")
+async def doubts_answer(body: dict, uid: int = Depends(current_user)):
+    """'Es la misma' / 'No es esa' in the Dudas tab."""
+    kind = body.get("kind")
+    if kind not in ("oddshub", "pick"):
+        raise HTTPException(400, "Tipo de duda desconocido.")
+    saved = doubts.answer(uid, int(body.get("bet_id") or 0), kind, int(body.get("other_id") or 0),
+                          bool(body.get("same")))
+    if saved is None:
+        raise HTTPException(404, "Esa duda ya no está: recarga la pestaña.")
+    picks.stamp(uid, saved)
+    return {"saved": len(saved), "doubts": doubts.view(uid)}
 
 
 @router.post("/api/drafts/save")

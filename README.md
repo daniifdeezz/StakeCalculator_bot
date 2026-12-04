@@ -239,6 +239,17 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
   lado, línea, casa, cuota (±5 %) y hora (±12 h), no por el importe. Da igual
   si mandas antes el CSV o el historial. Las que ya
   estaban guardadas como OddsHub pasan solas a este estado.
+- **Nombres de equipos distintos** («Spar Uni Girona (F)» en Winamax, «Uni
+  Girona Cb» en OddsHub). Una marca de femenino que solo pone uno de los dos
+  no cuenta como otro equipo (los filiales, «B», «Jong», sí). Si aun así todo
+  encaja (casa, cuota, mercado, línea, hora) menos los nombres, o un pick
+  encaja salvo por ellos, el bot **pregunta a la IA, que busca en internet** si
+  son el mismo club: si lo tiene claro, la apuesta se guarda sola (y te avisa);
+  si no, queda en la pestaña **Dudas** de la web (solo aparece cuando hay
+  alguna), con «Es la misma» / «No es esa». Lo que diga la IA o digas tú se
+  recuerda para las siguientes (`app/doubts.py`, tabla `team_names`); lo tuyo
+  manda sobre la IA. La búsqueda web usa el plugin `web` de OpenRouter (cobra
+  aparte cada búsqueda); si falla, pregunta sin buscar.
 - `/borrartodo` — borra todas las apuestas para empezar de cero (pide
   confirmación y antes te manda una copia de la base de datos). En la web:
   Exportar → «Empezar de cero». Tipsters y filtros se quedan.

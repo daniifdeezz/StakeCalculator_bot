@@ -137,6 +137,7 @@ async def _process(context, chat_id, user_id, images=(), text="", source="telegr
             await context.bot.send_message(chat_id, "No he podido leer el CSV de OddsHub.")
             return
         await context.bot.send_message(chat_id, oddshub_message(user_id, res), parse_mode=ParseMode.HTML)
+        _later_doubts(context, chat_id, user_id)
         return
     pieces = len(chunk_text(text)) if text else 0
     reading = ("Leyendo el historial (%d partes)…" % pieces if pieces > 1 else "Leyendo…")
@@ -158,6 +159,35 @@ async def _process(context, chat_id, user_id, images=(), text="", source="telegr
     finally:
         if mid:
             db.reading_end(chat_id, mid)
+    _later_doubts(context, chat_id, user_id)
+
+
+def _later_doubts(context, chat_id, user_id):
+    """After bets or picks come in: names in doubt looked up on the web, in
+    the background."""
+    app = getattr(context, "application", None)
+    if app is not None and getattr(context, "bot", None) is not None:
+        app.create_task(_check_doubts(context, chat_id, user_id))
+
+
+async def _check_doubts(context, chat_id, user_id):
+    from . import doubts
+    try:
+        r = await doubts.check(user_id, saving=undo.action(user_id, "bot"))
+    except Exception:
+        log.exception("doubts check failed")
+        return
+    if not r["asked"]:
+        return
+    lines = []
+    if r["saved"]:
+        lines.append("🔎 He buscado en internet nombres de equipos que no coincidían: %s %s." % (
+            "guardada" if len(r["saved"]) == 1 else "guardadas", ", ".join("#%d" % i for i in r["saved"])))
+    if r["left"]:
+        lines.append("❓ %s en la pestaña «Dudas» de /web: no tengo claro si son los mismos equipos." % (
+            "Te dejo 1 duda" if r["left"] == 1 else "Te dejo %d dudas" % r["left"]))
+    if lines:
+        await context.bot.send_message(chat_id, "\n".join(lines))
 
 
 async def _read_and_answer(context, status, chat_id, user_id, images, text, source, note):
@@ -890,6 +920,7 @@ def _assign_pick(user_id, pick, tipster_id):
 async def _offer_waiting(context, chat_id, user_id, pick_ids, explain=False):
     """The pick came after its bet: offer to save the bets it now explains.
     `explain` (a pick you edited): when none, say why."""
+    _later_doubts(context, chat_id, user_id)
     async with undo.action(user_id, "bot"):              # it may bring back bets marked as OddsHub
         found, tid = picks.late_link(user_id, pick_ids)
     if not found:

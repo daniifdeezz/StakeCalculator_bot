@@ -162,7 +162,7 @@ def _clean_json(text):
         raise ExtractError("JSON inválido: %s" % e) from e
 
 
-async def _call(client, content, max_tokens=16000, system=None, schema=None, key="bets"):
+async def _call(client, content, max_tokens=16000, system=None, schema=None, key="bets", plugins=None):
     if not OPENROUTER_API_KEY:
         raise ExtractError("falta OPENROUTER_API_KEY")
     payload = {
@@ -180,6 +180,8 @@ async def _call(client, content, max_tokens=16000, system=None, schema=None, key
         },
         "max_tokens": max_tokens,
     }
+    if plugins:
+        payload["plugins"] = plugins
     headers = {
         "Authorization": "Bearer " + OPENROUTER_API_KEY,
         "X-Title": "BetTracker",
@@ -404,3 +406,61 @@ async def extract_picks(images=(), text=""):
                             schema=PICKS_RESPONSE, key="picks")
     # the image's pick first: it is the main one, the caption adds extras (a ladder)
     return sorted(picks, key=lambda p: not p.get("from_image"))
+
+
+NAMES_PROMPT = """You decide whether two names, read from two places (a bookmaker's slip, \
+a tipster's alert, a tracking site's export), are the SAME team in the same match. Search the \
+web when you are not certain: the competition's fixtures that day, the club's full name, sponsors.
+
+Rules:
+- Sponsor names, city names, "CB", "FC", "Club" and the like come and go: "Spar Uni Girona" \
+and "Uni Girona CB" are the same club.
+- A women's side without the mark in one of the names, in a women's competition, is the same team.
+- Another club with a word in common is NOT the same ("Real Madrid" / "Real Sociedad").
+- Reserves, youth (U19, U21...) and first teams are different teams, unless the match makes \
+clear both names are the same side.
+- "yes" or "no" only when you are sure (checked, or plainly obvious); otherwise "unsure".
+- why: one short sentence in Spanish, what you found."""
+
+NAMES_RESPONSE = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["answers"],
+    "properties": {"answers": {"type": "array", "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["i", "same", "why"],
+        "properties": {
+            "i": {"type": "integer"},
+            "same": {"type": "string", "enum": ["yes", "no", "unsure"]},
+            "why": {"type": "string"},
+        }}}},
+}
+
+
+async def same_teams(pairs):
+    """[{a, b, sport, competition, date, match_a, match_b}] -> {index: (1 / 0 /
+    None, why)}. Searches the web through OpenRouter; without it if the
+    model or the account can't."""
+    if not pairs:
+        return {}
+    lines = []
+    for i, q in enumerate(pairs):
+        lines.append("%d. «%s» / «%s» — %s%s, %s. Partido: «%s» / «%s»" % (
+            i, q["a"], q["b"], q.get("sport") or "?", (", " + q["competition"]) if q.get("competition") else "",
+            q.get("date") or "?", q.get("match_a") or "?", q.get("match_b") or "?"))
+    content = [{"type": "text", "text": _intro("¿Es el mismo equipo?") + "\n\n" + "\n".join(lines)}]
+    async with httpx.AsyncClient() as client:
+        try:
+            got = await _call(client, content, max_tokens=3000, system=NAMES_PROMPT, schema=NAMES_RESPONSE,
+                              key="answers", plugins=[{"id": "web", "max_results": 3}])
+        except ExtractError as e:
+            log.warning("same_teams with web search failed (%s): without it", e)
+            got = await _call(client, content, max_tokens=3000, system=NAMES_PROMPT, schema=NAMES_RESPONSE,
+                              key="answers")
+    out = {}
+    for a in got:
+        i = a.get("i")
+        if isinstance(i, int) and 0 <= i < len(pairs):
+            out[i] = ({"yes": 1, "no": 0}.get(a.get("same")), (a.get("why") or "").strip()[:300])
+    return out

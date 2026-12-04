@@ -17,7 +17,9 @@ from functools import lru_cache
 
 from . import db
 from .betlogic import norm_text
-from .matching import TRANSLIT, _token_match, same_team, team_key, teams_of
+from .matching import TRANSLIT, _token_match, team_key, teams_of
+# a women's side the pick or the export doesn't mark is the same team
+from .matching import loose_same_team as same_team
 
 # Channel title -> tipster, for the channels the user follows. Anything else
 # is asked once.
@@ -302,7 +304,7 @@ def _half_same(x, y):
     its own in common is enough ("APEJES Academy" / "Apejes de Mfou")."""
     qa, a = team_key(x)
     qb, b = team_key(y)
-    if qa != qb:
+    if qa - {"women"} != qb - {"women"}:
         return False
     shared = [(t, u) for t in a for u in b if len(t) >= 4 and t not in COMMON and u not in COMMON and _token_match(t, u)]
     if not shared:
@@ -703,13 +705,13 @@ OTHER_MARKET = -10      # same match, another market: still offered (the market 
 
 # a player plays several matches in a few days (tennis, darts...): one name is not the match
 INDIVIDUAL = re.compile(r"tennis|tenis|table|darts|dardos|snooker|mma|boxing|boxeo|badminton|esports|chess|golf", re.I)
-ONE_TEAM_GAP = timedelta(hours=12)
+ONE_TEAM_GAP = timedelta(hours=24)
 
 
 def _one_team_near(b, p, bt):
     """0.5 when one team is the same and the other is named another way the
-    names don't tell ('Kachin United FC' / 'Manaw FC'), the bet within 12 hours
-    of the pick, in a team sport: a club plays one match in half a day.
+    names don't tell ('Kachin United FC' / 'Manaw FC'), the bet within 24 hours
+    of the pick, in a team sport: a club plays one match a day.
     Scores below a match with both teams named alike."""
     if INDIVIDUAL.search((b.get("sport") or "") + " " + (p.get("sport") or "")):
         return 0
@@ -749,6 +751,35 @@ def candidates(b, picks):
         out.append((fx * 2 + (OTHER_MARKET if mf is None else mf), -abs((bt - pt).total_seconds()), p))
     out.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return out
+
+
+def name_doubts(b, picks):
+    """Picks that would be the bet's if its team names were the same clubs
+    (the names don't tell): a word of a team's name in common, or the same
+    market at nearly the same odds within 3 hours. Best first, at most 3."""
+    from .matching import _shares_word_free
+    bt, timed = bet_time(b)
+    bh, ba = teams_of(b)
+    if not (bt and bh and ba):
+        return []
+    out = []
+    for p in picks:
+        if not p.get("tipster_id") or not in_window(bt, timed, p):
+            continue
+        ph, pa = p.get("home"), p.get("away")
+        if not (ph or pa) or same_fixture(b, p) or _one_team_near(b, p, bt):
+            continue
+        mf = market_fit(b, p)
+        pt = _parse(p["posted_at"])[0]
+        words = any(_shares_word_free(x, y) for x in (ph, pa) if x for y in (bh, ba))
+        po, bo = p.get("odds"), b.get("odds")
+        close = mf is not None and pt and abs(bt - pt) <= timedelta(hours=3) and po and bo \
+            and abs(po - bo) <= 0.08 * max(po, bo)
+        if not (words or close):
+            continue
+        out.append((OTHER_MARKET if mf is None else mf, -abs((bt - pt).total_seconds()) if pt else 0, p))
+    out.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return [p for _, _, p in out[:3]]
 
 
 def suggestions(user_id, bets):

@@ -109,16 +109,26 @@ def recheck_oddshub(user_id):
     """Bets waiting for a tipster that are an OddsHub bet already imported
     (the 'Revisar con OddsHub' button): each goes to OddsHub, without sending
     the export again. Returns the ids saved."""
-    from . import oddshub
-    tid, claimed, used = None, [], set()
+    claimed, used = [], set()
     for d in db.bets_where(user_id, "state='draft'", order="id"):
         twin = db.find_unit_twin(user_id, d, db.OUTSIDE, exclude=used)
         if not twin:
             continue
         used.add(twin["id"])
-        tid = tid or db.add_tipster(user_id, oddshub.TIPSTER)
-        claimed += db.save_batch(user_id, d["batch_id"], tid, only_bet=d["id"])
-        db.update_bet(user_id, d["id"], oddshub_claimed=1)
+        claimed += claim_oddshub(user_id, d["id"], twin["id"])
+    return claimed
+
+
+def claim_oddshub(user_id, bet_id, twin_id):
+    """A bet waiting for a tipster is the OddsHub export's bet `twin_id`:
+    saved as OddsHub's. Returns the ids saved."""
+    from . import oddshub
+    d = db.get_bet(user_id, bet_id)
+    if not d or d["state"] != "draft":
+        return []
+    tid = db.add_tipster(user_id, oddshub.TIPSTER)
+    claimed = db.save_batch(user_id, d["batch_id"], tid, only_bet=d["id"])
+    db.update_bet(user_id, d["id"], oddshub_claimed=1)
     return claimed
 
 

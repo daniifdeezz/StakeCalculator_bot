@@ -119,6 +119,23 @@ CREATE TABLE IF NOT EXISTS undo_log (            -- every change, to undo it (ap
     undoes INTEGER
 );
 CREATE INDEX IF NOT EXISTS undo_user ON undo_log (user_id, id);
+CREATE TABLE IF NOT EXISTS team_names (          -- two names said to be, or not, the same team
+    a TEXT NOT NULL,                             -- plain spellings, a < b
+    b TEXT NOT NULL,
+    name_a TEXT, name_b TEXT,                    -- as they were written
+    same INTEGER,                                -- 1 / 0; NULL: the AI wasn't sure
+    source TEXT NOT NULL,                        -- 'user' | 'ai'
+    why TEXT,
+    created TEXT NOT NULL,
+    PRIMARY KEY (a, b)
+);
+CREATE TABLE IF NOT EXISTS doubt_no (            -- "no es esa" answered in the Dudas tab
+    user_id INTEGER NOT NULL,
+    bet_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,                          -- 'oddshub' | 'pick'
+    other_id INTEGER NOT NULL,
+    PRIMARY KEY (user_id, bet_id, kind, other_id)
+);
 """
 
 BET_FIELDS = (
@@ -177,6 +194,55 @@ def init():
             c.execute("INSERT INTO filters (user_id, tipster_id, sport, stake) VALUES (?,?,?,?)",
                       (r["user_id"], r["id"], r["f_sport"], r["f_stake"]))
             c.execute("UPDATE tipsters SET f_sport=NULL, f_stake=NULL WHERE id=?", (r["id"],))
+    load_team_names()
+
+
+def _plain_name(x):
+    from .matching import TRANSLIT, _plain
+    return _plain((x or "").translate(TRANSLIT))
+
+
+def load_team_names():
+    """What was settled about pairs of names, into the matching."""
+    from .matching import set_known_names
+    with conn() as c:
+        set_known_names([(r["a"], r["b"], r["same"]) for r in c.execute("SELECT a, b, same FROM team_names")])
+
+
+def team_name(x, y):
+    """The row about two names, or None."""
+    a, b = sorted((_plain_name(x), _plain_name(y)))
+    with conn() as c:
+        r = c.execute("SELECT * FROM team_names WHERE a=? AND b=?", (a, b)).fetchone()
+    return dict(r) if r else None
+
+
+def set_team_name(x, y, same, source, why=None):
+    """Remember that x and y are (1), are not (0) or may be (None) the same
+    team. What you said is never overwritten by the AI."""
+    a, b = sorted((_plain_name(x), _plain_name(y)))
+    if not a or not b or a == b:
+        return
+    old = team_name(x, y)
+    if old and old["source"] == "user" and source != "user":
+        return
+    na, nb = (x, y) if _plain_name(x) == a else (y, x)
+    with conn() as c:
+        c.execute("INSERT OR REPLACE INTO team_names (a, b, name_a, name_b, same, source, why, created) "
+                  "VALUES (?,?,?,?,?,?,?,?)", (a, b, na, nb, same, source, why, now_str()))
+    load_team_names()
+
+
+def doubt_noes(user_id):
+    with conn() as c:
+        return {(r["bet_id"], r["kind"], r["other_id"]) for r in c.execute(
+            "SELECT bet_id, kind, other_id FROM doubt_no WHERE user_id=?", (user_id,))}
+
+
+def add_doubt_no(user_id, bet_id, kind, other_id):
+    with conn() as c:
+        c.execute("INSERT OR IGNORE INTO doubt_no (user_id, bet_id, kind, other_id) VALUES (?,?,?,?)",
+                  (user_id, bet_id, kind, other_id))
 
 
 @contextmanager
@@ -409,25 +475,28 @@ def _book_key(name):
 _FAMILY = {"TOTAL": "total", "ASIAN_TOTAL": "total", "ASIAN_HANDICAP": "hcap", "EURO_HANDICAP": "hcap"}
 
 
-def find_unit_twin(user_id, b, state, exclude=()):
+def find_unit_twin(user_id, b, state, exclude=(), names=True):
     """The bet in `state` that is `b` read from the other side: a bookmaker's
     bet and the same bet in OddsHub's export, whose stakes are in units
     (1.25u = 12.50 €), so the stake can't tell. Same match, market, side,
     line and bookmaker, odds within 5 % (the price moves between tracking and
-    placing) and placed within 12 hours: the closest one wins."""
+    placing) and placed within 12 hours: the closest one wins.
+    names=False: the one where everything but the team names fits, placed
+    within 3 hours, whose names don't tell (a doubt, for the Dudas tab)."""
     from datetime import timedelta
     from .matching import loose_orientation, side_of
     wb = _when(b)
     if not wb or not b.get("odds") or not (b.get("event") or b.get("home")):
         return None
-    span = (wb - timedelta(hours=12)).strftime("%Y-%m-%d %H:%M"), (wb + timedelta(hours=12)).strftime("%Y-%m-%d %H:%M")
+    gap = timedelta(hours=12 if names else 3)
+    span = (wb - gap).strftime("%Y-%m-%d %H:%M"), (wb + gap).strftime("%Y-%m-%d %H:%M")
     best, best_score = None, None
     for row in bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?", (state,) + span):
         if row["id"] in exclude or not row.get("odds") or _conflict(b, row):
             continue
         if b.get("ticket_id") and row.get("ticket_id"):
             continue                                   # both referenced: find_existing decided
-        if loose_orientation(b, row) != 1:
+        if (loose_orientation(b, row) != 1) if names else (loose_orientation(b, row) != 0):
             continue
         mb, mr = b.get("market_type"), row.get("market_type")
         if _FAMILY.get(mb, mb) != _FAMILY.get(mr, mr) and "OTHER" not in (mb, mr):
