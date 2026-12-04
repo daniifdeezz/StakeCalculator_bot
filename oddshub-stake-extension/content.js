@@ -873,18 +873,26 @@
       if (iRes >= 0 && heads.indexOf('match') >= 0 && heads.indexOf('bet') >= 0) collectBets(table, heads);
 
       const per = new Map();
+      const byUnit = new Map();         // €/u -> pending bets placed at it
       let count = 0, total = 0, totalEur = 0;
+      const uvNow = unitValue();
       for (const tr of table.querySelectorAll('tbody tr')) {
         const cells = tr.children;
         if (cells.length <= Math.max(iBook, iStake, iRes)) continue;
-        if (iRes >= 0 && !/pending|pendiente/i.test(cells[iRes].textContent)) continue;
         const m = cells[iStake].textContent.match(/(\d+(?:[.,]\d+)?)\s*u\b/i);
+        const placed = iBetCol >= 0 ? placedOf(cells[iBetCol]) : null;
+        const uAt = unitAt(placed);                                   // the unit it was placed at
+        // Each row says the unit it was placed at and its money ("12€ · 6€/u"),
+        // in orange when that is not today's unit.
+        markUnit(cells[iStake], m && placed && uvNow > 0 ? parseNum(m[1]) : null, uAt, uvNow);
+        if (iRes >= 0 && !/pending|pendiente/i.test(cells[iRes].textContent)) continue;
         if (!m) continue;
         const units = parseNum(m[1]);
         const book = cells[iBook].textContent.trim() || '?';
-        const eur = units * unitAt(iBetCol >= 0 ? placedOf(cells[iBetCol]) : null);  // at the unit it was placed at
+        const eur = units * uAt;
         const b = per.get(book) || { units: 0, n: 0, eur: 0 };
         b.units += units; b.n += 1; b.eur += eur; per.set(book, b);
+        if (placed && uvNow > 0) byUnit.set(uAt, (byUnit.get(uAt) || 0) + 1);
         total += units; totalEur += eur; count += 1;
       }
 
@@ -896,7 +904,9 @@
       const fmtLine = (units, n, eur) => fmt(units, '.', 2) + 'u' + (uv > 0 ? ' · ' + fmt(eur, '.', 2) + currency() : '') + ' (' + n + ')';
       const items = [...per.entries()].sort((a, b) => b[1].units - a[1].units)
         .map(([book, b]) => [book, fmtLine(b.units, b.n, b.eur)]);
-      const key = JSON.stringify([items, fmtLine(total, count, totalEur)]);
+      const units = [...byUnit.entries()].sort((a, b) => a[0] - b[0]);
+      const unitsLine = units.length > 1 ? units.map(([u, n]) => n + ' a ' + fmt(u, '.', 2) + currency() + '/u').join(' · ') : '';
+      const key = JSON.stringify([items, fmtLine(total, count, totalEur), unitsLine]);
       if (bar && bar.dataset.key === key) continue;
 
       if (!bar) {
@@ -920,10 +930,30 @@
         chip.append(name, line);
         bar.appendChild(chip);
       }
+      if (unitsLine) {
+        const u = document.createElement('span');
+        u.textContent = unitsLine;
+        u.title = 'Apuestas pendientes según la unidad que había al hacerlas';
+        u.style.cssText = 'color:#f5a623;';
+        bar.appendChild(u);
+      }
       const tot = document.createElement('span');
       tot.textContent = 'Total ' + fmtLine(total, count, totalEur);
       tot.style.cssText = 'font-weight:600;margin-left:auto;';
       bar.appendChild(tot);
+    }
+  }
+
+  function markUnit(cell, units, uAt, uvNow) {
+    if (!(units > 0) || !(uAt > 0)) {
+      if (cell.hasAttribute('data-osc-unit')) { cell.removeAttribute('data-osc-unit'); cell.removeAttribute('data-osc-unit-old'); }
+      return;
+    }
+    const txt = fmt(units * uAt, '.', 2) + currency() + ' · ' + fmt(uAt, '.', 2) + currency() + '/u';
+    if (cell.getAttribute('data-osc-unit') !== txt) cell.setAttribute('data-osc-unit', txt);
+    const old = Math.abs(uAt - uvNow) > 1e-9;
+    if (old !== cell.hasAttribute('data-osc-unit-old')) {
+      if (old) cell.setAttribute('data-osc-unit-old', '1'); else cell.removeAttribute('data-osc-unit-old');
     }
   }
 
@@ -1008,6 +1038,7 @@
 
   function restoreAll() {
     document.querySelectorAll('[data-osc="bets-summary"]').forEach((b) => b.remove());
+    document.querySelectorAll('[data-osc-unit]').forEach((c) => { c.removeAttribute('data-osc-unit'); c.removeAttribute('data-osc-unit-old'); });
     for (const input of [...moneyFields.keys()]) removeMoneyField(input);
     for (const [input, rec] of stakeRecs) {
       if (input.isConnected && rec.ours !== null && input.value.trim() === rec.ours && rec.site !== null) {
@@ -1051,7 +1082,9 @@
       '[data-osc-capped="1"]{color:#f5a623 !important;font-weight:600;}' +
       '[data-osc-money]::after{content:" · " attr(data-osc-money);font-size:14px;font-weight:700;letter-spacing:0;white-space:nowrap;}' +
       '[data-osc-warntext]::after{content:" " attr(data-osc-warntext);color:#ff5c5c;font-weight:600;white-space:nowrap;}' +
-      '[data-osc-warn="1"]{color:#ff5c5c !important;font-weight:600;}';
+      '[data-osc-warn="1"]{color:#ff5c5c !important;font-weight:600;}' +
+      '[data-osc-unit]::after{content:" · " attr(data-osc-unit);font-size:11px;opacity:.6;white-space:nowrap;}' +
+      '[data-osc-unit-old]::after{color:#f5a623;opacity:1;font-weight:600;}';
     (document.head || document.documentElement).appendChild(style);
   }
 

@@ -38,6 +38,10 @@ había cuando la hiciste (su hora «placed»): si subes de 6 a 7 €/u, las que
 ya estaban abiertas siguen contando a 6 €. Lo mismo en Casas y saldos («En
 apuestas» sin escribir y la propuesta de reparto).
 
+Cada fila lo dice junto al stake: `2u · 12€ · 6€/u`, en naranja si esa
+unidad no es la de ahora. Si tienes pendientes a unidades distintas, la barra
+lo resume en naranja: `4 a 6€/u · 2 a 7€/u`.
+
 ## Tarjeta con la apuesta en la casa
 Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página
 de la casa aparece una tarjeta con la apuesta (selección, mercado y partido),
