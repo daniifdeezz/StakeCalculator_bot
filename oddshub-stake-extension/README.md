@@ -231,7 +231,9 @@ reconoce por su texto alternativo o el nombre del archivo, y solo dentro de
 una ventana, nunca una imagen de la página. Nunca esconde lo que sirve para
 entrar o registrarse («Acceder», «Entrar», «Regístrate», «Alta» o la casilla
 de contraseña): si el aviso está en la misma barra (Luckia), se quita solo
-el texto del aviso y la barra se queda.
+el texto del aviso y la barra se queda. Si la barra se pinta después del
+aviso (Luckia la dibuja un poco más tarde), en cuanto aparece se vuelve a
+mostrar y solo se oculta el aviso.
 Se puede desactivar en Configuración → En las casas → «Ocultar avisos de la
 DGOJ».
 

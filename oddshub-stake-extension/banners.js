@@ -91,6 +91,7 @@
     }
     return el;
   }
+  const BD_RICH = 'img,video,canvas,iframe,svg,input,button,select,textarea,a[href],form,[role=button]';
   const backdrops = new Map(); // hidden block -> the empty layers hidden with it
   const unhide = (el) => { el.style.removeProperty('display'); el.removeAttribute('data-oh-reg'); };
   function hide(el) {
@@ -107,7 +108,7 @@
           // a backdrop is an empty layer: one with boxes, buttons or links
           // (a login bar of only icons and fields) is not
           if (sib !== a && !sib.hasAttribute('data-oh-reg') && !textOf(sib) &&
-            !sib.querySelector('img,video,canvas,iframe,svg,input,button,select,textarea,a[href],form,[role=button]') &&
+            !sib.querySelector(BD_RICH) &&
             getComputedStyle(sib).position === 'fixed') {
             sib.setAttribute('data-oh-reg', 'bd');
             sib.style.setProperty('display', 'none', 'important');
@@ -134,11 +135,21 @@
   }
   // A hidden block whose notice has gone (the pop-up closed, the container is
   // reused for something else) is shown again, with its backdrop.
+  // A block that, once hidden, got the login controls drawn into it (Luckia
+  // paints its top bar after the notice) is shown again, and only the notice
+  // inside it is hidden; an empty layer hidden as a backdrop that gets filled
+  // is shown again too.
   function recheck() {
+    const again = [];
     for (const [el, bds] of [...backdrops]) {
-      if (el.isConnected && hasNotice(el)) continue;
+      for (let i = bds.length - 1; i >= 0; i--) {
+        if (textOf(bds[i]) || bds[i].querySelector(BD_RICH)) { unhide(bds[i]); bds.splice(i, 1); }
+      }
+      if (el.isConnected && hasNotice(el) && !hasLogin(el, null)) continue;
       unhide(el); bds.forEach(unhide); backdrops.delete(el);
+      if (el.isConnected && hasNotice(el)) again.push(el);
     }
+    again.forEach(scan);
     if (![...backdrops.keys()].some((el) => el.matches('.modal, .modal *') || el.querySelector('.modal-dialog')))
       document.documentElement.removeAttribute('data-oh-regmodal');
   }
