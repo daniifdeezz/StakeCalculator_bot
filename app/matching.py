@@ -220,5 +220,21 @@ def loose_orientation(a, b):
     return 0
 
 
+def side_of(bet):
+    """home / away / other, also when the reader left the side out but the
+    selection names one of the teams: Winamax's 'Broncos' in 'Wipptal Broncos
+    Weihenstephan vs EK Die Zeller Eisbären' is the home side."""
+    side = bet.get("team_side") or "other"
+    if side in ("home", "away"):
+        return side
+    sel = bet.get("selection") or ""
+    home, away = teams_of(bet)
+    if not (sel and home and away):
+        return side
+    h = same_team(sel, home) or _shares_word(sel, home)
+    a = same_team(sel, away) or _shares_word(sel, away)
+    return "home" if h and not a else "away" if a and not h else side
+
+
 def same_match(a, b):
     return fixture_orientation(a, b) != 0

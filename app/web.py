@@ -387,6 +387,14 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
     return out
 
 
+@router.post("/api/drafts/oddshub")
+async def drafts_oddshub(uid: int = Depends(current_user)):
+    """'Revisar con OddsHub': waiting bets that are OddsHub's go to OddsHub."""
+    saved = service.recheck_oddshub(uid)
+    picks.stamp(uid, saved)
+    return {"saved": len(saved)}
+
+
 @router.post("/api/drafts/save")
 async def save_drafts(body: dict, uid: int = Depends(current_user)):
     saved = []

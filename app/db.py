@@ -416,7 +416,7 @@ def find_unit_twin(user_id, b, state, exclude=()):
     line and bookmaker, odds within 5 % (the price moves between tracking and
     placing) and placed within 12 hours: the closest one wins."""
     from datetime import timedelta
-    from .matching import loose_orientation
+    from .matching import loose_orientation, side_of
     wb = _when(b)
     if not wb or not b.get("odds") or not (b.get("event") or b.get("home")):
         return None
@@ -432,15 +432,16 @@ def find_unit_twin(user_id, b, state, exclude=()):
         mb, mr = b.get("market_type"), row.get("market_type")
         if _FAMILY.get(mb, mb) != _FAMILY.get(mr, mr) and "OTHER" not in (mb, mr):
             continue
-        if (b.get("team_side") or "other") != (row.get("team_side") or "other"):
-            continue
+        side = side_of(b)
+        if side != side_of(row):
+            continue                                   # the side the reader missed, from the selection
         if b.get("line") is not None and row.get("line") is not None and abs(b["line"] - row["line"]) > 0.01:
             continue
         if abs(b["odds"] - row["odds"]) > 0.05 * max(b["odds"], row["odds"]):
             continue
         if not _same_scope(b, row):
             continue                                   # another team's total, half, stat...
-        if (b.get("team_side") or "other") == "other" and _jaccard(
+        if side == "other" and _jaccard(
                 selection_tokens(b.get("selection") or b.get("market_raw")),
                 selection_tokens(row.get("selection") or row.get("market_raw"))) < 0.3:
             continue                                   # props: the same player and stat

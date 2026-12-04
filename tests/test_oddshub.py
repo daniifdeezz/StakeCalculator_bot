@@ -87,3 +87,25 @@ def test_bets_saved_as_oddshub_before_stop_being_kept(fresh_db):
     db.discard(UID, [bid])
     db.restore(UID, bid)
     assert db.get_bet(UID, bid)["state"] == "oddshub"
+
+
+BRONCOS = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+           "2026-12-02T20:41:10.363Z,Ice Hockey,Alps Hockey League,WSV Broncos v EK Zeller Eisbaren,ML,home,,"
+           "Winamax ES,3.35,1.87,won,4.39,2.52,18.37\n")
+
+
+def test_recheck_finds_a_bet_named_otherwise_and_without_side(fresh_db):
+    """Winamax: 'Broncos' in 'Wipptal Broncos Weihenstephan vs EK Die Zeller
+    Eisbären', no side read; OddsHub: 'WSV Broncos v EK Zeller Eisbaren', home."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    service.import_oddshub(UID, BRONCOS)
+    b = clean_extracted(raw_bet(placed_at="2026-12-02 21:41", sport="Ice hockey", event="Wipptal Broncos Weihenstephan vs EK Die Zeller Eisbären",
+                                home="Wipptal Broncos Weihenstephan", away="EK Die Zeller Eisbären", market_raw="Broncos",
+                                market_type="OTHER", selection="Broncos", team_side=None, home_handicap=None,
+                                odds=3.35, stake=11.2, status="won", payout=37.52))
+    b["bookmaker"] = "Winamax"
+    bid = db.insert_bet(UID, db.new_batch(UID, "t"), b)
+    assert service.recheck_oddshub(UID) == [bid]
+    assert db.get_bet(UID, bid)["state"] == "oddshub"
+    assert service.recheck_oddshub(UID) == []

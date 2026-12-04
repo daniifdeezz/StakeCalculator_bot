@@ -469,6 +469,7 @@ td.betcell { white-space: normal; min-width: 240px; }
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
       <select id="dv-stake" aria-label="Importe"><option value="">Todos los importes</option></select>
       <span class="grow"></span>
+      <button class="link small" id="draft-oddshub" title="Busca, entre las apuestas de OddsHub ya importadas, las que están aquí esperando tipster">Revisar con OddsHub</button>
       <button class="link small neg" id="draft-discard" hidden>Eliminar marcadas</button>
       <button class="link small" id="trash-btn" hidden>Papelera</button>
       <button class="link small" id="dv-save" title="Crea un filtro con el deporte y el importe elegidos">Guardar como filtro</button>
@@ -1279,6 +1280,17 @@ async function saveItems(items) {
     if (e.message !== "401") alert(e.message);
   }
 }
+$("#draft-oddshub").addEventListener("click", async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const r = await getJSON("/api/drafts/oddshub", {method: "POST", json: {}});
+    toast(r.saved ? `${r.saved === 1 ? "1 apuesta guardada" : r.saved + " apuestas guardadas"} como OddsHub`
+                  : "Ninguna de las que esperan está en lo importado de OddsHub. Si la hiciste después del último CSV, mándale el CSV nuevo.", r.saved ? 3200 : 6000);
+    if (r.saved) await loadDrafts();
+  } catch (err) { toast("No se pudo revisar: " + esc(err.message || err)); }
+  finally { btn.disabled = false; }
+});
 $("#draft-discard").addEventListener("click", () => removeBets(pickedDrafts().map(tr => +tr.dataset.id), loadDrafts));
 $("#draft-clear").addEventListener("click", () => { draftRows().forEach(tr => setPick(tr, false)); renderDock(); });
 $("#trash-btn").addEventListener("click", () => { $("#trash").hidden = !$("#trash").hidden; refreshTrash(); });
