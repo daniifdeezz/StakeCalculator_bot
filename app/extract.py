@@ -162,6 +162,37 @@ def _clean_json(text):
         raise ExtractError("JSON inválido: %s" % e) from e
 
 
+# Anthropic models (Haiku 5.5...) refuse a schema with more than 16 fields
+# that may be null ("too many parameters with union types"): text fields go
+# as plain text, empty when not shown, and are null again once read.
+NULL_TEXT = ["string", "null"]
+
+
+def _plain_text(schema):
+    """The schema with every nullable text field as plain text."""
+    if isinstance(schema, dict):
+        if schema.get("type") == NULL_TEXT:
+            return {**{k: v for k, v in schema.items() if k != "type"}, "type": "string",
+                    "description": "Empty string when not shown."}
+        return {k: _plain_text(v) for k, v in schema.items()}
+    if isinstance(schema, list):
+        return [_plain_text(v) for v in schema]
+    return schema
+
+
+def _nulls_back(data, schema):
+    """Empty text in a field that may be null: null."""
+    if not isinstance(schema, dict):
+        return data
+    if schema.get("type") == NULL_TEXT:
+        return None if isinstance(data, str) and data.strip().lower() in ("", "null", "none") else data
+    if isinstance(data, dict) and "properties" in schema:
+        return {k: _nulls_back(v, schema["properties"].get(k)) for k, v in data.items()}
+    if isinstance(data, list) and "items" in schema:
+        return [_nulls_back(v, schema["items"]) for v in data]
+    return data
+
+
 async def _call(client, content, max_tokens=16000, system=None, schema=None, key="bets", plugins=None):
     if not OPENROUTER_API_KEY:
         raise ExtractError("falta OPENROUTER_API_KEY")
@@ -176,7 +207,7 @@ async def _call(client, content, max_tokens=16000, system=None, schema=None, key
         ],
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": key, "strict": True, "schema": schema or RESPONSE_SCHEMA},
+            "json_schema": {"name": key, "strict": True, "schema": _plain_text(schema or RESPONSE_SCHEMA)},
         },
         "max_tokens": max_tokens,
     }
@@ -216,7 +247,7 @@ async def _call(client, content, max_tokens=16000, system=None, schema=None, key
         if (data["choices"][0].get("finish_reason") or "") == "length":
             raise TooLongError("respuesta cortada")
         try:
-            bets = _clean_json(msg).get(key)
+            bets = _nulls_back(_clean_json(msg), schema or RESPONSE_SCHEMA).get(key)
         except ExtractError as e:
             raise TooLongError(str(e)) from e
         if not isinstance(bets, list):
