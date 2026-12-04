@@ -1,5 +1,6 @@
 """Picks written by hand on one line: failures found by hand-playing the reader."""
 import asyncio
+import re
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 
@@ -61,7 +62,11 @@ def _picked():
 
 def _asia(text):
     src = next((n for n in ("sus tg", "Sus TG") if n.lower() in text.lower()), None)
-    return [P("Asia Lions", None, "Asia Lions -2.5", -2.5, source=src, sport="Basketball")] if "asia" in text.lower() else []
+    m = re.search(r"-\d+(?:\.\d+)?", text)          # the line written ("-2.5"; "-3.5" in a fix)
+    line = float(m.group()) if m else -2.5
+    odds = re.search(r"@\s*(\d+(?:\.\d+)?)", text)
+    return [P("Asia Lions", None, "Asia Lions %s" % line, line, source=src, sport="Basketball",
+              odds=float(odds.group(1)) if odds else None)] if "asia" in text.lower() else []
 
 
 # ── answering the bot ───────────────────────────────────────────────────

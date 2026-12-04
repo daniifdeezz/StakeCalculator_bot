@@ -10,6 +10,7 @@ is offered as the bet's, so the user doesn't have to remember it.
 Everything here is deterministic: the AI only reads the picks (extract_picks)."""
 
 import re
+import unicodedata
 from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -932,6 +933,32 @@ def edit(user_id, pick_id, text):
     if odds is not None:
         changes["odds"] = odds
     db.update_pick(user_id, pick_id, **changes)
+    return db.get_pick(user_id, pick_id)
+
+
+def _same_name(a, b):
+    f = lambda s: " ".join(unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower().split())
+    a, b = f(a), f(b)
+    return bool(a and b) and (a == b or a.startswith(b + " ") or b.startswith(a + " "))
+
+
+def rewrite(user_id, pick_id, p, text):
+    """The pick as you wrote it again (✏️ Corregir): match, market, line and
+    odds from what you wrote. It stays where it was (its tipster, channel and
+    date), so its bets are still found. One team written that is one of the
+    match's keeps the match; odds left out keep the old ones."""
+    old = db.get_pick(user_id, pick_id)
+    if not old:
+        return None
+    p = fix_divergence(p, text)
+    home, away = _clean(p.get("home")), _clean(p.get("away"))
+    if home and not away and any(_same_name(home, x) for x in (old.get("home"), old.get("away"))):
+        home, away = old.get("home"), old.get("away")
+    odds = p.get("odds") if p.get("odds") is not None and 1.01 <= p["odds"] <= 1000 else old.get("odds")
+    db.update_pick(user_id, pick_id, home=home, away=away, event=" vs ".join(x for x in (home, away) if x) or None,
+                   sport=_clean(p.get("sport")) or old.get("sport"), market=_clean(p.get("market")),
+                   line=p.get("line"), odds=odds,
+                   text=(((old.get("text") or "") + "\n✏️ " + text).strip())[:2000])
     return db.get_pick(user_id, pick_id)
 
 

@@ -83,6 +83,8 @@ HELP = (
     "<code>Betis over 2.5 a 1.90 10€ b365</code>.\n\n"
     "¿Cogiste otro mercado que el del pick? Al reenviarlo, añade un comentario con lo que cogiste: "
     "<code>over local</code>, <code>Real Madrid gana 1.70</code>…\n\n"
+    "¿Lo he leído mal? Toca <b>✏️ Corregir</b> en la tarjeta (o respóndele) y escríbelo bien: "
+    "lo que escribas sustituye a lo leído.\n\n"
     "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"
     "/estadisticas · /picks · /exportar"
 )
@@ -459,6 +461,7 @@ def bet_view(user_id, bid, pos, mode="a", note=""):
     if row:
         rows.append(row)
     rows.append([InlineKeyboardButton("OddsHub", callback_data=cb("vs", anchor, _oddshub_tid(user_id))),
+                 InlineKeyboardButton("✏️ Corregir", callback_data=cb("vf", anchor)),
                  InlineKeyboardButton("Descartar", callback_data=cb("vx", anchor))])
     nav = []
     if pos > 0:
@@ -601,6 +604,8 @@ def batch_message(user_id, res):
     unknown = len(clusters) - len(rec)                 # no pick points to them
     extra = [[InlineKeyboardButton("Nuevo tipster", callback_data="bn:%d" % bid)]]
     last = [InlineKeyboardButton("Descartar", callback_data="bx:%d" % bid)]
+    if len(bets) == 1:
+        last.insert(0, InlineKeyboardButton("✏️ Corregir", callback_data="bfx:%d" % bid))
     if len(bets) > 1:
         last.insert(0, InlineKeyboardButton("Ver una a una", callback_data="v:%d:0:a" % bid))
     extra.append(last)
@@ -684,12 +689,16 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if rp and _asks_tipster(msg):                       # the answer to "¿De qué tipster es?": its name
         await _name_pick_tipster(context, msg, rp, (msg.text or "").strip())
         return
-    if rp and not MONEY.search(msg.text or ""):        # an answer to a pick: what you actually took
-        await _edit_pick(context, msg, user_id, rp["id"], msg.text or "")
+    if rp and not MONEY.search(msg.text or ""):        # an answer to a pick: the pick written again
+        await _fix_pick(context, msg, user_id, rp["id"], msg.text or "")
         return
     if rp:                                              # with money: the bet you placed on it
         await _process(context, msg.chat_id, user_id, text=msg.text, source=service.TYPED,
                        note="Es una apuesta sobre %s." % (picks.describe(rp) or rp.get("text") or ""))
+        return
+    rb = replied_batch(msg)
+    if rb:                                              # an answer to a read: the bet written again
+        await _fix_bets(context, msg, user_id, rb, None, msg.text or "")
         return
     text = msg.text or ""
     paste = context.chat_data.setdefault("paste", {"parts": [], "ver": 0})
@@ -780,7 +789,9 @@ async def _answer_prompt(update, context, pending):
             return
         await _name_pick_tipster(context, msg, pick, value)
     elif kind == "pick_edit":
-        await _edit_pick(context, msg, user_id, pending[1], value)
+        await _fix_pick(context, msg, user_id, pending[1], value)
+    elif kind == "bet_fix":
+        await _fix_bets(context, msg, user_id, pending[1], pending[2], value)
     elif kind == "tipster_list":
         if not value:
             await reply(msg, "Nombre vacío; cancelado.")
@@ -864,6 +875,7 @@ def _origin(msg):
 def _pick_keyboard(user_id, pick_id):
     return tipster_keyboard(user_id, "pq:%d" % pick_id, [[
         InlineKeyboardButton("Nuevo tipster", callback_data="pqn:%d" % pick_id),
+        InlineKeyboardButton("✏️ Corregir", callback_data="pe:%d" % pick_id),
         InlineKeyboardButton("No es un pick", callback_data="pd:%d" % pick_id)]])
 
 
@@ -913,7 +925,7 @@ def pick_message(user_id, pick, extra=()):
     ch = pick.get("channel") or ""
     return {"text": "<b>Pick de %s</b>%s\n%s" % (esc(name), " (%s)" % esc(ch) if ch and name.lower() not in ch.lower() else "", what),
             "reply_markup": InlineKeyboardMarkup([[
-                InlineKeyboardButton("Editar", callback_data="pe:%d" % pick["id"]),
+                InlineKeyboardButton("✏️ Corregir", callback_data="pe:%d" % pick["id"]),
                 InlineKeyboardButton("No es de %s" % name[:24], callback_data="pt:%d" % pick["id"]),
                 InlineKeyboardButton("Borrar", callback_data="pdm:%d" % pick["id"])]])}
 
@@ -1257,6 +1269,95 @@ async def _note_pick(context, msg, line):
     await reply(msg, **m)
     await _offer_waiting(context, msg.chat_id, user_id, ids)
     return True
+
+
+# ── ✏️ Corregir: what the reader got wrong, written again ────────────────
+# A button on every pick and bet card, or «Responder» to the card: what you
+# write replaces what was read.
+
+FIX_BET_PROMPT = (
+    "<b>✏️ Escríbela bien</b>: partido, mercado, cuota, importe y casa, p. ej. "
+    "<code>Betis - Sevilla over 2.5 @1.90 10€ b365</code>. Sustituye a lo leído.\n"
+    "Si no era tu apuesta sino un pick, escríbelo con su tipster: <code>Betis over 2.5 betinum</code>.\n"
+    "<i>Más rápido: desliza la tarjeta para responderle y escríbelo ahí.</i>")
+
+
+def replied_batch(msg):
+    """The read (batch) of the bot's message this one answers, found through
+    its buttons."""
+    r = getattr(msg, "reply_to_message", None)
+    kb = getattr(getattr(r, "reply_markup", None), "inline_keyboard", None) if r else None
+    for row in kb or ():
+        for b in row:
+            m = re.fullmatch(r"(?:bx|bfx|bn|bs|bk|ball|bt):(\d+)(?::\d+)?", b.callback_data or "")
+            if m:
+                return int(m.group(1))
+    return None
+
+
+async def _fix_pick(context, msg, user_id, pick_id, text):
+    """The pick written again: the whole pick (another match, market, odds,
+    tipster) replaces what was read; only a line and odds ("Over 229.5 @ 1.85")
+    change just that. With money it is a bet of yours: kept as one, the
+    pick goes."""
+    old = db.get_pick(user_id, pick_id)
+    if not old:
+        await reply(msg, "Ese pick ya no existe.")
+        return
+    text = (text or "").strip()
+    if MONEY.search(text) or RESULT.search(text):
+        async with undo.action(user_id, "bot"):
+            for i in db.sibling_picks(user_id, old) if not old.get("channel") else [pick_id]:
+                db.delete_pick(user_id, i)
+        await _process(context, msg.chat_id, user_id, text=text, source=service.TYPED)
+        return
+    try:
+        read = [p for p in await extract_picks(text=text) if p.get("home")]
+    except Exception as e:
+        log.warning("pick not read: %s", e)
+        read = []
+    if not read:                                     # only the line / odds you took
+        await _edit_pick(context, msg, user_id, pick_id, text)
+        return
+    async with undo.action(user_id, "bot"):
+        hit = tipster_in_line(user_id, text)
+        tid = _tipster_of_read(user_id, read[0], text) or (hit[0] if hit else None)
+        picks.rewrite(user_id, pick_id, read[0], text)
+        if tid and tid != old.get("tipster_id"):
+            _assign_pick(user_id, db.get_pick(user_id, pick_id), tid)
+        ids = [pick_id] + picks.store(user_id, read[1:], tid or old.get("tipster_id"), old.get("channel"),
+                                      old["posted_at"], old.get("text"))
+    m = pick_message(user_id, db.get_pick(user_id, pick_id), extra=[db.get_pick(user_id, i) for i in ids[1:]])
+    m["text"] = "✏️ Corregido.\n" + m["text"]
+    await reply(msg, **m)
+    await _offer_waiting(context, msg.chat_id, user_id, ids)
+
+
+async def _fix_bets(context, msg, user_id, batch_id, anchor, text):
+    """The bet written again: the bet read (the one of the card, or the only
+    one of its read) goes, and what you wrote is read as if you sent it now:
+    a bet with money, or a pick if it has no money and names a match."""
+    drafts = db.bets_where(user_id, "batch_id=? AND state='draft'", (batch_id,))
+    if anchor is not None:
+        drafts = next((cl for cl in service.preview_clusters(user_id, [b["id"] for b in drafts])
+                       if cl[0]["id"] == anchor), [])
+    if not drafts:
+        await reply(msg, "Esa apuesta ya no está por guardar: corrígela en /web o deshazla con /deshacer.")
+        return
+    if anchor is None and len(drafts) > 1:
+        await reply(msg, "Esa lectura tiene %d apuestas: toca «Ver una a una» y «✏️ Corregir» en la que "
+                         "esté mal." % len(drafts))
+        return
+    text = (text or "").strip()
+    if not text:
+        await reply(msg, "Cancelado.")
+        return
+    async with undo.action(user_id, "bot"):
+        db.discard(user_id, [b["id"] for b in drafts])
+    one_line = "\n" not in text and len(text) <= NOTE_MAX
+    if one_line and not (MONEY.search(text) or RESULT.search(text)) and await _note_pick(context, msg, text):
+        return
+    await _process(context, msg.chat_id, user_id, text=text, source=service.TYPED)
 
 
 def picks_view(user_id):
@@ -1674,9 +1775,17 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "pe":                     # edit: what you actually took
         context.user_data["await"] = ("pick_edit", int(parts[1]))
         await q.message.reply_text(
-            "¿Qué cogiste? Escribe la línea y la cuota, p. ej. <code>Over 229.5 @ 1.85</code>, "
-            "<code>Más de 2,5 1,90</code> o <code>Krka -3.5 @ 1.95</code>.\n"
-            "<i>Más rápido: desliza un pick para responderle y escríbelo ahí.</i>", parse_mode=ParseMode.HTML)
+            "<b>✏️ Escribe el pick bien</b>: partido, mercado y cuota (y el tipster si no es ese), p. ej. "
+            "<code>Asia Lions - Tokyo -2.5 @1.90 sus tg</code>. Lo que escribas sustituye a lo leído.\n"
+            "Si solo cambia lo que cogiste, basta la línea y la cuota: <code>Over 229.5 @ 1.85</code>.\n"
+            "Si no era un pick sino tu apuesta, escríbela con el importe: <code>… 10€ b365</code>.\n"
+            "<i>Más rápido: desliza la tarjeta para responderle y escríbelo ahí.</i>", parse_mode=ParseMode.HTML)
+    elif op == "bfx":                    # ✏️ the bet read (alone in its read) written again
+        context.user_data["await"] = ("bet_fix", int(parts[1]), None)
+        await q.message.reply_text(FIX_BET_PROMPT, parse_mode=ParseMode.HTML)
+    elif op == "vf":                     # ✏️ this bet of the one-by-one viewer written again
+        context.user_data["await"] = ("bet_fix", int(parts[1]), int(parts[3]))
+        await q.message.reply_text(FIX_BET_PROMPT, parse_mode=ParseMode.HTML)
     elif op == "pt":                     # "not this tipster": choose another
         pick = db.get_pick(user_id, int(parts[1]))
         if pick:

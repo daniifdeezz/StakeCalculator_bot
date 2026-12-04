@@ -110,6 +110,20 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
     sin tipster (`Madrid -1 1.95 codere`) también; una casa nunca se toma por
     tipster. Si el lector no responde, el pick de un tipster que ya tienes se
     guarda igual, con su texto.
+  - **Si la IA lo lee mal: ✏️ Corregir.** Cada tarjeta de pick y de apuesta
+    tiene el botón; tócalo (o desliza la tarjeta para responderle) y escribe
+    cómo es de verdad. Lo que escribes sustituye a lo leído:
+    - en un pick: el partido, el mercado, la cuota y, si no es ese, el
+      tipster (`Asia Lions - Tokyo -2.5 @1.90 sus tg`). Sigue siendo el mismo
+      pick (mismo canal y hora), así que sus apuestas se siguen encontrando.
+      Solo la línea y la cuota (`Over 229.5 @ 1.85`) cambian solo eso. Con
+      importe (`… 10€ b365`) era tu apuesta: el pick se borra y se guarda
+      la apuesta;
+    - en una apuesta: se descarta la leída y se lee lo que escribes
+      (`Betis - Sevilla over 2.5 @1.90 10€ b365`). Si escribes un pick con su
+      tipster (`Betis over 2.5 betinum`), queda como pick. En una lectura de
+      varias, «Ver una a una» y «✏️ Corregir» en la que esté mal.
+    Todo se deshace con /deshacer.
   - **Una apuesta tuya escrita:** `Betis over 2.5 a 1.90 10€ b365`, una por
     línea. Guarda la casa (b365, wina, pinna, reta… se entienden), la fecha
     de hoy si no pones otra y te avisa si el importe va en unidades (`2u`).
