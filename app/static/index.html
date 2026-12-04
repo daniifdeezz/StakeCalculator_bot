@@ -821,11 +821,24 @@ function refreshTipsterSelects() {
 
 /* ── editable cells ───────────────────────────────────── */
 const DATE_TIP = b => b.date_source === "slip" ? "Fecha del ticket" : b.date_source === "kickoff" ? "Fecha del partido (el ticket no la muestra)" : "Fecha de envío (el ticket no la muestra)";
+/* "Lion City Sailors vs Hougang · Lion City Sailors -4 AH @ 2.05": what ✏️ Corregir reads as a pick */
+const pickText = b => [b.event, b.selection].filter(Boolean).join(" · ") + (b.odds ? ` @ ${b.odds}` : "");
+document.addEventListener("click", async e => {
+  const btn = e.target.closest(".cp-pick");
+  if (!btn) return;
+  e.preventDefault();
+  try { await navigator.clipboard.writeText(btn.dataset.copy); }
+  catch (err) {                          // old browsers / no permission: a hidden textarea
+    const t = document.createElement("textarea"); t.value = btn.dataset.copy; document.body.append(t); t.select();
+    document.execCommand("copy"); t.remove();
+  }
+  toast(`Copiado: ${esc(btn.dataset.copy)}`);
+});
 function betCells(b) {
   return `
     <td class="cardhead"><span class="ch-left"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${DATE_TIP(b)}">${b.date_source !== "slip" ? `<span class="ch-note">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</span>` : ""}</span><input type="text" class="w-book ch-book" data-f="bookmaker" value="${esc(b.bookmaker)}" size="${Math.max(4, (b.bookmaker || "").length)}" placeholder="casa" title="Casa de apuestas"><span class="ch-id">#${b.id}</span></td>
     <td data-label="Fecha"><input type="text" class="w-date" data-f="date" value="${esc(fmtDate(b.date))}" title="${DATE_TIP(b)}">${b.date_source !== "slip" ? `<div class="muted small">${b.date_source === "kickoff" ? "fecha del partido" : "fecha de envío"}</div>` : ""}</td>
-    <td class="wide betcell" data-label="Apuesta"><textarea class="w-sel" data-f="selection" rows="1" title="La apuesta (selección)">${esc(b.selection)}</textarea><div class="evline"><textarea class="w-ev" data-f="event" rows="1" title="Partido">${esc(b.event)}</textarea><input type="text" class="w-book ev-book" data-f="bookmaker" value="${esc(b.bookmaker)}" placeholder="casa" title="Casa de apuestas"></div>${b.deduced ? `<div class="muted small">${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge" title="Varias apuestas unidas en una línea: cuentan como una sola">Unida: ${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
+    <td class="wide betcell" data-label="Apuesta"><textarea class="w-sel" data-f="selection" rows="1" title="La apuesta (selección)">${esc(b.selection)}</textarea><div class="evline"><textarea class="w-ev" data-f="event" rows="1" title="Partido">${esc(b.event)}</textarea><button type="button" class="link small cp-pick" data-copy="${esc(pickText(b))}" title="Copia partido, apuesta y cuota para corregir un pick en el bot (responde al pick con ✏️ Corregir y pégalo)">Copiar</button><input type="text" class="w-book ev-book" data-f="bookmaker" value="${esc(b.bookmaker)}" placeholder="casa" title="Casa de apuestas"></div>${b.deduced ? `<div class="muted small">${esc(b.deduced)}</div>` : ""}${b.review ? `<div class="warn">${esc(b.review)}</div>` : ""}${b.group ? `<div><span class="badge" title="Varias apuestas unidas en una línea: cuentan como una sola">Unida: ${esc(b.group.label)} @ ${b.group.odds.toFixed(3)}${b.group.exact ? "" : " (aprox.)"}</span> <button class="link small" data-ungroup="${b.group.id}">separar</button></div>` : ""}</td>
     <td class="num" data-label="Cuota"><input type="text" class="w-odds" data-f="odds" value="${b.odds ?? ""}"></td>
     <td class="num" data-label="Stake"><input type="text" class="w-stake" data-f="stake" value="${b.stake ?? ""}"></td>
     <td data-label="Estado"><select data-f="status" class="st st-${b.status}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === b.status ? "selected" : ""}>${v}</option>`).join("")}</select></td>`;
@@ -1044,6 +1057,12 @@ async function loadPicks() {
           toast(`Pick cambiado. Encaja con ${list}`, 12000, {label: `Guardar con ${r.tipster}`, run: async () => {
             const s = await getJSON(`/api/picks/${tr.dataset.pk}/save`, {method: "POST", json: {tipster_id: r.tipster_id, ids: r.found.map(b => b.id)}});
             toast(s.saved ? `${s.saved === 1 ? "Guardada" : s.saved + " guardadas"} con ${esc(r.tipster)}` : "Ya estaban guardadas o descartadas");
+            loadPicks();
+          }});
+        } else if (r.offer) {
+          toast(`Pick cambiado. ${esc(r.why || "")}`, 15000, {label: `Es suya: guardar #${r.offer.id} con ${r.offer.tipster}`, run: async () => {
+            const s = await getJSON(`/api/picks/${tr.dataset.pk}/link`, {method: "POST", json: {bet_id: r.offer.id}});
+            toast(s.saved ? `#${r.offer.id} guardada con ${esc(r.offer.tipster)}` : "No se pudo: la apuesta o el pick ya no están");
             loadPicks();
           }});
         } else toast(`Pick cambiado. ${esc(r.why || "")}`, 12000);

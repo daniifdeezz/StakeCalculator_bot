@@ -332,8 +332,19 @@ async def edit_pick(pick_id: int, body: dict, uid: int = Depends(current_user)):
                       "saved_as": (db.tipster(b["tipster_id"]) or {}).get("name", "") if b["state"] == "saved" else ""}
                      for b in found]}
     if not found:
-        out["why"] = picks.why_not(uid, p)
+        out["why"], offer = picks.why_not_offer(uid, p)
+        if offer:
+            out["offer"] = {"id": offer["id"], "selection": offer.get("selection") or "",
+                            "tipster": (db.tipster(p["tipster_id"]) or {}).get("name", "")}
     return out
+
+
+@router.post("/api/picks/{pick_id}/link")
+async def link_pick_bet(pick_id: int, body: dict, uid: int = Depends(current_user)):
+    """'Es suya': this bet is this pick's, whatever the times say."""
+    async with undo.action(uid, "web"):
+        saved = service.link_to_pick(uid, pick_id, int(body.get("bet_id") or 0))
+    return {"saved": len(saved)}
 
 
 @router.post("/api/picks/{pick_id}/save")

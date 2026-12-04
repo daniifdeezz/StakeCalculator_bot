@@ -825,6 +825,23 @@ def save_found(user_id, tipster_id, ids):
     return saved
 
 
+def link_to_pick(user_id, pick_id, bet_id):
+    """You say this bet is this pick's (the button of a pick you corrected):
+    saved with its tipster and linked to it, whatever the times say."""
+    p, b = db.get_pick(user_id, pick_id), db.get_bet(user_id, bet_id)
+    if not p or not b or not p.get("tipster_id") or b["state"] not in ("draft", "saved", db.OUTSIDE):
+        return []
+    tid = p["tipster_id"]
+    if b["state"] == db.OUTSIDE:                       # taken for OddsHub's: back to waiting first
+        for leg in [b] + ([o for o in db.bets_where(user_id, "group_id=?", (b["group_id"],)) if o["id"] != b["id"]]
+                          if b.get("group_id") else []):
+            db.update_bet(user_id, leg["id"], state="draft", tipster_id=None, oddshub_claimed=0)
+    saved = save_found(user_id, tid, [bet_id]) or ([bet_id] if b["state"] == "saved" and b["tipster_id"] == tid else [])
+    for i in saved:
+        db.update_bet(user_id, i, pick_id=pick_id, channel=p.get("channel"))
+    return saved
+
+
 def set_tipster(user_id, bet_id, tipster_id):
     """A merged bet has one tipster: changing it on a line changes all lines."""
     b = db.get_bet(user_id, bet_id)

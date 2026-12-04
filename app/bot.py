@@ -896,7 +896,12 @@ async def _offer_waiting(context, chat_id, user_id, pick_ids, explain=False):
         if explain:
             p = db.get_pick(user_id, pick_ids[0])
             if p and getattr(context, "bot", None):
-                await context.bot.send_message(chat_id, "🔎 " + esc(picks.why_not(user_id, p)), parse_mode=ParseMode.HTML)
+                why, offer = picks.why_not_offer(user_id, p)
+                name = (db.tipster(p["tipster_id"]) or {}).get("name", "?") if p.get("tipster_id") else ""
+                kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "Es suya: guardar #%d con %s" % (offer["id"], name[:24]),
+                    callback_data="pf:%d:%d" % (p["id"], offer["id"]))]]) if offer else None
+                await context.bot.send_message(chat_id, "🔎 " + esc(why), parse_mode=ParseMode.HTML, reply_markup=kb)
         return
     name = (db.tipster(tid) or {}).get("name", "?")
     ids, data = [], "pw:%d:" % tid
@@ -1737,6 +1742,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.message.reply_text(
             "%s de OddsHub (no se guardan aquí).%s" % (
                 plural(n, "apuesta"), " Quedan las que coinciden con tus picks." if left else ""))
+    elif op == "pf":                     # "this bet is this pick's", whatever the times say
+        async with undo.action(user_id, "bot"):
+            saved = service.link_to_pick(user_id, int(parts[1]), int(parts[2]))
+        if not saved:
+            await q.edit_message_text("No se pudo: la apuesta o el pick ya no están.")
+            return
+        p = db.get_pick(user_id, int(parts[1]))
+        await _after_save(context, q.message.chat_id, user_id, saved, db.tipster(p["tipster_id"])["name"], query=q)
     elif op == "pw":                     # bets sent before their pick -> the pick's tipster
         tid = int(parts[1])
         saved = service.save_found(user_id, tid, [int(x) for x in parts[2].split(",") if x])

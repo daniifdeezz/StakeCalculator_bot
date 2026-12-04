@@ -879,39 +879,51 @@ def _when_text(t):
 def why_not(user_id, pick):
     """Why a pick finds no bet to offer: the bet of its match nearest in time
     and what keeps them apart, in a sentence for you."""
+    return why_not_offer(user_id, pick)[0]
+
+
+def why_not_offer(user_id, pick):
+    """(why_not's sentence, the bet to offer anyway or None). Offered when only
+    the time keeps them apart and the bet is at most a day before the pick
+    (a pick's time is the message's: forwarded later, a clock off, a bet
+    placed on a tip before the alert came), or when it is the only bet of
+    that match and market saved with another tipster or as OddsHub."""
     if not pick.get("tipster_id"):
-        return "El pick no tiene tipster: elígelo primero."
+        return "El pick no tiene tipster: elígelo primero.", None
     pt, _ = _parse(pick.get("posted_at"))
     if not pt:
-        return "El pick no tiene fecha."
+        return "El pick no tiene fecha.", None
     lo = (pt - timedelta(days=7)).strftime("%Y-%m-%d")
     hi = (pt + timedelta(days=7)).strftime("%Y-%m-%d 23:59")
     rows = db.bets_where(user_id, "state IN ('draft','saved','oddshub') AND %s BETWEEN ? AND ?" % BET_TIME, (lo, hi))
     same = [b for b in rows if same_fixture(b, pick)]
     match = pick.get("event") or " vs ".join(x for x in (pick.get("home"), pick.get("away")) if x) or "ese partido"
     if not same:
-        return "No encuentro ninguna apuesta de %s en la semana del pick (mira que los equipos se llamen parecido)." % match
+        return "No encuentro ninguna apuesta de %s en la semana del pick (mira que los equipos se llamen parecido)." % match, None
     far = lambda b: abs(((bet_time(b)[0] or pt) - pt).total_seconds())
     fits = [b for b in same if in_window(*bet_time(b), pick) and market_fit(b, pick) is not None]
     b = min(fits or same, key=far)
     name = "#%d %s" % (b["id"], (b.get("selection") or b.get("market_raw") or "").strip())
     bt, btimed = bet_time(b)
     if not in_window(bt, btimed, pick):
+        early = bt and bt < pt and pt - bt <= timedelta(days=1) and market_fit(b, pick) is not None \
+            and not (b["state"] == "saved" and b.get("pick_id") == pick["id"])
         return ("La apuesta %s es del %s y el pick del %s: solo cuentan las apuestas de 30 min antes del pick "
-                "a 4 días después." % (name, _when_text(bt), _when_text(pt)))
+                "a 4 días después." % (name, _when_text(bt), _when_text(pt))
+                + (" Si es suya igualmente, guárdala con el botón." if early else "")), b if early else None
     if market_fit(b, pick) is None:
         return "La apuesta %s es de otro mercado, del otro lado o de otra línea que el pick (%s)." % (
-            name, pick.get("market") or "sin mercado")
+            name, pick.get("market") or "sin mercado"), None
     if b["state"] == "saved" and b.get("pick_id") == pick["id"]:
-        return "Ya está enlazada: apuesta %s." % name
+        return "Ya está enlazada: apuesta %s." % name, None
     if b["state"] == "saved":
         who = (db.tipster(b["tipster_id"]) or {}).get("name", "?")
         if b["tipster_id"] == pick["tipster_id"]:
-            return "La apuesta %s ya está guardada con %s, con otro pick suyo." % (name, who)
-        return "La apuesta %s está guardada con %s, y otro pick encaja igual o mejor." % (name, who)
+            return "La apuesta %s ya está guardada con %s, con otro pick suyo." % (name, who), None
+        return "La apuesta %s está guardada con %s, y otro pick encaja igual o mejor. Si es de este, guárdala con el botón." % (name, who), b
     if b["state"] == db.OUTSIDE:
-        return "La apuesta %s está en OddsHub (viene de su CSV): no se cambia sola." % name
-    return "La apuesta %s encaja, pero otro pick de otro tipster encaja igual de bien: elige tú en Por guardar." % name
+        return "La apuesta %s está como OddsHub (de su CSV). Si es de este pick, guárdala con el botón." % name, b
+    return "La apuesta %s encaja, pero otro pick de otro tipster encaja igual de bien. Si es de este, guárdala con el botón." % name, b
 
 
 def stamp(user_id, bet_ids):
