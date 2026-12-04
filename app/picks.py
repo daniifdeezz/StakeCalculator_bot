@@ -724,7 +724,34 @@ def suggestions(user_id, bets):
                         "doubt": False}
         tops[b["id"]] = (top[0], top[2])
     _doubts(user_id, bets, times, out, tops, picks)
+    _covers(user_id, bets, out)
     return out
+
+
+def _covers(user_id, bets, out):
+    """A bet that, with another one of the same pick, makes up that pick's
+    bet exactly is the pick's too: "Betis sin empate" placed as Betis 1X2
+    plus a draw sized to refund it (7.5 @ 2.10 + 3 @ 3.50 = AH 0 @ 1.50).
+    The draw alone looks like another market; together they are the pick."""
+    from .equivalence import fit
+    byid = {b["id"]: b for b in bets}
+    for bid, s in out.items():
+        if s["sure"] or not s.get("pick_id"):
+            continue
+        b = byid.get(bid)
+        if not b or b.get("odds") is None or b.get("stake") is None:
+            continue
+        mates = [byid[i] for i, o in out.items() if i != bid and o["sure"] and o.get("pick_id") == s["pick_id"]]
+        mates += [m for m in db.bets_where(user_id, "pick_id=? AND state='saved'", (s["pick_id"],))
+                  if m["id"] != bid and m["id"] not in byid]
+        for m in mates:
+            if m.get("odds") is None or m.get("stake") is None:
+                continue
+            f = fit([m, b])
+            if f and f.exact and f.side == m.get("team_side"):
+                s.update(tipster_id=m.get("tipster_id") or s["tipster_id"], sure=True, other_market=False,
+                         doubt=False, others=[m.get("tipster_id") or s["tipster_id"]], covers=m["id"])
+                break
 
 
 def _kind(b, p):

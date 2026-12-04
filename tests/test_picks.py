@@ -1307,3 +1307,30 @@ def test_pick_prefix_with_new_two_word_tipster(fresh_db, monkeypatch):
     asyncio.run(bot._save_manual_pick(None, msg, "sus tg asia lions -2.5", [], ""))
     p = db.recent_picks(UID)[0]
     assert db.tipster(p["tipster_id"])["name"] == "sus tg"
+
+
+def test_a_draw_that_makes_up_a_draw_no_bet_pick_is_the_picks(fresh_db):
+    """"Betis sin empate" placed as Betis 1X2 7.5 @ 2.10 + draw 3 @ 3.50 (= AH 0 @ 1.50):
+    the draw is the pick's too, and both are joined."""
+    pick("Pepe", "PEPE", "2026-12-04 15:20", {"home": "Betis", "away": "Sevilla", "market": "Betis sin empate",
+                                             "line": 0, "odds": 1.5, "sport": "Football", "date": None})
+    base = dict(event="Betis vs Sevilla", home="Betis", away="Sevilla", market_type="MATCH_1X2", line=None,
+                home_handicap=None, placed_at="2026-12-04 15:40")
+    home = draft(**base, market_raw="1X2 - Betis", selection="Betis", team_side="home", odds=2.1, stake=7.5)
+    draw = draft(**base, market_raw="1X2 - Empate", selection="Empate", team_side="draw", odds=3.5, stake=3)
+    tid = picks.tipster_named(UID, "Pepe")
+    got = picks.suggestions(UID, [home, draw])
+    assert got[home["id"]]["sure"] and got[draw["id"]]["sure"] and got[draw["id"]]["tipster_id"] == tid
+    ids = db.save_batch(UID, home["batch_id"], tid) + db.save_batch(UID, draw["batch_id"], tid)
+    (f, legs), = service.suggest_groups(UID, ids)
+    assert (f.side, f.line, f.odds, f.stake, f.exact) == ("home", 0.0, 1.5, 10.5, True)
+
+
+def test_a_draw_that_does_not_refund_is_not_taken_for_the_pick(fresh_db):
+    pick("Pepe", "PEPE", "2026-12-04 15:20", {"home": "Betis", "away": "Sevilla", "market": "Betis sin empate",
+                                             "line": 0, "odds": 1.5, "sport": "Football", "date": None})
+    base = dict(event="Betis vs Sevilla", home="Betis", away="Sevilla", market_type="MATCH_1X2", line=None,
+                home_handicap=None, placed_at="2026-12-04 15:40")
+    home = draft(**base, market_raw="1X2 - Betis", selection="Betis", team_side="home", odds=2.1, stake=7.5)
+    draw = draft(**base, market_raw="1X2 - Empate", selection="Empate", team_side="draw", odds=3.5, stake=10)
+    assert not picks.suggestions(UID, [home, draw])[draw["id"]]["sure"]
