@@ -25,6 +25,38 @@
   // Unit value: OddsHub's "1 unit is worth", else the popup's (fallback).
   const unitValue = () => (plan.unitValue > 0 ? plan.unitValue : cfg.unitValue);
   const currency = () => (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency);
+  // The unit's money when a bet was placed: an open bet placed at 6 €/u is
+  // still 6 € a unit after the unit goes up to 7 (as in "Casas y saldos":
+  // the changes typed there, then the ones seen in OddsHub's staking plan).
+  const DEFAULT_TIMELINE = [{ from: '2026-11-10 00:00', eur: 5 }, { from: '2026-11-21 08:00', eur: 6 }];
+  const unitLog = { history: [], timeline: null };
+  try {
+    chrome.storage.local.get(['unitHistory', 'unitTimeline'], (o) => {
+      unitLog.history = o.unitHistory || []; unitLog.timeline = o.unitTimeline || null;
+    });
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area !== 'local') return;
+      if (ch.unitHistory) unitLog.history = ch.unitHistory.newValue || [];
+      if (ch.unitTimeline) unitLog.timeline = ch.unitTimeline.newValue || null;
+    });
+  } catch (e) { /* orphaned */ }
+  const p2 = (n) => String(n).padStart(2, '0');
+  const minuteOf = (d) => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  function unitAt(placed) {             // placed: "YYYY-MM-DD HH:MM"; unknown -> today's unit
+    const now = unitValue();
+    if (!placed || !(now > 0)) return now;
+    const manual = [...(unitLog.timeline || DEFAULT_TIMELINE)].sort((a, b) => a.from.localeCompare(b.from));
+    const lastFrom = manual.length ? manual[manual.length - 1].from : '';
+    const seen = unitLog.history.slice(1)         // the first entry is the first read, not a change
+      .map((x) => ({ from: minuteOf(new Date(x.ts)), eur: x.unit })).filter((x) => x.from > lastFrom);
+    let v = now;
+    for (const e of [...manual, ...seen]) if (e.from <= placed && e.eur > 0) v = e.eur;
+    return v;
+  }
+  const placedOf = (cell) => {
+    const el = cell ? [...cell.querySelectorAll('[title]')].find((e) => /placed/i.test(e.textContent)) : null;
+    return placedKey(el && el.getAttribute('title'));
+  };
 
   // text node -> { original, written, key }
   const touched = new Map();
@@ -796,8 +828,8 @@
       const placed = placedKey(placedEl && placedEl.getAttribute('title'));
       const result = (cells[iRes].textContent || '').replace(/[▾\s]+/g, ' ').trim().toLowerCase();
       if (/pending|pendiente/.test(result)) {
-        const b = open[book] || (open[book] = { units: 0, n: 0 });
-        b.units += units; b.n += 1; openN += 1; openU += units;
+        const b = open[book] || (open[book] = { units: 0, n: 0, eur: 0 });
+        b.units += units; b.n += 1; b.eur += units * unitAt(placed); openN += 1; openU += units;
       }
       if (!book || !event || !placed) continue;
       let pl = null;
@@ -836,11 +868,12 @@
       const iBook = heads.indexOf('book');
       const iStake = heads.indexOf('stake');
       const iRes = heads.indexOf('result');
+      const iBetCol = heads.indexOf('bet');
       if (iBook < 0 || iStake < 0) continue;
       if (iRes >= 0 && heads.indexOf('match') >= 0 && heads.indexOf('bet') >= 0) collectBets(table, heads);
 
       const per = new Map();
-      let count = 0, total = 0;
+      let count = 0, total = 0, totalEur = 0;
       for (const tr of table.querySelectorAll('tbody tr')) {
         const cells = tr.children;
         if (cells.length <= Math.max(iBook, iStake, iRes)) continue;
@@ -849,9 +882,10 @@
         if (!m) continue;
         const units = parseNum(m[1]);
         const book = cells[iBook].textContent.trim() || '?';
-        const b = per.get(book) || { units: 0, n: 0 };
-        b.units += units; b.n += 1; per.set(book, b);
-        total += units; count += 1;
+        const eur = units * unitAt(iBetCol >= 0 ? placedOf(cells[iBetCol]) : null);  // at the unit it was placed at
+        const b = per.get(book) || { units: 0, n: 0, eur: 0 };
+        b.units += units; b.n += 1; b.eur += eur; per.set(book, b);
+        total += units; totalEur += eur; count += 1;
       }
 
       let bar = table.previousElementSibling;
@@ -859,10 +893,10 @@
       if (!count) { if (bar) bar.remove(); continue; }
 
       const uv = unitValue();
-      const fmtLine = (units, n) => fmt(units, '.', 2) + 'u' + (uv > 0 ? ' · ' + fmt(units * uv, '.', 2) + currency() : '') + ' (' + n + ')';
+      const fmtLine = (units, n, eur) => fmt(units, '.', 2) + 'u' + (uv > 0 ? ' · ' + fmt(eur, '.', 2) + currency() : '') + ' (' + n + ')';
       const items = [...per.entries()].sort((a, b) => b[1].units - a[1].units)
-        .map(([book, b]) => [book, fmtLine(b.units, b.n)]);
-      const key = JSON.stringify([items, fmtLine(total, count)]);
+        .map(([book, b]) => [book, fmtLine(b.units, b.n, b.eur)]);
+      const key = JSON.stringify([items, fmtLine(total, count, totalEur)]);
       if (bar && bar.dataset.key === key) continue;
 
       if (!bar) {
@@ -887,7 +921,7 @@
         bar.appendChild(chip);
       }
       const tot = document.createElement('span');
-      tot.textContent = 'Total ' + fmtLine(total, count);
+      tot.textContent = 'Total ' + fmtLine(total, count, totalEur);
       tot.style.cssText = 'font-weight:600;margin-left:auto;';
       bar.appendChild(tot);
     }

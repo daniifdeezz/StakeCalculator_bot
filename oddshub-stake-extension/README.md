@@ -33,7 +33,10 @@ Encima de la tabla de apuestas de My Bets aparece lo que tienes pendiente en
 cada casa y el total, en unidades y en dinero:
 `Retabet ES 7.2u · 36€ (5) · Winamax ES 1.1u · 5.5€ (1) · Total 8.3u · 41.5€ (6)`.
 Se actualiza solo al resolverse o borrarse apuestas. Cuenta las filas que
-OddsHub tiene cargadas en la tabla.
+OddsHub tiene cargadas en la tabla. El dinero de cada apuesta va a la unidad que
+había cuando la hiciste (su hora «placed»): si subes de 6 a 7 €/u, las que
+ya estaban abiertas siguen contando a 6 €. Lo mismo en Casas y saldos («En
+apuestas» sin escribir y la propuesta de reparto).
 
 ## Tarjeta con la apuesta en la casa
 Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página

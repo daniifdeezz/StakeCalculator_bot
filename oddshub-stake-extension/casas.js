@@ -222,6 +222,9 @@ function bookStats() {
     const names = [...s.aliases];
     const openName = names.find((n) => open[n]);
     s.open = openName ? names.reduce((a, n) => a + (open[n] ? open[n].units : 0), 0) : st.openByBook ? 0 : s.pendingHist;
+    // their money at the unit each was placed at (saved by content.js); older saves: today's unit
+    s.openEur = openName && names.every((n) => !open[n] || open[n].eur != null)
+      ? names.reduce((a, n) => a + (open[n] ? open[n].eur : 0), 0) : null;
     // Value typed under any of the row's names: the most recent one.
     const typedOf = (vals, meta) => {
       let best = null;
@@ -266,7 +269,7 @@ function proposal(books, extra = 0) {
   // Money in open bets as the "En apuestas" total counts it: what you typed,
   // or else the open bets OddsHub shows at today's unit.
   const typed = books.some((b) => b.inBets != null);
-  const held = (b) => b.balance + (typed ? (b.inBets || 0) : (b.open || 0) * uv);
+  const held = (b) => b.balance + (typed ? (b.inBets || 0) : b.openEur != null ? b.openEur : (b.open || 0) * uv);
   const cash = withBal.reduce((a, b) => a + b.balance, 0);
   // extra: money about to be deposited, shared out as if it were already in.
   const total = withBal.reduce((a, b) => a + held(b), 0) + extra;
@@ -885,7 +888,7 @@ function inBetsTotal(books) {
   const uv = unitValue();
   const eur = entered
     ? books.reduce((a, b) => a + (b.inBets || 0), 0)
-    : books.reduce((a, b) => a + (b.open || 0), 0) * uv;
+    : books.reduce((a, b) => a + (b.openEur != null ? b.openEur : (b.open || 0) * uv), 0);
   return { entered, eur };
 }
 
