@@ -192,5 +192,33 @@ def fixture_orientation(a, b):
     return 0
 
 
+def _shares_word(x, y):
+    """The same kind of side (not reserves, women, youth) and a word of its
+    own in common: 'Broncos' in 'WSV Broncos' / 'Wipptal Broncos Weihenstephan'."""
+    qa, a = team_key(x)
+    qb, b = team_key(y)
+    return bool(a and b and qa == qb and any(len(t) >= 4 and not t.isdigit() and any(_token_match(t, u) for u in b) for t in a))
+
+
+def loose_orientation(a, b):
+    """fixture_orientation, or else: one team is the same and the other shares
+    a word of its own. Only for bets already alike in everything else (casa,
+    odds, market, a few hours apart): a team plays one match a day, so with
+    the rival the same, 'Broncos' is enough. Never to tell matches apart in
+    general ('Manchester United' / 'Manchester City')."""
+    o = fixture_orientation(a, b)
+    if o:
+        return o
+    ha, aa = teams_of(a)
+    hb, ab = teams_of(b)
+    if not (ha and aa and hb and ab):
+        return 0
+    if (same_team(ha, hb) and _shares_word(aa, ab)) or (same_team(aa, ab) and _shares_word(ha, hb)):
+        return 1
+    if (same_team(ha, ab) and _shares_word(aa, hb)) or (same_team(aa, hb) and _shares_word(ha, ab)):
+        return -1
+    return 0
+
+
 def same_match(a, b):
     return fixture_orientation(a, b) != 0

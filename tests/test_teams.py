@@ -68,3 +68,13 @@ def test_a_list_names_teams_of_other_matches():
 
 def test_apejes_still_half_alike():
     assert picks.same_fixture(m("Victoria United", "Apejes de Mfou"), m("Victoria Utd Limbe", "APEJES Academy")) == 1
+
+
+def test_loose_orientation_one_word_with_the_rival_equal():
+    from app.matching import loose_orientation
+    assert loose_orientation(m("HC Broncos", "EK Zeller Eisbaren"), m("Wipptal Broncos Weihenstephan", "EK Die Zeller Eisbären")) == 1
+    assert loose_orientation(m("EK Zeller Eisbaren", "HC Broncos"), m("Wipptal Broncos Weihenstephan", "EK Die Zeller Eisbären")) == -1
+    # the rival differs too: not the same match
+    assert loose_orientation(m("HC Broncos", "Bolzano"), m("Wipptal Broncos Weihenstephan", "EK Die Zeller Eisbären")) == 0
+    # another side of the club is still another team
+    assert loose_orientation(m("Ajax", "PSV"), m("Jong Ajax", "PSV")) == 0

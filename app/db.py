@@ -416,7 +416,7 @@ def find_unit_twin(user_id, b, state, exclude=()):
     line and bookmaker, odds within 5 % (the price moves between tracking and
     placing) and placed within 12 hours: the closest one wins."""
     from datetime import timedelta
-    from .matching import fixture_orientation
+    from .matching import loose_orientation
     wb = _when(b)
     if not wb or not b.get("odds") or not (b.get("event") or b.get("home")):
         return None
@@ -427,7 +427,7 @@ def find_unit_twin(user_id, b, state, exclude=()):
             continue
         if b.get("ticket_id") and row.get("ticket_id"):
             continue                                   # both referenced: find_existing decided
-        if fixture_orientation(b, row) != 1:
+        if loose_orientation(b, row) != 1:
             continue
         mb, mr = b.get("market_type"), row.get("market_type")
         if _FAMILY.get(mb, mb) != _FAMILY.get(mr, mr) and "OTHER" not in (mb, mr):
