@@ -626,7 +626,9 @@
       buttons([reportButton(r.sig), ["Cerrar", closePanel]]);
       return;
     }
-    const newOnly = !known ? "" : " Nuevas o resueltas desde tu última copia (" + markWhen(known) + ")"
+    const newOnly = known === null ? " Era la primera copia en esta web: he copiado las " + r.done + " más recientes y desde ahora me acuerdo."
+        + " Si había más sin copiar debajo, cópialas una vez con «Empezar» (Desde la nº " + (end + 1) + ")."
+      : !known ? "" : " Nuevas o resueltas desde tu última copia (" + markWhen(known) + ")"
       + (r.skipped ? "; me salto " + r.skipped + " que ya tenías" : "") + "."
       + (r.stopAt ? "" : " ⚠️ No he llegado a las que ya copiaste: puede haber más abajo.");
     const warn = r.opened < r.done ? " ⚠️ " + (r.done - r.opened) + " sin abrir" + (r.error ? " (" + r.error + ")" : "") + "."
