@@ -102,8 +102,11 @@ function toBetAnalytix(text, opts) {
     if (opts.month && baMonth(shownDate) !== opts.month) continue;
     if (!state) { skipped.unknown++; continue; }
     if (state === 'P' && !opts.pending) { skipped.pending++; continue; }
-    const key = d.toISOString().slice(0, 16) + '|' + get(r, 'event') + '|' + get(r, 'market') + '|' + get(r, 'selection') + '|' + get(r, 'line');
-    if (state !== 'P' && opts.done && opts.done.has(key)) { skipped.done++; continue; }
+    // The casa and the odds too: the same bet at two casas in the same minute
+    // is two bets. Keys written before (without them) still count as done.
+    const oldKey = d.toISOString().slice(0, 16) + '|' + get(r, 'event') + '|' + get(r, 'market') + '|' + get(r, 'selection') + '|' + get(r, 'line');
+    const key = oldKey + '|' + get(r, 'bookmaker') + '|' + odds.toFixed(3);
+    if (state !== 'P' && opts.done && (opts.done.has(key) || opts.done.has(oldKey))) { skipped.done++; continue; }
     const event = get(r, 'event');
     const [home, away] = event.split(/\s+(?:v|vs\.?)\s+/i);
     const label0 = baLabel(get(r, 'market'), get(r, 'selection'), get(r, 'line'), home || '', away || '');

@@ -1321,6 +1321,7 @@
     }
     drawCardsFrame();
   }
+  let cardsLoop = false;
   function hideCardsFrame() {
     cardsEls = null;
     if (cardsFrame) cardsFrame.host.style.display = 'none';
@@ -1334,7 +1335,14 @@
       root.innerHTML = '<style>.f{position:fixed;border:2px solid #3b82f6;border-radius:6px;box-shadow:0 0 0 4px rgba(59,130,246,.25);pointer-events:none}.f.o{border-color:#3ecf8e;box-shadow:0 0 0 4px rgba(62,207,142,.3)}</style><div class="f h"></div><div class="f o"></div>';
       cardsFrame = { host, h: root.querySelector('.h'), o: root.querySelector('.o') };
       document.documentElement.append(host);
-      const loop = () => { if (cardsEls) place(); requestAnimationFrame(loop); };
+    }
+    if (!cardsLoop) {                    // follows the cards while they are shown, then stops
+      cardsLoop = true;
+      const loop = () => {
+        if (!cardsEls || !cardsEls.head.isConnected) { cardsLoop = false; return; }
+        place();
+        requestAnimationFrame(loop);
+      };
       requestAnimationFrame(loop);
     }
     if (!cardsFrame.host.isConnected) document.documentElement.append(cardsFrame.host);

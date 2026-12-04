@@ -116,11 +116,14 @@ chrome.storage.onChanged.addListener((ch, area) => {
 // copy the user started from the popup).
 const debugged = new Set();
 chrome.debugger.onDetach.addListener((src) => debugged.delete(src.tabId));
+chrome.tabs.onRemoved.addListener((tabId) => debugged.delete(tabId));
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const tabId = sender.tab && sender.tab.id;
   if (!msg || !tabId) return;
   if (msg.trustedDone) {
-    if (debugged.has(tabId)) chrome.debugger.detach({ tabId }).catch(() => {});
+    // Always: if Chrome restarted this worker during the copy, the list of
+    // attached tabs is empty but the "being debugged" bar is still there.
+    chrome.debugger.detach({ tabId }).catch(() => {});
     debugged.delete(tabId);
     return;
   }
@@ -128,7 +131,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     try {
       if (!debugged.has(tabId)) {
-        await chrome.debugger.attach({ tabId }, '1.3');
+        try { await chrome.debugger.attach({ tabId }, '1.3'); } catch (e) {
+          // still attached from before this worker restarted: use it
+          if (!/already attached/i.test(String((e && e.message) || e))) throw e;
+        }
         debugged.add(tabId);
       }
       const { x, y } = msg.trustedClick || msg.trustedWheel;

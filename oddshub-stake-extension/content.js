@@ -694,7 +694,7 @@
     if (!r || rKey === appliedReading || Date.now() - r.ts > READING_MAX_AGE) return false;
     if (!ctx || !ctx.oddsInput) { fillNote('Track abierto pero sin campo de cuota reconocible'); return false; }
     if (!(ctx.fair > 1)) { fillNote('Track abierto pero no encuentro su "fair"'); return false; }
-    if (Math.abs(ctx.fair - r.fair) > 0.006) {
+    if (Math.abs(ctx.fair - r.fair) > Math.max(0.006, 0.01 * r.fair)) {
       fillNote('el Track abierto es de otra apuesta (fair ' + ctx.fair + ', la lectura es de fair ' + r.fair + ')');
       return false;
     }
@@ -752,6 +752,7 @@
     let changed = false;
     const open = {};
     let openN = 0, openU = 0;
+    const seen = new Set();
     for (const tr of table.querySelectorAll('tbody tr')) {
       const cells = tr.children;
       if (cells.length <= Math.max(iMatch, iBet, iBook, iStake, iRes)) continue;
@@ -774,7 +775,11 @@
         const pm = cells[iPL].textContent.match(/([+\-−]?\d+(?:[.,]\d+)?)\s*u\b/i);
         if (pm) pl = parseNum(pm[1].replace('−', '-'));
       }
-      const key = book + '|' + event + '|' + placed;
+      // two bets of the same match and casa in the same minute: "key|2"…
+      const base = book + '|' + event + '|' + placed;
+      let key = base;
+      for (let i = 2; seen.has(key); i++) key = base + '|' + i;
+      seen.add(key);
       const rec = { book, event, placed, units, result, pl };
       if (JSON.stringify(liveHist[key]) !== JSON.stringify(rec)) { liveHist[key] = rec; changed = true; }
     }

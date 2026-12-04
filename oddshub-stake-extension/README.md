@@ -78,7 +78,9 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
 - **Valor frente al cierre:** debajo de la gráfica, por casa y en el mismo
   periodo y unidad: apuestas con cierre, CLV (tu cuota frente al "Closing Fair"
   sin margen, por unidad apostada; verde desde 3 %), lo esperado según el
-  cierre, lo real y la diferencia (suerte).
+  cierre, lo real y la diferencia (suerte). Las nulas cuentan en el CLV (la
+  cuota era buena o no) pero no en lo esperado ni en la suerte: devolvieron el
+  dinero y no podían ganar nada.
 - **Saldos sin actualizar:** encima de la tabla salen en naranja las casas
   activas cuyo efectivo o en apuestas lleva más de 24 h sin leerse ni
   escribirse, y bajo cada casilla el "actualizado hace…" se pone naranja.

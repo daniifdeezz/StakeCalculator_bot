@@ -99,7 +99,7 @@ function importCSV(text) {
     const pl = iPL >= 0 && r[iPL] !== '' ? num(r[iPL]) : null;
     const odds = iOdds >= 0 ? num(r[iOdds]) : NaN;
     const closeFair = iCF >= 0 && r[iCF] !== '' ? num(r[iCF]) : NaN;
-    out[book + '|' + event + '|' + placed] = { book, event, placed, units, result, pl,
+    out[freeKey(out, book + '|' + event + '|' + placed)] = { book, event, placed, units, result, pl,
       odds: odds > 1 ? odds : null, closeFair: closeFair > 1 ? closeFair : null };
   }
   return out;
@@ -107,11 +107,34 @@ function importCSV(text) {
 
 // ---------- model ----------
 
+// Two bets of the same match and casa placed in the same minute (a ladder):
+// the second is "key|2", the third "key|3"…
+function freeKey(obj, base) {
+  let k = base;
+  for (let i = 2; obj[k]; i++) k = base + '|' + i;
+  return k;
+}
+
 function allBets() {
   // CSV first; rows seen in My Bets add what the CSV does not have and update results.
   const m = { ...(st.csvHistory || {}) };
+  // The CSV and My Bets may number bets of the same minute in another order:
+  // a row seen in My Bets goes with the CSV bet of the same match, casa,
+  // minute and stake.
+  const byBase = new Map();
+  for (const [k, v] of Object.entries(m)) {
+    const base = v.book + '|' + v.event + '|' + v.placed;
+    if (!byBase.has(base)) byBase.set(base, []);
+    byBase.get(base).push(k);
+  }
+  const used = new Set();
   for (const [k, v] of Object.entries(st.liveHistory || {})) {
-    m[k] = m[k] ? { ...m[k], result: v.result || m[k].result, pl: v.pl != null ? v.pl : m[k].pl } : v;
+    const cands = (byBase.get(v.book + '|' + v.event + '|' + v.placed) || []).filter((c) => !used.has(c));
+    const hit = cands.find((c) => m[c].units === v.units) || (cands.length === 1 ? cands[0] : null);
+    if (hit) {
+      used.add(hit);
+      m[hit] = { ...m[hit], result: v.result || m[hit].result, pl: v.pl != null ? v.pl : m[hit].pl };
+    } else m[freeKey(m, k)] = v;
   }
   return Object.values(m).map((b) => ({ ...b, date: keyDate(b.placed) })).filter((b) => b.date);
 }
@@ -240,7 +263,10 @@ function proposal(books, extra = 0) {
   if (!withBal.length) return { error: 'Escribe el efectivo de tus casas para ver la propuesta.' };
   const active = books.filter((b) => b.active && b.balance != null);
   if (!active.length) return { error: 'Marca como activa al menos una casa con saldo.' };
-  const held = (b) => b.balance + (b.inBets || 0);
+  // Money in open bets as the "En apuestas" total counts it: what you typed,
+  // or else the open bets OddsHub shows at today's unit.
+  const typed = books.some((b) => b.inBets != null);
+  const held = (b) => b.balance + (typed ? (b.inBets || 0) : (b.open || 0) * uv);
   const cash = withBal.reduce((a, b) => a + b.balance, 0);
   // extra: money about to be deposited, shared out as if it were already in.
   const total = withBal.reduce((a, b) => a + held(b), 0) + extra;
@@ -576,25 +602,34 @@ function renderChart() {
 // CLV: how much better your odds were than the closing no-vig price, per unit
 // staked. Expected: what the close says you should have won; the gap to what
 // you did win is luck.
+const isVoid = (b) => /void|refund|push|cancel/.test(b.result || '');
 function renderClv(bets, val, seriesOf, names, unit) {
   const box = $('clv');
   const by = new Map();
   const add = (k, b) => {
-    if (!by.has(k)) by.set(k, { k, n: 0, nc: 0, staked: 0, stakedC: 0, exp: 0, act: 0, actC: 0 });
+    if (!by.has(k)) by.set(k, { k, n: 0, nc: 0, staked: 0, stakedC: 0, clv: 0, exp: 0, act: 0, actC: 0 });
     const x = by.get(k);
     const per = unit === 'eur' ? unitAt(b.date) : 1; // money of one unit at that date
     x.n++; x.staked += b.units * per;
     if (b.odds && b.closeFair) {
+      // CLV %: whether the price was good, also for bets that ended void.
       x.nc++; x.stakedC += b.units * per;
-      x.exp += b.units * per * (b.odds / b.closeFair - 1);
-      x.actC += val(b);
+      x.clv += b.units * per * (b.odds / b.closeFair - 1);
+      // Expected vs won: odds / close − 1 is what a bet is worth once it is
+      // settled. A void one (a push, a postponed match) gave its stake back
+      // and could not win anything: counting its expected value would show
+      // bad luck that is not there. Same as luckCheck().
+      if (!isVoid(b)) {
+        x.exp += b.units * per * (b.odds / b.closeFair - 1);
+        x.actC += val(b);
+      }
     }
   };
   for (const b of bets) { add(bookKey(b.book), b); add('', b); }
   const total = by.get(''); by.delete('');
   if (!total || !total.nc) { box.innerHTML = '<p class="small">Sin cuotas de cierre en este periodo (vienen en el CSV de OddsHub, "Closing Fair").</p>'; return; }
   const fmt = (v) => (v >= 0 ? '+' : '') + (unit === 'eur' ? fmtM(v) : fmtU(v));
-  const pct = (x) => x.stakedC > 0 ? (x.exp / x.stakedC) * 100 : null;
+  const pct = (x) => x.stakedC > 0 ? (x.clv / x.stakedC) * 100 : null;
   const row = (x, name, color) => {
     const c = pct(x), luck = x.actC - x.exp;
     return '<tr' + (color ? '' : ' class="tot"') + '><td>' + (color ? '<span class="sw" style="background:' + color + '"></span>' : '') + esc(name) + '</td>' +
