@@ -257,10 +257,13 @@ la tarjeta de la apuesta lo avisa en naranja.
 Para "Over 5.5 Bookings" PokerStars usa "MÁS/MENOS DE 5.5 PUNTOS POR TARJETAS
 (MÁX. 2 POR JUGADOR)", y para un equipo "EQUIPO 1: …" (local) o "EQUIPO 2: …"
 (visitante). Al llegar desde OddsHub con una apuesta de tarjetas, la tarjeta te
-dice qué mercado buscar; escribe «tarjetas» en el buscador del partido y la
-extensión baja hasta ese mercado y lo marca en azul, con la opción Más o Menos
-en verde. No pulsa ni cambia nada de la página; el botón **Ir** te vuelve a
-llevar.
+dice qué mercado buscar y deja copiada la palabra «tarjetas» (una vez por
+apuesta; también hay un botón **Copiar «tarjetas»**). Pégala en el buscador del
+partido y la extensión baja hasta ese mercado y lo marca en azul, con la opción
+Más o Menos en verde. Cuando pulsas una opción de ese mercado, la página sube
+sola hasta el boleto, donde se pone el importe (si no encuentra el boleto, sube
+arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botón
+**Ir** te vuelve a llevar al mercado.
 
 ## Retabet, PokerStars, Betfair y Luckia: cuota real y stake al portapapeles
 1. En OddsHub pulsa el enlace de la casa (en la fila o en "Open … ES" de

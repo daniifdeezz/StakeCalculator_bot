@@ -1242,8 +1242,22 @@
           again.addEventListener('click', () => { cardsScrolledFor = null; });
           ov.el.cards.append(again);
         } else {
-          ov.el.cards.append('Escribe «tarjetas» en el buscador del partido y te llevo a ', b1, ' → ', b2);
+          ov.el.cards.append('Pega «tarjetas» en el buscador del partido (ya copiado) y te llevo a ', b1, ' → ', b2);
+          const cp = document.createElement('button'); cp.textContent = 'Copiar «tarjetas»';
+          cp.title = 'Copiar para pegar en el buscador del partido';
+          cp.addEventListener('click', () => copyCardsWord(cp));
+          ov.el.cards.append(cp);
         }
+      }
+      // Copied once per bet (kept across reloads), so it never replaces the
+      // stake copied after the selection is added.
+      if (!found && cardsCopiedFor !== p.ts) {
+        cardsCopiedFor = p.ts;
+        chrome.storage.local.get('cardsCopied', (o) => {
+          if (o.cardsCopied === p.ts) return;
+          chrome.storage.local.set({ cardsCopied: p.ts });
+          copyCardsWord(null);
+        });
       }
     }
     updateCalc();
@@ -1441,7 +1455,15 @@
   }
   const fairFor = (p) => { const r = houseRule(p); return (r && r.fair) || p.fair; };
 
-  let cardsFoundTs = 0, cardsScrolledFor = null, cardsFrame = null, cardsEls = null;
+  let cardsFoundTs = 0, cardsScrolledFor = null, cardsFrame = null, cardsEls = null, cardsCopiedFor = null;
+  function copyCardsWord(btn) {
+    chrome.runtime.sendMessage({ type: 'copyText', text: 'tarjetas' }, () => {
+      void chrome.runtime.lastError;
+      if (!btn) return;
+      btn.textContent = 'Copiado';
+      setTimeout(() => { btn.textContent = 'Copiar «tarjetas»'; }, 1200);
+    });
+  }
   function findCardsMarket() {
     const ct = cardsTarget(pending);
     if (!ct || !forThisSite(pending) || Date.now() - pending.ts > PENDING_MAX_AGE) { hideCardsFrame(); return; }
@@ -1458,7 +1480,7 @@
     if (!head) { hideCardsFrame(); return; }
     // The option: inside the market's block, the smallest element starting
     // with "Más" / "Menos" (not the title itself).
-    let opt = null;
+    let opt = null, market = null;
     const want = ct.side === 'over' ? /^(MAS|OVER)\b/ : /^(MENOS|UNDER)\b/;
     for (let box = head.parentElement, i = 0; box && i < 6 && !opt; box = box.parentElement, i++) {
       if (plain(box.textContent).length > 600) break;
@@ -1466,8 +1488,9 @@
         .filter((e) => !head.contains(e) && !e.contains(head) && want.test(plain(e.textContent)) && plain(e.textContent).length < 40);
       c.sort((a, b) => a.textContent.length - b.textContent.length);
       opt = c[0] || null;
+      if (opt) market = box;
     }
-    cardsEls = { head, opt };
+    cardsEls = { head, opt, market };
     if (!cardsFoundTs || Date.now() - cardsFoundTs > 1000) {
       cardsFoundTs = Date.now();
       if (window !== window.top) chrome.runtime.sendMessage({ type: 'cardsFound' }, () => void chrome.runtime.lastError);
@@ -1516,6 +1539,52 @@
     }
   }
   if (window === window.top) chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'cardsTop') { cardsFoundTs = Date.now(); renderOverlay(); } });
+
+  // Picking an option of the cards market (Más/Menos) takes you up to the
+  // slip, where the stake goes. It only listens and scrolls: the click is yours.
+  const PICK_RX = /^(MAS|MENOS|OVER|UNDER)\b/;
+  document.addEventListener('click', (e) => {
+    const m = cardsEls && cardsEls.market;
+    if (bookieKey !== 'pokerstars' || !m || !m.isConnected || !m.contains(e.target) || cardsEls.head.contains(e.target)) return;
+    let hit = false;
+    for (let el = e.target; el && el !== m; el = el.parentElement) {
+      const tx = plain(el.textContent);
+      if (tx.length < 40 && PICK_RX.test(tx)) { hit = true; break; }
+    }
+    if (!hit) return;
+    goToSlip(window === window.top);
+    if (window !== window.top) chrome.runtime.sendMessage({ type: 'cardsPicked' }, () => void chrome.runtime.lastError);
+  }, true);
+  if (window === window.top) chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'cardsSlip') goToSlip(true); });
+  function slipInput() {
+    for (const b of document.querySelectorAll(bookie.slipWidget || 'none')) {
+      const ins = b.matches('input') ? [b] : [...b.querySelectorAll('input')];
+      const i = ins.find((x) => /^(text|number|tel|)$/i.test(x.type) && visible(x) && !SKIP_INPUT.test(tagOf(x)));
+      if (i) return i;
+    }
+    return null;
+  }
+  let slipTimer = null;
+  function goToSlip(topFallback) {
+    clearTimeout(slipTimer);
+    const t0 = Date.now();
+    const step = () => {
+      const i = slipInput();
+      if (i) {
+        const r = i.getBoundingClientRect();
+        if (r.top < 0 || r.bottom > innerHeight) i.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return;
+      }
+      // the slip takes a moment to show the new selection
+      if (Date.now() - t0 < 2500) { slipTimer = setTimeout(step, 200); return; }
+      if (!topFallback) return;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      for (let el = cardsEls && cardsEls.head; el && el !== document.body; el = el.parentElement) {
+        if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight) el.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    };
+    slipTimer = setTimeout(step, 300);
+  }
 
   const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true, hideRegBanners: true,
     cardsRule: true, cardsRuleStake: true, houseRules: [], roundEuros: true };

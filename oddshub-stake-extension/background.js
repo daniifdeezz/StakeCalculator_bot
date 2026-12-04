@@ -47,6 +47,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'cardsFound' && sender.tab && sender.frameId) {
     chrome.tabs.sendMessage(sender.tab.id, { type: 'cardsTop' }, { frameId: 0 }, () => void chrome.runtime.lastError);
   }
+  if (msg.type === 'cardsPicked' && sender.tab && sender.frameId) {
+    chrome.tabs.sendMessage(sender.tab.id, { type: 'cardsSlip' }, { frameId: 0 }, () => void chrome.runtime.lastError);
+  }
   if (msg.type === 'pendFrame' && sender.tab && sender.frameId) {
     chrome.tabs.sendMessage(sender.tab.id, { type: 'pendTop', r: msg.r }, { frameId: 0 }, () => void chrome.runtime.lastError);
   }
