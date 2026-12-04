@@ -33,6 +33,16 @@ function badge(text, color, title) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return;
   if (msg.type === 'bookieReading') handleReading(msg.reading);
+  // The stake typed in the slip, for the reading of the same link.
+  if (msg.type === 'bookieStake') {
+    chrome.storage.local.get('bookieReading', ({ bookieReading: r }) => {
+      if (!r || r.pendingTs !== msg.pendingTs || r.betEuros === msg.euros) return;
+      chrome.storage.local.set({ bookieReading: { ...r, betEuros: msg.euros, ts: Date.now() } });
+    });
+  }
+  // "Leer todas" in Casas y saldos: tabs opened here, closed once read.
+  if (msg.type === 'readOpen') { readOpen(msg.urls || []); return; }
+  if ((msg.type === 'readSaved' || msg.type === 'readLogin') && sender.tab) { readDone(sender.tab.id, msg.domain, msg.type === 'readSaved' ? 'ok' : 'login'); return; }
   // Open-bets sum read inside an iframe: hand it to the page's main frame.
   if (msg.type === 'cardsFound' && sender.tab && sender.frameId) {
     chrome.tabs.sendMessage(sender.tab.id, { type: 'cardsTop' }, { frameId: 0 }, () => void chrome.runtime.lastError);
@@ -68,6 +78,37 @@ async function handleReading(r) {
       (copied ? ' copiado' : ' (no se pudo copiar: haz clic en la página de la casa)'));
   }
 }
+
+// ---- Reading balances: one background tab per casa, closed when its cash
+// and open bets are saved. A casa showing its login form keeps its tab (your
+// password manager logs you in; then it reads and closes). Kept in storage:
+// the service worker may restart in between.
+const domainOf = (u) => { try { return new URL(u).hostname.split('.').slice(-2).join('.'); } catch (e) { return ''; } };
+async function readOpen(urls) {
+  const { readTabs = {}, readStatus = {} } = await chrome.storage.local.get(['readTabs', 'readStatus']);
+  for (const url of urls) {
+    const domain = domainOf(url);
+    const tab = await chrome.tabs.create({ url, active: false });
+    readTabs[tab.id] = { domain, ts: Date.now() };
+    readStatus[domain] = { state: 'reading', ts: Date.now() };
+  }
+  await chrome.storage.local.set({ readTabs, readStatus });
+}
+async function readDone(tabId, domain, state) {
+  const { readTabs = {}, readStatus = {} } = await chrome.storage.local.get(['readTabs', 'readStatus']);
+  const mine = readTabs[tabId];
+  if (!mine && state !== 'ok') return;           // a tab you opened yourself: nothing to report
+  readStatus[domain] = { state, ts: Date.now() };
+  if (state === 'ok' && mine) {
+    delete readTabs[tabId];
+    chrome.tabs.remove(tabId).catch(() => {});
+  }
+  await chrome.storage.local.set({ readTabs, readStatus });
+}
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const { readTabs = {} } = await chrome.storage.local.get('readTabs');
+  if (readTabs[tabId]) { delete readTabs[tabId]; chrome.storage.local.set({ readTabs }); }
+});
 
 // After an update (or a reload in chrome://extensions) the scripts in open
 // OddsHub tabs are cut off from the extension. Each time the background

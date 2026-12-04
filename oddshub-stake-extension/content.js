@@ -55,7 +55,7 @@
   // the extension adds it in the rows and in Track bet (rounded to 0.1).
   function money(units, sample) {
     const uv = unitValue();
-    return uv > 0 ? ' · ' + fmt(units * uv, sample, 1) + currency() : '';
+    return uv > 0 ? ' · ' + fmt(units * uv, sample, 2) + currency() : '';
   }
 
   // Decimals OddsHub used for a stake ("1.5" -> 1, "2.95" or "2" -> 2).
@@ -464,7 +464,7 @@
       field.addEventListener('input', () => {
         const amount = parseNum(field.value.trim());
         if (!(unitValue() > 0) || !isFinite(amount) || amount < 0) return;
-        rec.lastUnits = String(parseFloat((amount / unitValue()).toFixed(2)));
+        rec.lastUnits = unitsText(amount / unitValue());
         const sr = stakeRec(input);
         sr.user = rec.lastUnits; // what was really bet: never resized
         sr.ours = null;
@@ -477,10 +477,15 @@
     rec.unit.textContent = currency() + ' apostados';
     rec.field.placeholder = 'dinero';
     // If the stake was changed by the site or by hand, the typed money is stale.
-    if (document.activeElement !== rec.field && rec.lastUnits !== null &&
-        parseNum(input.value) !== parseNum(rec.lastUnits)) {
+    // (OddsHub rounding 1.6667 to 1.67 is not a change: the note says what it keeps.)
+    const kept = parseNum(input.value);
+    if (document.activeElement !== rec.field && rec.lastUnits !== null && Math.abs(kept - parseNum(rec.lastUnits)) > 0.0051) {
       rec.field.value = '';
       rec.lastUnits = null;
+    }
+    const typed = parseNum(rec.field.value);
+    if (rec.lastUnits !== null && isFinite(kept) && isFinite(typed) && Math.abs(kept * unitValue() - typed) >= 0.005) {
+      rec.unit.textContent = currency() + ' apostados (OddsHub guarda ' + fmt(kept, '.', 4) + 'u = ' + fmt(kept * unitValue(), ',', 2) + currency() + ')';
     }
   }
 
@@ -690,7 +695,7 @@
 
   function applyReading(input, ctx) {
     const r = lastReading;
-    const rKey = r && r.pendingTs + '|' + r.odds + '|' + r.units + '|' + r.euros;
+    const rKey = r && r.pendingTs + '|' + r.odds + '|' + r.units + '|' + r.euros + '|' + r.betEuros;
     if (!r || rKey === appliedReading || Date.now() - r.ts > READING_MAX_AGE) return false;
     if (!ctx || !ctx.oddsInput) { fillNote('Track abierto pero sin campo de cuota reconocible'); return false; }
     if (!(ctx.fair > 1)) { fillNote('Track abierto pero no encuentro su "fair"'); return false; }
@@ -703,19 +708,44 @@
       return true;
     }
     appliedReading = rKey;
-    fillNote('rellenado: cuota ' + r.odds + (r.units > 0 ? ', ' + r.units + 'u' : ', sin valor'));
-    if (r.units > 0) {
-      const units = r.euros != null && unitValue() > 0 ? r.euros / unitValue() : r.units;
-      const v = String(parseFloat(units.toFixed(2)));
+    // What you typed in the casa's slip, if it was read; else the amount copied.
+    const bet = r.betEuros > 0 && unitValue() > 0 ? r.betEuros : r.units > 0 ? r.euros : null;
+    fillNote('rellenado: cuota ' + r.odds + (r.betEuros > 0 ? ', ' + r.betEuros + ' del boleto' : r.units > 0 ? ', ' + r.units + 'u' : ', sin valor'));
+    if (bet != null || r.units > 0) {
+      const units = bet != null && unitValue() > 0 ? bet / unitValue() : r.units;
+      const v = unitsText(units);
+      rememberSplit(r, units);
       const sr = stakeRec(input);
       sr.user = v; // the amount really bet: never resized
       sr.ours = null;
       sr.sizing = null;
       setSiteInput(input, v);
       const mf = moneyFields.get(input);
-      if (mf && r.euros != null) { mf.field.value = String(r.euros); mf.lastUnits = v; }
+      if (mf && bet != null) { mf.field.value = String(bet).replace('.', ','); mf.lastUnits = v; }
     }
     return true;
+  }
+
+  // Units for a money amount: 4 decimals, so 10 € at 6 €/u is 1.6667u and
+  // OddsHub shows 10,00 € (with 2 decimals, 1.67u, it showed 10,02 €).
+  function unitsText(units) { return String(parseFloat(units.toFixed(4))); }
+
+  // A bet split between casas: what was put at each casa on this bet (match
+  // and selection), so the next casa's card asks only for the rest.
+  function rememberSplit(r, units) {
+    if (!r.bet || !(units > 0)) return;
+    const key = (String(r.match || '') + '|' + String(r.bet)).toLowerCase().replace(/\s+/g, ' ').trim();
+    try {
+      chrome.storage.local.get('splitPlaced', (o) => {
+        const all = o.splitPlaced || {};
+        const now = Date.now();
+        for (const k of Object.keys(all)) { all[k] = all[k].filter((x) => now - x.ts < 6 * 3600 * 1000); if (!all[k].length) delete all[k]; }
+        const list = (all[key] || []).filter((x) => x.book !== r.name);
+        list.push({ book: r.name, units: parseFloat(units.toFixed(4)), ts: now });
+        all[key] = list;
+        chrome.storage.local.set({ splitPlaced: all });
+      });
+    } catch (e) { /* orphaned */ }
   }
 
   // ---------- My Bets: history and what is in play, for "Casas y saldos" ----------

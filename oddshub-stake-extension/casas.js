@@ -397,6 +397,7 @@ function render() {
     tbl.querySelectorAll('button.del').forEach((btn) => btn.addEventListener('click', onDelete));
     tbl.querySelectorAll('button.read').forEach((btn) => btn.addEventListener('click', () => openToRead([btn.closest('tr').dataset.key], true)));
     const readable = books.filter((b) => b.active && OPEN_BETS_URL[bookKey(b.name)]);
+    renderReadStatus();
     $('readAll').disabled = !readable.length;
     $('readAll').dataset.keys = JSON.stringify(readable.map((b) => bookKey(b.name)));
     // Active casas whose cash or stake in play is more than a day old (or never set).
@@ -927,6 +928,20 @@ function saveTyped(name, field, eur) {
   chrome.storage.local.set({ [field]: map, balancesMeta: meta, inBetsMeta: ibMeta, balancesTs: Date.now() });
 }
 
+// What "Leer todas" did, casa by casa (last 30 minutes).
+function renderReadStatus() {
+  const box = $('readStatus');
+  if (!box) return;
+  const now = Date.now();
+  const rows = Object.entries(st.readStatus || {}).filter(([, v]) => now - v.ts < 30 * 60 * 1000);
+  const name = (d) => d.split('.')[0].replace(/^./, (c) => c.toUpperCase());
+  const by = (s) => rows.filter(([, v]) => v.state === s).map(([d]) => name(d));
+  const ok = by('ok'), login = by('login'), reading = by('reading');
+  box.textContent = [ok.length ? '✓ ' + ok.join(', ') : '', reading.length ? 'leyendo: ' + reading.join(', ') : '',
+    login.length ? 'inicia sesión en: ' + login.join(', ') + ' (la pestaña sigue abierta)' : ''].filter(Boolean).join(' · ');
+  box.className = 'muted' + (login.length ? ' warn' : '');
+}
+
 // Remove a casa from this page (table, chart, proposal). Its typed values go;
 // its bets stay in the history, so it can be brought back.
 // Open the casas' open-bets pages; there the extension saves what it reads
@@ -937,7 +952,9 @@ function openToRead(keys, focus) {
   const urls = keys.map((k) => OPEN_BETS_URL[k]).filter(Boolean).map((u) => u.replace('{hoy}', hoy));
   for (const u of urls) req[new URL(u).hostname.split('.').slice(-2).join('.')] = Date.now();
   chrome.storage.local.set({ readRequest: req }, () => {
-    urls.forEach((url, i) => chrome.tabs.create({ url, active: !!focus && i === 0 }));
+    // "Leer todas": background tabs that close once read; one casa: opened in front
+    if (focus) urls.forEach((url, i) => chrome.tabs.create({ url, active: i === 0 }));
+    else chrome.runtime.sendMessage({ type: 'readOpen', urls });
   });
 }
 $('readAll').addEventListener('click', () => openToRead(JSON.parse($('readAll').dataset.keys || '[]'), false));
@@ -995,7 +1012,7 @@ $('tlAdd').addEventListener('click', () => {
   chrome.storage.local.set({ unitTimeline: list });
 });
 
-const KEYS = ['readRequest', 'baDone', 'removedBooks', 'autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
+const KEYS = ['readStatus', 'readRequest', 'baDone', 'removedBooks', 'autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get([...KEYS, 'manualOnly', 'readOnClick'], (o) => {
     if (!o.manualOnly) return migrateToManual(o);

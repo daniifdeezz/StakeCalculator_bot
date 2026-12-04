@@ -58,6 +58,16 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
 - `–` la minimiza a una pastilla (en el mismo sitio; también se arrastra);
   `×` la cierra para esa apuesta.
 
+- **Lo que apuestas de verdad:** si en el boleto (Retabet, PokerStars, Betfair,
+  Luckia) escribes otro importe que el copiado, la tarjeta lo dice («En el
+  boleto: 7,5 €») y eso es lo que se rellena en el Track de OddsHub, no el
+  importe sugerido. El Track guarda las unidades con 4 decimales, para que
+  10 € a 6 €/u sean 10,00 € en OddsHub (con 2 decimales salían 10,02 €).
+- **Una apuesta repartida entre casas:** lo que ya pusiste en una casa (lo que
+  se rellenó en su Track en las últimas 6 horas) se resta en la siguiente: la
+  tarjeta dice «ya tienes 0,5u en Retabet: esto es lo que falta» y copia solo
+  el resto. Cada parte queda en OddsHub como un Track de su casa, con su cuota.
+
 Funciona en las casas españolas habituales (Winamax, PAF, Betsson, Codere,
 888, LeoVegas, DAZN Bet, Speedybet…). La tarjeta va en un contenedor aislado y
 no lee ni cambia nada de la página de la casa. Se puede desactivar en el icono.
@@ -104,7 +114,12 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
 - **En juego:** lo pendiente en cada casa, leído al abrir My Bets → abiertas.
 - **Leer saldos (nada se lee solo):** el botón **Leer** de cada fila abre la
   página de apuestas abiertas de esa casa, y **Leer todas** abre a la vez las de
-  todas las casas activas. En esas páginas sale abajo a la izquierda "En juego
+  todas las casas activas en segundo plano: cada pestaña se cierra sola en
+  cuanto ha guardado el efectivo y todo lo que hay en juego, y al lado del botón
+  pone qué casas se han leído. Una casa que pide iniciar sesión deja su pestaña
+  abierta y sale en «inicia sesión en…»: entra (tu gestor de contraseñas, p. ej.
+  Bitwarden, rellena los datos) y se lee y se cierra sola. La extensión nunca
+  usa ni guarda contraseñas. En esas páginas sale abajo a la izquierda "En juego
   X € · Saldo Y € · Total Z € [Leer]", y la extensión guarda solo el efectivo y
   lo que hay en juego en cuanto la página se queda quieta (y otra vez si cambia,
   durante 10 minutos). Si entras por tu cuenta, el cuadro sale igual pero solo
