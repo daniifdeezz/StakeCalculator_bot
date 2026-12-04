@@ -179,11 +179,40 @@ def repair_divergence():
             db.update_pick(r["user_id"], r["id"], odds=f["odds"], line=f["line"])
 
 
+def drop_betalert_refs():
+    """BetAlert alerts stored before only their first line counted: the other
+    lines of the same alert (references) stop being picks, unless a bet of
+    yours is linked to one."""
+    with db.conn() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT p.id, p.user_id, p.channel, p.posted_at, p.text FROM picks p JOIN tipsters t ON t.id=p.tipster_id "
+            "WHERE LOWER(t.name)='betalert' AND p.text IS NOT NULL ORDER BY p.id").fetchall()]
+        linked = {r[0] for r in c.execute("SELECT DISTINCT pick_id FROM bets WHERE pick_id IS NOT NULL")}
+    first, n = set(), 0
+    for r in rows:
+        key = (r["user_id"], r["channel"], r["posted_at"], r["text"])
+        if key not in first:
+            first.add(key)
+            continue
+        if r["id"] not in linked:
+            n += db.delete_pick(r["user_id"], r["id"])
+    return n
+
+
+def _is_betalert(tipster_id, channel):
+    name = (db.tipster(tipster_id) or {}).get("name", "") if tipster_id else ""
+    return name.lower() == "betalert" or guess_tipster(channel or "") == "BetAlert"
+
+
 def store(user_id, read, tipster_id, channel, posted_at, text, dated=False):
     """Save the picks read from one message (or list). `read` is what
     extract_picks returned; when it found nothing the message is still kept,
     so it can be matched on its words. Returns the pick ids."""
     ids = []
+    # BetAlert: the first (bold) line is the bet to place; the other lines of
+    # the alert are only references (the other side, other books' prices)
+    if read and len(read) > 1 and _is_betalert(tipster_id, channel):
+        read = read[:1]
     for p in read or [{}]:
         p = fix_divergence(p, text)
         if p.get("odds") is not None and not 1.01 <= p["odds"] <= 1000:
@@ -672,6 +701,37 @@ def market_fit(b, p):
 OTHER_MARKET = -10      # same match, another market: still offered (the market you wanted may not be open)
 
 
+# a player plays several matches in a few days (tennis, darts...): one name is not the match
+INDIVIDUAL = re.compile(r"tennis|tenis|table|darts|dardos|snooker|mma|boxing|boxeo|badminton|esports|chess|golf", re.I)
+ONE_TEAM_GAP = timedelta(hours=12)
+
+
+def _one_team_near(b, p, bt):
+    """0.5 when one team is the same and the other is named another way the
+    names don't tell ('Kachin United FC' / 'Manaw FC'), the bet within 12 hours
+    of the pick, in a team sport: a club plays one match in half a day.
+    Scores below a match with both teams named alike."""
+    if INDIVIDUAL.search((b.get("sport") or "") + " " + (p.get("sport") or "")):
+        return 0
+    bh, ba = teams_of(b)
+    ph, pa = p.get("home"), p.get("away")
+    if not (bh and ba and ph and pa):
+        return 0
+    pt = _parse(p.get("posted_at"))[0]
+    if not (bt and pt) or abs(bt - pt) > ONE_TEAM_GAP:
+        return 0
+    others = [(o, q) for t, u, o, q in ((ph, bh, pa, ba), (pa, ba, ph, bh), (ph, ba, pa, bh), (pa, bh, ph, ba))
+              if same_team(t, u)]
+    if not others:
+        return 0
+    # the other team a word alike but not the same ('Real Madrid' / 'Real Sociedad'):
+    # another club, not another name of the same one
+    o, q = others[0]
+    if any(_token_match(x, y) for x in team_key(o)[1] for y in team_key(q)[1]):
+        return 0
+    return 0.5
+
+
 def candidates(b, picks):
     """[(score, -seconds after the pick, pick)] best first. A pick of the same
     match in another market scores below zero: never taken for sure, but
@@ -681,7 +741,7 @@ def candidates(b, picks):
     for p in picks:
         if not p.get("tipster_id") or not in_window(bt, timed, p):
             continue
-        fx = same_fixture(b, p)
+        fx = same_fixture(b, p) or _one_team_near(b, p, bt)
         if not fx:
             continue
         mf = market_fit(b, p)

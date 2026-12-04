@@ -256,7 +256,11 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
   -0.25/-0.75) y de fechas cercanas: la apuesta de hasta 3 días antes del
   pick a 4 días después (la hora del pick es la del mensaje, y lo puedes
   reenviar o escribir horas después de apostar). Si hay varias, la más
-  cercana en el tiempo. El pick dice el tipster: por el canal del que
+  cercana en el tiempo. Si solo coincide un equipo y el otro tiene un nombre
+  que no se parece en nada (BetAlert «Manaw FC», Winamax «Kachin United FC»),
+  vale si la apuesta es de 12 horas alrededor del pick, en deportes de
+  equipo. En BetAlert el pick es siempre la primera línea (la de negrita); las
+  de debajo son referencia y su cuota no tiene que cuadrar. El pick dice el tipster: por el canal del que
   lo reenvías (Betinum, BetAlert, Gamester se reconocen solos), por el nombre
   que se ve en la captura, o por `pick Betinum`. Si encajan picks de dos
   tipsters, pregunta.

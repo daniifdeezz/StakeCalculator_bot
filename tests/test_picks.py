@@ -1337,3 +1337,34 @@ def test_a_draw_that_does_not_refund_is_not_taken_for_the_pick(fresh_db):
     home = draft(**base, market_raw="1X2 - Betis", selection="Betis", team_side="home", odds=2.1, stake=7.5)
     draw = draft(**base, market_raw="1X2 - Empate", selection="Empate", team_side="draw", odds=3.5, stake=10)
     assert not picks.suggestions(UID, [home, draw])[draw["id"]]["sure"]
+
+
+YARMANYA = dict(event="Yarmanya United vs Kachin United FC", home="Yarmanya United", away="Kachin United FC",
+                market_raw="Total de goles - Más de 5,5", market_type="TOTAL", selection="Más de 5,5",
+                team_side="over", line=5.5, home_handicap=None, odds=2.0, placed_at="2026-12-03 10:33")
+
+
+def test_betalert_first_line_is_the_pick_and_another_name_of_the_rival(fresh_db):
+    """BetAlert: 'Yarmanya United FC vs Manaw FC · Total Over (5.5) @ 1.98' in
+    bold, 'Total Under (5.5) @ 3.15' under it; Winamax calls the rival Kachin
+    United FC and pays 2.0. The first line is the pick, the odds only a reference."""
+    tid = picks.tipster_named(UID, "BetAlert")
+    read = [{"home": "Yarmanya United FC", "away": "Manaw FC", "market": "Total Over (5.5)", "line": 5.5, "odds": 1.98, "sport": "Football"},
+            {"home": "Yarmanya United FC", "away": "Manaw FC", "market": "Total Under (5.5)", "line": 5.5, "odds": 3.15, "sport": "Football"}]
+    ids = picks.store(UID, read, tid, "Betfair Hard", "2026-12-03 10:30", "x")
+    assert len(ids) == 1 and db.get_pick(UID, ids[0])["market"] == "Total Over (5.5)"
+    s = sugg(draft(**YARMANYA))
+    assert s and s["sure"] and s["pick_id"] == ids[0]
+    # a day later it is not that match any more (one team alike is not enough)
+    assert sugg(draft(**dict(YARMANYA, placed_at="2026-12-04 15:00"))) is None
+    # tennis: one player plays every day
+    assert sugg(draft(**dict(YARMANYA, sport="Tennis"))) is None
+
+
+def test_old_betalert_reference_lines_are_dropped(fresh_db):
+    tid = picks.tipster_named(UID, "Gamester")            # stored as two picks by an older version
+    ids = picks.store(UID, [dict(GAMESTER), dict(GAMESTER, market="Número de tiros Más de 29,5")], tid, "c", "2026-12-02 15:22", "alert")
+    with db.conn() as c:
+        c.execute("UPDATE tipsters SET name='BetAlert' WHERE id=?", (tid,))
+    assert picks.drop_betalert_refs() == 1
+    assert db.get_pick(UID, ids[0]) and not db.get_pick(UID, ids[1])

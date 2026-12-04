@@ -27,6 +27,9 @@ async def lifespan(app: FastAPI):
     db.init()
     from . import picks
     picks.repair_divergence()
+    refs = picks.drop_betalert_refs()
+    if refs:
+        log.info("BetAlert reference lines no longer kept as picks: %d", refs)
     unlinked = picks.unlink_wrong_picks()
     if unlinked:
         log.info("Saved bets unlinked from a pick of another market: %d", unlinked)
