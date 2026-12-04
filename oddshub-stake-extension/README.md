@@ -222,7 +222,10 @@ superan en 4 veces sus ganancias» y «El juego es un riesgo», en el recuadro
 nuevo de 4-5 líneas (cada línea puede ser un elemento aparte: se oculta el
 recuadro entero, no línea a línea). En PokerStars quita la franja de arriba
 (`.top-rg-banner`) y la ventana que sale al entrar, y devuelve el scroll a la
-página (su ventana la bloquea mientras está abierta). También cuando el
+página (su ventana la bloquea mientras está abierta). Lo oculto sigue
+oculto aunque la casa lo vuelva a abrir después con su propio estilo
+(PokerStars abre su ventana cuando ya estaba oculta), y el fondo oscuro que
+crea al abrirla también se quita. También cuando el
 aviso de esa ventana es una imagen (el recuadro gris con el texto): se
 reconoce por su texto alternativo o el nombre del archivo, y solo dentro de
 una ventana, nunca una imagen de la página. Nunca esconde lo que sirve para

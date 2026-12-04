@@ -146,8 +146,15 @@
     if (on && !style && document.documentElement) {
       style = document.createElement('style');
       style.textContent = REG_SEL.join(',') + '{display:none!important}' +
-        // a hidden Bootstrap modal (PokerStars' pop-up) must not keep the page locked
-        'html[data-oh-regmodal] body.modal-open{overflow:auto!important;padding-right:0!important}';
+        // What was hidden stays hidden even when the site writes its own style
+        // on it afterwards (PokerStars opens its pop-up with style="display:
+        // block" after it was hidden): a style sheet rule with !important
+        // wins over that.
+        '[data-oh-reg]{display:none!important}' +
+        // a hidden Bootstrap modal (PokerStars' pop-up) must not keep the page
+        // locked, nor leave the dark layer it adds when it opens
+        'html[data-oh-regmodal] body.modal-open{overflow:auto!important;padding-right:0!important}' +
+        'html[data-oh-regmodal] .modal-backdrop{display:none!important}';
       (document.head || document.documentElement).appendChild(style);
     } else if (!on && style) { style.remove(); style = null; }
     if (!on) {
