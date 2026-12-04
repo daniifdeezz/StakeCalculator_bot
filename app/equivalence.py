@@ -181,4 +181,6 @@ def fit_label(f, home="Local", away="Visitante"):
     if f.axis == "total":
         return ("Más de " if f.side == "over" else "Menos de ") + fmt_line(f.line).lstrip("+")
     team = home if f.side == "home" else away
+    if abs(f.line) < 1e-9:
+        return team + " sin empate (DNB)"              # AH 0: the draw refunds
     return team + " AH " + fmt_line(f.line)
