@@ -62,6 +62,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 async function handleReading(r) {
   const evTxt = (r.ev * 100).toFixed(1) + '%';
   chrome.storage.local.set({ bookieReading: r });
+  // Read from the receipt of a bet already placed: the stake goes to OddsHub
+  // as it is, nothing is copied.
+  if (r.placed) {
+    badge('✓', '#1a8f3c', `${r.name}: apuesta hecha a ${r.odds}` + (r.betEuros > 0 ? `, ${r.betEuros} ${r.currency}` : ''));
+    return;
+  }
   // What happened with the automatic copy, shown on the bet card.
   const copyNote = (state, text) => chrome.storage.local.set({ lastCopy: { state, text: text || null, odds: r.odds, pendingTs: r.pendingTs, ts: Date.now() } });
   if (!(r.units > 0)) {

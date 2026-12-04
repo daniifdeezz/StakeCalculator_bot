@@ -70,6 +70,10 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
   boleto: 7,5 €») y eso es lo que se rellena en el Track de OddsHub, no el
   importe sugerido. El Track guarda las unidades con 4 decimales, para que
   10 € a 6 €/u sean 10,00 € en OddsHub (con 2 decimales salían 10,02 €).
+  En Betfair, al hacer la apuesta se lee además el resguardo («Apuesta
+  realizada con éxito»): la cuota y la cantidad apostada que salen ahí son las
+  que pasan a OddsHub («✓ Apuesta hecha: 14 € a 2.3»), aunque escribieras el
+  importe y apostaras tan rápido que la tarjeta no llegara a leerlo.
 - **Una apuesta repartida entre casas:** lo que ya pusiste en una casa (lo que
   se rellenó en su Track en las últimas 6 horas) se resta en la siguiente: la
   tarjeta dice «ya tienes 0,5u en Retabet: esto es lo que falta» y copia solo

@@ -107,6 +107,46 @@
     return sels;
   }
 
+  // Betfair's receipt once the bet is placed ("Apuesta realizada con éxito"):
+  // each selection's "Cuotas" and "Cantidad apostada" are <dt>/<dd> pairs. The
+  // slip's inputs are gone by then, so this is what says the stake and odds
+  // you actually got (a stake typed and placed within a second is never seen
+  // in the input).
+  function betfairReceipt(p) {
+    // a label is a <dt> (or a bare text element) whose value is the next element
+    const dts = [...document.querySelectorAll('dt')];
+    if (!dts.some((e) => /^(apuesta total|cantidad apostada)$/i.test(e.textContent.trim()))) return null;  // cheap: no receipt
+    const label = (re) => {
+      const hit = dts.filter((e) => re.test(e.textContent.trim()));
+      return hit.length ? hit : [...document.querySelectorAll('span, p, div, label')]
+        .filter((e) => !e.childElementCount && re.test(e.textContent.trim()));
+    };
+    const value = (dt) => {
+      const dd = dt.nextElementSibling || (dt.parentElement && dt.parentElement.nextElementSibling);
+      return dd ? parseNum(dd.textContent.replace(/[^\d.,]/g, '')) : NaN;
+    };
+    const stakes = label(/^cantidad apostada$/i);
+    if (!stakes.length) return null;
+    let box = stakes[0].parentElement;
+    for (let i = 0; box && i < 12 && !/apuesta realizada/i.test(box.textContent); i++) box = box.parentElement;
+    if (!box || !/apuesta realizada/i.test(box.textContent)) return null;
+    // the bet of the OddsHub link: one of its team names is on the receipt
+    const txt = plain(box.textContent);
+    const teams = String(p.match || '').split(/\s+(?:v|vs\.?|-)\s+/i).map((t) => plain(t).split(' ').filter((w) => w.length >= 4)[0]).filter(Boolean);
+    if (teams.length && !teams.some((w) => txt.includes(w))) return null;
+    const rows = [];
+    for (const dt of stakes) {
+      let card = dt.parentElement;
+      for (let i = 0; card && i < 6 && !label(/^cuotas$/i).some((c) => card.contains(c)); i++) card = card.parentElement;
+      const oddsDt = card && label(/^cuotas$/i).find((c) => card.contains(c));
+      const odds = oddsDt ? value(oddsDt) : NaN, euros = value(dt);
+      if (odds > 1 && euros > 0) rows.push({ odds, euros });
+    }
+    if (!rows.length) return null;
+    rows.sort((a, b) => Math.abs(a.odds - p.price) - Math.abs(b.odds - p.price));
+    return rows[0].odds < p.price * 1.6 && rows[0].odds > p.price / 1.6 ? rows[0] : null;
+  }
+
   // Luckia bet slip (real markup):
   //   div.lp-bs-pic
   //     a.lp-bs-pic__content[href=".../<event id>/"][title="Home vs Away"]
@@ -192,6 +232,7 @@
       selections: betfairSelections,
       eventKey: () => null,
       slipWidget: 'input[aria-label="Cantidad apostada"], [class*="singlesScrollable"], [class*="betslip" i]',
+      receipt: betfairReceipt,
       noGeneric: true, // the page gives nothing to tell the right figure apart
     },
   };
@@ -814,6 +855,9 @@
       status('sin-enlace', pending ? 'enlace de hace más de 30 min o de otra casa' : 'no se ha pulsado ningún enlace de ' + bookie.name + ' en OddsHub');
       return;
     }
+    const rc = bookie.receipt ? bookie.receipt(pending) : null;
+    if (rc) { placedReading(rc); return; }
+    placedFor = null;
     let odds = null;
     let known = { none: true };
     if (bookie.selections) {
@@ -874,7 +918,37 @@
       showOwnStake(typed, s);
     }
   }
-  function showOwnStake(typed, s) {
+  // The bet is placed: its receipt's odds and stake go to OddsHub.
+  let placedFor = null;     // pending.ts of a bet whose receipt was read
+  function placedReading(rc) {
+    placedFor = pending.ts;
+    status('leida', 'apuesta hecha: cuota ' + rc.odds + ', ' + rc.euros + ' €');
+    slipOdds = rc.odds;
+    renderOverlay();
+    const s = computeStake(rc.odds);
+    const key = 'placed|' + rc.odds + '|' + rc.euros + '|' + pending.ts;
+    if (key !== lastSent) {
+      lastSent = key;
+      lastStake = rc.euros;
+      chrome.runtime.sendMessage({
+        type: 'bookieReading',
+        reading: {
+          bookie: bookieKey, name: bookie.name, odds: rc.odds, fair: pending.fair,
+          ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText, betEuros: rc.euros, placed: true,
+          currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
+          match: pending.match || '', bet: pending.bet || '',
+          ts: Date.now(), pendingTs: pending.ts,
+        },
+      });
+    }
+    showOwnStake(rc.euros, s, true);
+  }
+  function showOwnStake(typed, s, placed) {
+    if (placed && ov && ov.el.own) {
+      ov.el.own.textContent = '✓ Apuesta hecha: ' + fmtN(typed) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency) +
+        ' a ' + fmtN(slipOdds || 0) + ' — esto es lo que pasará a OddsHub';
+      return;
+    }
     if (!ov || !ov.el.own) return;
     const own = typed != null && (s.euros == null || Math.abs(typed - s.euros) > 0.004);
     ov.el.own.textContent = own ? 'En el boleto: ' + fmtN(typed) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency) +
@@ -1120,7 +1194,7 @@
       return;
     }
     // Only for odds read from the slip of a known bookmaker (copied automatically).
-    if (!bookieKey || ov.edited || !slipOdds || Math.abs(odds - slipOdds) > 1e-9) return;
+    if (!bookieKey || ov.edited || !slipOdds || Math.abs(odds - slipOdds) > 1e-9 || placedFor === pending.ts) return;
     const c = lastCopy;
     if (!c || c.pendingTs !== pending.ts || Math.abs(c.odds - slipOdds) > 1e-9) {
       cp.textContent = 'Copiando el importe…';
