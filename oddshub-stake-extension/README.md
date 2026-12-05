@@ -112,6 +112,13 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   cuota o mercado (por familias: tarjetas, córners, totales…), con barra y CLV;
   en gris las filas de menos de 10 apuestas. Deporte y mercado salen de las
   importaciones del CSV desde la 1.52.0.
+  Cuadra con el Profit de OddsHub: cuenta todas las casas (también las
+  eliminadas de la tabla) y lo apostado como OddsHub (las nulas no cuentan y
+  las medio ganadas o medio perdidas cuentan la mitad).
+- **CSV y My Bets:** el CSV manda. Lo visto en My Bets solo resuelve las que
+  el CSV tenía pendientes y añade las apuestas posteriores a la última del
+  CSV; una fila de My Bets anterior que no casa con ninguna es la misma
+  apuesta escrita de otra forma y no se cuenta dos veces.
 - **Saldos sin actualizar:** encima de la tabla salen en naranja las casas
   activas cuyo efectivo o en apuestas lleva más de 24 h sin leerse ni
   escribirse, y bajo cada casilla el "actualizado hace…" se pone naranja.

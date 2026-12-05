@@ -129,13 +129,20 @@ function allBets() {
     byBase.get(base).push(k);
   }
   const used = new Set();
+  // The CSV has every bet up to its newest one: a row of My Bets from before
+  // it that matches none is one of them written another way (counted twice
+  // otherwise), not a bet the CSV lacks.
+  const csvLast = Object.values(m).reduce((a, v) => (v.placed > a ? v.placed : a), '');
   for (const [k, v] of Object.entries(st.liveHistory || {})) {
     const cands = (byBase.get(v.book + '|' + v.event + '|' + v.placed) || []).filter((c) => !used.has(c));
     const hit = cands.find((c) => m[c].units === v.units) || (cands.length === 1 ? cands[0] : null);
     if (hit) {
       used.add(hit);
-      m[hit] = { ...m[hit], result: v.result || m[hit].result, pl: v.pl != null ? v.pl : m[hit].pl };
-    } else m[freeKey(m, k)] = v;
+      // a result the CSV has settled stays as OddsHub has it; My Bets only settles what it had pending
+      if (!m[hit].result || /pending/.test(m[hit].result)) {
+        m[hit] = { ...m[hit], result: v.result || m[hit].result, pl: v.pl != null ? v.pl : m[hit].pl };
+      }
+    } else if (!csvLast || v.placed > csvLast) m[freeKey(m, k)] = v;
   }
   return Object.values(m).map((b) => ({ ...b, date: keyDate(b.placed) })).filter((b) => b.date);
 }
@@ -807,9 +814,9 @@ function renderYield() {
   for (const [id, v] of [['yUnitSeg', yUnit], ['yRangeSeg', yRange], ['yBySeg', yBy]]) {
     $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === String(v)));
   }
-  const removed = st.removedBooks || {};
+  // every casa, also the ones removed from the table: it is your betting, as OddsHub counts it
   const from = +yRange ? Date.now() - yRange * DAY : 0;
-  const bets = allBets().filter((b) => b.pl != null && !/pending/.test(b.result) && !removed[bookKey(b.book)] &&
+  const bets = allBets().filter((b) => b.pl != null && !/pending/.test(b.result) &&
     b.date.getTime() >= from).sort((a, b) => a.date - b.date);
   const kp = $('yKpis'), box = $('yChart');
   if (!bets.length) {
@@ -826,7 +833,7 @@ function renderYield() {
   const roll = { key: 'roll', name: 'Últimas ' + Y_ROLL, color: '#d28e05', pts: [] };
   const win = [];
   for (const b of bets) {
-    const s = b.units * per(b), p = b.pl * per(b);
+    const s = risked(b) * per(b), p = b.pl * per(b);
     n++; staked += s; pl += p;
     if (!isVoid(b)) { decided++; if (b.pl > 0) won++; }
     if (b.odds) oddsSum += b.odds;
@@ -879,6 +886,12 @@ function renderYield() {
   renderYieldTable(bets, per, money);
 }
 
+// What was really at stake, as OddsHub counts it: nothing in a void bet, half
+// in a half won or half lost one (the other half came back).
+function risked(b) {
+  return isVoid(b) ? 0 : /half/.test(b.result || '') ? b.units / 2 : b.units;
+}
+
 function drawYield() { if (yData) drawChart($('yChart'), yData, yHidden); }
 
 // What the numbers say, in one line. Few bets: luck weighs more than anything.
@@ -910,7 +923,7 @@ function renderYieldTable(bets, per, money) {
     if (!by.has(k)) by.set(k, { k, name, n: 0, staked: 0, pl: 0, stC: 0, exp: 0 });
     const x = by.get(k);
     if (yBy === 'book' && /\sES$/i.test(b.book)) x.name = b.book;
-    const s = b.units * per(b);
+    const s = risked(b) * per(b);
     x.n++; x.staked += s; x.pl += b.pl * per(b);
     if (b.odds && b.closeFair && !isVoid(b)) { x.stC += s; x.exp += s * (b.odds / b.closeFair - 1); }
   }
