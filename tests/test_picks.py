@@ -1383,3 +1383,67 @@ def test_a_one_team_draw_no_bet_pick_is_not_a_draw_pick(fresh_db):
     got = picks.suggestions(UID, [team, draw])
     assert got[team["id"]]["sure"] and not got[team["id"]]["other_market"]
     assert got[draw["id"]]["sure"] and got[draw["id"]].get("covers") == team["id"]
+
+
+def test_an_asian_total_pick_is_a_total(fresh_db):
+    """BetAlert: "Over 4.75 AH" (an Asian total, not a handicap), placed as
+    más de 4.5 and más de 5 at the same stake: both are its bet."""
+    pid = pick("BetAlert", "Divergence Late Prematch Soft", "2026-12-04 20:25",
+               {"home": "Spain (W)", "away": "Venezuela (W)", "market": "Over 4.75 AH", "line": 4.75,
+                "odds": None, "sport": "Football", "date": None})
+    base = dict(event="España (F) vs Venezuela (F)", home="España (F)", away="Venezuela (F)",
+                market_raw="Total de goles", market_type="TOTAL", team_side="over", home_handicap=None,
+                placed_at="2026-12-04 20:27", stake=7)
+    five = draft(**base, selection="Más de 5", line=5, odds=1.78)
+    half = draft(**base, selection="Más de 4,5", line=4.5, odds=1.54)
+    got = picks.suggestions(UID, [five, half])
+    for b in (five, half):
+        assert got[b["id"]]["sure"] and got[b["id"]]["pick_id"] == pid and not got[b["id"]]["other_market"]
+    from app import service
+    for b in (five, half):
+        db.save_batch(UID, b["batch_id"], got[b["id"]]["tipster_id"], only_bet=b["id"])
+    assert [m[1] for m in service.auto_merge(UID, [five["id"], half["id"]])] == ["Más de 4.5 / 5"]
+
+
+def test_double_chance_and_draw_no_bet_make_up_a_quarter_line(fresh_db):
+    """Betinum: "AD Ceuta FC B +0.25 AH", placed as Ceuta o empate + Ceuta sin
+    empate: the two halves of +0.25, both the pick's (not one in doubt)."""
+    pid = pick("Betinum", "PREMIUM - BETINUM", "2026-12-05 13:09",
+               {"home": "Sevilla C", "away": "AD Ceuta FC B", "market": "AD Ceuta FC B +0.25 AH", "line": 0.25,
+                "odds": 1.83, "sport": "Football", "date": None})
+    base = dict(event="Sevilla FC C vs AD Ceuta B", home="Sevilla FC C", away="AD Ceuta B", line=None,
+                home_handicap=None, placed_at="2026-12-05 13:14", stake=7.5)
+    dc = draft(**base, market_raw="Doble oportunidad", market_type="DOUBLE_CHANCE", selection="AD Ceuta B o empate",
+               team_side="draw_away", odds=1.56)
+    dnb = draft(**base, market_raw="Apuesta sin empate", market_type="DNB", selection="AD Ceuta B (sin empate)",
+                team_side="away", odds=2.25)
+    got = picks.suggestions(UID, [dc, dnb])
+    for b in (dc, dnb):
+        assert got[b["id"]]["sure"] and got[b["id"]]["pick_id"] == pid, got[b["id"]]
+    # saved, the two halves are one bet
+    from app import service
+    for b in (dc, dnb):
+        db.save_batch(UID, b["batch_id"], got[b["id"]]["tipster_id"], only_bet=b["id"])
+    merged = service.auto_merge(UID, [dc["id"], dnb["id"]])
+    assert len(merged) == 1 and {l["id"] for l in merged[0][2]} == {dc["id"], dnb["id"]}
+
+
+def test_team_to_score_the_nth_goal(fresh_db):
+    """Flautistadas: "Chelsea marca el 2º gol" @1.94, the bet the same words at
+    the same odds: it is its pick, not another market of the match."""
+    match = {"home": "Chelsea", "away": "Liverpool", "sport": "Football", "date": None}
+    pick("Gamester", "GAMESTER🦈", "2026-12-05 12:00", {**match, "market": "Más de 2,5 goles", "line": 2.5, "odds": 1.7})
+    pick("Betinum", "PREMIUM - BETINUM", "2026-12-05 13:00", {**match, "market": "Liverpool -0.25 AH", "line": -0.25, "odds": 2.0})
+    pid = pick("Flautistadas", "Flautistadas", "2026-12-05 14:56",
+               {**match, "market": "Chelsea marca el 2º gol", "line": None, "odds": 1.94})
+    b = draft(event="Chelsea vs Liverpool", home="Chelsea", away="Liverpool", market_raw="2º gol",
+              market_type="OTHER", selection="Chelsea marca el 2º gol", team_side="home", line=None,
+              home_handicap=None, placed_at="2026-12-05 14:55", odds=1.94, stake=5)
+    s = sugg(b)
+    assert s["sure"] and s["pick_id"] == pid and not s["other_market"]
+    # the other team, or another goal, is not that pick
+    for sel, raw in (("Liverpool marca el 2º gol", "2º gol"), ("Chelsea marca el 3er gol", "3er gol")):
+        o = draft(event="Chelsea vs Liverpool", home="Chelsea", away="Liverpool", market_raw=raw,
+                  market_type="OTHER", selection=sel, team_side=None, line=None, home_handicap=None,
+                  placed_at="2026-12-05 14:58", odds=2.1, stake=5)
+        assert picks.market_fit(o, db.get_pick(UID, pid)) is None, sel

@@ -496,6 +496,10 @@ def _market_family(b):
         return "total", side
     if mt in HANDICAP_TYPES and side in ("home", "away"):
         return "handicap", side
+    # a double chance is the team +0.5: "Ceuta o empate" with "Ceuta sin empate"
+    # (AH 0), placed together for Ceuta +0.25, is one bet
+    if mt == "DOUBLE_CHANCE" and side in ("home_draw", "draw_away"):
+        return "handicap", "home" if side == "home_draw" else "away"
     return mt, side
 
 

@@ -42,6 +42,8 @@ FAMILIES = [
     ("offsides", r"fueras?\s+de\s+juego|\boffsides?\b"),
     ("corners", r"c[oó]rner|esquina"),
     ("btts", r"ambos\s+(equipos\s+)?marcan|\bbtts\b|both\s+teams"),
+    ("nth_goal", r"\b[2-9]\s*(?:º|ª|er|ro|do|o|to|nd|rd|th)?\s*(?:gol|goal)\b|\b(?:segundo|tercer|cuarto|quinto)\s+gol\b|"
+                 r"\b(?:second|third|fourth|fifth|next)\s+goal\b|\b(?:siguiente|pr[oó]ximo)\s+gol\b"),
     ("scorer", r"goleador|\bscorer\b|(?<!teams\s)to\s+score|anytime|marca\s+(un\s+)?gol|marcar[áa]\b|"
                r"cualquier\s+momento|primer\s+gol|first\s+goal"),
     ("assists", r"asistencias?\b|\bassists?\b"),
@@ -264,11 +266,17 @@ def in_window(bt, b_timed, p):
     return pt - EARLY <= bt <= pt + LATE
 
 
+# "Over 4.75 AH", "Under 2.25 asiático": an Asian total, not a handicap
+ASIAN_TOTAL = re.compile(r"\b((?:over|under|m[aá]s\s+de|menos\s+de)\s*\(?\s*\d+(?:[.,]\d+)?\s*\)?)\s*"
+                         r"(?:ah|al|asian|asi[aá]tic[oa])\b", re.I)
+
+
 @lru_cache(maxsize=100000)
 def families(text):
     out = []
+    text = ASIAN_TOTAL.sub(r"\1", text or "")
     for name, rx in FAMILIES:
-        if name not in out and rx.search(text or ""):
+        if name not in out and rx.search(text):
             out.append(name)
     return tuple(out)
 
@@ -624,6 +632,21 @@ def _which_team(text, b, p):
     return _side_in(text, b, p)
 
 
+GOAL_NO = re.compile(r"\b([2-9])\s*(?:º|ª|er|ro|do|o|to|nd|rd|th)?\s*(?:gol|goal)\b|"
+                     r"\b(segundo|tercer|cuarto|quinto|second|third|fourth|fifth|next|siguiente|pr[oó]ximo)\s+(?:gol|goal)\b", re.I)
+GOAL_WORDS = {"segundo": 2, "second": 2, "tercer": 3, "third": 3, "cuarto": 4, "fourth": 4, "quinto": 5, "fifth": 5}
+
+
+def _goal_no(text):
+    """2 for "marca el 2º gol"; 'next' for "siguiente gol"; None."""
+    m = GOAL_NO.search(text or "")
+    if not m:
+        return None
+    if m.group(1):
+        return int(m.group(1))
+    return GOAL_WORDS.get(m.group(2).lower(), "next")
+
+
 def market_fit(b, p):
     """None: the markets are different bets (another market, the other side,
     the other half, another player...); else a bonus for agreeing."""
@@ -673,6 +696,15 @@ def market_fit(b, p):
             if d < 0.01:
                 score += 1
         return score
+    if bfam == "nth_goal":
+        if _goal_no(btext) != _goal_no(ptext):
+            return None                          # the 2nd goal is not the 3rd
+        ts = b.get("team_side")
+        bside = ts if ts in ("home", "away") else _side_in(b.get("selection") or btext, b, p)
+        pside = _side_in(ptext, b, p)
+        if bside and pside and bside != pside:
+            return None                          # the other team scores it
+        return score + 1 if bside and pside else score
     if bfam == "btts":
         ts = b.get("team_side")
         byes = ts if ts in ("yes", "no") else ("no" if re.search(r"\bno\b", b.get("selection") or "", re.I)
@@ -864,6 +896,17 @@ def _kind(b, p):
             _which_team(_bet_text(b), b, p) if one else None)
 
 
+def _same_team_parts(b, o, p):
+    """Two bets backing the same team in winner / handicap markets that both
+    fit the pick: parts of its one bet (a double chance and a draw no bet
+    for +0.25, 1X2 and -1.5 for -1), not two bets competing for it."""
+    fb, fo = _kind(b, p)[0], _kind(o, p)[0]
+    if fb not in ("winner", "handicap") or fo not in ("winner", "handicap"):
+        return False
+    sb, so = _bet_position(b, fb, p)[0], _bet_position(o, fo, p)[0]
+    return bool(sb) and sb == so and sb != "draw" and market_fit(o, p) is not None
+
+
 def _doubts(user_id, bets, times, out, tops, picks):
     """One pick, several bets of its match: the one that fits it best is its
     ("Goztepe más de 2.5" for "Goztepe over 2.5", not the match's "más de
@@ -894,6 +937,8 @@ def _doubts(user_id, bets, times, out, tops, picks):
             if _kind(o, p) == _kind(b, p) and (o.get("team_side") or "") == (b.get("team_side") or "") \
                     and (_kind(b, p)[0] in ("handicap", "total") or o.get("line") == b.get("line")):
                 continue                               # the same bet at two bookmakers, or lines of one (-1.5 / -2.5)
+            if _same_team_parts(b, o, p):
+                continue                               # "Ceuta o empate" + "Ceuta sin empate" for Ceuta +0.25
             c = candidates(o, [p])
             if not c or c[0][0] < score:
                 continue                               # fits it worse: this one is the pick's
