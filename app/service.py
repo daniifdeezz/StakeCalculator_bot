@@ -478,9 +478,48 @@ def position_label(legs):
         if all(h is not None for h in hcaps):
             team = first.get("home") if first["team_side"] == "home" else first.get("away")
             return "%s AH %s" % (team or "", " / ".join(fmt_line(x) for x in sorted(set(hcaps))))
+    dc = _double_chance_label(legs)
+    if dc:
+        return dc
     sels = list(OrderedDict.fromkeys(l.get("selection") or l.get("market_raw") or "?" for l in legs))
     label = " / ".join(sels)
     return label + (" ×%d" % len(legs) if len(sels) == 1 and len(legs) > 1 else "")
+
+
+def _double_chance_label(legs):
+    """A double chance with other lines of the same team ("Ceuta o empate" +
+    "Ceuta sin empate"): the Asian line they come close to, 'AD Ceuta B +0.25
+    (aprox.)' — the stake-weighted handicap (a double chance is +0.5) to the
+    nearest quarter."""
+    if not any(l["market_type"] == "DOUBLE_CHANCE" for l in legs) or not all(l.get("stake") for l in legs):
+        return None
+    fams = {_market_family(l) for l in legs}
+    if len(fams) != 1 or next(iter(fams))[0] != "handicap":
+        return None
+    side = next(iter(fams))[1]
+    hs = [0.5 if l["market_type"] == "DOUBLE_CHANCE" else _team_handicap(l) for l in legs]
+    if any(h is None for h in hs):
+        return None
+    stake = sum(l["stake"] for l in legs)
+    line = round(sum(h * l["stake"] for h, l in zip(hs, legs)) / stake * 4) / 4
+    team = legs[0].get("home") if side == "home" else legs[0].get("away")
+    return "%s %s (aprox.)" % (team or "", "sin empate" if abs(line) < 1e-9 else fmt_line(line))
+
+
+def relabel_double_chances():
+    """Merged bets saved before a double chance had its own label get it.
+    Returns how many."""
+    n = 0
+    with db.conn() as c:
+        rows = [dict(r) for r in c.execute("SELECT id, user_id, label FROM groups WHERE kind='position'")]
+    for g in rows:
+        legs = db.bets_where(g["user_id"], "group_id=?", (g["id"],))
+        label = _double_chance_label(legs) if len(legs) > 1 else None
+        if label and label != g["label"]:
+            with db.conn() as c:
+                c.execute("UPDATE groups SET label=? WHERE id=?", (label, g["id"]))
+            n += 1
+    return n
 
 
 HANDICAP_TYPES = ("ASIAN_HANDICAP", "EURO_HANDICAP", "DNB")

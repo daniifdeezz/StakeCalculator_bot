@@ -33,6 +33,8 @@ async def lifespan(app: FastAPI):
     unlinked = picks.unlink_wrong_picks()
     if unlinked:
         log.info("Saved bets unlinked from a pick of another market: %d", unlinked)
+    if service.relabel_double_chances():
+        log.info("Merged double chances relabelled")
     spreads = service.fix_oddshub_away_spreads()
     if spreads:
         log.info("OddsHub away spreads given their own line: %d", spreads)

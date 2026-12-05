@@ -1426,6 +1426,12 @@ def test_double_chance_and_draw_no_bet_make_up_a_quarter_line(fresh_db):
         db.save_batch(UID, b["batch_id"], got[b["id"]]["tipster_id"], only_bet=b["id"])
     merged = service.auto_merge(UID, [dc["id"], dnb["id"]])
     assert len(merged) == 1 and {l["id"] for l in merged[0][2]} == {dc["id"], dnb["id"]}
+    assert merged[0][1] == "AD Ceuta B +0.25 (aprox.)"
+    # one saved before the label: renamed at start
+    with db.conn() as c:
+        c.execute("UPDATE groups SET label='AD Ceuta B o empate / AD Ceuta B (sin empate)'")
+    assert service.relabel_double_chances() == 1
+    assert db.get_group(UID, merged[0][0])["label"] == "AD Ceuta B +0.25 (aprox.)"
 
 
 def test_team_to_score_the_nth_goal(fresh_db):
