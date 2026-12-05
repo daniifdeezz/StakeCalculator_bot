@@ -276,6 +276,13 @@ la tarjeta de la apuesta lo avisa en naranja.
   ≈ −4 % de EV, Más de 5.5 ≈ −7 %, Más de 2.5 de un equipo ≈ −3 %. Los «Menos»
   solo lo enseñan (no se sube ningún stake). Se puede quitar en Configuración
   → Reglas de las casas.
+  **También en OddsHub (1.53.0):** en el terminal, cada fila «Over … Bookings»
+  de PokerStars ya sale con su EV con la regla de PokerStars en rojo («PS
+  tarjetas: EV 1.4% < 5», o «sin EV») y el stake rebajado con él (a 0 sin EV),
+  así no hace falta entrar en PokerStars para ver que no compensa. Al pasar el
+  ratón por el stake se ve el fair con su regla y el EV de OddsHub. Los
+  «Menos» y las demás casas no cambian. El cálculo es el mismo en las dos
+  páginas (`cardsrule.js`).
 - **Tus avisos:** en Configuración → Reglas de las casas, casa (parte de su web
   o nombre, vacío = todas), palabras que debe tener la apuesta o el partido y
   el texto del aviso.

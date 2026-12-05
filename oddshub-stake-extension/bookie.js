@@ -1460,42 +1460,8 @@
     };
   }
   // ---------- rules that differ from Pinnacle ----------
-  // Pinnacle "Bookings": a yellow is 1, a red 2, a second yellow is ignored
-  // (3 at most per player). PokerStars' football rules count cards: a straight
-  // red is 1, two yellows and the red are 2 (its market says "MÁX. 2 POR
-  // JUGADOR"; Pinnacle's cap is 3). So every red counts one less at
-  // PokerStars: its "Más" are worth less than OddsHub's fair (Pinnacle's)
-  // says, and its "Menos" more. How much: OddsHub's fair gives the expected
-  // yellows (Poisson), with usual red-card rates per match.
-  const REDS = { match: { second: 0.09, straight: 0.08 }, team: { second: 0.045, straight: 0.04 } };
-  function poisson(l, n) { const p = [Math.exp(-l)]; for (let k = 1; k <= n; k++) p.push((p[k - 1] * l) / k); return p; }
-  // P(yellows + w2 · second-yellow reds + w1 · straight reds > line)
-  function cardsOver(lambda, line, reds, w2, w1) {
-    const y = poisson(lambda, 60), a = poisson(reds.second, 4), b = poisson(reds.straight, 4);
-    let p = 0;
-    for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
-      const need = Math.floor(line - w2 * i - w1 * j) + 1;          // yellows still needed
-      let tail = 1;
-      for (let k = 0; k < need && k <= 60; k++) tail -= y[k];
-      p += a[i] * b[j] * (need <= 0 ? 1 : Math.max(0, tail));
-    }
-    return p;
-  }
-  // OddsHub's fair for this bet -> its fair under PokerStars' count (.5 lines).
-  function pokerstarsCardsFair(ct, fair) {
-    const line = parseFloat(ct.line);
-    if (!(fair > 1) || Math.abs((line % 1) - 0.5) > 1e-9) return null;
-    const reds = ct.team ? REDS.team : REDS.match;
-    const pOver = ct.side === 'over' ? 1 / fair : 1 - 1 / fair;
-    let lo = 0.01, hi = 30;
-    for (let i = 0; i < 60; i++) {
-      const mid = (lo + hi) / 2;
-      if (cardsOver(mid, line, reds, 3, 2) < pOver) lo = mid; else hi = mid;
-    }
-    const ps = cardsOver((lo + hi) / 2, line, reds, 2, 1);
-    const p = ct.side === 'over' ? ps : 1 - ps;
-    return p > 0.001 && p < 0.999 ? Math.round((1 / p) * 1000) / 1000 : null;
-  }
+  // PokerStars' cards: the maths is in cardsrule.js (shared with OddsHub's rows).
+  const pokerstarsCardsFair = (ct, fair) => OHCards.fair(ct.side, ct.line, ct.team, fair);
   // What this casa settles differently, for the bet on the card: notes to
   // show and, for PokerStars' cards, the fair the stake should use.
   let ruleCache = null;

@@ -15,7 +15,8 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true };
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true,
+    cardsRule: true, cardsRuleStake: true };
   let cfg = { ...DEFAULTS };
 
   // OddsHub's staking plan, read from its settings panel (see readPlanPanel).
@@ -124,20 +125,33 @@
       const k = ctx.odds > 1 ? (kellyUnits() * evCapFrac()) / (ctx.odds - 1) : (site * evCapFrac()) / ctx.ev;
       target = Math.min(site, parseFloat(k.toFixed(decimals)));
     }
+    // PokerStars' cards (ctx.siteEv: OddsHub's EV, ctx.ev: under PokerStars'
+    // count): Kelly at the same odds goes with the EV, so the stake shrinks
+    // with it, and to nothing without EV. Never raised.
+    if (ctx && ctx.siteEv > 0 && cfg.cardsRuleStake !== false) {
+      const k = ctx.ev <= 0 ? 0 : parseFloat((site * Math.min(ctx.ev, evCapFrac()) / ctx.siteEv).toFixed(decimals));
+      target = Math.min(target, k);
+    }
     return { site, target, evCapped, adjusted: target < site - 0.005 };
   }
 
   function warnings(ctx) {
     if (!ctx) return '';
     const w = [];
+    if (ctx.cardsFair) {
+      w.push(ctx.ev <= 0 ? 'PS tarjetas: sin EV' : 'PS tarjetas: EV ' + fmt(ctx.ev * 100, '.', 1) + '%' +
+        (cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9 ? ' < ' + cfg.evMin : ''));
+    }
     if (ctx.ev > evCapFrac()) w.push('EV>' + cfg.evCap);
-    if (cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) w.push('EV<' + cfg.evMin);
+    if (!ctx.cardsFair && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) w.push('EV<' + cfg.evMin);
     if (cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) w.push('cuota>' + cfg.oddsWarn);
     return w.length ? ' ⚠ ' + w.join(' ') : '';
   }
 
   function describe(s, ctx) {
     const parts = ['OddsHub: ' + fmt(s.site) + 'u'];
+    if (ctx && ctx.cardsFair) parts.push('PokerStars cuenta las rojas una menos que Pinnacle: fair ≈ ' + fmt(ctx.cardsFair, '.', 3) +
+      ', EV ' + fmt(ctx.ev * 100, '.', 1) + '% (OddsHub ' + fmt(ctx.siteEv * 100, '.', 1) + '%) → ' + fmt(s.target) + 'u');
     if (s.evCapped) parts.push('EV ' + fmt(ctx.ev * 100, '.', 1) + '% → stake calculado con EV ' + cfg.evCap + '%: ' + fmt(s.target) + 'u');
     if (ctx && cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) parts.push('cuota ' + fmt(ctx.odds) + ' > ' + cfg.oddsWarn);
     if (ctx && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) parts.push('EV por debajo del mínimo (' + cfg.evMin + ')');
@@ -145,7 +159,7 @@
   }
 
   function ctxKey(ctx) {
-    return ctx ? ctx.ev.toFixed(4) + '|' + ctx.odds.toFixed(3) : '-';
+    return ctx ? ctx.ev.toFixed(4) + '|' + ctx.odds.toFixed(3) + (ctx.cardsFair ? '|c' + (cfg.cardsRuleStake !== false) : '') : '-';
   }
 
   // ---------- text-node bookkeeping ----------
@@ -234,10 +248,31 @@
       if (e && f) {
         const ev = parseNum(e[1]) / 100;
         const fair = parseNum(f[1]);
-        return isFinite(ev) && fair > 1 ? { ev, odds: fair * (1 + ev) } : null;
+        if (!isFinite(ev) || !(fair > 1)) return null;
+        const odds = fair * (1 + ev);
+        return cardsContext(node, ev, odds, fair) || { ev, odds };
       }
     }
     return null;
+  }
+
+  // A PokerStars card points "Más" (OddsHub "Over 5.5 Bookings"): its EV under
+  // PokerStars' count (cardsrule.js), so a bet with none there needs no
+  // visit to PokerStars. From the row's Track button: "Track: <bet> at <casa>".
+  function cardsContext(node, ev, odds, fair) {
+    if (cfg.cardsRule === false || typeof OHCards === 'undefined') return null;
+    const tr = node.parentElement && node.parentElement.closest('tr');
+    if (!tr) return null;
+    const track = [...tr.querySelectorAll('[aria-label]')].map((b) => b.getAttribute('aria-label')).find((l) => /^track:/i.test(l));
+    if (!track) return null;
+    const t = track.replace(/^track:\s*/i, '');
+    const at = t.toLowerCase().lastIndexOf(' at ');
+    if (at < 0 || !/pokerstars/i.test(t.slice(at))) return null;
+    const ct = OHCards.parse(t.slice(0, at));
+    if (!ct || ct.side !== 'over') return null;
+    const f = OHCards.fair(ct.side, ct.line, ct.team, fair);
+    if (!f || f <= fair) return null;
+    return { ev: odds / f - 1, odds, siteEv: ev, cardsFair: f };
   }
 
   function scan() {
