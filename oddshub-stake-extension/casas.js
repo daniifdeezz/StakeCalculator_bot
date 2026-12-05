@@ -85,7 +85,7 @@ function importCSV(text) {
   const h = rows[0].map((x) => x.trim().toLowerCase());
   const c = (name) => h.indexOf(name);
   const iDate = c('date'), iEvent = c('event'), iBook = c('bookmaker'), iStake = c('stake'), iRes = c('result'), iPL = c('profit');
-  const iOdds = c('odds'), iCF = c('closing fair');
+  const iOdds = c('odds'), iCF = c('closing fair'), iSport = c('sport'), iMkt = c('market');
   if ([iDate, iEvent, iBook, iStake].some((i) => i < 0)) throw new Error('No parece un CSV de OddsHub (faltan Date, Event, Bookmaker o Stake)');
   const out = {};
   for (const r of rows.slice(1)) {
@@ -100,7 +100,8 @@ function importCSV(text) {
     const odds = iOdds >= 0 ? num(r[iOdds]) : NaN;
     const closeFair = iCF >= 0 && r[iCF] !== '' ? num(r[iCF]) : NaN;
     out[freeKey(out, book + '|' + event + '|' + placed)] = { book, event, placed, units, result, pl,
-      odds: odds > 1 ? odds : null, closeFair: closeFair > 1 ? closeFair : null };
+      odds: odds > 1 ? odds : null, closeFair: closeFair > 1 ? closeFair : null,
+      sport: iSport >= 0 ? r[iSport].trim() : '', market: iMkt >= 0 ? r[iMkt].trim() : '' };
   }
   return out;
 }
@@ -432,6 +433,7 @@ function render() {
   renderStake(books);
   renderPlan(books);
   renderChart();
+  renderYield();
   if (typeof baRender === 'function') baRender();
 }
 
@@ -691,12 +693,11 @@ function smoothPath(p) {
   return out;
 }
 
-function drawChart() {
-  const box = $('chart');
-  const d = chartData; if (!d) return;
+function drawChart(box = $('chart'), d = chartData, hidden = chartHidden) {
+  if (!d) return;
   const W = box.clientWidth || 800, H = box.clientHeight || 300;
   const m = { l: 50, r: 14, t: 12, b: 26 };
-  const vis = [...(chartHidden.has('total') ? [] : [d.total]), ...d.shown.filter((x) => !chartHidden.has(x.key))];
+  const vis = [...(hidden.has('total') ? [] : [d.total]), ...d.shown.filter((x) => !hidden.has(x.key))];
   if (!vis.length) {
     box.innerHTML = '<p class="empty" style="padding-top:110px;text-align:center">Ninguna línea seleccionada: elige alguna abajo.</p>';
     return;
@@ -717,7 +718,7 @@ function drawChart() {
   lo = Math.floor(lo / stepY) * stepY; hi = Math.ceil(hi / stepY) * stepY;
   const X = (t) => m.l + (t - d.t0) / (d.t1 - d.t0) * (W - m.l - m.r);
   const Y = (v) => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
-  const fmtAxis = (v) => (v > 0 ? '+' : '') + (d.unit === 'eur' ? Math.round(v) + '€' : (Math.round(v * 10) / 10) + 'u');
+  const fmtAxis = d.fmtAxis || ((v) => (v > 0 ? '+' : '') + (d.unit === 'eur' ? Math.round(v) + '€' : (Math.round(v * 10) / 10) + 'u'));
   let g = '';
   for (let v = lo; v <= hi + 1e-9; v += stepY) {
     const zero = Math.abs(v) < 1e-9;
@@ -734,23 +735,24 @@ function drawChart() {
   }
   const lines = curves.map(({ x, pts }) => {
     const path = smoothPath(pts.map((q) => [X(q[0]), Y(q[1])]));
-    return x.key === 'total'
+    return (d.dashed ? d.dashed.includes(x.key) : x.key === 'total')
       ? '<path d="' + path + '" fill="none" stroke="' + x.color + '" stroke-width="2.5" stroke-dasharray="6 4" stroke-linecap="round" opacity=".85"/>'
       : '<path d="' + path + '" fill="none" stroke="' + x.color + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
   }).join('');
-  box.innerHTML = '<svg role="img" aria-label="Beneficio acumulado por casa"><g>' + g + '</g>' + lines +
+  box.innerHTML = '<svg role="img" aria-label="' + (d.label || 'Beneficio acumulado por casa') + '"><g>' + g + '</g>' + lines +
     '<line class="xh" y1="' + m.t + '" y2="' + (H - m.b) + '" stroke="rgba(255,255,255,.25)" stroke-width="1" visibility="hidden"/><g class="dots"></g>' +
     '<rect x="' + m.l + '" y="0" width="' + (W - m.l - m.r) + '" height="' + H + '" fill="transparent"/></svg><div class="tip"></div>';
   const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), xh = svg.querySelector('.xh'), dots = svg.querySelector('.dots');
   // Hover: exact values at that moment (from every bet, not the smoothed curve).
-  const at = (x, t) => { let v = 0; for (const q of x.pts) { if (q[0] > t) break; v = q[1]; } return v; };
-  const fmt = (v) => (v >= 0 ? '+' : '') + (d.unit === 'eur' ? fmtM(v) : fmtU(v));
+  // null before a line starts (the yield waits for a few bets)
+  const at = (x, t) => { let v = null; for (const q of x.pts) { if (q[0] > t) break; v = q[1]; } return v; };
+  const fmt = d.fmt || ((v) => (v >= 0 ? '+' : '') + (d.unit === 'eur' ? fmtM(v) : fmtU(v)));
   const move = (clientX, clientY) => {
     const r = svg.getBoundingClientRect();
     const x = Math.min(Math.max(clientX - r.left, m.l), W - m.r);
     const t = d.t0 + (x - m.l) / (W - m.l - m.r) * (d.t1 - d.t0);
     xh.setAttribute('x1', x); xh.setAttribute('x2', x); xh.setAttribute('visibility', 'visible');
-    const rows = vis.map((s) => ({ s, v: at(s, t) })).sort((a, b) => b.v - a.v);
+    const rows = vis.map((s) => ({ s, v: at(s, t) })).filter((x) => x.v != null).sort((a, b) => b.v - a.v);
     dots.innerHTML = rows.map(({ s, v }) => '<circle cx="' + x + '" cy="' + Math.min(Math.max(Y(v), m.t), H - m.b) + '" r="4" fill="' + s.color + '" stroke="#161a1f" stroke-width="2"/>').join('');
     const dt = new Date(t);
     tip.innerHTML = '<div class="muted" style="margin-bottom:4px">' + dt.getDate() + '/' + (dt.getMonth() + 1) + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()) + '</div>' +
@@ -776,7 +778,163 @@ $('chartAll').addEventListener('click', () => { chartHidden.clear(); lsSet('char
 $('chartNone').addEventListener('click', () => { chartKeys().forEach((k) => chartHidden.add(k)); lsSet('chartHidden', [...chartHidden]); renderChart(); });
 $('chartTotal').addEventListener('click', () => { chartKeys().forEach((k) => chartHidden.add(k)); chartHidden.delete('total'); lsSet('chartHidden', [...chartHidden]); renderChart(); });
 let resizeT = 0;
-window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(drawChart, 100); });
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { drawChart(); drawYield(); }, 100); });
+
+// ---------- performance: what each unit (or euro) staked gives back ----------
+// Yield = profit ÷ money staked. Next to it, what the close says it should be
+// (CLV): if both are above 0 and the real one follows the expected one, it is
+// going well and not only by luck.
+let yUnit = lsGet('yUnit', 'u'), yRange = lsGet('yRange', 0), yBy = lsGet('yBy', 'book');
+const yHidden = new Set(lsGet('yHidden', []));
+let yData = null;
+const Y_MIN_BETS = 15; // the yield line starts after this many bets: before, it is noise
+const Y_ROLL = 100;    // "últimas 100": the recent form (50 is mostly noise at these odds)
+const ODDS_BANDS = [[0, 1.6], [1.6, 1.9], [1.9, 2.2], [2.2, 3], [3, 5], [5, Infinity]];
+// OddsHub's markets in families ('Bookings Totals Home' and '… Away' are both cards)
+function marketName(m) {
+  const s = m.toLowerCase();
+  const half = /\bht\b|1st half|first half/.test(s) ? ' (1ª parte)' : '';
+  const fam = /booking|card/.test(s) ? 'Tarjetas' : /corner/.test(s) ? 'Córners' : /team total/.test(s) ? 'Total de equipo'
+    : /player/.test(s) ? 'Jugador' : /draw no bet|\bdnb\b/.test(s) ? 'Sin empate' : /double chance/.test(s) ? 'Doble oportunidad'
+    : /both teams|btts/.test(s) ? 'Ambos marcan' : /spread|handicap/.test(s) ? 'Hándicap' : /total/.test(s) ? 'Totales (más/menos)'
+    : /^ml\b|moneyline|1x2|winner|match odds/.test(s) ? 'Ganador' : m;
+  return fam + half;
+}
+const SPORTS = { football: 'Fútbol', basketball: 'Baloncesto', tennis: 'Tenis', 'ice hockey': 'Hockey hielo', handball: 'Balonmano', volleyball: 'Voleibol', baseball: 'Béisbol', 'american football': 'Fútbol americano' };
+const pctTxt = (v, d = 1) => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(d).replace('.', ',') + ' %';
+
+function renderYield() {
+  for (const [id, v] of [['yUnitSeg', yUnit], ['yRangeSeg', yRange], ['yBySeg', yBy]]) {
+    $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === String(v)));
+  }
+  const removed = st.removedBooks || {};
+  const from = +yRange ? Date.now() - yRange * DAY : 0;
+  const bets = allBets().filter((b) => b.pl != null && !/pending/.test(b.result) && !removed[bookKey(b.book)] &&
+    b.date.getTime() >= from).sort((a, b) => a.date - b.date);
+  const kp = $('yKpis'), box = $('yChart');
+  if (!bets.length) {
+    kp.innerHTML = '<p class="empty">' + (from ? 'Sin apuestas resueltas en este periodo.' : 'Sin apuestas resueltas todavía: importa el CSV de OddsHub.') + '</p>';
+    box.innerHTML = ''; $('yLegend').innerHTML = ''; $('yTable').innerHTML = ''; yData = null;
+    return;
+  }
+  const per = (b) => yUnit === 'eur' ? unitAt(b.date) : 1; // money of one unit that day
+  const money = (v) => yUnit === 'eur' ? fmtM(v) : fmtU(v);
+  // Totals for the boxes, and the three lines as they go.
+  let staked = 0, pl = 0, n = 0, won = 0, decided = 0, oddsSum = 0, stC = 0, exp = 0;
+  const real = { key: 'total', name: 'Yield real', color: '#c9ced6', pts: [] };
+  const expd = { key: 'exp', name: 'Esperado (CLV)', color: '#3ec5e0', pts: [] };
+  const roll = { key: 'roll', name: 'Últimas ' + Y_ROLL, color: '#d28e05', pts: [] };
+  const win = [];
+  for (const b of bets) {
+    const s = b.units * per(b), p = b.pl * per(b);
+    n++; staked += s; pl += p;
+    if (!isVoid(b)) { decided++; if (b.pl > 0) won++; }
+    if (b.odds) oddsSum += b.odds;
+    if (b.odds && b.closeFair && !isVoid(b)) { stC += s; exp += s * (b.odds / b.closeFair - 1); }
+    win.push([s, p]); if (win.length > Y_ROLL) win.shift();
+    const t = b.date.getTime();
+    if (n >= Y_MIN_BETS) {
+      real.pts.push([t, pl / staked * 100]);
+      if (stC > 0) expd.pts.push([t, exp / stC * 100]);
+    }
+    if (n >= Y_ROLL) {
+      const ws = win.reduce((a, x) => a + x[0], 0), wp = win.reduce((a, x) => a + x[1], 0);
+      roll.pts.push([t, wp / ws * 100]);
+    }
+  }
+  const y = staked > 0 ? pl / staked : 0, ey = stC > 0 ? exp / stC : null;
+  const perOne = yUnit === 'eur' ? 'por cada € apostado' : 'por cada 1u apostada';
+  const signedMoney = (v) => (v >= 0 ? '+' : '') + money(v);
+  kp.innerHTML = [
+    kpiBox('<span class="' + (y >= 0 ? 'pos' : 'neg') + '">' + pctTxt(y * 100) + '</span>', 'Yield: ' + (y >= 0 ? '+' : '') + y.toFixed(3).replace('.', ',') + (yUnit === 'eur' ? ' €' : 'u') + ' ' + perOne),
+    kpiBox(ey == null ? '—' : '<span class="' + (ey >= 0 ? 'pos' : 'neg') + '">' + pctTxt(ey * 100) + '</span>', 'Esperado por el cierre (CLV)'),
+    kpiBox('<span class="' + (pl >= 0 ? 'pos' : 'neg') + '">' + signedMoney(pl) + '</span>', 'Beneficio'),
+    kpiBox(money(staked), 'Apostado en ' + n + ' apuestas'),
+    kpiBox(decided ? Math.round(won / decided * 100) + ' %' : '—', 'Acertadas'),
+    kpiBox(n ? (oddsSum / n).toFixed(2).replace('.', ',') : '—', 'Cuota media'),
+  ].join('');
+  $('yVerdict').innerHTML = yVerdict(n, y, ey);
+  // the line chart
+  const shown = [expd, roll].filter((x) => x.pts.length);
+  if (!real.pts.length) {
+    yData = null;
+    box.innerHTML = '<p class="empty">La línea sale a partir de ' + Y_MIN_BETS + ' apuestas resueltas (llevas ' + n + ').</p>';
+    $('yLegend').innerHTML = '';
+  } else {
+    const t0 = real.pts[0][0], t1 = Math.max(real.pts[real.pts.length - 1][0], t0 + 3600e3);
+    yData = { shown, total: real, t0, t1, dashed: ['exp'], label: 'Yield acumulado',
+      fmt: (v) => pctTxt(v, 2), fmtAxis: (v) => (v > 0 ? '+' : '') + Math.round(v * 10) / 10 + '%' };
+    drawYield();
+    const last = (x) => x.pts.length ? x.pts[x.pts.length - 1][1] : null;
+    $('yLegend').innerHTML = [real, ...shown].map((x) =>
+      '<button type="button" data-k="' + x.key + '" class="' + (yHidden.has(x.key) ? 'off' : '') + '" aria-pressed="' + !yHidden.has(x.key) + '">' +
+      '<span class="sw" style="background:' + x.color + '"></span>' + esc(x.name) + ' <span class="v">' + pctTxt(last(x)) + '</span></button>').join('');
+    $('yLegend').querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => {
+      const k = btn.dataset.k;
+      if (yHidden.has(k)) yHidden.delete(k); else yHidden.add(k);
+      lsSet('yHidden', [...yHidden]);
+      renderYield();
+    }));
+  }
+  renderYieldTable(bets, per, money);
+}
+
+function drawYield() { if (yData) drawChart($('yChart'), yData, yHidden); }
+
+// What the numbers say, in one line. Few bets: luck weighs more than anything.
+function yVerdict(n, y, ey) {
+  if (n < 50) return '<span class="muted">Con ' + n + ' apuestas el yield depende sobre todo de la suerte: fíjate más en el esperado (CLV).</span>';
+  if (ey == null) return '';
+  if (ey > 0.01 && y > 0) return '<span class="pos">Va bien:</span> ganas y el cierre dice que tus cuotas tienen valor.';
+  if (ey > 0.01) return '<span class="warn">Mala racha:</span> el cierre dice que tus cuotas tienen valor (' + pctTxt(ey * 100) + '), pero el resultado aún no acompaña. Con valor real, a la larga se acerca.';
+  if (y > 0) return '<span class="warn">Ojo:</span> vas ganando, pero el cierre no ve valor en tus cuotas: puede ser suerte.';
+  return '<span class="neg">No va bien:</span> pierdes y el cierre tampoco ve valor en tus cuotas.';
+}
+
+// Yield split by casa, sport, odds or market.
+function renderYieldTable(bets, per, money) {
+  const keyOf = {
+    book: (b) => [bookKey(b.book), b.book],
+    sport: (b) => b.sport ? [b.sport.toLowerCase(), SPORTS[b.sport.toLowerCase()] || b.sport] : ['', 'Sin dato (vuelve a importar el CSV)'],
+    odds: (b) => {
+      if (!b.odds) return ['', 'Sin cuota'];
+      const i = ODDS_BANDS.findIndex(([lo, hi]) => b.odds >= lo && b.odds < hi);
+      const [lo, hi] = ODDS_BANDS[i];
+      return [String(i).padStart(2, '0'), lo === 0 ? 'menos de ' + hi.toFixed(2) : hi === Infinity ? lo.toFixed(2) + ' o más' : lo.toFixed(2) + ' – ' + hi.toFixed(2)];
+    },
+    market: (b) => b.market ? [marketName(b.market), marketName(b.market)] : ['', 'Sin dato (vuelve a importar el CSV)'],
+  }[yBy];
+  const by = new Map();
+  for (const b of bets) {
+    const [k, name] = keyOf(b);
+    if (!by.has(k)) by.set(k, { k, name, n: 0, staked: 0, pl: 0, stC: 0, exp: 0 });
+    const x = by.get(k);
+    if (yBy === 'book' && /\sES$/i.test(b.book)) x.name = b.book;
+    const s = b.units * per(b);
+    x.n++; x.staked += s; x.pl += b.pl * per(b);
+    if (b.odds && b.closeFair && !isVoid(b)) { x.stC += s; x.exp += s * (b.odds / b.closeFair - 1); }
+  }
+  const rows = [...by.values()].sort(yBy === 'odds' ? (a, b) => a.k.localeCompare(b.k) : (a, b) => b.staked - a.staked);
+  const maxAbs = Math.max(5, ...rows.filter((x) => x.n >= 10).map((x) => Math.abs(x.pl / x.staked * 100)));
+  const bar = (v) => {
+    const w = Math.min(50, Math.abs(v) / maxAbs * 50);
+    return '<span class="ybar"><span class="' + (v >= 0 ? 'up' : 'dn') + '" style="width:' + w.toFixed(1) + '%;' + (v >= 0 ? 'left:50%' : 'right:50%') + '"></span></span>';
+  };
+  $('yTable').innerHTML = '<div class="wrap"><table class="ytab"><tr><th>' + { book: 'Casa', sport: 'Deporte', odds: 'Cuota', market: 'Mercado' }[yBy] +
+    '</th><th>Apuestas</th><th>Apostado</th><th>Beneficio</th><th class="yb"></th><th>Yield</th><th>CLV</th></tr>' +
+    rows.map((x) => {
+      const yy = x.staked > 0 ? x.pl / x.staked * 100 : 0, c = x.stC > 0 ? x.exp / x.stC * 100 : null;
+      return '<tr' + (x.n < 10 ? ' class="few" title="Pocas apuestas: el yield aquí es casi todo suerte"' : '') + '><td>' + esc(x.name) + '</td><td>' + x.n + '</td><td>' + money(x.staked) + '</td>' +
+        '<td class="' + (x.pl >= 0 ? 'pos' : 'neg') + '">' + (x.pl >= 0 ? '+' : '') + money(x.pl) + '</td>' +
+        '<td class="yb">' + bar(yy) + '</td><td class="' + (yy >= 0 ? 'pos' : 'neg') + '"><b>' + pctTxt(yy) + '</b></td>' +
+        '<td class="' + (c == null ? '' : c >= 3 ? 'pos' : c < 0 ? 'neg' : 'warn') + '">' + pctTxt(c) + '</td></tr>';
+    }).join('') + '</table></div>';
+}
+
+for (const [id, set] of [['yUnitSeg', (v) => { yUnit = v; lsSet('yUnit', v); }], ['yRangeSeg', (v) => { yRange = +v; lsSet('yRange', +v); }],
+  ['yBySeg', (v) => { yBy = v; lsSet('yBy', v); }]]) {
+  $(id).querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => { set(btn.dataset.v); renderYield(); }));
+}
 
 // ---------- stake size: follow the bankroll, not the streak ----------
 

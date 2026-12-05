@@ -98,7 +98,15 @@
   .seg { display: inline-flex; background: var(--field); border: 1px solid var(--line2); border-radius: 8px; padding: 2px; }
   .seg button { background: none; border: 0; padding: 5px 11px; border-radius: 6px; font-size: 13px; color: var(--muted); }
   .seg button.on { background: var(--card2); color: var(--text); }
+  .ytab .ybar { position: relative; display: inline-block; width: 120px; height: 8px; background: var(--card2); border-radius: 4px; vertical-align: middle; }
+  .ytab .ybar::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--line2); }
+  .ytab .ybar span { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .ytab .ybar .up { background: var(--good); } .ytab .ybar .dn { background: var(--bad); }
+  .ytab tr.few td { opacity: .5; }
   @media (max-width: 640px) {
+    .ytab .yb, .ytab th:nth-child(3), .ytab td:nth-child(3), .ytab th:nth-child(4), .ytab td:nth-child(4) { display: none; }
+    .ytab th, .ytab td { padding: 8px 5px; font-size: 13px; }
+    .ytab td:first-child { white-space: normal; }
     section { padding: 14px; }
     input.bal { width: 96px; font-size: 15px; }
     #books th:nth-child(2), #books td:nth-child(2), #books th:nth-child(6), #books td:nth-child(6) { display: none; }
@@ -160,6 +168,27 @@
     <div id="clv"></div>
     <details class="help"><summary>Qué es cada columna</summary>
       Mismo periodo y unidad que la gráfica, solo apuestas resueltas con cuota de cierre ("Closing Fair" del CSV). <b>CLV</b>: cuánto mejor fue tu cuota que la de cierre sin margen, por unidad apostada (verde desde el 3 %, naranja entre 0 y 3 %, rojo si es negativo). Es la mejor señal de si en esa casa encuentras valor de verdad, porque no depende de la suerte. <b>Esperado</b>: lo que deberías llevar ganado según el cierre. <b>Real</b>: lo que llevas. <b>Suerte</b>: la diferencia; con pocas apuestas es normal que sea grande en uno u otro sentido.
+    </details>
+  </section>
+
+  <section>
+    <div class="sh">
+      <h2>Rendimiento</h2>
+      <div class="seg" id="yUnitSeg"><button type="button" data-v="u" class="on">u</button><button type="button" data-v="eur">€</button></div>
+      <div class="seg" id="yRangeSeg"><button type="button" data-v="0" class="on">Todo</button><button type="button" data-v="30">30 d</button><button type="button" data-v="7">7 d</button></div>
+    </div>
+    <div class="kpis" id="yKpis"></div>
+    <p class="note" id="yVerdict" style="margin:0 0 14px"></p>
+    <h3 class="sub2" style="margin-top:0">Yield acumulado</h3>
+    <div id="yChart" class="chart" style="height:240px"></div>
+    <div id="yLegend" class="legend"></div>
+    <div class="sh" style="margin:26px 0 10px">
+      <h3 class="sub2" style="margin:0;flex:1">Yield por</h3>
+      <div class="seg" id="yBySeg"><button type="button" data-v="book" class="on">Casa</button><button type="button" data-v="sport">Deporte</button><button type="button" data-v="odds">Cuota</button><button type="button" data-v="market">Mercado</button></div>
+    </div>
+    <div id="yTable"></div>
+    <details class="help"><summary>Cómo leerlo</summary>
+      <b>Yield</b>: lo que ganas por cada unidad (o euro) que apuestas. +5 % es 0,05u de beneficio por cada 1u apostada; las apuestas nulas cuentan como apostadas. <b>Esperado (CLV)</b>: el yield que te tocaría según la cuota de cierre justa de Pinnacle, sin suerte; es la mejor señal de si lo haces bien. Si el real va por encima del esperado has tenido buena suerte, y si va por debajo, mala; con cientos de apuestas los dos se acercan. <b>Últimas 100</b>: cómo vas últimamente (con menos apuestas la línea es casi todo ruido). La línea empieza a las 15 apuestas porque antes no dice nada. En € cada apuesta cuenta con el valor de la unidad de su fecha. Las filas en gris tienen menos de 10 apuestas: ahí manda la suerte. Deporte y Mercado salen al volver a importar el CSV de OddsHub (las importaciones antiguas no los guardaban).
     </details>
   </section>
 

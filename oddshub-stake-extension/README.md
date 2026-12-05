@@ -102,6 +102,16 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   cierre, lo real y la diferencia (suerte). Las nulas cuentan en el CLV (la
   cuota era buena o no) pero no en lo esperado ni en la suerte: devolvieron el
   dinero y no podían ganar nada.
+- **Rendimiento:** el yield (beneficio por cada unidad o euro apostado) de
+  todo, 30 o 7 días: recuadros con yield, esperado por el cierre (CLV),
+  beneficio, apostado, % de acertadas y cuota media, y una frase que dice si va
+  bien (ganas y el cierre ve valor), si es mala racha (el cierre ve valor pero
+  aún no ganas), si puede ser suerte o si va mal. Gráfica del **yield
+  acumulado** (empieza a las 15 apuestas) frente al esperado por el cierre y al
+  de las últimas 100 apuestas, y tabla de **yield por** casa, deporte, rango de
+  cuota o mercado (por familias: tarjetas, córners, totales…), con barra y CLV;
+  en gris las filas de menos de 10 apuestas. Deporte y mercado salen de las
+  importaciones del CSV desde la 1.52.0.
 - **Saldos sin actualizar:** encima de la tabla salen en naranja las casas
   activas cuyo efectivo o en apuestas lleva más de 24 h sin leerse ni
   escribirse, y bajo cada casilla el "actualizado hace…" se pone naranja.
