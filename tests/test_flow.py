@@ -101,7 +101,7 @@ def test_full_flow(fresh_db, monkeypatch):
     files, pending = service.build_exports(uid)
     assert pending == 0 and len(files) == 1
     name, data, n, ids = files[0]
-    assert name == "betanalytix_Pepe_Picks_2026-10.csv" and n == 2
+    assert name.startswith("betanalytix_Pepe_Picks_nuevas_") and n == 2
     rows = parse_csv(data)
     ah = next(r for r in rows if "AH -1" in r["Label"])
     assert ah["State"] == "C"                    # push: got the stake back (13.32 vs 13.33)

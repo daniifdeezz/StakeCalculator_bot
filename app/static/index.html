@@ -142,6 +142,14 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: var(
 .ohstate.ok { background: var(--pos-soft); color: var(--pos); }
 .ohstate.behind, .ohstate.none { background: var(--amber-soft); color: var(--amber); }
 button.ohstate { border: 0; cursor: pointer; font-family: inherit; }
+.ba-list { display: flex; flex-direction: column; margin: 4px 0 6px; }
+.ba-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.ba-row:first-child { border-top: 0; }
+.ba-row .who { flex: 1; min-width: 0; }
+.ba-row .who b { display: block; }
+.ba-row .btn { white-space: nowrap; }
+.ba-row .nnew { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right; }
+.ba-row .nnew.zero { color: var(--muted); font-weight: 500; }
 .drop.over { border-color: var(--accent); background: var(--accent-soft); transform: scale(1.01); }
 .drop input { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -438,7 +446,7 @@ td.betcell { white-space: normal; min-width: 240px; }
       <button role="tab" data-tab="stats"><span class="long">Estadísticas</span><span class="short">Stats</span></button>
       <button role="tab" data-tab="doubts" hidden>Dudas<span class="tabn" id="tab-doubt-n"></span></button>
       <button role="tab" data-tab="picks">Picks</button>
-      <button role="tab" data-tab="export">Exportar</button>
+      <button role="tab" data-tab="export">Exportar<span class="tabn" id="tab-export-n"></span></button>
     </nav>
     <span class="spacer"></span>
     <button class="iconbtn" id="undo-btn" title="Deshacer: tus últimos cambios" aria-label="Deshacer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
@@ -619,17 +627,24 @@ td.betcell { white-space: normal; min-width: 240px; }
   <!-- EXPORTAR -->
   <section id="tab-export" hidden>
     <h2>Exportar a Bet-Analytix</h2>
-    <div class="card">
-      <p class="muted" style="margin-top:0">Un CSV por tipster y mes, solo apuestas resueltas.</p>
+    <div class="card" id="ba-card">
+      <div class="row" style="margin-bottom:6px"><b>Las nuevas, un CSV por tipster</b><span class="grow"></span><span id="ba-state" class="ohstate" hidden></span></div>
+      <p class="muted small" style="margin:0 0 6px">Cada CSV lleva solo las resueltas que aún no has pasado a Bet-Analytix. Al descargarlo quedan marcadas y no se repiten; las pendientes salen cuando se resuelvan.</p>
+      <div class="ba-list" id="ba-list"></div>
+      <div class="row" id="ba-allrow" hidden><button class="btn" id="ba-all">Todas las nuevas (ZIP)</button></div>
+      <div id="export-msg"></div>
+    </div>
+    <details class="card fold" style="margin-top:16px">
+      <summary>Otras exportaciones: todas, o un mes</summary>
+      <p class="muted small" style="margin-top:0">Un CSV por tipster y mes, en un ZIP. No cambia cuáles son nuevas.</p>
       <div class="row" style="margin-bottom:10px"><select id="e-tip" aria-label="Tipster"><option value="0">Todos los tipsters</option></select></div>
       <div class="row">
-        <button class="btn primary" data-export="new">Las nuevas</button>
         <button class="btn" data-export="all">Todas</button>
         <select id="e-month"></select>
         <button class="btn" data-export="month">Ese mes</button>
       </div>
-      <div id="export-msg"></div>
-    </div>
+      <div id="export-msg2"></div>
+    </details>
     <details class="card fold" style="margin-top:28px">
       <summary class="neg">Borrar datos…</summary>
       <p class="muted small" style="margin-top:0">Para empezar de cero. Te pedirá escribir BORRAR.</p>
@@ -1848,10 +1863,7 @@ function niceStep(raw) {
 }
 
 /* ── export ───────────────────────────────────────────── */
-$$("[data-export]").forEach(b => b.addEventListener("click", async () => {
-  const mode = b.dataset.export;
-  const body = {mode, month: mode === "month" ? $("#e-month").value : null, tipster_id: +$("#e-tip").value || null};
-  if (mode === "month" && !body.month) return;
+async function download(body, msg) {
   try {
     const r = await api("/api/export", {method: "POST", json: body});
     const blob = await r.blob();
@@ -1859,18 +1871,51 @@ $$("[data-export]").forEach(b => b.addEventListener("click", async () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    const pend = +r.headers.get("X-Pending");
-    const unpriced = +r.headers.get("X-Unpriced");
-    flash($("#export-msg"), `${r.headers.get("X-Files")} archivos en el ZIP.` + (pend ? ` ${pend} pendientes quedan fuera.` : "")
-      + (unpriced ? ` ${unpriced} sin cuota no se exportan.` : ""));
-  } catch (e) { if (e.message !== "401") flash($("#export-msg"), esc(e.message), true); }
+    const files = +r.headers.get("X-Files"), rows = +r.headers.get("X-Rows");
+    const zip = /\.zip$/.test(name);
+    flash(msg, `<span class="pos">✓ ${pl(rows, "apuesta", "apuestas")}</span> → ${esc(name)}` + (zip ? ` (${pl(files, "archivo", "archivos")})` : "")
+      + (body.mode === "new" ? " · ya marcadas como exportadas" : ""));
+  } catch (e) { if (e.message !== "401") flash(msg, esc(e.message), true); }
+  loadExport();
+}
+$$("[data-export]").forEach(b => b.addEventListener("click", () => {
+  const mode = b.dataset.export;
+  const body = {mode, month: mode === "month" ? $("#e-month").value : null, tipster_id: +$("#e-tip").value || null};
+  if (mode === "month" && !body.month) return;
+  download(body, $("#export-msg2"));
 }));
+function renderExport(st) {
+  const badge = $("#ba-state");
+  badge.hidden = false;
+  badge.className = "ohstate " + st.state;
+  badge.textContent = st.state === "behind" ? `${st.new} por exportar` : st.state === "ok" ? "Al día" : "Nada exportado";
+  $("#tab-export-n").textContent = st.new || "";
+  const rows = st.tipsters.filter(t => t.new || t.pending || t.exported || t.unpriced);
+  $("#ba-list").innerHTML = rows.length ? rows.map(t => {
+    const notes = [];
+    if (t.pending) notes.push(`${t.pending} pendiente${t.pending === 1 ? "" : "s"}`);
+    if (t.unpriced) notes.push(`<span class="neg">${t.unpriced} sin cuota</span>`);
+    notes.push(t.last ? `última exportación ${esc(ago(t.last))} (${pl(t.last_n, "apuesta", "apuestas")})` : "nunca exportado");
+    return `<div class="ba-row">
+      <span class="nnew${t.new ? "" : " zero"}" title="Nuevas por exportar">${t.new}</span>
+      <div class="who"><b>${esc(t.name)}</b><span class="muted small">${notes.join(" · ")}${t.last ? ` · <button class="link small" data-ba-last="${t.id ?? 0}">repetir la última</button>` : ""}</span></div>
+      ${t.new ? `<button class="btn primary" data-ba-new="${t.id ?? 0}">Descargar ${t.new}</button>` : `<span class="muted small">Al día</span>`}
+    </div>`;
+  }).join("") : `<p class="muted">Todavía no tienes apuestas guardadas con tipster.</p>`;
+  $("#ba-allrow").hidden = rows.filter(t => t.new).length < 2;
+  $$("[data-ba-new]").forEach(b => b.addEventListener("click", () => download({mode: "new", tipster_id: +b.dataset.baNew || null}, $("#export-msg"))));
+  $$("[data-ba-last]").forEach(b => b.addEventListener("click", () => download({mode: "last", tipster_id: +b.dataset.baLast || null}, $("#export-msg"))));
+}
+async function loadExport() {
+  try { renderExport(await getJSON("/api/export/status")); } catch (e) { /* shown on the next visit */ }
+}
+$("#ba-all").addEventListener("click", () => download({mode: "new"}, $("#export-msg")));
 
 /* ── boot ─────────────────────────────────────────────── */
 loaders.import = loadDrafts;
 loaders.bets = loadBets;
 loaders.stats = loadStats;
-loaders.export = loadBets;
+loaders.export = () => { loadExport(); return loadBets(); };
 $("#wipe-btn").addEventListener("click", async () => {
   const typed = prompt("Se borran todas tus apuestas. Escribe BORRAR para confirmar:");
   if (typed === null) return;
@@ -1906,6 +1951,7 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", {m
     let tab = null;
     try { tab = localStorage.getItem("bt-tab"); } catch (_) {}
     await loadDrafts().catch(() => {});
+    loadExport();
     if (!tab || !loaders[tab] && tab !== "upload" || (tab === "import" && !drafts.length)) tab = drafts.length ? "import" : "bets";
     showTab(tab);
     document.fonts?.ready.then(() => $$(".seg").forEach(moveThumb));

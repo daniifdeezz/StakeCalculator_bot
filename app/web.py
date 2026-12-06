@@ -741,11 +741,16 @@ async def get_stats(tipster: int = 0, month: str = "", sport: str = "", uid: int
     return rep
 
 
+@router.get("/api/export/status")
+async def export_status(uid: int = Depends(current_user)):
+    return service.export_status(uid)
+
+
 @router.post("/api/export")
 async def export(body: dict, uid: int = Depends(current_user)):
     mode = body.get("mode", "new")
     month = body.get("month") or None
-    if mode not in ("new", "all", "month") or (mode == "month" and not month):
+    if mode not in ("new", "last", "all", "month") or (mode == "month" and not month):
         raise HTTPException(400, "Modo no válido.")
     tipster_id = int(body.get("tipster_id") or 0) or None
     files, pending = service.build_exports(uid, mode, month, tipster_id)
@@ -754,13 +759,18 @@ async def export(body: dict, uid: int = Depends(current_user)):
         raise HTTPException(404, "No hay apuestas resueltas para exportar%s.%s" % (
             " (%d pendientes)" % pending if pending else "",
             " %d sin cuota: añádela en la pestaña Apuestas." % len(unpriced) if unpriced else ""))
+    if mode == "new":
+        db.mark_exported(uid, [i for f in files for i in f[3]])
+    head = {"X-Files": str(len(files)), "X-Pending": str(pending), "X-Unpriced": str(len(unpriced)),
+            "X-Rows": str(sum(f[2] for f in files))}
+    if len(files) == 1 and tipster_id:             # one tipster: its CSV, as is
+        name, data, n, ids = files[0]
+        return Response(data, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="%s"' % name, **head})
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data, n, ids in files:
             z.writestr(name, data)
-    if mode == "new":
-        db.mark_exported(uid, [i for f in files for i in f[3]])
     stamp = now_local().strftime("%Y%m%d_%H%M")
     return Response(buf.getvalue(), media_type="application/zip", headers={
-        "Content-Disposition": 'attachment; filename="betanalytix_%s.zip"' % stamp,
-        "X-Files": str(len(files)), "X-Pending": str(pending), "X-Unpriced": str(len(unpriced))})
+        "Content-Disposition": 'attachment; filename="betanalytix_%s.zip"' % stamp, **head})

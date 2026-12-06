@@ -91,8 +91,17 @@ def test_web_flow(client, monkeypatch):
     r = client.post("/api/export", json={"mode": "new"}, headers=H)
     assert r.status_code == 200 and r.headers["x-files"] == "1"
     z = zipfile.ZipFile(io.BytesIO(r.content))
-    assert z.namelist() == ["betanalytix_Pepe_2026-10.csv"]
+    assert len(z.namelist()) == 1 and z.namelist()[0].startswith("betanalytix_Pepe_nuevas_")
     assert client.post("/api/export", json={"mode": "new"}, headers=H).status_code == 404
+    st = client.get("/api/export/status").json()
+    assert st["state"] == "ok" and st["new"] == 0
+    pepe = st["tipsters"][0]
+    assert pepe["name"] == "Pepe" and pepe["exported"] == 1 and pepe["last_n"] == 1
+    # the last export again, for that tipster: its CSV, not a ZIP; still nothing new
+    r = client.post("/api/export", json={"mode": "last", "tipster_id": pepe["id"]}, headers=H)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert r.headers["x-rows"] == "1" and "betanalytix_Pepe_ultima.csv" in r.headers["content-disposition"]
+    assert client.get("/api/export/status").json()["new"] == 0
 
 
 def test_page_served(client):

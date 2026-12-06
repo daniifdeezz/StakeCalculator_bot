@@ -815,9 +815,10 @@ def wipe_all(user_id, keep=BUILT_IN_TIPSTERS):
 
 
 def mark_exported(user_id, bet_ids):
+    t = now_str()                  # one stamp: "the last export" is the bets with it
     with conn() as c:
         c.executemany("UPDATE bets SET exported_at=? WHERE id=? AND user_id=?",
-                      [(now_str(), i, user_id) for i in bet_ids])
+                      [(t, i, user_id) for i in bet_ids])
 
 
 # ── tipsters' picks ─────────────────────────────────────────────────────

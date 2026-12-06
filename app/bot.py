@@ -1984,7 +1984,7 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
         sent.extend(ids)
     if mode == "new":
         db.mark_exported(user_id, sent)
-    tail = "Importa cada archivo en Bet-Analytix (uno por tipster y mes)."
+    tail = "Importa cada archivo en Bet-Analytix (uno por tipster%s)." % ("" if mode == "new" else " y mes")
     if pending:
         tail += " %d pendiente%s quedan para la próxima." % (pending, "" if pending == 1 else "s")
     await reply(update.message, tail + note)

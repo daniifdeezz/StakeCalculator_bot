@@ -1112,12 +1112,11 @@ def missing_odds(user_id):
             if not b.get("odds") or not b.get("stake")]
 
 
-def build_exports(user_id, mode="new", month=None, tipster_id=None):
-    """CSV files for Bet-Analytix, one per tipster and month (only that
-    tipster's with `tipster_id`).
-    mode: 'new' (settled, not yet exported) | 'all' | 'month' (needs month
-    'YYYY-MM'). Returns [(filename, bytes, n_rows, bet_ids)] and the number of
-    bets left out because they (or part of their group) are still pending."""
+def _export_entries(user_id, mode="new", month=None, tipster_id=None):
+    """The rows Bet-Analytix gets, before they are grouped into files:
+    [(tipster_id, tipster, month, sort_key, row, bet_ids)] and, per tipster,
+    the bets left out because they (or part of their group) are pending.
+    mode 'last': what that tipster's last export of the new ones had."""
     bets = db.bets_where(user_id, "state='saved'")
     tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     for b in bets:
@@ -1125,23 +1124,29 @@ def build_exports(user_id, mode="new", month=None, tipster_id=None):
             t = db.tipster(b["tipster_id"])
             tips[b["tipster_id"]] = t["name"] if t else "Sin tipster"
 
-    items, pending = [], 0       # (tipster, month, sort_key, row, bet_ids)
+    items, pending = [], {}
     by_group = OrderedDict()
     for b in bets:
         if b.get("group_id"):
             by_group.setdefault(b["group_id"], []).append(b)
             continue
         if b["status"] == "pending":
-            pending += 1
+            pending[b["tipster_id"]] = pending.get(b["tipster_id"], 0) + 1
             continue
         items.append((b, None, [b]))
     for gid, legs in by_group.items():
         if group_status(legs) is None:
-            pending += len(legs)
+            pending[legs[0]["tipster_id"]] = pending.get(legs[0]["tipster_id"], 0) + len(legs)
             continue
         items.append((None, db.get_group(user_id, gid), legs))
 
-    files = OrderedDict()
+    last = {}
+    if mode == "last":
+        for b in bets:
+            if b.get("exported_at"):
+                last[b["tipster_id"]] = max(last.get(b["tipster_id"], ""), b["exported_at"])
+
+    out = []
     for single, group, legs in items:
         if any(not l.get("odds") or not l.get("stake") for l in legs):
             continue                                   # see missing_odds(): never export a made-up price
@@ -1151,21 +1156,80 @@ def build_exports(user_id, mode="new", month=None, tipster_id=None):
         m = bet_month(ref.get("placed_at"), ref.get("kickoff"), ref["created_at"])
         if mode == "new" and all(l.get("exported_at") for l in legs):
             continue
+        if mode == "last" and not any(l.get("exported_at") and l["exported_at"] == last.get(ref["tipster_id"]) for l in legs):
+            continue
         if mode == "month" and m != month:
             continue
-        tname = tips.get(ref["tipster_id"], "Sin tipster")
         row = bet_row(single) if single else group_row(group, legs)
-        key = (tname, m)
-        files.setdefault(key, []).append(
-            ((ref.get("placed_at") or ref["created_at"]), row, [l["id"] for l in legs]))
-
-    out = []
-    for (tname, m), entries in sorted(files.items()):
-        entries.sort(key=lambda e: e[0])
-        name = "betanalytix_%s_%s.csv" % (safe_filename(tname), m or "sin_fecha")
-        ids = [i for e in entries for i in e[2]]
-        out.append((name, build_csv([e[1] for e in entries]), len(entries), ids))
+        out.append((ref["tipster_id"], tips.get(ref["tipster_id"], "Sin tipster"), m,
+                    ref.get("placed_at") or ref["created_at"], row, [l["id"] for l in legs]))
+    if tipster_id:
+        pending = {k: v for k, v in pending.items() if k == tipster_id}
     return out, pending
+
+
+def build_exports(user_id, mode="new", month=None, tipster_id=None):
+    """CSV files for Bet-Analytix (only that tipster's with `tipster_id`).
+    mode: 'new' (settled, not yet exported: one file per tipster) | 'last'
+    (each tipster's last export of the new ones, again) | 'all' | 'month'
+    (needs month 'YYYY-MM'); these two, one file per tipster and month.
+    Returns [(filename, bytes, n_rows, bet_ids)] and the number of bets left
+    out because they (or part of their group) are still pending."""
+    entries, pending = _export_entries(user_id, mode, month, tipster_id)
+    by_tipster = mode in ("new", "last")
+    today = now_local().strftime("%Y-%m-%d")
+    files = OrderedDict()
+    for tid, tname, m, when, row, ids in entries:
+        files.setdefault((tname, None if by_tipster else m), []).append((when, row, ids))
+    out = []
+    for (tname, m), rows in sorted(files.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
+        rows.sort(key=lambda e: e[0])
+        if mode == "new":
+            name = "betanalytix_%s_nuevas_%s.csv" % (safe_filename(tname), today)
+        elif mode == "last":
+            name = "betanalytix_%s_ultima.csv" % safe_filename(tname)
+        else:
+            name = "betanalytix_%s_%s.csv" % (safe_filename(tname), m or "sin_fecha")
+        ids = [i for e in rows for i in e[2]]
+        out.append((name, build_csv([e[1] for e in rows]), len(rows), ids))
+    return out, sum(pending.values())
+
+
+def export_status(user_id):
+    """For the Exportar box, like the OddsHub one: per tipster, how many
+    settled bets are not in Bet-Analytix yet, how many wait for a result,
+    and when the last export was. {state: 'ok'|'behind'|'none', new,
+    tipsters: [{id, name, new, pending, unpriced, exported, last, last_n}]}"""
+    entries, pending = _export_entries(user_id, "new")
+    rows = {}
+
+    def row(tid):
+        if tid not in rows:
+            t = db.tipster(tid) if tid else None
+            rows[tid] = {"id": tid, "name": t["name"] if t else "Sin tipster", "new": 0, "pending": 0,
+                         "unpriced": 0, "exported": 0, "last": None, "last_n": 0}
+        return rows[tid]
+
+    for tid, tname, *_ in entries:
+        row(tid)["new"] += 1
+    for tid, n in pending.items():
+        row(tid)["pending"] += n
+    for b in missing_odds(user_id):
+        row(b["tipster_id"])["unpriced"] += 1
+    with db.conn() as c:
+        done = c.execute("SELECT tipster_id, COUNT(DISTINCT COALESCE('g'||group_id, 'b'||id)) AS n, MAX(exported_at) AS last FROM bets "
+                         "WHERE user_id=? AND state='saved' AND exported_at IS NOT NULL GROUP BY tipster_id",
+                         (user_id,)).fetchall()
+        for d in done:
+            r = row(d["tipster_id"])
+            r["exported"], r["last"] = d["n"], d["last"]
+            r["last_n"] = c.execute("SELECT COUNT(DISTINCT COALESCE('g'||group_id, 'b'||id)) AS n FROM bets WHERE user_id=? AND state='saved' "
+                                    "AND tipster_id IS ? AND exported_at=?",
+                                    (user_id, d["tipster_id"], d["last"])).fetchone()["n"]
+    tips = sorted(rows.values(), key=lambda r: (-r["new"], r["name"].lower()))
+    new = sum(r["new"] for r in tips)
+    exported = sum(r["exported"] for r in tips)
+    return {"state": "behind" if new else ("ok" if exported or tips else "none"), "new": new, "tipsters": tips}
 
 
 def unsave(user_id, batch_id, tipster_id):
