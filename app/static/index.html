@@ -142,6 +142,9 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: var(
 .ohstate.ok { background: var(--pos-soft); color: var(--pos); }
 .ohstate.behind, .ohstate.none { background: var(--amber-soft); color: var(--amber); }
 button.ohstate { border: 0; cursor: pointer; font-family: inherit; }
+th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
+th[data-sort]:hover { color: var(--text); }
+th[data-sort].on { color: var(--accent); }
 .ba-list { display: flex; flex-direction: column; margin: 4px 0 6px; }
 .ba-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .ba-row:first-child { border-top: 0; }
@@ -577,6 +580,14 @@ td.betcell { white-space: normal; min-width: 240px; }
       <select id="f-sport" aria-label="Filtrar por deporte" hidden><option value="">Todos los deportes</option></select>
       <select id="f-tip" aria-label="Filtrar por tipster"><option value="0">Todos los tipsters</option></select>
       <select id="f-book"><option value="">Todas las casas</option></select>
+      <select id="f-sort" aria-label="Ordenar" title="Ordenar las apuestas">
+        <option value="date-desc">Más recientes</option><option value="date-asc">Más antiguas</option>
+        <option value="stake-desc">Stake: mayor primero</option><option value="stake-asc">Stake: menor primero</option>
+        <option value="profit-desc">Beneficio: mayor primero</option><option value="profit-asc">Beneficio: menor primero</option>
+        <option value="odds-desc">Cuota: mayor primero</option><option value="odds-asc">Cuota: menor primero</option>
+        <option value="tipster-asc">Tipster (A-Z)</option><option value="bookmaker-asc">Casa (A-Z)</option>
+        <option value="id-desc">Nº: últimas añadidas</option>
+      </select>
       <input type="search" id="f-q" class="grow" placeholder="Buscar equipo, selección, competición…">
     </div>
     <div id="bets-summary" class="muted" style="margin-bottom:10px"></div>
@@ -1534,6 +1545,30 @@ async function loadBets() {
   renderBets();
 }
 $("#f-book").addEventListener("change", () => { page = 0; renderBets(); });
+/* order: the menu, or a click on a column (again: the other way) */
+try { const o = localStorage.getItem("bt-sort"); if (o && [...$("#f-sort").options].some(x => x.value === o)) $("#f-sort").value = o; } catch (_) {}
+$("#f-sort").addEventListener("change", () => {
+  page = 0; renderBets();
+  try { localStorage.setItem("bt-sort", $("#f-sort").value); } catch (_) {}
+});
+function sortBets(list) {
+  const [key, dir] = $("#f-sort").value.split("-");
+  const sign = dir === "asc" ? 1 : -1;
+  const val = b => key === "date" ? b.date || "" : key === "tipster" ? (b.tipster || "").toLowerCase()
+    : key === "bookmaker" ? (b.bookmaker || "").toLowerCase() : b[key];
+  const ok = v => v != null && v !== "" && !(typeof v === "number" && isNaN(v));
+  // ties (and what has no value: pending ones' profit, no tipster…) by date, newest first; those go last
+  return list.map((b, i) => [b, i]).sort(([a, i], [b, j]) => {
+    const x = val(a), y = val(b);
+    if (ok(x) !== ok(y)) return ok(x) ? -1 : 1;
+    if (ok(x) && x !== y) return (x < y ? -1 : 1) * sign;
+    return key === "date" ? i - j : (b.date || "").localeCompare(a.date || "") || i - j;
+  }).map(([b]) => b);
+}
+const sortTh = (key, label, num) => {
+  const [k, d] = $("#f-sort").value.split("-");
+  return `<th class="${num ? "num " : ""}${k === key ? "on" : ""}" data-sort="${key}" title="Ordenar por ${label.toLowerCase()}">${label}${k === key ? (d === "asc" ? " ↑" : " ↓") : ""}</th>`;
+};
 $("#f-why").addEventListener("change", () => { page = 0; renderBets(); });
 /* is this bet right? the pick it came from, or that you chose its tipster by hand */
 const needsLook = b => !!(b.review || b.why?.kind === "other" || b.why?.worse_odds);
@@ -1550,7 +1585,7 @@ function whyLine(b) {
 function renderBets() {
   const book = $("#f-book").value, whyF = $("#f-why").value;
   const byBook = !book ? bets : bets.filter(b => book === "-" ? !b.bookmaker : b.bookmaker === book);
-  const list = !whyF ? byBook : byBook.filter(b => whyF === "warn" ? needsLook(b) : whyF === "pick" ? b.why?.kind === "pick" : b.why?.kind === "manual");
+  const list = sortBets(!whyF ? byBook : byBook.filter(b => whyF === "warn" ? needsLook(b) : whyF === "pick" ? b.why?.kind === "pick" : b.why?.kind === "manual"));
   const nPick = byBook.filter(b => b.why?.kind === "pick").length, nHand = byBook.filter(b => b.why?.kind === "manual").length, nWarn = byBook.filter(needsLook).length;
   const settled = list.filter(b => b.status !== "pending");
   const profit = settled.reduce((a, b) => a + (b.profit || 0), 0);
@@ -1566,11 +1601,23 @@ function renderBets() {
   page = Math.min(page, pages - 1);
   const shown = list.slice(page * PAGE, (page + 1) * PAGE);
   const t = $("#bets");
-  t.innerHTML = `<thead><tr><th></th><th>#</th><th>Fecha</th><th>Apuesta</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th><th class="num">Beneficio</th></tr></thead><tbody>` +
+  t.innerHTML = `<thead><tr><th></th>${sortTh("id", "#")}${sortTh("date", "Fecha")}<th>Apuesta</th>${sortTh("odds", "Cuota", 1)}${sortTh("stake", "Stake", 1)}<th>Estado</th>${sortTh("tipster", "Tipster")}${sortTh("profit", "Beneficio", 1)}</tr></thead><tbody>` +
     (shown.length ? shown.map(b => b.kind === "group" ? groupRows(b) : `<tr data-id="${b.id}"><td><input type="checkbox" class="pick" aria-label="Marcar"></td><td class="muted small">#${b.id}</td>${betCells(b)}
       <td data-label="Tipster"><div class="tipwrap"><select data-f="tipster_id" aria-label="Tipster de esta apuesta" title="Tipster de esta apuesta">${tipsterOptions(b.tipster_id, {allowNew: false})}</select>${whyLine(b)}</div></td>
       <td class="num ${cls(b.profit)}" data-label="Beneficio">${b.profit == null ? "—" : signed(b.profit)}</td></tr>`).join("")
       : `<tr><td colspan="10" class="muted">No hay apuestas con estos filtros.</td></tr>`) + "</tbody>";
+  $$("th[data-sort]", t).forEach(th => th.addEventListener("click", () => {
+    const k = th.dataset.sort, [cur, d] = $("#f-sort").value.split("-");
+    const alpha = k === "tipster" || k === "bookmaker";
+    const next = cur === k ? `${k}-${d === "asc" ? "desc" : "asc"}` : `${k}-${alpha ? "asc" : "desc"}`;
+    const sel = $("#f-sort");
+    if (![...sel.options].some(o => o.value === next)) {
+      const base = [...sel.options].find(o => o.value.startsWith(k + "-"));
+      sel.append(new Option((base ? base.textContent.replace(/:.*|\s*\(.*\)/, "") : k) + (next.endsWith("asc") ? ": de menor a mayor" : ": de mayor a menor"), next));
+    }
+    sel.value = next;
+    sel.dispatchEvent(new Event("change"));
+  }));
   $$("tbody tr[data-id]", t).forEach(tr => {
     const id = +tr.dataset.id;
     wireRow(tr, id, () => loadBets());
