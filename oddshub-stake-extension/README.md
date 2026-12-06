@@ -288,6 +288,12 @@ la tarjeta de la apuesta lo avisa en naranja.
   ratón por el stake se ve el fair con su regla y el EV de OddsHub. Los
   «Menos» y las demás casas no cambian. El cálculo es el mismo en las dos
   páginas (`cardsrule.js`).
+  **Más claro (1.60.5):** el EV de OddsHub de la fila (el «+14.8%» del que sale
+  el stake, no otra cifra como «sharp +2.8%») sale tachado en rojo y a su lado
+  «✓ EV en PokerStars +10.3% · llega al 7%» en verde, o «✗ … no llega al 7%» /
+  «sin EV» en rojo, con tu EV mínimo. Junto al stake, «fair PokerStars 2.72».
+  En los «Menos», un aviso verde pequeño «▲ EV en PokerStars +18.2% (mayor)»
+  (el stake no se toca). Al pasar el ratón por el EV, la explicación (ⓘ).
 - **Tus avisos:** en Configuración → Reglas de las casas, casa (parte de su web
   o nombre, vacío = todas), palabras que debe tener la apuesta o el partido y
   el texto del aviso.

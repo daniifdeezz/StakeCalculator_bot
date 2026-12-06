@@ -138,7 +138,7 @@
   function warnings(ctx) {
     if (!ctx) return '';
     const w = [];
-    if (ctx.cardsFair) w.push(ctx.ev <= 0 ? 'PS tarjetas: sin EV' : 'PS tarjetas');   // the EV itself: big, next to OddsHub's
+    if (ctx.cardsFair) w.push(ctx.ev <= 0 ? 'sin EV en PokerStars' : 'fair PokerStars ' + fmt(ctx.cardsFair, '.', 2));   // the EV itself: big, next to OddsHub's
     if (ctx.ev > evCapFrac()) w.push('EV>' + cfg.evCap);
     if (!ctx.cardsFair && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) w.push('EV<' + cfg.evMin);
     if (cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) w.push('cuota>' + cfg.oddsWarn);
@@ -149,6 +149,8 @@
     const parts = ['OddsHub: ' + fmt(s.site) + 'u'];
     if (ctx && ctx.cardsFair) parts.push('PokerStars cuenta las rojas una menos que Pinnacle: fair ≈ ' + fmt(ctx.cardsFair, '.', 3) +
       ', EV ' + fmt(ctx.ev * 100, '.', 1) + '% (OddsHub ' + fmt(ctx.siteEv * 100, '.', 1) + '%) → ' + fmt(s.target) + 'u');
+    if (ctx && ctx.under) parts.push('«Menos» en PokerStars: fair ≈ ' + fmt(ctx.under.fair, '.', 3) + ', EV ' +
+      fmt(ctx.under.ev * 100, '.', 1) + '%, más que el ' + fmt(ctx.ev * 100, '.', 1) + '% de OddsHub (el stake no se sube)');
     if (s.evCapped) parts.push('EV ' + fmt(ctx.ev * 100, '.', 1) + '% → stake calculado con EV ' + cfg.evCap + '%: ' + fmt(s.target) + 'u');
     if (ctx && cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) parts.push('cuota ' + fmt(ctx.odds) + ' > ' + cfg.oddsWarn);
     if (ctx && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) parts.push('EV por debajo del mínimo (' + cfg.evMin + ')');
@@ -156,7 +158,8 @@
   }
 
   function ctxKey(ctx) {
-    return ctx ? ctx.ev.toFixed(4) + '|' + ctx.odds.toFixed(3) + (ctx.cardsFair ? '|c' + (cfg.cardsRuleStake !== false) : '') : '-';
+    return ctx ? ctx.ev.toFixed(4) + '|' + ctx.odds.toFixed(3) + (ctx.cardsFair ? '|c' + (cfg.cardsRuleStake !== false) : '') +
+      (ctx.under ? '|u' + ctx.under.ev.toFixed(4) : '') + '|m' + cfg.evMin : '-';
   }
 
   // ---------- text-node bookkeeping ----------
@@ -206,27 +209,61 @@
     if (warn && host) host.setAttribute('data-osc-warntext', warn);
   }
 
-  // PokerStars' cards: OddsHub's "+6.0%" crossed out and, after it, big and
-  // red, the EV under PokerStars' count ("PS +1.4%"; amber when it is still
-  // above your minimum EV). Through an attribute and CSS, like the money.
+  // PokerStars' cards, next to OddsHub's EV (the "+14.8%" the stake comes
+  // from, not another figure of the row such as "sharp +2.8%"):
+  // - "Más": OddsHub's EV crossed out in red and, after it, the EV with
+  //   PokerStars' count and whether it reaches your minimum EV:
+  //   "✓ EV en PokerStars +10.3% · llega al 7%" (green) or "✗ … no llega" (red);
+  // - "Menos": a small green "▲ EV en PokerStars +18.2% (mayor)".
+  // The explanation on hover. Through attributes and CSS, like the money.
   const EV_ONLY_RE = /^\s*[+-]\d+(?:[.,]\d+)?\s*%\s*$/;
+  const PS_TIP = 'PokerStars cuenta las tarjetas distinto que Pinnacle (de donde sale el fair de OddsHub): ' +
+    'allí una roja vale 1 (máx. 2 por jugador) y en Pinnacle 2.';
+  function signed(v, d) {
+    return (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), '.', d) + '%';
+  }
+  function clearCardsEv(e) {
+    e.removeAttribute('data-osc-psev'); e.removeAttribute('data-osc-pstone');
+    if (e.title && e.title.startsWith('PokerStars cuenta')) e.removeAttribute('title');
+  }
   function markCardsEv(el, ctx) {
     const tr = el.closest('tr');
     if (!tr) return;
-    let evEl = tr.querySelector('[data-osc-psev]');
-    if (!evEl) {
-      const w = document.createTreeWalker(tr, NodeFilter.SHOW_TEXT);
-      for (let n = w.nextNode(); n && !evEl; n = w.nextNode()) if (EV_ONLY_RE.test(siteText(n))) evEl = n.parentElement;
+    const had = [...tr.querySelectorAll('[data-osc-psev]')];
+    const ps = ctx && (ctx.cardsFair ? 'over' : ctx.under ? 'under' : null);
+    if (!ps) { had.forEach(clearCardsEv); return; }
+    const siteEv = (ps === 'over' ? ctx.siteEv : ctx.ev) * 100;
+    let evEl = null;
+    const w = document.createTreeWalker(tr, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n && !evEl; n = w.nextNode()) {
+      const t = siteText(n);
+      if (EV_ONLY_RE.test(t) && Math.abs(parseNum(t.replace('%', '').trim()) - siteEv) < 0.051) evEl = n.parentElement;
     }
+    had.forEach((e) => { if (e !== evEl) clearCardsEv(e); });
     if (!evEl) return;
-    if (!ctx || !ctx.cardsFair) {
-      evEl.removeAttribute('data-osc-psev'); evEl.removeAttribute('data-osc-psok');
-      return;
+    const min = cfg.evMin > 0 ? cfg.evMin : 0;
+    let text, tone, tip;
+    if (ps === 'over') {
+      const v = ctx.ev * 100;
+      const ok = v > 0 && v >= min - 1e-9;
+      text = (ok ? '✓' : '✗') + ' EV en PokerStars ' + signed(v, 1) +
+        (v <= 0 ? ' · sin EV' : min ? (ok ? ' · llega al ' : ' · no llega al ') + min + '%' : '') + ' ⓘ';
+      tone = ok ? 'ok' : 'bad';
+      tip = PS_TIP + ' Con su regla el «Más» sale menos veces: fair ≈ ' + fmt(ctx.cardsFair, '.', 3) +
+        ' en vez de ' + fmt(ctx.odds / (1 + ctx.siteEv), '.', 3) + ', EV ' + signed(v, 1) + ' en vez de ' + signed(siteEv, 1) + '.' +
+        (min ? ' Tu EV mínimo: ' + min + '% → ' + (ok ? 'sí llega.' : 'no llega.') : '') +
+        (cfg.cardsRuleStake !== false ? ' El stake va con ese EV.' : '');
+    } else {
+      const v = ctx.under.ev * 100;
+      text = '▲ EV en PokerStars ' + signed(v, 1) + ' (mayor) ⓘ';
+      tone = 'up';
+      tip = PS_TIP + ' Con su regla el «Menos» sale más veces: fair ≈ ' + fmt(ctx.under.fair, '.', 3) +
+        ' en vez de ' + fmt(ctx.odds / (1 + ctx.ev), '.', 3) + ', EV ' + signed(v, 1) + ' en vez de ' + signed(siteEv, 1) +
+        '. El stake es el de OddsHub (no se sube).';
     }
-    const v = ctx.ev * 100;
-    evEl.setAttribute('data-osc-psev', 'PS ' + (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), '.', 1) + '%');
-    if (cfg.evMin > 0 && ctx.ev >= cfg.evMin / 100 - 1e-9) evEl.setAttribute('data-osc-psok', '1');
-    else evEl.removeAttribute('data-osc-psok');
+    evEl.setAttribute('data-osc-psev', text);
+    evEl.setAttribute('data-osc-pstone', tone);
+    evEl.title = tip;
   }
 
   // Money to bet for a row ("7€"), or '' without a unit value.
@@ -277,9 +314,11 @@
     return null;
   }
 
-  // A PokerStars card points "Más" (OddsHub "Over 5.5 Bookings"): its EV under
+  // A PokerStars card points bet (OddsHub "Over 5.5 Bookings"): its EV under
   // PokerStars' count (cardsrule.js), so a bet with none there needs no
   // visit to PokerStars. From the row's Track button: "Track: <bet> at <casa>".
+  // "Más": ev is PokerStars' (the stake goes with it). "Menos": ev stays
+  // OddsHub's (nothing is raised) and under.ev is PokerStars', only shown.
   function cardsContext(node, ev, odds, fair) {
     if (cfg.cardsRule === false || typeof OHCards === 'undefined') return null;
     const tr = node.parentElement && node.parentElement.closest('tr');
@@ -290,9 +329,11 @@
     const at = t.toLowerCase().lastIndexOf(' at ');
     if (at < 0 || !/pokerstars/i.test(t.slice(at))) return null;
     const ct = OHCards.parse(t.slice(0, at));
-    if (!ct || ct.side !== 'over') return null;
+    if (!ct) return null;
     const f = OHCards.fair(ct.side, ct.line, ct.team, fair);
-    if (!f || f <= fair) return null;
+    if (!f) return null;
+    if (ct.side === 'under') return f < fair - 0.0005 ? { ev, odds, under: { ev: odds / f - 1, fair: f } } : null;
+    if (f <= fair) return null;
     return { ev: odds / f - 1, odds, siteEv: ev, cardsFair: f };
   }
 
@@ -1095,7 +1136,7 @@
   function restoreAll() {
     document.querySelectorAll('[data-osc="bets-summary"]').forEach((b) => b.remove());
     document.querySelectorAll('[data-osc-unit]').forEach((c) => { c.removeAttribute('data-osc-unit'); c.removeAttribute('data-osc-unit-old'); });
-    document.querySelectorAll('[data-osc-psev]').forEach((c) => { c.removeAttribute('data-osc-psev'); c.removeAttribute('data-osc-psok'); });
+    document.querySelectorAll('[data-osc-psev]').forEach(clearCardsEv);
     for (const input of [...moneyFields.keys()]) removeMoneyField(input);
     for (const [input, rec] of stakeRecs) {
       if (input.isConnected && rec.ours !== null && input.value.trim() === rec.ours && rec.site !== null) {
@@ -1142,10 +1183,13 @@
       '[data-osc-warn="1"]{color:#ff5c5c !important;font-weight:600;}' +
       '[data-osc-unit]::after{content:" · " attr(data-osc-unit);font-size:11px;opacity:.6;white-space:nowrap;}' +
       '[data-osc-unit-old]::after{color:#f5a623;opacity:1;font-weight:600;}' +
-      '[data-osc-psev]{text-decoration:line-through;text-decoration-color:rgba(255,92,92,.8);white-space:nowrap;}' +
-      '[data-osc-psev]::after{content:attr(data-osc-psev);display:inline-block;margin-left:8px;font-size:20px;line-height:1;' +
-      'font-weight:800;color:#ff4d4d;text-decoration:none;vertical-align:-2px;white-space:nowrap;}' +
-      '[data-osc-psok]::after{color:#f5a623;}';
+      '[data-osc-psev]{white-space:nowrap;cursor:help;}' +
+      '[data-osc-pstone=ok],[data-osc-pstone=bad]{color:#ff4d4d !important;text-decoration:line-through;text-decoration-color:#ff4d4d;}' +
+      '[data-osc-psev]::after{content:attr(data-osc-psev);display:inline-block;margin:0 8px;font-size:15px;line-height:1.1;' +
+      'font-weight:800;text-decoration:none;vertical-align:-1px;white-space:nowrap;}' +
+      '[data-osc-pstone=ok]::after{color:#2ecc71;}' +
+      '[data-osc-pstone=bad]::after{color:#ff4d4d;}' +
+      '[data-osc-pstone=up]::after{color:#2ecc71;font-size:12px;font-weight:700;}';
     (document.head || document.documentElement).appendChild(style);
   }
 
