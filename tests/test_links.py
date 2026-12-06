@@ -185,3 +185,24 @@ def test_oddshub_bookings_of_the_other_team_or_the_match_is_another_bet(fresh_db
     assert db.get_bet(UID, m["id"])["state"] == "draft"
     service.import_oddshub(UID, _oh_cards("Bookings Totals", "over", 4.5, odds=1.9))
     assert db.get_bet(UID, m["id"])["state"] != "draft"
+
+
+def test_a_pick_placed_in_two_bets_is_oddshubs_twice(fresh_db):
+    """6,70 € and then 2,30 € on the same pick (the bookmaker's limit): OddsHub
+    tracks it once, both are its. Another team's cards are not."""
+    raw, _, _ = TEAM_CARDS
+    def ps(ticket, at, stake, sel="Liverpool FC Menos de 1.5 tarjetas", raw_=raw):
+        return draft(**dict(raw_bet(event="Chelsea FC vs Liverpool FC", home="Chelsea FC", away="Liverpool FC",
+                                    market_raw=raw_.replace("2.5", "1.5"), market_type="OTHER", selection=sel,
+                                    team_side="under", line=1.5, home_handicap=None, odds=2.3, stake=stake,
+                                    placed_at=at, ticket_id=ticket, bookmaker="PokerStars")))
+    big = ps("ES01FQJPFTFKMVHUBDQN", "2026-12-04 20:13", 6.7)
+    top = ps("ES01FQJPFFECMZGIA4GN", "2026-12-04 20:12", 2.3)
+    other = ps("ES01FQJPFFECMZGIA4GX", "2026-12-04 20:14", 5, sel="Chelsea FC Menos de 1.5 tarjetas",
+               raw_=raw.replace("EQUIPO 2", "EQUIPO 1"))
+    service.import_oddshub(UID, HEAD + "2026-12-04T19:13:00.000Z,Football,PL,Chelsea FC v Liverpool FC,Bookings Totals Away,"
+                                      "under,1.5,PokerStars ES,2.3,0.9,won,1.17,,\n")
+    B, T = db.get_bet(UID, big["id"]), db.get_bet(UID, top["id"])
+    assert B["state"] != "draft"
+    assert T["state"] != "draft"
+    assert db.get_bet(UID, other["id"])["state"] == "draft"

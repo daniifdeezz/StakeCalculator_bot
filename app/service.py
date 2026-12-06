@@ -102,6 +102,7 @@ def import_oddshub(user_id, text):
             continue
         bid = db.insert_bet(user_id, batch_id, b)
         saved += db.save_batch(user_id, batch_id, tid, only_bet=bid)
+    claimed += claim_split_bets(user_id)
     return {"rows": len(rows), "new": saved, "updated": updated, "dups": dups, "claimed": claimed,
             "merged": [], "tipster": oddshub.TIPSTER, "batch_id": batch_id}
 
@@ -135,6 +136,16 @@ def recheck_oddshub(user_id):
             continue
         used.add(twin["id"])
         claimed += claim_oddshub(user_id, d["id"], twin["id"])
+    return claimed + claim_split_bets(user_id)
+
+
+def claim_split_bets(user_id):
+    """Bets waiting for a tipster that top up a bet OddsHub already has (one
+    pick placed in two bets): OddsHub's too. Returns the ids saved."""
+    claimed = []
+    for d in db.bets_where(user_id, "state='draft'", order="id"):
+        if db.find_split_sibling(user_id, d):
+            claimed += claim_oddshub(user_id, d["id"], None)
     return claimed
 
 

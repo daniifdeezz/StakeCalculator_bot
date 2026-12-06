@@ -527,6 +527,40 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
     return best
 
 
+def find_split_sibling(user_id, b):
+    """A bet already claimed by OddsHub that `b` tops up: the same match,
+    market, side and line at the same bookmaker, placed within 3 hours, at
+    nearly the same odds (a pick placed in two bets for the bookmaker's limit:
+    6,70 € and then 2,30 €). OddsHub tracks it once."""
+    from datetime import timedelta
+    from .matching import loose_orientation, side_of
+    wb = _when(b)
+    if not wb or not b.get("odds") or b.get("is_parlay") or not (b.get("event") or b.get("home")):
+        return None
+    gap = timedelta(hours=3)
+    span = (wb - gap).strftime("%Y-%m-%d %H:%M"), (wb + gap).strftime("%Y-%m-%d %H:%M")
+    for row in bets_where(user_id, "state IN ('saved', ?) AND oddshub_claimed=1 AND id<>? AND placed_at BETWEEN ? AND ?",
+                          (OUTSIDE, b["id"]) + span):
+        if not row.get("odds") or (b.get("bookmaker") and row.get("bookmaker")
+                                   and _book_key(b["bookmaker"]) != _book_key(row["bookmaker"])):
+            continue
+        if row.get("market_type") != b.get("market_type") or loose_orientation(b, row) != 1:
+            continue
+        side = side_of(b)
+        if side != side_of(row) or (side in ("over", "under") and _ou_team(b) != _ou_team(row)):
+            continue
+        if (b.get("line") is None) != (row.get("line") is None) or \
+                (b.get("line") is not None and abs(b["line"] - row["line"]) > 0.01):
+            continue
+        if abs(b["odds"] - row["odds"]) > 0.05 * max(b["odds"], row["odds"]) or not _same_scope(b, row):
+            continue
+        if side == "other" and _jaccard(selection_tokens(b.get("selection") or b.get("market_raw")),
+                                        selection_tokens(row.get("selection") or row.get("market_raw"))) < 0.6:
+            continue
+        return row
+    return None
+
+
 def _ou_team(o):
     """Whose count an over/under is: 'home' / 'away', or None (the match's).
     A bookmaker names the team ("Liverpool FC Más de 2.5 tarjetas", "EQUIPO 2:
