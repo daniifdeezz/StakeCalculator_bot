@@ -156,6 +156,10 @@ PokerStars history (bookmaker "PokerStars"; one ticket per bet, as the extension
 - "MÁS/MENOS DE 10.5 CÓRNERES" / "MENOS/MÁS DE 4.5 CÓRNERES - EQUIPO 1" + "MÁS DE (2.40)" -> OTHER, over, line 10.5 / 4.5 ("<home team> Más de 4.5 córners").
 - "RESULTADO DEL PARTIDO" / "GANADOR - RESULTADO" + "2 (3.60)" -> MATCH_1X2 away ("1" home, "X" draw, "2" away); "ENFRENTAMIENTO DIRECTO" + "1 (3.50)" -> MATCH_1X2 home.
 - "SIMEONE GIULIANO O SU SUSTITUTO RECIBEN UNA TARJETA" + "SÍ (5.00)" -> PLAYER_PROP, selection "Giuliano Simeone recibe tarjeta: Sí".
+Luckia history (bookmaker "Luckia"; the extension copies each ticket twice: its card closed, then its window open — ONE bet, read it once, from the window): "SIMPLE" (or "COMBINADA": a parlay) / "04/12/2026 12:48" (placed_at "2026-12-04 12:48") / "PERDIDA" lost, "GANADA" won, "ANULADA"/"NULA" void, "PENDIENTE" pending, "CERRADA"/"CASH OUT" cashout / the match "Dyn. Altai Barnaul - Ryazan" (home - away) / the SELECTION, then the odds: "1" / "2,40" ("1" home, "X" draw, "2" away, or the selection's own words: "Más de 2.5", a team, a player) / the market "Hándicap -0.5" / competition, kickoff time and day: "Rusia Vhl - 13:00 - 04/12/2026" (competition "Rusia Vhl", kickoff "2026-12-04 13:00"; the sport from the competition and teams: VHL/KHL/NHL ice hockey, Euroliga/ACB/NBA/NCAA basketball…) / "Ver resultado" (ignore) / "PIN: 1503024922154" (ticket_id "1503024922154") / "Cuota total: 2,40" (odds) / "Importe apostado: 14,00 €" (stake) / "Ganancias totales: 0,00 €" (payout, gross; 0 when lost). In the closed card the same bet is "Dyn. Altai Barnaul - Ryazan | Hándicap -0.5" with "Apostado" / "Ganancias": not another bet. Markets:
+- "Hándicap -0.5" + "1" -> ASIAN_HANDICAP, the home team -0.5 (home_handicap -0.5); + "2" -> the away team -0.5 (home_handicap +0.5): the line printed is the chosen side's. "Hándicap puntos -4.5" (basketball) the same.
+- "Ganador sin empate" + "1"/"2" -> DNB home/away. "1X2" / "Ganador del partido" + "1"/"X"/"2" -> MATCH_1X2 ("Ganador del partido (incluida prórroga)" too).
+- "Total goles"/"Más/Menos" + "Más de 2.5"/"Menos de 2.5" -> TOTAL over/under with that line.
 Paf history (bookmaker "Paf"; one card per ticket): "Sencilla @ 4.50 • Perdida" (type, odds, state: "Ganadas"/"Ganada" = won, "Perdida" = lost, "Nula" = void, "Abierta"/"Pendiente" = pending; the parts may come on separate lines: "Sencilla", "@", "4.50", "Perdida") | "5 dic 2026 • 15:13" (placed_at "2026-12-05 15:13") | "ID del cupón: 13430798391" (ticket_id "13430798391") | "Market: selection" | the event line | "Apuesta: 2.85€" (stake) | "Pago: 8.69€" (payout, gross; missing when lost -> payout 0). Odds in brackets ("@ (2.15)" on a "Nula" ticket) are still the odds. "Cuotas del partido: Isabella Barrera Aguirre" with the event "Luciana Moyano - Isabella Barrera Aguirre" -> MATCH_1X2 on that player (team_side from her place in the event: away here); a tennis-looking pair of names with no sport shown -> sport Tennis. "Mejor Posición Final: Miha Hrobat (Cameron Alexander - Miha Hrobat)" is a head-to-head: who of the two finishes better -> market_type MATCH_1X2, event "Cameron Alexander vs Miha Hrobat", home/away those two, selection "Miha Hrobat", team_side from his place in the brackets (away here); the line below ("Super G Men Beaver Creek (FIS World Cup 2026/27)") is the competition, and sport follows from it (skiing: "Winter sports"). "Total de goles de Libertad Asuncion: Más de 2.5" (event "Sportivo Ameliano - Libertad Asuncion") -> TEAM_TOTAL, selection "Libertad Asuncion Más de 2.5", team_side over, line 2.5 (one team's goals, never the match TOTAL). "Apuesta sin empate: Norddjurs Haandbold" (event "Elitesport Vendsyssel - Norddjurs Haandbold") -> DNB, team_side away (where that team plays in the event); "Haandbold", "HK", "Handball" in a team's name -> sport Handball. Paf shows no sport: take it from the competition and team names (two people's names in a match line -> Tennis unless the competition says otherwise)."""
 
 
@@ -302,8 +306,27 @@ PS_REF = re.compile(r"\b(?:C[oó]digo|Detalle)\s+de\s+la\s+hoja\s+de\s+apuesta\b
 PS_START = re.compile(r"^\s*Apuesta total:\s*$")
 
 
+# Luckia (copied by the extension: the card, then its window): "SIMPLE" /
+# "COMBINADA"… heads both; a ticket starts at the first head after a "PIN:"
+LUCKIA_REF = re.compile(r"^\s*PIN:\s*(\d{10,})?\s*$")
+LUCKIA_HEAD = re.compile(r"^\s*(?:SIMPLE|COMBINADA|M[ÚU]LTIPLE|SISTEMA)\b")
+
+
+def _luckia_starts(lines):
+    out, after_pin = set(), True
+    for i, l in enumerate(lines):
+        if LUCKIA_REF.match(l):
+            after_pin = True
+        elif after_pin and LUCKIA_HEAD.match(l):
+            out.add(i)
+            after_pin = False
+    return out
+
+
 def _site_starts(lines):
-    """The lines that start a ticket on Retabet's, Paf's or PokerStars' page, or None."""
+    """The lines that start a ticket on Retabet's, Paf's, PokerStars' or Luckia's page, or None."""
+    if any(LUCKIA_REF.match(l) for l in lines) and any(re.search(r"Importe apostado", l, re.I) for l in lines):
+        return _luckia_starts(lines) or None
     if any(PS_REF.search(l) for l in lines):
         return {i for i, l in enumerate(lines) if PS_START.match(l)} or None
     if any(RETABET_REF.search(l) for l in lines):

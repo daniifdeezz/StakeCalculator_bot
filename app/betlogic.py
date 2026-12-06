@@ -67,6 +67,8 @@ TEXT_BOOKS = (
     (re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\b", re.I), "Retabet"),
     (re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I), "Paf"),
     (re.compile(r"\b(?:C[oó]digo|Detalle)\s+de\s+la\s+hoja\s+de\s+apuesta\b", re.I), "PokerStars"),
+    # Luckia's ticket: "PIN:" / "1503024922154" … "Importe apostado:" / "Ganancias totales:"
+    (re.compile(r"\bPIN:\s*\d{10,}[\s\S]{0,300}?Importe\s+apostado|Ganancias\s+totales:[\s\S]{0,300}?\bPIN:\s*\d{10,}", re.I), "Luckia"),
 )
 
 

@@ -282,3 +282,69 @@ def test_pokerstars_ticket_without_its_information_open():
     one = one.split("Información de la hoja")[0]
     assert book_from_text(one) == "PokerStars"
     assert extract._site_starts(one.splitlines()) == {2}           # "", "Entrada siguiente", "Apuesta total:"
+
+
+LUCKIA = """BETTRACKER_CASA: Luckia
+
+SIMPLE
+04/12/2026 12:48
+PERDIDA
+Dyn. Altai Barnaul - Ryazan
+1
+2,40
+Hándicap -0.5
+Rusia Vhl - 13:00 - 04/12/2026
+Ver resultado
+PIN:
+1503024922154
+Cuota total:
+2,40
+Importe apostado:
+14,00 €
+Ganancias totales:
+0,00 €
+
+SIMPLE
+03/12/2026 12:16
+GANADA
+Dormagen - Eintracht Hagen
+1
+1,87
+Ganador sin empate
+Alemania 2. Bundesliga - 19:00 - 03/12/2026
+Ver resultado
+PIN:
+1503012345678
+Cuota total:
+1,87
+Importe apostado:
+12,00 €
+Ganancias totales:
+22,44 €
+"""
+
+
+def test_luckia_pin_and_placed_date():
+    assert book_from_text(LUCKIA) == "Luckia"
+    got = service.printed_placed(LUCKIA)
+    assert got["1503024922154"] == "2026-12-04 12:48"           # not 13:00, the match
+    assert got["1503012345678"] == "2026-12-03 12:16"
+    chunks = extract.chunk_text(LUCKIA.split("\n\n", 1)[1] * 20, size=700)
+    assert len(chunks) > 5 and all(c.splitlines()[0].strip() == "SIMPLE" for c in chunks)
+
+
+def test_luckia_card_then_window_is_cut_once():
+    """An older copy: the closed card, then its window: one ticket, cut before the card only."""
+    card = "SIMPLE 04/12/2026 12:48 PERDIDA\nDyn. Altai Barnaul - Ryazan | Hándicap -0.5\nApostado\n14,00 €\nGanancias\n0,00 €\n"
+    lines = (card + LUCKIA.split("\n\n", 1)[1]).splitlines()
+    assert extract._site_starts(lines) == {0, lines.index("03/12/2026 12:16") - 1}
+
+
+def test_luckia_paste_is_saved_as_luckia(fresh_db, monkeypatch):
+    read = raw_bet(ticket_id="1503024922154", placed_at="2026-12-04 13:00", event="Dyn. Altai Barnaul vs Ryazan",
+                   home="Dyn. Altai Barnaul", away="Ryazan", market_raw="Hándicap -0.5", market_type="ASIAN_HANDICAP",
+                   selection="Dyn. Altai Barnaul -0.5", team_side="home", home_handicap=-0.5, odds=2.4, stake=14,
+                   status="lost", payout=0, sport="Ice hockey")
+    monkeypatch.setattr(service, "extract", fake_extract([read]))
+    b = db.get_bet(1, run(service.ingest(1, text=LUCKIA))["new"][0])
+    assert b["bookmaker"] == "Luckia" and b["placed_at"] == "2026-12-04 12:48"

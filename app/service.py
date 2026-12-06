@@ -242,6 +242,9 @@ PLACED_RX = re.compile(r"(?:ID\s+de\s+apuesta|Ref(?:erencia)?)\s*[.:]?\s*\n?\s*(
 MONTHS_SHORT_ES = {m: i for i, m in enumerate("ene feb mar abr may jun jul ago sep oct nov dic".split(), 1)}
 # Retabet: "Premiado" / "05/12/2026 - 15:56" / "Nº de boleto: 742669873" (the
 # match's own date comes later, under the league).
+# Luckia: "SIMPLE" / "04/12/2026 12:48" (placed) … "PIN:" / "1503024922154"
+LUCKIA_PLACED = re.compile(r"\b(?:SIMPLE|COMBINADA|M[ÚU]LTIPLE|SISTEMA)\s+(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2})"
+                           r"(?:(?!\bPIN:)[\s\S]){0,3000}?\bPIN:\s*(\d{10,})")
 RETABET_PLACED = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})\s*-\s*(\d{1,2}):(\d{2})\s*N\s*[º°o]\.?\s*de\s+boleto\s*:?\s*(\d{5,})", re.I)
 # Paf: "5 dic 2026 • 15:13" / "ID del cupón: 13430798391"
 PAF_PLACED = re.compile(r"(\d{1,2})\s+([a-z]{3})[a-z]*\.?\s+(\d{4})\s*[•·\-,]?\s*(\d{1,2}):(\d{2})\s*ID\s+del\s+cup[oó]n\s*:?\s*(\d{5,})", re.I)
@@ -302,6 +305,8 @@ def printed_placed(text):
             continue
         d = "%s-%02d-%02d" % (m.group(4), month, int(m.group(2)))
         out[m.group(1).strip()] = d + (" %02d:%s" % (int(m.group(5)), m.group(6)) if m.group(5) else "")
+    for m in LUCKIA_PLACED.finditer(text or ""):
+        out.setdefault(m.group(6), "%s-%02d-%02d %02d:%s" % (m.group(3), int(m.group(2)), int(m.group(1)), int(m.group(4)), m.group(5)))
     for m in RETABET_PLACED.finditer(text or ""):
         out[m.group(6)] = "%s-%02d-%02d %02d:%s" % (m.group(3), int(m.group(2)), int(m.group(1)), int(m.group(4)), m.group(5))
     for m in PS_PLACED.finditer(text or ""):
