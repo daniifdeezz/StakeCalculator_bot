@@ -38,7 +38,7 @@ _KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_
 # Routes that read with the AI first: they record their own change once the
 # reading is done (so a slow read doesn't hold back the rest).
 SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check", "/api/oddshub"}
-UNTRACKED = {"/api/logout", "/api/undo", "/api/export"}
+UNTRACKED = {"/api/logout", "/api/undo", "/api/export", "/api/readtest", "/api/readtest/report"}
 
 
 class TrackedRoute(APIRoute):
@@ -434,6 +434,28 @@ async def picks_list(body: dict, uid: int = Depends(current_user)):
         found, _ = picks.late_link(uid, ids)
     return {"saved": len(read), "found": sum(b["state"] == "draft" for b in found), "picks": [picks.describe(dict(p, event=" vs ".join(
         x for x in (p.get("home"), p.get("away")) if x))) for p in read]}
+
+
+@router.post("/api/readtest")
+async def read_test(body: dict, uid: int = Depends(current_user)):
+    """«Probar lectura»: a history read as an upload would, nothing saved."""
+    from . import readtest
+    text = (body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "Pega el historial que quieres probar.")
+    if len(text) > 60000:
+        raise HTTPException(400, "Demasiado largo para una prueba: pega como mucho unas 100 apuestas.")
+    try:
+        return await readtest.run(text, body.get("note") or "")
+    except ExtractError as e:
+        raise HTTPException(502, "No he podido leerlo: %s" % e)
+
+
+@router.post("/api/readtest/report")
+async def read_test_report(body: dict, uid: int = Depends(current_user)):
+    from . import readtest
+    return {"report": readtest.report(body.get("result") or {}, body.get("text") or "", body.get("note") or "",
+                                      [int(i) for i in body.get("wrong") or []], body.get("comment") or "")}
 
 
 @router.post("/api/import")

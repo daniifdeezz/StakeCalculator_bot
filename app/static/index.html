@@ -142,6 +142,10 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: var(
 .ohstate.ok { background: var(--pos-soft); color: var(--pos); }
 .ohstate.behind, .ohstate.none { background: var(--amber-soft); color: var(--amber); }
 button.ohstate { border: 0; cursor: pointer; font-family: inherit; }
+.rt-table td { vertical-align: top; }
+.rt-table tr.bad td { background: var(--neg-soft, rgba(220,38,38,.08)); }
+.rt-table .rt-mal { white-space: nowrap; font-size: 13px; }
+.rt-warn { color: var(--neg); font-weight: 600; margin: 8px 0; }
 th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
 th[data-sort]:hover { color: var(--text); }
 th[data-sort].on { color: var(--accent); }
@@ -501,6 +505,25 @@ td.betcell { white-space: normal; min-width: 240px; }
       </div>
       <div id="import-msg"></div>
     </div>
+    <details class="card fold" id="rt-card" style="margin-top:16px">
+      <summary>Probar lectura (no guarda nada)</summary>
+      <p class="muted small" style="margin-top:0">Pega un historial (Paf, Retabet o cualquier casa): se lee igual que al subirlo, pero no se guarda. Marca las que salgan mal, escribe qué falla y copia el informe para pasárselo a Claude.</p>
+      <textarea id="rt-text" placeholder="Pega aquí el historial copiado de la casa"></textarea>
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="rt-note" class="grow" placeholder="Nota (opcional), como al subir">
+        <button class="btn primary" id="rt-go">Probar</button>
+      </div>
+      <div id="rt-msg"></div>
+      <div id="rt-out" hidden>
+        <div id="rt-head" class="muted small" style="margin:10px 0 4px"></div>
+        <div class="tablewrap"><table id="rt-table" class="rt-table"></table></div>
+        <textarea id="rt-comment" placeholder="¿Qué está mal? (opcional) Ej.: «la #3 es hándicap, no ganador»" style="margin-top:12px;min-height:70px"></textarea>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="rt-copy">Copiar informe</button>
+          <button class="btn" id="rt-dl">Descargar informe (.txt)</button>
+        </div>
+      </div>
+    </details>
   </section>
 
   <!-- POR GUARDAR -->
@@ -1908,6 +1931,68 @@ function niceStep(raw) {
   const f = raw / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
 }
+
+/* ── «Probar lectura»: read, nothing saved; a report to tune the reading ── */
+let rtRes = null, rtText = "", rtNote = "";
+$("#rt-go").addEventListener("click", async () => {
+  const text = $("#rt-text").value.trim();
+  if (!text) return flash($("#rt-msg"), "Pega primero el historial.", true);
+  const btn = $("#rt-go");
+  btn.disabled = true; $("#rt-out").hidden = true;
+  flash($("#rt-msg"), "Leyendo con la IA… (puede tardar un minuto)");
+  try {
+    rtText = text; rtNote = $("#rt-note").value.trim();
+    rtRes = await getJSON("/api/readtest", {method: "POST", json: {text, note: rtNote}});
+    $("#rt-msg").innerHTML = "";
+    renderReadTest();
+  } catch (e) { if (e.message !== "401") flash($("#rt-msg"), esc(e.message), true); }
+  finally { btn.disabled = false; }
+});
+function renderReadTest() {
+  const r = rtRes, books = [...new Set(r.parts.map(p => p.book || "¿?"))].join(", ");
+  const chunks = r.parts.reduce((a, p) => a + p.chunks.length, 0);
+  $("#rt-head").innerHTML = `Casa: <b>${esc(books)}</b> · ${pl(r.bets.length, "apuesta leída", "apuestas leídas")}`
+    + (r.refs ? ` de ${r.refs} referencias en el texto` : "") + ` · ${pl(chunks, "trozo", "trozos")}`
+    + (r.missing.length ? `<div class="rt-warn">Sin leer: ${r.missing.map(esc).join(", ")}</div>` : "")
+    + (r.repeated.length ? `<div class="rt-warn">Repetidas: ${r.repeated.map(esc).join(", ")}</div>` : "");
+  const num = v => v == null ? "—" : String(v);
+  const side = a => a.line != null ? ` (${a.line > 0 ? "+" : ""}${a.line})` : a.home_handicap != null ? ` (EH ${a.home_handicap})` : "";
+  $("#rt-table").innerHTML = `<thead><tr><th>#</th><th>Ref / fecha</th><th>Partido</th><th>Apuesta</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th class="num">Cobro</th><th></th></tr></thead><tbody>`
+    + r.bets.map((b, i) => { const a = b.app; return `<tr data-i="${i}">
+      <td class="muted small">${i + 1}</td>
+      <td class="small">${esc(a.ticket_id || "—")}<br><span class="muted">${esc(a.placed_at || "sin fecha")}${a.kickoff ? `<br>partido ${esc(a.kickoff)}` : ""}</span></td>
+      <td class="small">${esc(a.event || "—")}<br><span class="muted">${esc(sportName(a.sport))}${a.competition ? " · " + esc(a.competition) : ""}</span></td>
+      <td class="small"><b>${esc(a.selection || "—")}</b><br><span class="muted">${esc(a.market_type)} · ${esc(a.team_side)}${esc(side(a))}</span><br><span class="muted">${esc(a.market_raw)}</span>${a.doubts ? `<br><span class="neg">${esc(a.doubts)}</span>` : ""}${a.review_reasons ? `<br><span class="neg">${esc(a.review_reasons)}</span>` : ""}</td>
+      <td class="num">${num(a.odds)}</td><td class="num">${num(a.stake)}</td>
+      <td class="small">${esc(STATUS[a.status] || a.status)}</td><td class="num">${num(a.payout)}</td>
+      <td><label class="rt-mal"><input type="checkbox" class="rt-bad"> Mal</label></td></tr>`; }).join("")
+    + (r.bets.length ? "" : `<tr><td colspan="9" class="muted">No ha leído ninguna apuesta.</td></tr>`) + "</tbody>";
+  $$("#rt-table .rt-bad").forEach(cb => cb.addEventListener("change", () => cb.closest("tr").classList.toggle("bad", cb.checked)));
+  $("#rt-out").hidden = false;
+}
+async function rtReport() {
+  const wrong = $$("#rt-table .rt-bad").filter(cb => cb.checked).map(cb => +cb.closest("tr").dataset.i);
+  const r = await getJSON("/api/readtest/report", {method: "POST",
+    json: {result: rtRes, text: rtText, note: rtNote, wrong, comment: $("#rt-comment").value}});
+  return r.report;
+}
+$("#rt-copy").addEventListener("click", async () => {
+  try {
+    const rep = await rtReport();
+    try { await navigator.clipboard.writeText(rep); }
+    catch (err) { const t = document.createElement("textarea"); t.value = rep; document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
+    toast("Informe copiado: pégaselo a Claude");
+  } catch (e) { if (e.message !== "401") flash($("#rt-msg"), esc(e.message), true); }
+});
+$("#rt-dl").addEventListener("click", async () => {
+  try {
+    const rep = await rtReport();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([rep], {type: "text/plain;charset=utf-8"}));
+    a.download = `prueba-lectura-${rtRes.at.replace(/[: ]/g, "-")}.txt`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { if (e.message !== "401") flash($("#rt-msg"), esc(e.message), true); }
+});
 
 /* ── export ───────────────────────────────────────────── */
 async function download(body, msg) {

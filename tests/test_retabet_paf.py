@@ -4,6 +4,7 @@ was placed as printed next to its reference (not the match's)."""
 from app import db, extract, service
 from app.betlogic import book_from_text
 from tests.test_flow import fake_extract, raw_bet, run
+from tests.test_web import H, UID, client  # noqa: F401  (fixture)
 
 RETABET = """Premiado
 05/12/2026 - 15:56
@@ -94,3 +95,19 @@ def test_a_retabet_paste_is_saved_as_retabet(fresh_db, monkeypatch):
     res = run(service.ingest(1, text=RETABET))
     b = db.get_bet(1, res["new"][0])
     assert b["bookmaker"] == "Retabet" and b["placed_at"] == "2026-12-05 15:56"
+
+
+def test_read_test_saves_nothing_and_reports(client, monkeypatch):
+    read = raw_bet(ticket_id="742669873", placed_at="2026-12-05 19:14", sport="Basketball",
+                   event="Cáceres vs Spanish Basketball Academy", market_raw="Ganador partido: 1",
+                   market_type="MATCH_1X2", selection="Cáceres", team_side="home", home_handicap=None,
+                   odds=1.65, stake=14, status="won", payout=23.10)
+    monkeypatch.setattr(extract, "extract", fake_extract([read]))
+    r = client.post("/api/readtest", json={"text": RETABET}, headers=H).json()
+    assert r["refs"] == 2 and r["missing"] == ["742473254"]           # the second ticket wasn't read
+    b = r["bets"][0]["app"]
+    assert b["bookmaker"] == "Retabet" and b["placed_at"] == "2026-12-05 15:56"
+    assert db.bets_where(UID, "1=1") == []                                # nothing saved
+    rep = client.post("/api/readtest/report", json={"result": r, "text": RETABET, "wrong": [0],
+                                                    "comment": "la 2 falta"}, headers=H).json()["report"]
+    assert "SIN LEER: 742473254" in rep and "✗ #1" in rep and "la 2 falta" in rep and "Nº de boleto: 742473254" in rep
