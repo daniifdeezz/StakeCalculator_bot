@@ -776,7 +776,7 @@ async def export_status(uid: int = Depends(current_user)):
 async def export(body: dict, uid: int = Depends(current_user)):
     mode = body.get("mode", "new")
     month = body.get("month") or None
-    if mode not in ("new", "last", "all", "month") or (mode == "month" and not month):
+    if mode not in ("new", "last", "all", "month", "newmonth") or (mode in ("month", "newmonth") and not month):
         raise HTTPException(400, "Modo no válido.")
     tipster_id = int(body.get("tipster_id") or 0) or None
     files, pending = service.build_exports(uid, mode, month, tipster_id)
@@ -785,7 +785,7 @@ async def export(body: dict, uid: int = Depends(current_user)):
         raise HTTPException(404, "No hay apuestas resueltas para exportar%s.%s" % (
             " (%d pendientes)" % pending if pending else "",
             " %d sin cuota: añádela en la pestaña Apuestas." % len(unpriced) if unpriced else ""))
-    if mode == "new":
+    if mode in ("new", "newmonth"):
         db.mark_exported(uid, [i for f in files for i in f[3]])
     head = {"X-Files": str(len(files)), "X-Pending": str(pending), "X-Unpriced": str(len(unpriced)),
             "X-Rows": str(sum(f[2] for f in files))}

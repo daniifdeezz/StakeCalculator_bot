@@ -157,6 +157,9 @@ th[data-sort].on { color: var(--accent); }
 .ba-row .btn { white-space: nowrap; }
 .ba-row .nnew { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right; }
 .ba-row .nnew.zero { color: var(--muted); font-weight: 500; }
+.ba-months { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.ba-months .btn .muted { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.ba-months .btn[disabled] { opacity: .45; cursor: default; }
 .drop.over { border-color: var(--accent); background: var(--accent-soft); transform: scale(1.01); }
 .drop input { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -668,17 +671,16 @@ td.betcell { white-space: normal; min-width: 240px; }
       <div class="row" id="ba-allrow" hidden><button class="btn" id="ba-all">Todas las nuevas (ZIP)</button></div>
       <div id="export-msg"></div>
     </div>
-    <details class="card fold" style="margin-top:16px">
-      <summary>Otras exportaciones: todas, o un mes</summary>
-      <p class="muted small" style="margin-top:0">Un CSV por tipster y mes, en un ZIP. No cambia cuáles son nuevas.</p>
-      <div class="row" style="margin-bottom:10px"><select id="e-tip" aria-label="Tipster"><option value="0">Todos los tipsters</option></select></div>
-      <div class="row">
-        <button class="btn" data-export="all">Todas</button>
-        <select id="e-month"></select>
-        <button class="btn" data-export="month">Ese mes</button>
+    <div class="card" style="margin-top:16px">
+      <div class="row" style="margin-bottom:6px"><b>Por mes</b></div>
+      <p class="muted small" style="margin:0 0 8px">Un CSV por tipster (un ZIP si son varios). Con «solo las nuevas», las descargadas quedan marcadas como exportadas, igual que arriba.</p>
+      <div class="row" style="margin-bottom:10px">
+        <select id="e-tip" aria-label="Tipster"><option value="0">Todos los tipsters</option></select>
+        <label class="small"><input type="checkbox" id="e-new" checked> Solo las nuevas</label>
       </div>
+      <div class="ba-months" id="e-months"></div>
       <div id="export-msg2"></div>
-    </details>
+    </div>
     <details class="card fold" style="margin-top:28px">
       <summary class="neg">Borrar datos…</summary>
       <p class="muted small" style="margin-top:0">Para empezar de cero. Te pedirá escribir BORRAR.</p>
@@ -1558,7 +1560,6 @@ async function loadBets() {
   const fm = $("#f-month"), cur = fm.value;
   fm.innerHTML = `<option value="">Todos los meses</option>` + r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
   fm.value = cur;
-  $("#e-month").innerHTML = r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
   const fb = $("#f-book"), curB = fb.value;
   const books = [...new Set(bets.map(b => b.bookmaker).filter(Boolean))].sort();
   fb.innerHTML = `<option value="">Todas las casas</option>` + books.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("")
@@ -2006,17 +2007,38 @@ async function download(body, msg) {
     const files = +r.headers.get("X-Files"), rows = +r.headers.get("X-Rows");
     const zip = /\.zip$/.test(name);
     flash(msg, `<span class="pos">✓ ${pl(rows, "apuesta", "apuestas")}</span> → ${esc(name)}` + (zip ? ` (${pl(files, "archivo", "archivos")})` : "")
-      + (body.mode === "new" ? " · ya marcadas como exportadas" : ""));
+      + (body.mode === "new" || body.mode === "newmonth" ? " · ya marcadas como exportadas" : ""));
   } catch (e) { if (e.message !== "401") flash(msg, esc(e.message), true); }
   loadExport();
 }
-$$("[data-export]").forEach(b => b.addEventListener("click", () => {
-  const mode = b.dataset.export;
-  const body = {mode, month: mode === "month" ? $("#e-month").value : null, tipster_id: +$("#e-tip").value || null};
-  if (mode === "month" && !body.month) return;
-  download(body, $("#export-msg2"));
-}));
+// By month, as the extension does: "Todo" and one button per month, each
+// with how many it would take (only the new ones, or all of them).
+const MONTHS_LONG = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+let exportSt = null;
+function renderMonths() {
+  const box = $("#e-months");
+  if (!exportSt) { box.innerHTML = ""; return; }
+  const tid = $("#e-tip").value || "0", onlyNew = $("#e-new").checked;
+  const count = x => tid === "0" ? (onlyNew ? x.new : x.n) : ((x.by[tid] || [0, 0])[onlyNew ? 1 : 0]);
+  const months = exportSt.months || [];
+  const total = months.reduce((s, x) => s + count(x), 0);
+  const btn = (m, label, n, primary) =>
+    `<button class="btn${primary ? " primary" : ""}" data-em="${m}"${n ? "" : " disabled"}>${label}<span class="muted">${n}</span></button>`;
+  box.innerHTML = btn("", "Todo", total, true) + months.map(x => {
+    const [y, mo] = x.month.split("-");
+    return btn(x.month, `${MONTHS_LONG[+mo - 1]} ${y}`, count(x), false);
+  }).join("");
+  $$("[data-em]").forEach(b => b.addEventListener("click", () => {
+    const m = b.dataset.em, nw = $("#e-new").checked;
+    download({mode: m ? (nw ? "newmonth" : "month") : (nw ? "new" : "all"), month: m || null,
+              tipster_id: +$("#e-tip").value || null}, $("#export-msg2"));
+  }));
+}
+$("#e-tip").addEventListener("change", renderMonths);
+$("#e-new").addEventListener("change", renderMonths);
 function renderExport(st) {
+  exportSt = st;
+  renderMonths();
   const badge = $("#ba-state");
   badge.hidden = false;
   badge.className = "ohstate " + st.state;

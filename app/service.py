@@ -1228,11 +1228,11 @@ def _export_entries(user_id, mode="new", month=None, tipster_id=None):
         if tipster_id and ref["tipster_id"] != tipster_id:
             continue
         m = bet_month(ref.get("placed_at"), ref.get("kickoff"), ref["created_at"])
-        if mode == "new" and all(l.get("exported_at") for l in legs):
+        if mode in ("new", "newmonth") and all(l.get("exported_at") for l in legs):
             continue
         if mode == "last" and not any(l.get("exported_at") and l["exported_at"] == last.get(ref["tipster_id"]) for l in legs):
             continue
-        if mode == "month" and m != month:
+        if mode in ("month", "newmonth") and m != month:
             continue
         row = bet_row(single) if single else group_row(group, legs)
         out.append((ref["tipster_id"], tips.get(ref["tipster_id"], "Sin tipster"), m,
@@ -1246,11 +1246,12 @@ def build_exports(user_id, mode="new", month=None, tipster_id=None):
     """CSV files for Bet-Analytix (only that tipster's with `tipster_id`).
     mode: 'new' (settled, not yet exported: one file per tipster) | 'last'
     (each tipster's last export of the new ones, again) | 'all' | 'month'
-    (needs month 'YYYY-MM'); these two, one file per tipster and month.
+    (needs month 'YYYY-MM'); these two, one file per tipster and month |
+    'newmonth' (the new ones of that month, one file per tipster).
     Returns [(filename, bytes, n_rows, bet_ids)] and the number of bets left
     out because they (or part of their group) are still pending."""
     entries, pending = _export_entries(user_id, mode, month, tipster_id)
-    by_tipster = mode in ("new", "last")
+    by_tipster = mode in ("new", "last", "newmonth")
     today = now_local().strftime("%Y-%m-%d")
     files = OrderedDict()
     for tid, tname, m, when, row, ids in entries:
@@ -1262,6 +1263,8 @@ def build_exports(user_id, mode="new", month=None, tipster_id=None):
             name = "betanalytix_%s_nuevas_%s.csv" % (safe_filename(tname), today)
         elif mode == "last":
             name = "betanalytix_%s_ultima.csv" % safe_filename(tname)
+        elif mode == "newmonth":
+            name = "betanalytix_%s_%s_nuevas.csv" % (safe_filename(tname), month)
         else:
             name = "betanalytix_%s_%s.csv" % (safe_filename(tname), m or "sin_fecha")
         ids = [i for e in rows for i in e[2]]
@@ -1303,7 +1306,20 @@ def export_status(user_id):
     tips = sorted(rows.values(), key=lambda r: (-r["new"], r["name"].lower()))
     new = sum(r["new"] for r in tips)
     exported = sum(r["exported"] for r in tips)
-    return {"state": "behind" if new else ("ok" if exported or tips else "none"), "new": new, "tipsters": tips}
+    # per month (newest first), as the extension shows them: how many in all
+    # and how many new, for everyone and per tipster ({tipster id: [all, new]})
+    fresh = {tuple(e[5]) for e in entries}
+    months = OrderedDict()
+    for tid, tname, m, when, row_, ids in sorted(_export_entries(user_id, "all")[0], key=lambda e: e[2] or "", reverse=True):
+        x = months.setdefault(m or "", {"month": m, "n": 0, "new": 0, "by": {}})
+        isnew = tuple(ids) in fresh
+        x["n"] += 1
+        x["new"] += isnew
+        by = x["by"].setdefault(str(tid or 0), [0, 0])
+        by[0] += 1
+        by[1] += isnew
+    return {"state": "behind" if new else ("ok" if exported or tips else "none"), "new": new, "tipsters": tips,
+            "months": [x for x in months.values() if x["month"]]}
 
 
 def unsave(user_id, batch_id, tipster_id):

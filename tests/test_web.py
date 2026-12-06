@@ -5,7 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import charts, service, stats, web
+from app import charts, db, service, stats, web
 from tests.test_flow import fake_extract, raw_bet
 
 UID = 42
@@ -87,6 +87,19 @@ def test_web_flow(client, monkeypatch):
     st = client.get("/api/stats").json()
     assert st["total"]["n"] == 1 and st["total"]["pushes"] == 1     # group counts once
     assert st["months"][0]["month"] == "2026-10"
+
+    # by month, as the extension: how many in all and how many new, per tipster too
+    st = client.get("/api/export/status").json()
+    tid_ = str(st["tipsters"][0]["id"])
+    assert [(x["month"], x["n"], x["new"], x["by"][tid_]) for x in st["months"]] == [("2026-10", 1, 1, [1, 1])]
+    assert client.post("/api/export", json={"mode": "newmonth", "month": "2026-09"}, headers=H).status_code == 404
+    r = client.post("/api/export", json={"mode": "newmonth", "month": "2026-10"}, headers=H)
+    assert r.status_code == 200 and r.headers["x-rows"] == "1"
+    assert zipfile.ZipFile(io.BytesIO(r.content)).namelist() == ["betanalytix_Pepe_2026-10_nuevas.csv"]
+    st = client.get("/api/export/status").json()
+    assert st["new"] == 0 and st["months"][0]["n"] == 1 and st["months"][0]["new"] == 0
+    with db.conn() as c:                                                # again new, for the plain «new» below
+        c.execute("UPDATE bets SET exported_at=NULL")
 
     r = client.post("/api/export", json={"mode": "new"}, headers=H)
     assert r.status_code == 200 and r.headers["x-files"] == "1"
