@@ -98,7 +98,7 @@
   const backdrops = new Map(); // hidden block -> the empty layers hidden with it
   const unhide = (el) => {
     el.style.removeProperty('display'); el.removeAttribute('data-oh-reg');
-    if (gaps.has(el)) { gaps.get(el).forEach((g) => g.removeAttribute('data-oh-gap')); gaps.delete(el); gapVars.delete(el); gapCss(); }
+    if (gaps.has(el)) { gaps.get(el).forEach((g) => g.removeAttribute('data-oh-gap')); gaps.delete(el); refreshGaps(); }
   };
   // A notice laid over the top of the page (888sport's, position absolute)
   // whose room the page keeps with a margin or padding of its height on the
@@ -109,13 +109,37 @@
   // <body> that counted the notice in (888sport's 206 px = notice + header,
   // where its sports bar sticks) loses it.
   const gaps = new Map();    // hidden block -> the boxes whose top space was its room
-  const gapVars = new Map(); // hidden block -> [[selector, variable, value without the notice]]
   let gapStyle = null;
-  function gapCss() {
-    const rules = [...gapVars.values()].flat().map(([sel, prop, v]) => sel + '{' + prop + ':' + v + 'px!important}');
-    if (!rules.length) { if (gapStyle) { gapStyle.remove(); gapStyle = null; } return; }
-    if (!gapStyle) { gapStyle = document.createElement('style'); (document.head || document.documentElement).appendChild(gapStyle); }
-    gapStyle.textContent = rules.join('');
+  // The variables are worked out again and again, not once: the site writes
+  // them after the notice was hidden (888sport sets --header-height a moment
+  // later), and the notice's height follows the screen's (16 % of it). Its
+  // height now is the margin the site still gives the boxes next to it (read
+  // with our rule taken off for an instant: nothing is painted meanwhile).
+  function refreshGaps() {
+    const rules = [];
+    for (const list of gaps.values()) {
+      const sib = list.find((x) => x.isConnected);
+      if (!sib) continue;
+      const kind = sib.getAttribute('data-oh-gap');
+      sib.removeAttribute('data-oh-gap');
+      const cs = getComputedStyle(sib);
+      const h = parseFloat(kind[0] === 'm' ? cs.marginTop : cs.paddingTop);
+      sib.setAttribute('data-oh-gap', kind);
+      if (!(h > 20)) continue;
+      for (const [host, sel] of [[document.documentElement, 'html'], [document.body, 'body']]) {
+        if (!host) continue;
+        for (const prop of [...host.style]) {
+          if (!prop.startsWith('--') || !/header|top/i.test(prop)) continue;
+          const raw = host.style.getPropertyValue(prop).trim();
+          const v = parseFloat(raw);
+          if (/^[\d.]+px$/.test(raw) && v - h >= 0) rules.push(sel + '{' + prop + ':' + (Math.round((v - h) * 100) / 100) + 'px!important}');
+        }
+      }
+    }
+    const css = rules.join('');
+    if (!css) { if (gapStyle) { gapStyle.remove(); gapStyle = null; } return; }
+    if (!gapStyle || !gapStyle.isConnected) { gapStyle = document.createElement('style'); (document.head || document.documentElement).appendChild(gapStyle); }
+    if (gapStyle.textContent !== css) gapStyle.textContent = css;
   }
   function closeGap(el, r) {
     if (!(r.height > 20) || r.top + scrollY > 10 || !el.parentElement) return;
@@ -135,17 +159,7 @@
     }
     if (!list.length) return;
     gaps.set(el, list);
-    const vars = [];
-    for (const [host, sel] of [[document.documentElement, 'html'], [document.body, 'body']]) {
-      if (!host) continue;
-      for (const prop of [...host.style]) {
-        if (!prop.startsWith('--') || !/header|top/i.test(prop)) continue;
-        const raw = host.style.getPropertyValue(prop).trim();
-        const v = parseFloat(raw);
-        if (/^[\d.]+px$/.test(raw) && v - r.height >= 0) vars.push([sel, prop, Math.round((v - r.height) * 100) / 100]);
-      }
-    }
-    if (vars.length) { gapVars.set(el, vars); gapCss(); }
+    refreshGaps();
   }
   function hide(el) {
     if (!el || el.closest('[data-oh-reg]')) return;
@@ -232,6 +246,7 @@
     }
     recheck();
     if (document.body) scan(document.body);
+    if (gaps.size) refreshGaps();
   }
   // New nodes are checked right away (a pop-up that lasts 4 s is hidden
   // before it is painted, or within a frame of it).
@@ -253,5 +268,12 @@
     });
   } catch (e) { /* extension reloaded */ }
   document.addEventListener('DOMContentLoaded', apply);
+  // the site rewriting its variables on <body>, or the screen changing size
+  addEventListener('resize', () => gaps.size && refreshGaps());
+  new MutationObserver(() => gaps.size && refreshGaps())
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['style'], subtree: false });
+  const watchBody = () => document.body && new MutationObserver(() => gaps.size && refreshGaps())
+    .observe(document.body, { attributes: true, attributeFilter: ['style'] });
+  if (document.body) watchBody(); else document.addEventListener('DOMContentLoaded', watchBody);
   setInterval(apply, 5000);
 })();
