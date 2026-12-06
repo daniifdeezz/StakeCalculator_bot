@@ -265,3 +265,12 @@ def test_reset_absolutely_everything(fresh_db):
     assert c.post("/api/reset", json={"confirm": "no", "all": True}, headers=H).status_code == 400
     r = c.post("/api/reset", json={"confirm": "BORRAR", "all": True}, headers=H).json()
     assert r["tipsters_deleted"] == 1 and sorted(t["name"] for t in r["tipsters"]) == ["BetAlert", "Betinum", "Gamester"]
+
+
+def test_unit_table_pasted_in_the_web(client):
+    from app import unit_table
+    r = client.post("/api/import", data={"text": "BETTRACKER_UNIDAD\n2026-11-10 00:00 = 5\n", "note": ""}, headers=H)
+    assert r.status_code == 200 and r.json()["unit_table"] == 1
+    assert unit_table.load(UID) == [("2026-11-10 00:00", 5.0)]
+    r = client.post("/api/import", data={"text": "BETTRACKER_UNIDAD\nmal\n", "note": ""}, headers=H)
+    assert r.status_code == 400 and "no he guardado nada" in r.json()["detail"]

@@ -173,7 +173,7 @@ def parse(text):
             "_bookmaker": _bookmaker(r.get("Bookmaker")),
             "_closing": _num(r.get("Closing Odds")),
             "_clv": _num(r.get("CLV %")),
-            "_oh": {"stake": stake, "profit": profit, "odds": _num(r.get("Odds")), "status": status,
+            "_oh": {"date": _local(r.get("Date")), "stake": stake, "profit": profit, "odds": _num(r.get("Odds")), "status": status,
                     "ev": _num(r.get("EV %")), "fair": _num(r.get("Fair At Track")),
                     "closing_fair": _num(r.get("Closing Fair")), "profile": r.get("Profile") or None,
                     "verdict": r.get("Verdict At Track") or None},

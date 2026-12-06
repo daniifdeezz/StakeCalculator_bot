@@ -89,7 +89,7 @@ def keyboard(user_id, current):
     if row:
         rows.append(row)
     rows.append([InlineKeyboardButton(("• " if current is None else "") + "Todos", callback_data="es:0")])
-    rows.append([InlineKeyboardButton("📈 Gráficas", callback_data="gx:m:%d:all" % (current or 0))])
+    rows.append([InlineKeyboardButton("📈 Gráficas de OddsHub", callback_data="gx:m:all")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -109,224 +109,160 @@ async def send_stats(bot, chat_id, user_id, tipster_id):
         log.exception("chart failed")
 
 
-# ── 📈 Gráficas: the stake calculator bot's /summary graphs ─────────────
+# ── 📈 Gráficas de OddsHub: the stake calculator bot's /summary graphs ─
+# Only OddsHub's bets, in euros with the unit's history pasted from the
+# extension (unit_table): nothing guessed. Without it, in units.
 KIND_OF = {"o": "overview", "b": "breakdown", "t": "trends", "q": "quality", "c": "clv", "f": "profiles", "a": "all"}
 CODE_OF = {v: k for k, v in KIND_OF.items()}
 WORDS = {"general": "overview", "resumen": "overview", "desglose": "breakdown", "tendencias": "trends",
          "calidad": "quality", "perfiles": "profiles", "todas": "all", "todo": "all"}
+NO_TABLE = ("Van en <b>unidades</b>: para verlas en euros, copia el valor de la unidad desde la extensión "
+            "(Casas y saldos → Valor de la unidad por fechas → 📋 Copiar para BetTracker) y pégamelo aquí.")
 
 
-ODDSHUB = -1                                       # the "tipster" of the OddsHub graphs
-
-
-def _units(user_id, tid):
-    if tid == ODDSHUB:
-        return stats.oddshub_units(user_id, stats.oddshub_steps(user_id)[0] or None)
-    settled, _ = stats.units(user_id)
-    return [u for u in settled if u["tipster_id"] == tid] if tid else settled
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
 
 
 def _euros(v):
     return ("%.2f" % v).rstrip("0").rstrip(".").replace(".", ",") + " €"
 
 
-def _day(f):
-    return "%s/%s/%s" % (f[8:10], f[5:7], f[:4]) if len(f) >= 10 else f
+def _when(f):
+    return "%s/%s/%s %s" % (f[8:10], f[5:7], f[:4], f[11:16]) if len(f) >= 16 else f
 
 
-def _oh_name(user_id):
-    steps, how = stats.oddshub_steps(user_id)
-    if not steps:
-        return "OddsHub (unidades: dime cuánto es 1u con /unidad)"
-    return "OddsHub · 1u = %s%s" % (" → ".join(_euros(x) for _, x in steps), "" if how == "set" else " (calculado)")
-
-
-def _marks(user_id, tid):
-    if tid != ODDSHUB:
-        return ()
-    steps = stats.oddshub_steps(user_id)[0]
-    return [(f, "1u = " + _euros(x)) for f, x in steps[1:]]
-
-
-def _scope(user_id, tid, period):
-    name = _oh_name(user_id) if tid == ODDSHUB else (db.tipster(tid) or {}).get("name", "?") if tid else "Todos"
+def _scope(user_id, period):
+    steps = stats.oddshub_steps(user_id)
+    name = "OddsHub · 1u = " + " → ".join(_euros(x) for _, x in steps) if steps else "OddsHub · en unidades"
     p = graphs.period_of(period)
     return name + (" · " + p[2] if p else "")
 
 
-def graphs_menu(tid, period):
+def graphs_menu(period="all"):
     def b(text, kind):
-        return [InlineKeyboardButton(text, callback_data="gx:%s:%d:%s" % (CODE_OF[kind], tid, period))]
+        return [InlineKeyboardButton(text, callback_data="gx:%s:%s" % (CODE_OF[kind], period))]
     return InlineKeyboardMarkup([
         b("📈 General — beneficio + yield por mes", "overview"),
-        b("🧮 Desglose — cuotas y casas", "breakdown"),
+        b("🧮 Desglose — cuotas y EV", "breakdown"),
         b("📉 Tendencias — yield móvil + semanas", "trends"),
         b("🎯 Calidad — calibración y esperado vs real", "quality"),
-        b("📊 CLV — por apuesta, cuotas, € y distribución", "clv"),
-        b("🏷 Perfiles — tipsters y deportes", "profiles"),
+        b("📊 CLV — por apuesta, EV vs CLV y distribución", "clv"),
+        b("🏷 Perfiles — perfil y deporte", "profiles"),
         b("🗂 Las seis", "all"),
-        [InlineKeyboardButton("📅 Por mes / periodo…", callback_data="gx:p:%d:%s" % (tid, period))],
-        [InlineKeyboardButton("↩️ Ver las tuyas", callback_data="gx:m:0:%s" % period) if tid == ODDSHUB
-         else InlineKeyboardButton("🟣 Ver las de OddsHub", callback_data="gx:m:%d:%s" % (ODDSHUB, period))],
+        [InlineKeyboardButton("📅 Por mes / periodo…", callback_data="gx:p:%s" % period)],
     ])
 
 
-def period_menu(user_id, tid):
-    settled = _units(user_id, tid or None)
+def period_menu(user_id):
+    settled = stats.oddshub_units(user_id)
     months = sorted({(u.get("date") or "")[:7] for u in settled if len(u.get("date") or "") >= 7}, reverse=True)[:6]
     rows, row = [], []
     for m in months:
-        row.append(InlineKeyboardButton(month_name(m), callback_data="gx:m:%d:%s" % (tid, m)))
+        row.append(InlineKeyboardButton(month_name(m), callback_data="gx:m:%s" % m))
         if len(row) == 3:
             rows.append(row)
             row = []
     if row:
         rows.append(row)
-    rows.append([InlineKeyboardButton("Últimos %dd" % n, callback_data="gx:m:%d:last%d" % (tid, n))
-                 for n in (7, 30, 90)])
-    rows.append([InlineKeyboardButton("🗂 Todo", callback_data="gx:m:%d:all" % tid)])
+    rows.append([InlineKeyboardButton("Últimos %dd" % n, callback_data="gx:m:last%d" % n) for n in (7, 30, 90)])
+    rows.append([InlineKeyboardButton("🗂 Todo", callback_data="gx:m:all")])
     return InlineKeyboardMarkup(rows)
 
 
-async def send_graphs(bot, chat_id, user_id, tid, which="all", period="all"):
-    settled = graphs.in_period(_units(user_id, tid), period)
-    scope = _scope(user_id, tid, period)
+def menu_text(user_id, period):
+    head = "<b>📈 Gráficas de OddsHub</b> (%s)" % esc(_scope(user_id, period))
+    return head if stats.oddshub_steps(user_id) else head + "\n" + NO_TABLE
+
+
+async def send_graphs(bot, chat_id, user_id, which="all", period="all"):
+    steps = stats.oddshub_steps(user_id)
+    settled = graphs.in_period(stats.oddshub_units(user_id, steps), period)
+    scope = _scope(user_id, period)
     if len(settled) < 2:
-        extra = ("\nSi ya subiste el CSV de OddsHub, vuelve a subirlo entero una vez: antes no se guardaban "
-                 "el EV, la cuota justa ni el perfil." if tid == ODDSHUB and period == "all" else "")
-        await bot.send_message(chat_id, "No hay apuestas resueltas suficientes para graficar (%s).%s"
-                               % (esc(scope), extra), parse_mode=ParseMode.HTML)
+        await bot.send_message(chat_id, "No hay apuestas de OddsHub resueltas suficientes para graficar (%s).\n"
+                               "Sube el CSV de OddsHub (My Bets → Export CSV) entero: las importaciones de antes "
+                               "no guardaban el EV, la cuota justa ni el perfil." % esc(scope),
+                               parse_mode=ParseMode.HTML)
         return
-    tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
-    bufs, err = graphs.build(settled, which, tips,
-                             unit="u" if tid == ODDSHUB and not stats.oddshub_unit(user_id)[0] else "€",
-                             marks=_marks(user_id, tid))
+    marks = [(f, _euros(x)) for f, x in steps[1:]]
+    bufs, err = graphs.build(settled, which, unit="€" if steps else "u", marks=marks)
     if not bufs:
-        msg = ("Ninguna apuesta tiene CLV todavía (llega con las exportaciones de OddsHub)." if err == "no_clv"
-               else "Tus apuestas resueltas no tienen fechas que se puedan dibujar." if err == "no_dates"
+        msg = ("Ninguna apuesta de OddsHub tiene CLV todavía." if err == "no_clv"
+               else "Las apuestas no tienen fechas que se puedan dibujar." if err == "no_dates"
                else "No he podido hacer las gráficas: " + esc(err or "?"))
         await bot.send_message(chat_id, msg, parse_mode=ParseMode.HTML)
         return
     for i, buf in enumerate(bufs):
         kind = buf.name.rsplit(".", 1)[0]
         head = "%d/%d · " % (i + 1, len(bufs)) if len(bufs) > 1 else ""
-        caps = graphs.CAPTIONS_EV if any(u.get("ev") is not None for u in settled) else graphs.CAPTIONS
-        await bot.send_photo(chat_id, photo=buf, caption=head + caps.get(kind, "") + " · " + scope)
+        await bot.send_photo(chat_id, photo=buf, caption=head + graphs.CAPTIONS_EV.get(kind, "") + " · " + scope)
+    if not steps:
+        await bot.send_message(chat_id, NO_TABLE, parse_mode=ParseMode.HTML)
 
 
 async def on_graphs(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
-    _, op, tid, period = q.data.split(":", 3)
-    tid = int(tid) or None
+    parts = q.data.split(":")
+    op, period = parts[1], parts[-1]
     uid = q.from_user.id
     if op == "m":
         await q.answer()
-        await q.message.reply_text("<b>📈 ¿Qué gráficas?</b> (%s)" % esc(_scope(uid, tid, period)),
-                                   parse_mode=ParseMode.HTML, reply_markup=graphs_menu(tid or 0, period))
+        await q.message.reply_text(menu_text(uid, period), parse_mode=ParseMode.HTML, reply_markup=graphs_menu(period))
     elif op == "p":
         await q.answer()
-        await q.message.reply_text("<b>📅 ¿Qué periodo?</b>", parse_mode=ParseMode.HTML,
-                                   reply_markup=period_menu(uid, tid or 0))
+        await q.message.reply_text("<b>📅 ¿Qué periodo?</b>", parse_mode=ParseMode.HTML, reply_markup=period_menu(uid))
     else:
         await q.answer("Haciendo las gráficas…")
-        await send_graphs(context.bot, q.message.chat_id, uid, tid, KIND_OF.get(op, "all"), period)
+        await send_graphs(context.bot, q.message.chat_id, uid, KIND_OF.get(op, "all"), period)
 
 
 async def cmd_graphs(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/graficas [tipo] [periodo] [tipster]: tipo general|desglose|tendencias|calidad|clv|perfiles|todas;
+    """/graficas [tipo] [periodo]: tipo general|desglose|tendencias|calidad|clv|perfiles|todas;
     periodo 2026-11 | last30. Without a type, the menu."""
     msg = update.message
-    which, period, tid = None, "all", None
+    which, period = None, "all"
     for a in context.args or []:
         w = a.lower()
         if w in graphs.KINDS or w in WORDS or w == "all":
             which = WORDS.get(w, w)
-        elif w == "oddshub":
-            tid = ODDSHUB
         elif graphs.period_of(w):
             period = w
-        else:
-            match = [t for t in db.tipsters(msg.from_user.id) if t["name"].lower().startswith(w)]
-            if not match:
-                await msg.reply_text("No entiendo «%s». Usa /graficas y elige con los botones." % a)
-                return
-            tid = match[0]["id"]
+        elif w != "oddshub":
+            await msg.reply_text("No entiendo «%s». Usa /graficas y elige con los botones." % a)
+            return
     if which:
-        await send_graphs(context.bot, msg.chat_id, msg.from_user.id, tid, which, period)
+        await send_graphs(context.bot, msg.chat_id, msg.from_user.id, which, period)
         return
-    await msg.reply_text("<b>📈 ¿Qué gráficas?</b> (%s)" % esc(_scope(msg.from_user.id, tid, period)),
-                         parse_mode=ParseMode.HTML, reply_markup=graphs_menu(tid or 0, period))
+    await msg.reply_text(menu_text(msg.from_user.id, period), parse_mode=ParseMode.HTML,
+                         reply_markup=graphs_menu(period))
 
 
-UNIT_USE = ("Uso:\n<code>/unidad 10</code> · 1u = 10 € siempre\n"
-            "<code>/unidad 15 desde 20/11</code> · subió a 15 € el 20/11 (las de antes, a lo de antes)\n"
-            "<code>/unidad quitar 20/11</code> · quita esa subida\n"
-            "<code>/unidad auto</code> · que lo calcule yo con las apuestas leídas también de la casa")
-
-
-def _unit_args(text):
-    """'15 desde 20/11' -> (15.0, '2026-11-20'); '10' -> (10.0, ''); else (None, None)."""
-    import re
-    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(?:€|e|eur|euros?)?(?:\s+(?:desde|el|a\s+partir\s+del?)?\s*(.+))?",
-                     text.strip(), re.I)
-    if not m:
-        return None, None
-    v = float(m.group(1).replace(",", "."))
-    if not 0 < v < 100000:
-        return None, None
-    if not m.group(2):
-        return v, ""
-    from .bot import parse_user_date
-    when = parse_user_date(m.group(2))
-    return (v, when) if when else (None, None)
+def unit_table_text(user_id, saved=False):
+    """The unit's history, and how many of OddsHub's bets fall under each value."""
+    steps = stats.oddshub_steps(user_id)
+    if not steps:
+        return "<b>Valor de la unidad de OddsHub</b>: no me lo has pasado.\n" + NO_TABLE
+    dates = [stats.oh_date(b, oh) for b, oh in stats._oh_rows(user_id)]
+    lines = ["✅ <b>Valor de la unidad guardado</b>, tal cual viene de la extensión:" if saved
+             else "<b>Valor de la unidad de OddsHub</b> (de la extensión):"]
+    for i, (f, x) in enumerate(steps):
+        until = steps[i + 1][0] if i + 1 < len(steps) else None
+        n = sum(1 for d in dates if d >= f and (until is None or d < until))
+        lines.append("• desde el %s: 1u = <b>%s</b> · %s de OddsHub" % (_when(f), _euros(x), plural(n, "apuesta")))
+    before = sum(1 for d in dates if d < steps[0][0])
+    if before:
+        lines.append("⚠️ %s de OddsHub son anteriores al %s: van con %s, como en la extensión."
+                     % (plural(before, "apuesta"), _when(steps[0][0]), _euros(steps[0][1])))
+    lines.append("\nCada apuesta de OddsHub va en euros con la unidad de su fecha (unidades × valor), como el CSV "
+                 "para Bet-Analytix. Si cambias la unidad, cópialo otra vez de la extensión y pégamelo: "
+                 "lo nuevo sustituye a lo anterior.")
+    return "\n".join(lines)
 
 
 async def cmd_unit(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/unidad [euros [desde fecha]]: what one OddsHub unit was in euros, and
-    when it went up, for its graphs."""
-    import json
-    msg, uid = update.message, update.message.from_user.id
-    arg = " ".join(context.args or []).strip()
-    low = arg.lower()
-    if low in ("auto", "calcular", "borrar"):
-        db.set_setting(uid, "oddshub_unit", None)
-    elif low.startswith("quitar"):
-        from .bot import parse_user_date
-        when = parse_user_date(arg[6:].strip()) if arg[6:].strip() else ""
-        steps = stats.manual_steps(uid)
-        keep = [s for s in steps if not (s[0] and when and s[0][:10] == when[:10])]
-        if not when or len(keep) == len(steps):
-            await msg.reply_text("No tengo ninguna subida ese día.\n\n" + UNIT_USE, parse_mode=ParseMode.HTML)
-            return
-        db.set_setting(uid, "oddshub_unit", json.dumps(keep))
-    elif arg:
-        v, when = _unit_args(arg)
-        if v is None:
-            await msg.reply_text(UNIT_USE, parse_mode=ParseMode.HTML)
-            return
-        if not when:
-            steps = [("", v)]
-        else:
-            steps = stats.manual_steps(uid) or stats.guessed_steps(uid)
-            if not steps:
-                await msg.reply_text("Primero dime cuánto era al principio: <code>/unidad 10</code>, y luego la "
-                                     "subida.", parse_mode=ParseMode.HTML)
-                return
-            steps = [s for s in steps if s[0][:10] != when[:10]] + [(when, v)]
-        db.set_setting(uid, "oddshub_unit", json.dumps(sorted(steps)))
-    steps, how = stats.oddshub_steps(uid)
-    if not steps:
-        text = ("No sé cuánto es tu unidad de OddsHub: dímelo con <code>/unidad 10</code> (si 1u = 10 €). "
-                "Mientras, sus gráficas van en unidades.\n\n" + UNIT_USE)
-    else:
-        lines = ["<b>Tu unidad de OddsHub</b> (%s)" % ("la que me dijiste" if how == "set"
-                                                       else "calculada con las apuestas leídas también de la casa")]
-        for f, x in steps:
-            lines.append("• %s: 1u = <b>%s</b>" % ("desde el %s" % _day(f) if f else "al principio", _euros(x)))
-        lines.append("\nCada apuesta va en euros con la unidad de su día; las leídas también de la casa, con lo "
-                     "que apostaste y ganaste allí.\n\n" + UNIT_USE)
-        text = "\n".join(lines)
-    await msg.reply_text(text, parse_mode=ParseMode.HTML)
+    """/unidad: the unit's history pasted from the extension."""
+    await update.message.reply_text(unit_table_text(update.message.from_user.id), parse_mode=ParseMode.HTML)
 
 
 async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):

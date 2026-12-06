@@ -483,6 +483,20 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
             raise HTTPException(400, "Formato no soportado: %s" % f.filename)
     if not images and not texts:
         raise HTTPException(400, "Sube capturas o pega el historial.")
+    # the unit's history, from the extension: kept as it comes, nothing else to read
+    from . import unit_table
+    tables = [t for t in texts if unit_table.looks_like(t)]
+    texts = [t for t in texts if not unit_table.looks_like(t)]
+    unit_saved = None
+    for t in tables:
+        try:
+            unit_table.save(uid, unit_table.parse(t))
+        except ValueError as e:
+            raise HTTPException(400, "Valor de la unidad: no he guardado nada, %s." % e)
+        unit_saved = len(unit_table.load(uid))
+    if unit_saved and not images and not texts:
+        return {"new": 0, "updated": 0, "dups": 0, "failed": 0, "batch_id": None, "oddshub": None,
+                "unit_table": unit_saved}
     # OddsHub exports are read directly and only remembered (they live in OddsHub)
     from . import oddshub
     oh = {"rows": 0, "saved": 0, "dups": 0, "updated": 0}

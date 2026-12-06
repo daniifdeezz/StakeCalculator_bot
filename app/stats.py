@@ -82,101 +82,33 @@ def _oh_rows(user_id):
             continue
 
 
-def _in_euros(b, oh):
-    """A bet read from a bookmaker and claimed by the export: its stake is in euros."""
-    return bool(b.get("oddshub_claimed")) and (b.get("stake") or 0) > 0 and (oh.get("stake") or 0) > 0
-
-
-def _median(xs):
-    xs = sorted(xs)
-    n = len(xs)
-    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
-
-
-def _half(v):
-    return max(0.5, int(v * 2 + 0.5) / 2)          # to 0.50 €, halves up
-
-
-def manual_steps(user_id):
-    """The unit's history given with /unidad: [(from 'YYYY-MM-DD[ HH:MM]' or
-    '' for the start, euros)], oldest first."""
-    import json
-    v = db.setting(user_id, "oddshub_unit")
-    if not v:
-        return []
-    try:
-        got = json.loads(v)
-    except ValueError:
-        return []
-    if isinstance(got, (int, float)):               # one value, as first stored
-        return [("", float(got))]
-    return sorted((str(f), float(x)) for f, x in got)
-
-
-def guessed_steps(user_id):
-    """The unit's history read from the bets that are in OddsHub and in a
-    bookmaker's history too (euros / units, to 0.50 €): a new value counts
-    from the first of 3 bets in a row that agree on it (a bet under the
-    bookmaker's limit, or one a bit off, changes nothing)."""
-    pts = sorted((_date(b), b["stake"] / oh["stake"]) for b, oh in _oh_rows(user_id) if _in_euros(b, oh))
-    if not pts:
-        return []
-    vals = [_half(r) for _, r in pts]
-    smooth = [_half(_median(vals[max(0, i - 2):i + 3])) for i in range(len(vals))]
-    steps = [("", smooth[0])]
-    for i in range(1, len(smooth)):
-        run = smooth[i:i + 3]
-        if smooth[i] != steps[-1][1] and len(run) == 3 and len(set(run)) == 1:
-            steps.append((pts[i][0], smooth[i]))
-    return steps
+def oh_date(b, oh):
+    """When OddsHub says the bet was placed (the export's own date), else the bet's."""
+    return oh.get("date") or _date(b)
 
 
 def oddshub_steps(user_id):
-    """(steps, how): the unit's history, 'set' with /unidad or 'guess'."""
-    m = manual_steps(user_id)
-    if m:
-        return m, "set"
-    g = guessed_steps(user_id)
-    return (g, "guess") if g else ([], None)
+    """The unit's history pasted from the extension: [(from, euros)], or []."""
+    from . import unit_table
+    return unit_table.load(user_id)
 
 
-def unit_at(steps, date):
-    """Euros per unit on `date` (the step in force then; before the first, the first)."""
-    v = steps[0][1] if steps else None
-    for f, x in steps:
-        if not f or f <= (date or ""):
-            v = x
-    return v
-
-
-def oddshub_unit(user_id):
-    """(the unit's euros now, how), or (None, None) when nothing tells."""
-    steps, how = oddshub_steps(user_id)
-    return (steps[-1][1], how) if steps else (None, None)
-
-
-def oddshub_units(user_id, unit=None):
+def oddshub_units(user_id, steps=None):
     """OddsHub's settled bets, one per export row, with EV, fair odds, CLV and
-    profile. Stake and profit as the export has them (units), or in euros
-    with `unit` (euros per unit, or its history as steps, each bet at the
-    unit of its day): a bet also read from a bookmaker keeps what it really
-    staked and won there."""
+    profile. Stake and profit as the export has them (units), or, with the
+    unit's history (`steps`, from the extension), in euros: units × the value
+    of one unit on the bet's date, exactly as the extension's CSV for
+    Bet-Analytix."""
+    from .unit_table import unit_at
     out = []
     for b, oh in _oh_rows(user_id):
         if oh.get("status") in (None, "pending") or oh.get("profit") is None:
             continue
-        stake, profit = oh.get("stake") or 0.0, oh["profit"]
-        if unit:
-            if _in_euros(b, oh):
-                real = realized_profit(b) if b.get("status") not in (None, "pending") else None
-                k = b["stake"] / oh["stake"]
-                stake, profit = b["stake"], real if real is not None else profit * k
-            else:
-                k = unit_at(unit, _date(b)) if isinstance(unit, list) else unit
-                stake, profit = stake * k, profit * k
+        date = oh_date(b, oh)
+        k = unit_at(steps, date) if steps else 1.0
         out.append({"tipster_id": None, "book": b.get("bookmaker") or "", "sport": b.get("sport") or "",
-                    "date": _date(b), "odds": oh.get("odds") or b.get("odds") or 0.0,
-                    "stake": stake, "profit": profit,
+                    "date": date, "odds": oh.get("odds") or b.get("odds") or 0.0,
+                    "stake": (oh.get("stake") or 0.0) * k, "profit": oh["profit"] * k, "unit": k,
                     "label": b.get("selection") or "", "clv": b.get("clv"), "ev": oh.get("ev"),
                     "fair": oh.get("fair"), "profile": oh.get("profile"), "push": oh["status"] == "void"})
     out.sort(key=lambda u: u["date"])

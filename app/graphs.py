@@ -164,11 +164,16 @@ def build(settled, which="all", tipsters=None, unit="€", marks=()):
             ax1.axhline(0, color=GREY, linewidth=0.8, linestyle="--")
             ax1.fill_between(xs, cum, 0, where=[c >= 0 for c in cum], color=GREEN, alpha=0.12)
             ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
+            # the unit going up: a small mark on the line where it changed
             for when, text in marks:
                 at = ts({"date": when})
-                if at and xs[0] <= at <= xs[-1]:
-                    ax1.axvline(at, color=GREY, linewidth=0.9, linestyle=":")
-                    ax1.text(at, ax1.get_ylim()[1], " " + text, fontsize=8, color=NAVY, va="top")
+                if not at or not xs[0] <= at <= xs[-1]:
+                    continue
+                k = max(i for i, x in enumerate(xs) if x <= at)
+                ax1.plot([at], [cum[k]], marker="v", markersize=7, color=NAVY, zorder=5)
+                ax1.annotate("1u = " + text, (at, cum[k]), xytext=(0, 9), textcoords="offset points",
+                             ha="center", fontsize=8, color=NAVY,
+                             bbox=dict(boxstyle="round,pad=0.2", fc="white", ec=GREY, lw=0.6))
             ax1.set_title("Beneficio acumulado  (%d apuestas resueltas)" % len(dated),
                           color=NAVY, fontweight="bold")
             ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))

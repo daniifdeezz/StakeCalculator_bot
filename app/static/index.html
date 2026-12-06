@@ -998,6 +998,11 @@ $("#read-btn").addEventListener("click", async () => {
   try {
     const r = await getJSON("/api/import", {method: "POST", body: fd});
     const oh = r.oddshub;
+    if (r.unit_table && !r.batch_id && !oh) {
+      $("#paste").value = "";
+      flash($("#import-msg"), `✅ Valor de la unidad de OddsHub guardado (${pl(r.unit_table, "valor", "valores")}). Míralo con /unidad en el bot.`);
+      return;
+    }
     const parts = oh && !r.batch_id ? [] : [`<b>${pl(r.new, "nueva", "nuevas")}</b>`];
     if (r.updated) parts.push(pl(r.updated, "actualizada", "actualizadas"));
     if (r.dups) parts.push(`${r.dups} ya estaban`);

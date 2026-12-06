@@ -127,7 +127,17 @@ _READ_LOCKS = {}                 # user id -> asyncio.Lock: that user's reads, o
 
 
 async def _process(context, chat_id, user_id, images=(), text="", source="telegram", note=""):
-    from . import oddshub
+    from . import oddshub, unit_table
+    if text and not images and unit_table.looks_like(text):      # the unit's history, from the extension
+        try:
+            unit_table.save(user_id, unit_table.parse(text))
+        except ValueError as e:
+            await context.bot.send_message(chat_id, "No he guardado nada: %s. Cópialo otra vez de la extensión "
+                                           "y pégalo tal cual." % esc(str(e)))
+            return
+        await context.bot.send_message(chat_id, stats_view.unit_table_text(user_id, saved=True),
+                                       parse_mode=ParseMode.HTML)
+        return
     if text and not images and oddshub.looks_like(text):
         try:
             async with undo.action(user_id, "bot"):
@@ -704,6 +714,10 @@ async def on_text_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     user_id = msg.from_user.id
+    from . import unit_table
+    if unit_table.looks_like(msg.text):                 # the unit's history, from the extension
+        await _process(context, msg.chat_id, user_id, text=msg.text)
+        return
     pending = context.user_data.pop("await", None)
     if pending and pending[0] in NAME_PROMPTS and _not_a_name(msg.text):
         pending = None                                  # a bet written instead: the question is dropped
@@ -2188,7 +2202,7 @@ COMMANDS = [                                    # the menu: the rest still work,
     ("deshacer", "Deshacer un cambio"),
     ("picks", "Últimos picks"),
     ("estadisticas", "Beneficio y yield por tipster"),
-    ("graficas", "Gráficas (las del /summary)"),
+    ("graficas", "Gráficas de OddsHub"),
     ("exportar", "CSV para Bet-Analytix"),
     ("ayuda", "Cómo funciona"),
 ]
