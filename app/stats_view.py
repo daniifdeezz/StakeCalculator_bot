@@ -121,13 +121,20 @@ ODDSHUB = -1                                       # the "tipster" of the OddsHu
 
 def _units(user_id, tid):
     if tid == ODDSHUB:
-        return stats.oddshub_units(user_id)
+        return stats.oddshub_units(user_id, stats.oddshub_unit(user_id)[0])
     settled, _ = stats.units(user_id)
     return [u for u in settled if u["tipster_id"] == tid] if tid else settled
 
 
+def _oh_name(user_id):
+    unit, how = stats.oddshub_unit(user_id)
+    if not unit:
+        return "OddsHub (unidades: dime cuánto es 1u con /unidad)"
+    return "OddsHub · 1u = %s%s" % (money(unit), "" if how == "set" else " (calculado)")
+
+
 def _scope(user_id, tid, period):
-    name = "OddsHub (unidades)" if tid == ODDSHUB else (db.tipster(tid) or {}).get("name", "?") if tid else "Todos"
+    name = _oh_name(user_id) if tid == ODDSHUB else (db.tipster(tid) or {}).get("name", "?") if tid else "Todos"
     p = graphs.period_of(period)
     return name + (" · " + p[2] if p else "")
 
@@ -176,7 +183,8 @@ async def send_graphs(bot, chat_id, user_id, tid, which="all", period="all"):
                                % (esc(scope), extra), parse_mode=ParseMode.HTML)
         return
     tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
-    bufs, err = graphs.build(settled, which, tips, unit="u" if tid == ODDSHUB else "€")
+    bufs, err = graphs.build(settled, which, tips,
+                             unit="u" if tid == ODDSHUB and not stats.oddshub_unit(user_id)[0] else "€")
     if not bufs:
         msg = ("Ninguna apuesta tiene CLV todavía (llega con las exportaciones de OddsHub)." if err == "no_clv"
                else "Tus apuestas resueltas no tienen fechas que se puedan dibujar." if err == "no_dates"
@@ -232,6 +240,34 @@ async def cmd_graphs(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await msg.reply_text("<b>📈 ¿Qué gráficas?</b> (%s)" % esc(_scope(msg.from_user.id, tid, period)),
                          parse_mode=ParseMode.HTML, reply_markup=graphs_menu(tid or 0, period))
+
+
+async def cmd_unit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/unidad [euros]: what one OddsHub unit is in euros, for its graphs."""
+    msg, uid = update.message, update.message.from_user.id
+    arg = " ".join(context.args or []).strip().replace("€", "").replace(",", ".").strip().lower()
+    if arg in ("auto", "calcular", "borrar"):
+        db.set_setting(uid, "oddshub_unit", None)
+    elif arg:
+        try:
+            v = float(arg)
+            assert 0 < v < 100000
+        except (ValueError, AssertionError):
+            await msg.reply_text("Uso: /unidad 10  (1 unidad de OddsHub = 10 €)")
+            return
+        db.set_setting(uid, "oddshub_unit", v)
+    unit, how = stats.oddshub_unit(uid)
+    if not unit:
+        text = ("No sé cuánto es tu unidad de OddsHub: dímelo con <code>/unidad 10</code> (si 1u = 10 €). "
+                "Mientras, sus gráficas van en unidades.")
+    elif how == "set":
+        text = ("1 unidad de OddsHub = <b>%s</b>. Las gráficas de OddsHub van en euros; las apuestas que leí "
+                "también de la casa, con lo que apostaste allí. <code>/unidad auto</code> para que lo calcule yo."
+                % money(unit))
+    else:
+        text = ("1 unidad de OddsHub = <b>%s</b>, calculado con las apuestas que leí también de la casa. "
+                "Si no es eso, dímelo: <code>/unidad 10</code>." % money(unit))
+    await msg.reply_text(text, parse_mode=ParseMode.HTML)
 
 
 async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):

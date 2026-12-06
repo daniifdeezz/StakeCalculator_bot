@@ -136,6 +136,12 @@ CREATE TABLE IF NOT EXISTS doubt_no (            -- "no es esa" answered in the 
     other_id INTEGER NOT NULL,
     PRIMARY KEY (user_id, bet_id, kind, other_id)
 );
+CREATE TABLE IF NOT EXISTS settings (            -- one value per user and key ("oddshub_unit": euros per unit)
+    user_id INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT,
+    PRIMARY KEY (user_id, key)
+);
 """
 
 BET_FIELDS = (
@@ -175,6 +181,21 @@ MIGRATIONS = [
 # listed, counted in the stats or exported.
 OUTSIDE = "oddshub"
 _IS_OUTSIDE = "tipster_id IN (SELECT id FROM tipsters WHERE LOWER(name)='%s')" % OUTSIDE
+
+
+def setting(user_id, key, default=None):
+    with conn() as c:
+        r = c.execute("SELECT value FROM settings WHERE user_id=? AND key=?", (user_id, key)).fetchone()
+    return r["value"] if r and r["value"] is not None else default
+
+
+def set_setting(user_id, key, value):
+    with conn() as c:
+        if value is None:
+            c.execute("DELETE FROM settings WHERE user_id=? AND key=?", (user_id, key))
+        else:
+            c.execute("INSERT INTO settings (user_id, key, value) VALUES (?,?,?) "
+                      "ON CONFLICT (user_id, key) DO UPDATE SET value=excluded.value", (user_id, key, str(value)))
 
 
 def init():

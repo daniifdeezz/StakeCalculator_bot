@@ -2209,7 +2209,7 @@ def build_application(token, updater=True):
                      ("borrartipster", cmd_del_tipster), ("estadisticas", stats_view.cmd_stats),
                      ("stats", stats_view.cmd_stats), ("resumen", stats_view.cmd_stats),
                      ("summary", stats_view.cmd_stats), ("graficas", stats_view.cmd_graphs),
-                     ("graph", stats_view.cmd_graphs),
+                     ("graph", stats_view.cmd_graphs), ("unidad", stats_view.cmd_unit),
                      ("web", cmd_web), ("lista", cmd_list), ("picks", cmd_picks),
                      ("backup", cmd_backup), ("borrartodo", cmd_wipe)]:
         app.add_handler(CommandHandler(name, tracked(fn)))

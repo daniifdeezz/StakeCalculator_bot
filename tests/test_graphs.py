@@ -122,3 +122,35 @@ def test_claimed_bet_keeps_the_export_row(fresh_db, monkeypatch):
     monkeypatch.setattr(db, "update_bet", lambda uid, bid, **f: seen.setdefault(bid, {}).update(f) or real(uid, bid, **f))
     service.import_oddshub(1, csv)
     assert "oh" in seen[999] and '"ev": 20.0' in seen[999]["oh"]
+
+
+def test_oddshub_in_euros(fresh_db):
+    """Units to euros: /unidad, or worked out from the bets read from a
+    bookmaker too, which keep what they really staked and won."""
+    import json
+    import os
+    csv = open(os.path.join(os.path.dirname(__file__), "fixtures_oddshub.csv"), encoding="utf-8").read()
+    service.import_oddshub(1, csv)
+    assert stats.oddshub_unit(1) == (None, None)
+    assert "/unidad" in stats_view._oh_name(1)
+    units = stats.oddshub_units(1)
+    db.set_setting(1, "oddshub_unit", 10)
+    assert stats.oddshub_unit(1) == (10.0, "set")
+    euros = stats.oddshub_units(1, 10.0)
+    assert [e["stake"] for e in euros] == [u["stake"] * 10 for u in units]
+    assert [e["profit"] for e in euros] == pytest.approx([u["profit"] * 10 for u in units])
+    assert stats_view._oh_name(1) == "OddsHub · 1u = 10,00 €"
+    db.set_setting(1, "oddshub_unit", None)
+    # bets read from the bookmaker: 25 € for 2u, 12 € for 1u, 13 € for 1u -> 12.50 €/u
+    rows = db.bets_where(1, "oh IS NOT NULL")
+    for b, (stake, u) in zip(rows[:3], [(25.0, 2.0), (12.0, 1.0), (13.0, 1.0)]):
+        oh = json.loads(b["oh"])
+        oh["stake"] = u
+        db.update_bet(1, b["id"], oddshub_claimed=1, stake=stake, oh=json.dumps(oh))
+    assert stats.oddshub_unit(1) == (12.5, "guess")
+    one = json.loads(db.bets_where(1, "oh IS NOT NULL")[0]["oh"])
+    got = next(e for e in stats.oddshub_units(1, 12.5) if e["date"] == stats._date(rows[0]))
+    assert got["stake"] == 25.0                                 # the bookmaker's real stake
+    b0 = db.get_bet(1, rows[0]["id"])
+    from app.betlogic import realized_profit
+    assert got["profit"] == pytest.approx(realized_profit(b0) if b0["status"] != "pending" else one["profit"] * 12.5)

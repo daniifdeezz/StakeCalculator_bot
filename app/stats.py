@@ -73,21 +73,54 @@ def units(user_id):
     return settled, pending
 
 
-def oddshub_units(user_id):
-    """OddsHub's settled bets as its export has them (stake and profit in
-    units), with EV, fair odds, CLV and profile: one per export row."""
+def _oh_rows(user_id):
     import json
-    out = []
     for b in db.bets_where(user_id, "oh IS NOT NULL AND state != 'discarded'"):
         try:
-            oh = json.loads(b["oh"])
+            yield b, json.loads(b["oh"])
         except ValueError:
             continue
+
+
+def _in_euros(b, oh):
+    """A bet read from a bookmaker and claimed by the export: its stake is in euros."""
+    return bool(b.get("oddshub_claimed")) and (b.get("stake") or 0) > 0 and (oh.get("stake") or 0) > 0
+
+
+def oddshub_unit(user_id):
+    """(euros per OddsHub unit, how): 'set' with /unidad, 'guess' from the
+    bets read from a bookmaker too (the median of euros / units, to 0.50 €),
+    or (None, None) when nothing tells."""
+    v = db.setting(user_id, "oddshub_unit")
+    if v:
+        return float(v), "set"
+    ratios = sorted(b["stake"] / oh["stake"] for b, oh in _oh_rows(user_id) if _in_euros(b, oh))
+    if not ratios:
+        return None, None
+    mid = ratios[len(ratios) // 2] if len(ratios) % 2 else (ratios[len(ratios) // 2 - 1] + ratios[len(ratios) // 2]) / 2
+    return max(0.5, round(mid * 2) / 2), "guess"
+
+
+def oddshub_units(user_id, unit=None):
+    """OddsHub's settled bets, one per export row, with EV, fair odds, CLV and
+    profile. Stake and profit as the export has them (units), or in euros
+    with `unit` (euros per unit): a bet also read from a bookmaker keeps what
+    it really staked and won there."""
+    out = []
+    for b, oh in _oh_rows(user_id):
         if oh.get("status") in (None, "pending") or oh.get("profit") is None:
             continue
+        stake, profit = oh.get("stake") or 0.0, oh["profit"]
+        if unit:
+            if _in_euros(b, oh):
+                real = realized_profit(b) if b.get("status") not in (None, "pending") else None
+                k = b["stake"] / oh["stake"]
+                stake, profit = b["stake"], real if real is not None else profit * k
+            else:
+                stake, profit = stake * unit, profit * unit
         out.append({"tipster_id": None, "book": b.get("bookmaker") or "", "sport": b.get("sport") or "",
                     "date": _date(b), "odds": oh.get("odds") or b.get("odds") or 0.0,
-                    "stake": oh.get("stake") or 0.0, "profit": oh["profit"],
+                    "stake": stake, "profit": profit,
                     "label": b.get("selection") or "", "clv": b.get("clv"), "ev": oh.get("ev"),
                     "fair": oh.get("fair"), "profile": oh.get("profile"), "push": oh["status"] == "void"})
     out.sort(key=lambda u: u["date"])
