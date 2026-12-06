@@ -190,7 +190,7 @@ def test_betfair_placed_date_is_the_printed_one(fresh_db, monkeypatch):
 def test_a_team_total_oddshub_tracked_as_the_match_total(fresh_db):
     """Betfair "Equipo local - Más/menos de 4,5 goles" @2.35 at 12:14, which
     OddsHub tracked as "Totals over 4.5" @2.35 at 12:14: the same bet. Hours
-    apart or at other odds, a team total is not the match's."""
+    at other odds, a team total is not the match's."""
     service.import_oddshub(UID, HEAD + GERMANY)
     def bet(**kw):
         b = clean_extracted(raw_bet(**{**dict(placed_at="2026-12-03 12:14", event="Germany (W) vs Peru (W)",
@@ -201,5 +201,20 @@ def test_a_team_total_oddshub_tracked_as_the_match_total(fresh_db):
         b["bookmaker"] = "Betfair"
         return b
     assert db.find_unit_twin(UID, bet(), db.OUTSIDE) is not None
-    assert db.find_unit_twin(UID, bet(placed_at="2026-12-03 15:00"), db.OUTSIDE) is None
+    assert db.find_unit_twin(UID, bet(placed_at="2026-12-04 23:26"), db.OUTSIDE) is not None   # the date read a day off
     assert db.find_unit_twin(UID, bet(odds=2.25), db.OUTSIDE) is None
+
+
+def test_a_day_apart_is_still_its_oddshub_row(fresh_db):
+    """The slip's date read a day off (Betfair's settled date, 35 hours after
+    OddsHub's): still its row; days apart, another bet."""
+    service.import_oddshub(UID, HEAD + GERMANY)
+    def bet(when):
+        b = clean_extracted(raw_bet(placed_at=when, event="Germany (W) vs Peru (W)", home="Germany (W)", away="Peru (W)",
+                                    market_raw="Total de goles - Más/menos de 4,5", market_type="TOTAL",
+                                    selection="Más 4,5 Goles", team_side="over", line=4.5, home_handicap=None,
+                                    odds=2.35, stake=5.06, status="won", payout=11.89))
+        b["bookmaker"] = "Betfair"
+        return b
+    assert db.find_unit_twin(UID, bet("2026-12-04 23:26"), db.OUTSIDE) is not None
+    assert db.find_unit_twin(UID, bet("2026-12-06 12:00"), db.OUTSIDE) is None

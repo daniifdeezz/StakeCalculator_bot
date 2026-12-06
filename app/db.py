@@ -480,7 +480,10 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
     bet and the same bet in OddsHub's export, whose stakes are in units
     (1.25u = 12.50 €), so the stake can't tell. Same match, market, side,
     line and bookmaker, odds within 5 % (the price moves between tracking and
-    placing) and placed within 12 hours: the closest one wins.
+    placing) and placed within 48 hours (a slip's date can be read wrong, as
+    a settled date: only days apart is another bet): the closest one, in
+    time and odds, wins. One already taken by
+    another bet is no longer in `state`.
     names=False: the one where everything but the team names fits, placed
     within 3 hours, whose names don't tell (a doubt, for the Dudas tab)."""
     from datetime import timedelta
@@ -488,7 +491,7 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
     wb = _when(b)
     if not wb or not b.get("odds") or not (b.get("event") or b.get("home")):
         return None
-    gap = timedelta(hours=12 if names else 3)
+    gap = timedelta(hours=48 if names else 3)
     span = (wb - gap).strftime("%Y-%m-%d %H:%M"), (wb + gap).strftime("%Y-%m-%d %H:%M")
     best, best_score = None, None
     for row in bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?", (state,) + span):
@@ -525,14 +528,12 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
 def _mislabelled_total(b, row, wb):
     """OddsHub may track a bookmaker's team total as the match's ("Totals over
     4.5" for Betfair's "Equipo local - Más/menos de 4,5"): the same bet when
-    nothing else could be, the same odds (1 %) and placed within 15 minutes."""
-    from datetime import timedelta
+    everything else fits and the odds are the same (1 %, not the 5 % a price
+    may move)."""
     kinds = {b.get("market_type"), row.get("market_type")}
     if "TEAM_TOTAL" not in kinds or not kinds & {"TOTAL", "ASIAN_TOTAL"}:
         return False
-    wr = _when(row)
-    return bool(wr) and abs(wb - wr) <= timedelta(minutes=15) \
-        and abs(b["odds"] - row["odds"]) <= 0.01 * max(b["odds"], row["odds"])
+    return abs(b["odds"] - row["odds"]) <= 0.01 * max(b["odds"], row["odds"])
 
 
 def _same_scope(b, row):
