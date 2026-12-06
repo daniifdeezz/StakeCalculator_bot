@@ -165,6 +165,32 @@ chrome.storage.onChanged.addListener((ch, area) => {
 // browser shows a "being debugged" bar while it's attached, only during a
 // copy the user started from the popup).
 const debugged = new Set();
+// A copy running inside a frame (Luckia's history) sends the frame's own
+// coordinates: the click goes where that frame is on the page.
+async function frameOffset(tabId, sender) {
+  if (!sender.frameId) return { dx: 0, dy: 0 };
+  try {
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func: (url) => {
+        const want = new URL(url);
+        const frames = [...document.querySelectorAll('iframe')].map((f) => {
+          let u = null;
+          try { u = new URL(f.src, location.href); } catch (_) { /* none */ }
+          const r = f.getBoundingClientRect();
+          const cs = getComputedStyle(f);
+          return { u, area: r.width * r.height, dx: r.left + (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0),
+            dy: r.top + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.paddingTop) || 0) };
+        }).filter((f) => f.u && f.u.origin === want.origin && f.area > 0);
+        const best = frames.find((f) => f.u.pathname === want.pathname) || frames.sort((a, b) => b.area - a.area)[0];
+        return best ? { dx: best.dx, dy: best.dy } : null;
+      },
+      args: [sender.url || ''],
+    });
+    if (res && res.result) return res.result;
+  } catch (_) { /* below */ }
+  return { dx: 0, dy: 0 };
+}
 chrome.debugger.onDetach.addListener((src) => debugged.delete(src.tabId));
 chrome.tabs.onRemoved.addListener((tabId) => debugged.delete(tabId));
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -187,7 +213,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         }
         debugged.add(tabId);
       }
-      const { x, y } = msg.trustedClick || msg.trustedWheel;
+      const pt = msg.trustedClick || msg.trustedWheel;
+      const { dx, dy } = await frameOffset(tabId, sender);
+      const x = pt.x + dx, y = pt.y + dy;
       const send = (type, extra) => chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent',
         Object.assign({ type, x, y }, extra));
       await send('mouseMoved', {});

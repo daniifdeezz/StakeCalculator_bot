@@ -738,9 +738,22 @@
     lines.push("— registro —");
     return lines.concat(runLog.length ? runLog : ["(sin ejecución todavía)"]).join("\n");
   }
+  // Copy to the clipboard; inside a frame (Luckia's history) the page may not
+  // allow it, then the old way, with a hidden text box.
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return; } catch (_) { /* below */ }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    if (!ok) throw new Error("copy");
+  }
   const reportButton = (sig) => ["🩺 Copiar informe", async () => {
     const text = report(sig);
-    try { await navigator.clipboard.writeText(text); msg("🩺 Informe copiado: pégalo en el chat con Claude."); }
+    try { await copyText(text); msg("🩺 Informe copiado: pégalo en el chat con Claude."); }
     catch (_) {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
@@ -774,7 +787,7 @@
         + newOnly + warn + " Copia el texto y pégalo en el bot o en /web (o descárgalo y mándalo al bot). Si algo va mal: 🩺 Copiar informe.");
     buttons([
       ["Copiar", async () => {
-        try { await navigator.clipboard.writeText(r.text); await saveMark(r.entries); msg("✅ Copiado. Ya puedes pegarlo en el bot o en /web."); }
+        try { await copyText(r.text); await saveMark(r.entries); msg("✅ Copiado. Ya puedes pegarlo en el bot o en /web."); }
         catch (_) { msg("No se pudo copiar: usa Descargar .txt."); }
       }, true],
       ["Descargar .txt", () => {
@@ -891,7 +904,7 @@
         + "Pégalo en el bot o en /web, o descárgalo y mándalo al bot.");
     buttons([
       ["Copiar", async () => {
-        try { await navigator.clipboard.writeText(text); await saveMark(entries); msg("✅ Copiado. Ya puedes pegarlo en el bot o en /web."); }
+        try { await copyText(text); await saveMark(entries); msg("✅ Copiado. Ya puedes pegarlo en el bot o en /web."); }
         catch (_) { msg("No se pudo copiar: usa Descargar .txt."); }
       }, true],
       ["Descargar .txt", () => {

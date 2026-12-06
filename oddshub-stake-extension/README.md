@@ -353,7 +353,8 @@ manera**: el icono mira la dirección de la pestaña y enseña solo lo de esa ca
 - **Luckia**: cada apuesta es una tarjeta sin «ver detalles» (cerrada no
   enseña selección ni cuota): pulsa cada tarjeta, copia su detalle (debajo, en
   una ventana o en una vista propia), la cierra o vuelve a la lista, y sigue.
-  Si falla, **💾 Guardar la página (.html)** descarga la página limpia (sin
+  Su historial va dentro de un marco (iframe) de la página: el copiador, el
+  guardado de la página y los clics reales entran en ese marco. Si falla, **💾 Guardar la página (.html)** descarga la página limpia (sin
   scripts, estilos ni lo escrito en los campos) para pasársela a Claude.
 - Cualquier otra casa: todas las herramientas.
 

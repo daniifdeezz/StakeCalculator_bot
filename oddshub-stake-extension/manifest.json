@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OddsHub Stake Cap",
-  "version": "1.56.1",
+  "version": "1.57.0",
   "description": "Vigilante para el terminal de oddshub.io: recalcula el stake con EV de más del 20 %, avisa de cuotas altas, copia el importe en las casas, lleva Retabet a madrid.retabet.es y copia el historial de Betfair y Winamax para BetTracker.",
   "permissions": [
     "storage",
@@ -97,7 +97,8 @@
     "*://apuestas.retabet.es/*",
     "*://oddshub.io/*",
     "*://*.oddshub.io/*",
-    "*://apuestas.luckia.es/*"
+    "*://apuestas.luckia.es/*",
+    "*://*.luckia.es/*"
   ],
   "declarative_net_request": {
     "rule_resources": [

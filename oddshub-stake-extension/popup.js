@@ -34,12 +34,30 @@ async function activeTab() {
   if (!tab || !/^https?:/.test(tab.url || '')) throw new Error('Abre primero la página de Mis apuestas.');
   return tab;
 }
+// The frame that holds the bets: Luckia shows its history inside a frame of
+// its own (the page around it has none), so the copier and the page saver go
+// in there. Elsewhere, the page itself (frame 0).
+const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin]';
+async function betFrame(tabId) {
+  try {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: (sel) => document.querySelectorAll(sel).length,
+      args: [BET_FRAMES],
+    });
+    const hit = res.filter((r) => r.result > 0).sort((a, b) => b.result - a.result)[0];
+    return hit ? hit.frameId : 0;
+  } catch (_) {
+    return 0;
+  }
+}
 async function call(name, args = []) {
   try {
     const tab = await activeTab();
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['historial.js'] });
+    const target = { tabId: tab.id, frameIds: [await betFrame(tab.id)] };
+    await chrome.scripting.executeScript({ target, files: ['historial.js'] });
     await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target,
       func: (n, a) => { window.__betTracker[n](...a); },
       args: [name, args],
     });
@@ -106,7 +124,7 @@ $('histHtml').addEventListener('click', async () => {
   try {
     const tab = await activeTab();
     await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target: { tabId: tab.id, frameIds: [await betFrame(tab.id)] },
       func: () => {
         const doc = document.documentElement.cloneNode(true);
         doc.querySelectorAll('script, style, noscript, iframe, link, meta, img, video, canvas, [data-bt-panel]').forEach((el) => el.remove());
