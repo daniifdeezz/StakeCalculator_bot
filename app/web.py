@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 
 from . import browse, db, doubts, picks, service, stats, undo
-from .betlogic import STATUSES, MONEY_EPS, deduced_note, dedup_key, parse_date, realized_profit, split_reasons
+from .betlogic import OU_MARKETS, STATUSES, MONEY_EPS, deduced_note, dedup_key, ou_side, parse_date, realized_profit, split_reasons
 from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
 from .equivalence import fit_label
 from .extract import ExtractError, extract_picks
@@ -659,6 +659,10 @@ async def edit_bet(bet_id: int, body: dict, uid: int = Depends(current_user)):
         if body["status"] not in STATUSES:
             raise HTTPException(400, "Estado no válido.")
         db.settle(uid, bet_id, body["status"], changes.pop("payout", b.get("payout")))
+    if "selection" in changes and b.get("market_type") in OU_MARKETS and b.get("team_side") in ("over", "under"):
+        side = ou_side(changes["selection"])           # "Menos de 2.5" -> "Más de 2.5": the side too
+        if side and (side[0] != b["team_side"] or side[1] != b.get("line")):
+            changes["team_side"], changes["line"] = side
     if changes:
         b.update(changes)
         changes["dedup_key"] = dedup_key(b)

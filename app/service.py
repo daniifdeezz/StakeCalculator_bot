@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db, undo
-from .betlogic import (HCAP_PRESETS, bet_book, drop_hcap_doubts, book_from_text, book_from_ticket, canonical_book, clean_extracted, to_three_way,
+from .betlogic import (HCAP_PRESETS, OU_MARKETS, bet_book, drop_hcap_doubts, book_from_text, book_from_ticket, canonical_book,
+                       ou_side, set_ou_side, clean_extracted, to_three_way,
                        whole_line_handicap, dedup_key, norm_text, realized_profit)
 from .config import now_local
 from .equivalence import Fit, axis_of, fit, fit_label, fmt_line
@@ -235,6 +236,36 @@ RETABET_PLACED = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})\s*-\s*(\d{1,2}):(\d{2}
 PAF_PLACED = re.compile(r"(\d{1,2})\s+([a-z]{3})[a-z]*\.?\s+(\d{4})\s*[•·\-,]?\s*(\d{1,2}):(\d{2})\s*ID\s+del\s+cup[oó]n\s*:?\s*(\d{5,})", re.I)
 
 
+# a ticket's reference, then its lines until the next one (Retabet, Paf)
+TICKET_REF = re.compile(r"(?:N\s*[º°o]\.?\s*de\s+boleto|ID\s+del\s+cup[oó]n)\s*:?\s*(\d{5,})", re.I)
+OU_LINE = re.compile(r"^\s*(?!resultado)([^:\n]{2,80}):\s*((?:\+|-|m[aá]s|menos|over|under)\s*(?:de\s+)?\d+(?:[.,]\d+)?)\s*$", re.I | re.M)
+
+
+def printed_sides(text):
+    """{reference: ("over"|"under", line)}: the over/under each single ticket
+    prints in its "Market: selection" line (Retabet "Más/menos goles: + de
+    2,5"). Its "Resultado: - de 2,5" is what happened, not the bet: the AI
+    once took it for the selection."""
+    out = {}
+    refs = list(TICKET_REF.finditer(text or ""))
+    for m, nxt in zip(refs, refs[1:] + [None]):
+        block = text[m.end():nxt.start() if nxt else len(text)]
+        lines = OU_LINE.findall(block)
+        if len(lines) == 1:                            # a combined ticket has several: left alone
+            side = ou_side(lines[0][1])
+            if side:
+                out[m.group(1)] = side
+    return out
+
+
+def fix_printed_side(b, sides):
+    """The side and line the page prints for this ticket beat the reader's."""
+    side = sides.get(re.sub(r"\D", "", b.get("ticket_id") or ""))
+    if not side or b.get("market_type") not in OU_MARKETS or b.get("team_side") not in ("over", "under") or b.get("is_parlay"):
+        return False
+    return set_ou_side(b, *side)
+
+
 def printed_placed(text):
     """{reference: 'YYYY-MM-DD HH:MM'} from a copied history that prints when
     each bet was placed after its reference (Betfair: "ID de Apuesta" /
@@ -264,6 +295,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     srcs = [r.get("_src") for r in raw]
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
     placed = printed_placed(text)
+    sides = printed_sides(text)
     for b, r in zip(cleaned, raw):
         # the extension says where it copied from; failing that, the shape of
         # the reference does ("O/14203801/0002512" is Betfair's)
@@ -280,6 +312,8 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             b["placed_at"] = when                      # as the page prints it, not as the reader took it
             b["review_reasons"] = "; ".join(_drop_reasons(b, *DATE_REASONS))
             b["needs_review"] = 1 if b["review_reasons"] else 0
+            b["dedup_key"] = dedup_key(b)
+        if fix_printed_side(b, sides):                 # "+ de 2,5" printed, "Menos" read
             b["dedup_key"] = dedup_key(b)
         book = apply_hcap_rule(user_id, b)             # Betfair "-1" (3 outcomes) is -1.5
         if book:

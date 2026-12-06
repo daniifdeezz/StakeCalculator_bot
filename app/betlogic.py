@@ -69,6 +69,36 @@ TEXT_BOOKS = (
 )
 
 
+OU_MARKETS = ("TOTAL", "ASIAN_TOTAL", "TEAM_TOTAL", "OTHER", "PLAYER_PROP")
+OU_RX = re.compile(r"(?:^|[\s:(])(m[aá]s|menos|over|under|\+|-)\s*(?:de\s+)?(\d+(?:[.,]\d+)?)\b", re.I)
+
+
+def ou_side(text):
+    """("over"|"under", line) from "Más de 2.5", "+ de 2,5", "Under 51.5"…; else None."""
+    m = OU_RX.search(text or "")
+    if not m:
+        return None
+    w = m.group(1).lower()
+    return ("over" if w in ("más", "mas", "over", "+") else "under"), float(m.group(2).replace(",", "."))
+
+
+def set_ou_side(b, side, line):
+    """The bet's over/under side and line as given, with its selection
+    written to match ("Menos de 2.5" -> "Más de 2.5"). True when it changed."""
+    if b.get("team_side") == side and (line is None or b.get("line") == line):
+        return False
+    word = "Más de" if side == "over" else "Menos de"
+    sel = b.get("selection") or ""
+    new = re.sub(r"\b(m[aá]s|menos)\s+de\b|\b(over|under)\b", word, sel, count=1, flags=re.I)
+    if new == sel:
+        new = (word + " " + ("%g" % line if line is not None else "")).strip()
+    if line is not None:
+        new = re.sub(r"\d+(?:[.,]\d+)?", "%g" % line, new, count=1)
+        b["line"] = line
+    b["team_side"], b["selection"] = side, new
+    return True
+
+
 def book_from_text(text):
     """'Retabet' / 'Paf' when a pasted history has their wording, else None."""
     found = {book for rx, book in TEXT_BOOKS if rx.search(text or "")}

@@ -111,3 +111,42 @@ def test_read_test_saves_nothing_and_reports(client, monkeypatch):
     rep = client.post("/api/readtest/report", json={"result": r, "text": RETABET, "wrong": [0],
                                                     "comment": "la 2 falta"}, headers=H).json()["report"]
     assert "SIN LEER: 742473254" in rep and "✗ #1" in rep and "la 2 falta" in rep and "Nº de boleto: 742473254" in rep
+
+
+KARVAN = """No premiado
+01/12/2026 - 12:22
+Nº de boleto: 741900001
+LIVE
+Fútbol
+Copa de Azerbaiyán
+01/12/2026 - 11:00
+FK Karvan - Zira Ik
+Más/menos goles: + de 2,5
+Resultado: - de 2,5
+Cuota: 1,50
+Importe apostado
+10,00 €
+Ganancia máxima
+15,00 €
+"""
+
+
+def test_the_printed_over_beats_the_result_line(fresh_db, monkeypatch):
+    """The AI took «Resultado: - de 2,5» for the bet: it was «+ de 2,5»."""
+    assert service.printed_sides(KARVAN + RETABET + RETABET_ONE_LINE) == {"741900001": ("over", 2.5)}   # not the handicap
+    wrong = raw_bet(ticket_id="741900001", placed_at="2026-12-01 12:22", event="FK Karvan vs Zira Ik", home="FK Karvan",
+                    away="Zira Ik", market_raw="Más/menos goles: - de 2,5", market_type="TOTAL", selection="Menos de 2.5",
+                    team_side="under", line=2.5, home_handicap=None, odds=1.5, stake=10, status="lost", payout=0)
+    monkeypatch.setattr(service, "extract", fake_extract([wrong]))
+    b = db.get_bet(1, run(service.ingest(1, text=KARVAN))["new"][0])
+    assert b["team_side"] == "over" and b["selection"] == "Más de 2.5" and b["line"] == 2.5
+
+
+def test_editing_the_selection_moves_the_side(client, monkeypatch):
+    wrong = raw_bet(event="FK Karvan vs Zira Ik", home="FK Karvan", away="Zira Ik", market_raw="Total goles",
+                    market_type="TOTAL", selection="Menos de 2.5", team_side="under", line=2.5, home_handicap=None)
+    monkeypatch.setattr(service, "extract", fake_extract([wrong]))
+    bid = run(service.ingest(UID, text="x"))["new"][0]
+    client.patch("/api/bets/%d" % bid, json={"selection": "Más de 2.5"}, headers=H)
+    b = db.get_bet(UID, bid)
+    assert b["team_side"] == "over" and b["selection"] == "Más de 2.5"

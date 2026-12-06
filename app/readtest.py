@@ -36,7 +36,7 @@ def _same_ref(a, b):
 
 
 async def run(text, note=""):
-    from .service import fill_missing_events, printed_placed, split_by_bookmaker
+    from .service import fill_missing_events, fix_printed_side, printed_placed, printed_sides, split_by_bookmaker
     now = now_local()
     parts, raw = [], []
     for k, (book, part) in enumerate(split_by_bookmaker(text)):
@@ -54,12 +54,14 @@ async def run(text, note=""):
                       "failed": failed})
     cleaned = fill_missing_events([(r.get("_src"), clean_extracted(r, now=now)) for r in raw])
     placed = printed_placed(text)
+    sides = printed_sides(text)
     bets = []
     for b, r in zip(cleaned, raw):
         b["bookmaker"] = r.get("_book") or canonical_book(r.get("bookmaker")) or book_from_ticket(b["ticket_id"])
         when = next((v for k, v in placed.items() if b["ticket_id"] and _same_ref(k, b["ticket_id"])), None)
         if when:
             b["placed_at"] = when
+        fix_printed_side(b, sides)
         ai = {k: v for k, v in r.items() if not k.startswith("_") and v not in (None, "", [], False)}
         bets.append({"app": {k: b.get(k) for k in SHOWN}, "ai": ai, "chunk": (r.get("_src") or ("txt", 0))[1],
                      "part": r.get("_part", 0)})
