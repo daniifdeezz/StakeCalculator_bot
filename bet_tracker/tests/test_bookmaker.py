@@ -1,0 +1,66 @@
+"""The extension heads what it copies with 'BETTRACKER_CASA: X': every bet
+in that text is marked as placed at X."""
+from app import db, service, stats
+from tests.test_flow import raw_bet, run
+
+UID = 9
+
+
+def capture(monkeypatch, per_part):
+    """extract() returning per_part[i] for the i-th text part it is given."""
+    seen = []
+
+    async def _fake(images=(), text="", note=""):
+        seen.append(text)
+        return list(per_part[len(seen) - 1]), 0
+    monkeypatch.setattr(service, "extract", _fake)
+    return seen
+
+
+def test_split_by_bookmaker():
+    assert service.split_by_bookmaker("hola") == [(None, "hola")]
+    parts = service.split_by_bookmaker("BETTRACKER_CASA: Betfair\n\nA\nBETTRACKER_CASA: Winamax\nB")
+    assert [(b, t.strip()) for b, t in parts] == [("Betfair", "A"), ("Winamax", "B")]
+
+
+def test_history_marks_bookmaker_and_completes_screenshot_bets(fresh_db, monkeypatch):
+    shot = raw_bet(event="Lakers vs Celtics", home="Lakers", away="Celtics", selection="Lakers",
+                   market_type="MATCH_1X2", team_side="home", home_handicap=None, odds=1.9)
+    capture(monkeypatch, [[shot]])
+    first = run(service.ingest(UID, images=[b"x"]))["new"][0]
+    assert db.get_bet(UID, first)["bookmaker"] is None
+    other = raw_bet(event="Getafe vs Osasuna", home="Getafe", away="Osasuna", ticket_id="O/1/2")
+    seen = capture(monkeypatch, [[shot, other]])
+    r = run(service.ingest(UID, text="BETTRACKER_CASA: Betfair\n\nlas apuestas"))
+    assert "BETTRACKER_CASA" not in seen[0]
+    assert r["dups"] == 1 and len(r["new"]) == 1
+    assert db.get_bet(UID, first)["bookmaker"] == "Betfair"           # completed from the history
+    assert db.get_bet(UID, r["new"][0])["bookmaker"] == "Betfair"
+
+
+def test_two_files_two_bookmakers(fresh_db, monkeypatch):
+    a = raw_bet(event="A vs B", home="A", away="B")
+    c = raw_bet(event="C vs D", home="C", away="D")
+    capture(monkeypatch, [[a], [c]])
+    r = run(service.ingest(UID, text="BETTRACKER_CASA: Betfair\nx\n\nBETTRACKER_CASA: Winamax\ny"))
+    assert sorted(db.get_bet(UID, i)["bookmaker"] for i in r["new"]) == ["Betfair", "Winamax"]
+
+
+def test_same_bet_at_two_bookmakers_is_two_bets(fresh_db, monkeypatch):
+    b = raw_bet(event="A vs B", home="A", away="B")
+    capture(monkeypatch, [[b]])
+    run(service.ingest(UID, text="BETTRACKER_CASA: Betfair\nx"))
+    capture(monkeypatch, [[b]])
+    assert len(run(service.ingest(UID, text="BETTRACKER_CASA: Winamax\ny"))["new"]) == 1
+
+
+def test_stats_by_bookmaker(fresh_db, monkeypatch):
+    bets = [raw_bet(event="E%d vs F" % i, home="E%d" % i, away="F", status="won" if i % 2 else "lost",
+                    payout=21.0 if i % 2 else 0) for i in range(4)]
+    capture(monkeypatch, [bets[:2], bets[2:]])
+    r = run(service.ingest(UID, text="BETTRACKER_CASA: Betfair\nx\nBETTRACKER_CASA: Winamax\ny"))
+    tid = db.add_tipster(UID, "Pepe")
+    for i in r["new"]:
+        db.save_batch(UID, r["batch_id"], tid, only_bet=i)
+    books = {b["name"]: b for b in stats.report(UID)["books"]}
+    assert set(books) == {"Betfair", "Winamax"} and books["Betfair"]["n"] == 2

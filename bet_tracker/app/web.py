@@ -1,0 +1,816 @@
+"""Web panel: one HTML page (app/static/index.html) plus a JSON API.
+
+Login: /web in the bot sends a one-time link valid 15 minutes; opening it sets
+a signed session cookie for 30 days. No passwords, nothing to configure: the
+signing key is derived from BOT_TOKEN unless WEB_SECRET is set."""
+
+import base64
+import hashlib
+import hmac
+import io
+import os
+import secrets
+import time
+import zipfile
+
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.routing import APIRoute
+
+from . import browse, db, doubts, picks, service, stats, undo
+from .betlogic import OU_MARKETS, STATUSES, MONEY_EPS, deduced_note, dedup_key, ou_side, parse_date, realized_profit, split_reasons
+from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
+from .equivalence import fit_label
+from .extract import ExtractError, extract_picks
+from .export_betanalytix import SPORTS
+
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+COOKIE = "bt_session"
+LOGIN_TTL = 15 * 60
+SESSION_TTL = 30 * 24 * 3600
+MAX_FILES = 40
+MAX_FILE_BYTES = 12 * 1024 * 1024
+
+_KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_TOKEN)).encode()).digest()
+
+# Routes that read with the AI first: they record their own change once the
+# reading is done (so a slow read doesn't hold back the rest).
+SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check", "/api/oddshub"}
+UNTRACKED = {"/api/logout", "/api/undo", "/api/export", "/api/readtest", "/api/readtest/report"}
+
+
+class TrackedRoute(APIRoute):
+    """Every change made from the web is one undoable action: the response
+    says which (X-Undo-Id / X-Undo-Label), so the page can offer «Deshacer»."""
+
+    def get_route_handler(self):
+        inner = super().get_route_handler()
+        if not (self.methods & {"POST", "PATCH", "PUT", "DELETE"}) or self.path in UNTRACKED:
+            return inner
+
+        async def handler(request):
+            uid = _verify(request.cookies.get(COOKIE, ""), "session")
+            if uid is None or uid not in ALLOWED_USERS:
+                return await inner(request)
+            last = (undo.last_open(uid) or {}).get("id")
+            if self.path in SELF_TRACKED:
+                resp = await inner(request)
+            else:
+                async with undo.action(uid, "web"):
+                    resp = await inner(request)
+            new = undo.last_open(uid)
+            if new and new["id"] != last:
+                resp.headers["X-Undo-Id"] = str(new["id"])
+                resp.headers["X-Undo-Label"] = quote(new["summary"])
+            return resp
+        return handler
+
+
+router = APIRouter(route_class=TrackedRoute)
+
+
+# ── signing / auth ──────────────────────────────────────────────────────
+
+def _sign(payload):
+    mac = hmac.new(_KEY, payload.encode(), hashlib.sha256).digest()
+    return payload + "." + base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+
+def _verify(token, kind):
+    """user_id if `token` is a valid, unexpired token of `kind`, else None."""
+    try:
+        payload, _ = token.rsplit(".", 1)
+        k, uid, exp = payload.split(":")[:3]
+    except (ValueError, AttributeError):
+        return None
+    if k != kind or not hmac.compare_digest(_sign(payload), token) or int(exp) < time.time():
+        return None
+    return int(uid)
+
+
+def login_link(user_id):
+    token = _sign("login:%d:%d:%s" % (user_id, time.time() + LOGIN_TTL, secrets.token_hex(4)))
+    return PUBLIC_URL.rstrip("/") + "/web/login?t=" + token
+
+
+def current_user(request: Request):
+    uid = _verify(request.cookies.get(COOKIE, ""), "session")
+    if uid is None or uid not in ALLOWED_USERS:
+        raise HTTPException(status_code=401, detail="Sesión caducada: pide un enlace nuevo con /web en el bot.")
+    # Mutations must come from the page's own fetch() (custom header), never
+    # from a cross-site form.
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-bt") != "1":
+        raise HTTPException(status_code=403)
+    return uid
+
+
+@router.get("/")
+async def root():
+    # the bare Railway domain: send people to the panel, which explains how to log in
+    return RedirectResponse("/web", status_code=307)
+
+
+@router.get("/web")
+async def page():
+    return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/web/login")
+async def login(t: str = ""):
+    uid = _verify(t, "login")
+    # Reusable until it expires (15 min): Telegram and in-app browsers may open
+    # the link once on their own (previews, prefetch), which used it up.
+    if uid is None or uid not in ALLOWED_USERS:
+        return RedirectResponse("/web?login=expired", status_code=303)
+    resp = RedirectResponse("/web", status_code=303)
+    resp.set_cookie(COOKIE, _sign("session:%d:%d" % (uid, time.time() + SESSION_TTL)),
+                    max_age=SESSION_TTL, httponly=True, secure=PUBLIC_URL.startswith("https"),
+                    samesite="lax")
+    return resp
+
+
+@router.post("/api/logout")
+async def logout(uid: int = Depends(current_user)):
+    resp = Response(status_code=204)
+    resp.delete_cookie(COOKIE)
+    return resp
+
+
+@router.get("/api/undo")
+async def undo_list(uid: int = Depends(current_user)):
+    """The latest changes, newest first, each with whether it can still be undone."""
+    return {"actions": [{"id": a["id"], "when": a["created"], "source": a["source"],
+                         "summary": a["summary"], "undone": bool(a["undone_at"])}
+                        for a in undo.recent(uid, 30)]}
+
+
+@router.post("/api/undo")
+async def undo_one(body: dict, uid: int = Depends(current_user)):
+    aid = int(body.get("id") or 0) or (undo.last_open(uid) or {}).get("id")
+    if not aid:
+        raise HTTPException(400, "No hay nada que deshacer.")
+    try:
+        act = await undo.undo_locked(uid, aid)
+    except undo.UndoError as e:
+        raise HTTPException(409, "No se puede deshacer: %s." % e)
+    return {"ok": True, "id": act.id, "summary": act.summary}
+
+
+# ── serialisation ───────────────────────────────────────────────────────
+
+def bet_json(b, tips, groups):
+    g = groups.get(b.get("group_id")) if b.get("group_id") else None
+    return {
+        "id": b["id"], "state": b["state"], "date": browse.bet_date(b),
+        "date_source": "slip" if b.get("placed_at") else ("kickoff" if b.get("kickoff") else "received"),
+        "event": b.get("event") or "", "selection": b.get("selection") or "",
+        "market_raw": b.get("market_raw") or "", "competition": b.get("competition") or "",
+        "sport": b.get("sport") or "Football", "bookmaker": b.get("bookmaker") or "",
+        "closing_odds": b.get("closing_odds"), "clv": b.get("clv"),
+        "odds": b.get("odds"), "stake": b.get("stake"), "status": b["status"],
+        "payout": b.get("payout"), "profit": realized_profit(b),
+        "is_freebet": bool(b.get("is_freebet")), "is_live": bool(b.get("is_live")),
+        "tipster_id": b.get("tipster_id"), "tipster": tips.get(b.get("tipster_id"), ""),
+        "group": {"id": g["id"], "label": g["label"], "odds": g["odds"], "exact": bool(g["exact"])} if g else None,
+        "review": "; ".join(split_reasons(b)[0]),
+        "deduced": deduced_note(split_reasons(b)[1]),
+        "exported": bool(b.get("exported_at")), "batch_id": b.get("batch_id"),
+    }
+
+
+def _lookup(uid):
+    tips = {t["id"]: t["name"] for t in db.tipsters(uid)}
+    with db.conn() as c:
+        groups = {r["id"]: dict(r) for r in c.execute("SELECT * FROM groups WHERE user_id=?", (uid,))}
+    return tips, groups
+
+
+# ── API ─────────────────────────────────────────────────────────────────
+
+@router.get("/api/me")
+async def me(uid: int = Depends(current_user)):
+    return {"user_id": uid, "tipsters": db.tipsters(uid), "filters": db.filters(uid),
+            "today": now_local().strftime("%Y-%m-%d")}
+
+
+@router.get("/api/bets")
+async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = "", sport: str = "",
+                    uid: int = Depends(current_user)):
+    st = {"sec": sec if sec in ("a", "p", "f") else "a", "month": month or None,
+          "tip": tipster or None, "q": q or None, "page": 0, "sport": sport or None}
+    tips, groups = _lookup(uid)
+    bets = browse.filtered(uid, st)
+    every = db.bets_where(uid, "state='saved'")
+    months = sorted({browse.bet_date(b)[:7] for b in every if len(browse.bet_date(b)) >= 7}, reverse=True)
+    sports = sorted({b.get("sport") for b in every if b.get("sport")})
+    # how many in each state with the other filters: "Pendientes (7)"
+    counts = {k: len(_entries(browse.filtered(uid, dict(st, sec=k)), every, k)) for k in ("a", "p", "f")}
+    cache = {}
+    out = []
+    for kind, b in _entries(bets, every, st["sec"]):
+        if kind == "bet":
+            j = bet_json(b, tips, groups)
+            j["why"] = why_json(uid, b, cache, tips)
+        else:
+            j = group_json(b, groups[b[0]["group_id"]], tips, uid, cache)
+        out.append(j)
+    return {"bets": out, "months": months, "sports": sports, "counts": counts}
+
+
+def _entries(bets, every, sec):
+    """The list as you see it: a merged group is ONE entry holding all its
+    lines (also those the filters left out), where its first line would be.
+    [('bet', b) | ('group', legs)]"""
+    legs = {}
+    for b in every:
+        if b.get("group_id"):
+            legs.setdefault(b["group_id"], []).append(b)
+    out, seen = [], set()
+    for b in bets:
+        gid = b.get("group_id")
+        if not gid or gid not in legs:
+            out.append(("bet", b))
+            continue
+        if gid in seen:
+            continue
+        seen.add(gid)
+        pending = any(l["status"] == "pending" for l in legs[gid])
+        if (sec == "p" and not pending) or (sec == "f" and pending):
+            continue
+        out.append(("group", sorted(legs[gid], key=lambda l: l["id"])))
+    return out
+
+
+def group_json(legs, g, tips, uid, cache):
+    """A merged group as one row: its stake, its combined odds and the profit
+    of its lines together, with each line underneath."""
+    rows = []
+    for l in legs:
+        j = bet_json(l, tips, {g["id"]: g})
+        j["why"] = why_json(uid, l, cache, tips)
+        rows.append(j)
+    pending = any(l["status"] == "pending" for l in legs)
+    profit = None if pending else round(sum(r["profit"] or 0 for r in rows), 2)
+    status = ("pending" if pending else "won" if profit > MONEY_EPS
+              else "lost" if profit < -MONEY_EPS else "void")
+    books = list(dict.fromkeys(r["bookmaker"] for r in rows if r["bookmaker"]))
+    first = rows[0]
+    return {
+        "kind": "group", "id": first["id"], "group": first["group"], "legs": rows,
+        "date": min(r["date"] for r in rows), "event": first["event"], "selection": g["label"],
+        "sport": first["sport"], "bookmaker": books[0] if len(books) == 1 else " + ".join(books),
+        "odds": g["odds"], "stake": round(sum(r["stake"] or 0 for r in rows), 2),
+        "status": status, "profit": profit,
+        "is_freebet": all(r["is_freebet"] for r in rows),
+        "tipster_id": first["tipster_id"], "tipster": first["tipster"],
+        "why": next((r["why"] for r in rows if r["why"] and r["why"]["kind"] != "manual"), first["why"]),
+        "review": "; ".join(r["review"] for r in rows if r["review"]),
+    }
+
+
+def why_json(uid, b, cache, names):
+    """Why a saved bet is its tipster's: the pick it came from (and whether
+    the odds taken were worse), or chosen by hand. None for drafts."""
+    if b["state"] != "saved":
+        return None
+    pk = None
+    if b.get("pick_id"):
+        if b["pick_id"] not in cache:
+            cache[b["pick_id"]] = db.get_pick(uid, b["pick_id"])
+        pk = cache[b["pick_id"]]
+    if not pk:
+        return {"kind": "manual"}
+    out = {"kind": "pick", "what": picks.describe(pk), "posted": pk.get("posted_at") or "",
+           "channel": pk.get("channel") or b.get("channel") or ""}
+    if pk.get("tipster_id") and pk["tipster_id"] != b.get("tipster_id"):
+        out["kind"] = "other"                          # the pick was another tipster's
+        out["pick_tipster"] = names.get(pk["tipster_id"], "?")
+    if pk.get("odds") and b.get("odds") and b["odds"] < pk["odds"] - 0.005:
+        out["worse_odds"] = pk["odds"]
+    return out
+
+
+@router.get("/api/drafts")
+async def drafts(uid: int = Depends(current_user)):
+    tips, groups = _lookup(uid)
+    rows = db.bets_where(uid, "state='draft'", order="id DESC")
+    sugg = picks.suggestions(uid, rows)
+    out = []
+    for b in rows:
+        j = bet_json(b, tips, groups)
+        s = sugg.get(b["id"])
+        # the tipster of the pick this bet comes from (several if it's unclear)
+        pk = db.get_pick(uid, s["pick_id"]) if s and s.get("pick_id") else None
+        j["pick"] = {"tipsters": s["others"], "sure": s["sure"], "channel": s.get("channel") or "", "id": s.get("pick_id"),
+                     "other_market": bool(s.get("other_market")), "doubt": bool(s.get("doubt")),
+                     # what the pick said and when: why the bet is taken for that tipster's
+                     "what": picks.describe(pk) if pk else "", "posted": (pk or {}).get("posted_at") or ""} if s else None
+        out.append(j)
+    return {"bets": out, "doubts": len(doubts.find(uid)), "oddshub": service.oddshub_status(uid)}
+
+
+@router.get("/api/picks")
+async def list_picks(uid: int = Depends(current_user)):
+    """The latest picks, with the bets recognised from each."""
+    tips = {t["id"]: t["name"] for t in db.tipsters(uid)}
+    rows = db.recent_picks(uid, 150)
+    used = {}
+    for b in db.bets_where(uid, "state='saved' AND pick_id IS NOT NULL"):
+        used.setdefault(b["pick_id"], []).append(b["id"])
+    return {"picks": [{"id": p["id"], "date": p["posted_at"], "tipster_id": p["tipster_id"],
+                       "tipster": tips.get(p["tipster_id"], ""), "channel": p.get("channel") or "",
+                       "what": picks.describe(p) or (p.get("text") or "")[:120], "bets": used.get(p["id"], [])}
+                      for p in rows]}
+
+
+@router.post("/api/picks")
+async def add_picks(files: list[UploadFile] = File(default=[]), text: str = Form(default=""),
+                    tipster_id: int = Form(default=0), uid: int = Depends(current_user)):
+    """Picks from screenshots (a tweet, a story: one pick card each) and/or a
+    pasted text or list. They count for today, or the day each one shows."""
+    if tipster_id not in {t["id"] for t in db.tipsters(uid)}:
+        raise HTTPException(400, "Elige de qué tipster son.")
+    if len(files) > MAX_FILES:
+        raise HTTPException(400, "Máximo %d capturas por envío." % MAX_FILES)
+    jobs = []
+    for f in files:
+        data = await f.read()
+        if not (f.content_type or "").startswith("image/"):
+            raise HTTPException(400, "%s no es una imagen." % f.filename)
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        jobs.append(extract_picks(images=[(data, f.content_type)]))
+    if text.strip():
+        jobs.append(extract_picks(text=text))
+    if not jobs:
+        raise HTTPException(400, "Sube capturas o pega el texto de los picks.")
+    import asyncio
+    results = await asyncio.gather(*jobs, return_exceptions=True)
+    read = [p for r in results if not isinstance(r, Exception) for p in r if p.get("home")]
+    failed = sum(1 for r in results if isinstance(r, Exception))
+    if not read and failed:
+        raise HTTPException(502, "No he podido leerlo: %s" % next(r for r in results if isinstance(r, Exception)))
+    found = []
+    if read:
+        async with undo.action(uid, "web"):
+            ids = picks.store(uid, read, tipster_id, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
+            found, _ = picks.late_link(uid, ids)          # bets you sent before this pick
+    return {"saved": len(read), "failed": failed, "found": sum(b["state"] == "draft" for b in found)}
+
+
+@router.patch("/api/picks/{pick_id}")
+async def edit_pick(pick_id: int, body: dict, uid: int = Depends(current_user)):
+    """What you actually took: 'Over 229.5 @ 1.85'."""
+    if not db.get_pick(uid, pick_id):
+        raise HTTPException(404, "Ese pick ya no existe.")
+    text = (body.get("text") or "").strip()
+    # the whole pick written again (match, market, odds): read like ✏️ Corregir
+    # in the bot; only a line and odds ("Over 229.5 @ 1.85") change just that
+    read = []
+    if len(text.split()) >= 3:
+        try:
+            read = [x for x in await extract_picks(text=text) if x.get("home")]
+        except Exception:
+            read = []
+    async with undo.action(uid, "web"):
+        p = picks.rewrite(uid, pick_id, read[0], text) if read else picks.edit(uid, pick_id, text)
+        if not p:
+            raise HTTPException(400, "Escribe la línea y la cuota, p. ej. «Over 229.5 @ 1.85».")
+        # its bet, looked for again with the pick as it is now
+        found, tid = picks.late_link(uid, [pick_id])
+    out = {"what": picks.describe(p), "tipster_id": tid,
+           "tipster": (db.tipster(tid) or {}).get("name", "") if tid else "",
+           "found": [{"id": b["id"], "state": b["state"], "selection": b.get("selection") or "",
+                      "saved_as": (db.tipster(b["tipster_id"]) or {}).get("name", "") if b["state"] == "saved" else ""}
+                     for b in found]}
+    if not found:
+        out["why"], offer = picks.why_not_offer(uid, p)
+        if offer:
+            out["offer"] = {"id": offer["id"], "selection": offer.get("selection") or "",
+                            "tipster": (db.tipster(p["tipster_id"]) or {}).get("name", "")}
+    return out
+
+
+@router.post("/api/picks/{pick_id}/link")
+async def link_pick_bet(pick_id: int, body: dict, uid: int = Depends(current_user)):
+    """'Es suya': this bet is this pick's, whatever the times say."""
+    async with undo.action(uid, "web"):
+        saved = service.link_to_pick(uid, pick_id, int(body.get("bet_id") or 0))
+    return {"saved": len(saved)}
+
+
+@router.post("/api/picks/{pick_id}/save")
+async def save_pick_bets(pick_id: int, body: dict, uid: int = Depends(current_user)):
+    """The bets an edited pick found, saved with its tipster."""
+    tid = int(body.get("tipster_id") or 0)
+    if tid not in {t["id"] for t in db.tipsters(uid)}:
+        raise HTTPException(400, "Ese tipster no existe.")
+    async with undo.action(uid, "web"):
+        saved = service.save_found(uid, tid, [int(i) for i in body.get("ids") or []])
+        picks.stamp(uid, saved)
+    return {"saved": len(saved)}
+
+
+@router.delete("/api/picks/{pick_id}")
+async def delete_pick(pick_id: int, uid: int = Depends(current_user)):
+    return {"deleted": db.delete_pick(uid, pick_id)}
+
+
+@router.post("/api/picks/list")
+async def picks_list(body: dict, uid: int = Depends(current_user)):
+    """A tipster's list of picks, pasted (channels that can't be forwarded)."""
+    tid = int(body.get("tipster_id") or 0)
+    text = (body.get("text") or "").strip()
+    if tid not in {t["id"] for t in db.tipsters(uid)} or not text:
+        raise HTTPException(400, "Elige el tipster y pega la lista.")
+    try:
+        read = [p for p in await extract_picks(text=text) if p.get("home")]
+    except ExtractError as e:
+        raise HTTPException(502, "No he podido leer la lista: %s" % e)
+    async with undo.action(uid, "web"):
+        ids = picks.store(uid, read, tid, None, now_local().strftime("%Y-%m-%d"), None, dated=True)
+        found, _ = picks.late_link(uid, ids)
+    return {"saved": len(read), "found": sum(b["state"] == "draft" for b in found), "picks": [picks.describe(dict(p, event=" vs ".join(
+        x for x in (p.get("home"), p.get("away")) if x))) for p in read]}
+
+
+@router.post("/api/readtest")
+async def read_test(body: dict, uid: int = Depends(current_user)):
+    """«Probar lectura»: a history read as an upload would, nothing saved."""
+    from . import readtest
+    text = (body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "Pega el historial que quieres probar.")
+    if len(text) > 60000:
+        raise HTTPException(400, "Demasiado largo para una prueba: pega como mucho unas 100 apuestas.")
+    try:
+        return await readtest.run(text, body.get("note") or "")
+    except ExtractError as e:
+        raise HTTPException(502, "No he podido leerlo: %s" % e)
+
+
+@router.post("/api/readtest/report")
+async def read_test_report(body: dict, uid: int = Depends(current_user)):
+    from . import readtest
+    return {"report": readtest.report(body.get("result") or {}, body.get("text") or "", body.get("note") or "",
+                                      [int(i) for i in body.get("wrong") or []], body.get("comment") or "")}
+
+
+@router.post("/api/import")
+async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Form(default=""),
+                      note: str = Form(default=""), uid: int = Depends(current_user)):
+    if len(files) > MAX_FILES:
+        raise HTTPException(400, "Máximo %d archivos por envío." % MAX_FILES)
+    images, texts = [], [text] if text.strip() else []
+    for f in files:
+        data = await f.read()
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        mime = f.content_type or ""
+        name = (f.filename or "").lower()
+        if mime.startswith("image/"):
+            images.append((data, mime))
+        elif name.endswith((".txt", ".csv")) or mime.startswith("text/"):
+            for enc in ("utf-8-sig", "latin-1"):
+                try:
+                    texts.append(data.decode(enc))
+                    break
+                except UnicodeDecodeError:
+                    continue
+        else:
+            raise HTTPException(400, "Formato no soportado: %s" % f.filename)
+    if not images and not texts:
+        raise HTTPException(400, "Sube capturas o pega el historial.")
+    # the unit's history, from the extension: kept as it comes, nothing else to read
+    from . import unit_table
+    tables = [t for t in texts if unit_table.looks_like(t)]
+    texts = [t for t in texts if not unit_table.looks_like(t)]
+    unit_saved = None
+    for t in tables:
+        try:
+            unit_table.save(uid, unit_table.parse(t))
+        except ValueError as e:
+            raise HTTPException(400, "Valor de la unidad: no he guardado nada, %s." % e)
+        unit_saved = len(unit_table.load(uid))
+    if unit_saved and not images and not texts:
+        return {"new": 0, "updated": 0, "dups": 0, "failed": 0, "batch_id": None, "oddshub": None,
+                "unit_table": unit_saved}
+    # OddsHub exports are read directly and only remembered (they live in OddsHub)
+    from . import oddshub
+    oh = {"rows": 0, "saved": 0, "dups": 0, "updated": 0}
+    for t in [t for t in texts if oddshub.looks_like(t)]:
+        async with undo.action(uid, "web"):
+            r = service.import_oddshub(uid, t)
+        oh = {"rows": oh["rows"] + r["rows"], "saved": oh["saved"] + len(r["new"]),
+              "dups": oh["dups"] + r["dups"], "updated": oh["updated"] + len(r["updated"])}
+    texts = [t for t in texts if not oddshub.looks_like(t)]
+    out = {"new": 0, "updated": 0, "dups": 0, "failed": 0, "batch_id": None, "oddshub": oh if oh["rows"] else None}
+    if not images and not texts:
+        return out
+    try:
+        res = await service.ingest(uid, images=images, text="\n\n".join(texts), source="web", note=note)
+    except ExtractError as e:
+        raise HTTPException(502, "No he podido leerlo: %s" % e)
+    out["ask_hcap"] = sorted(res.get("ask_hcap") or {})
+    out.update({"new": len(res["new"]), "updated": len(res["updated"]),
+                "dups": res["dups"], "failed": res["failed"], "batch_id": res["batch_id"]})
+    return out
+
+
+@router.get("/api/oddshub")
+async def oddshub_status(uid: int = Depends(current_user)):
+    return service.oddshub_status(uid)
+
+
+@router.post("/api/oddshub")
+async def oddshub_upload(files: list[UploadFile] = File(default=[]), uid: int = Depends(current_user)):
+    """The OddsHub box: its CSV export, read directly. Bets waiting for a
+    tipster that are in it are saved as OddsHub's."""
+    from . import oddshub
+    texts = []
+    for f in files[:MAX_FILES]:
+        data = await f.read()
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        for enc in ("utf-8-sig", "latin-1"):
+            try:
+                texts.append(data.decode(enc))
+                break
+            except UnicodeDecodeError:
+                continue
+    texts = [t for t in texts if oddshub.looks_like(t)]
+    if not texts:
+        raise HTTPException(400, "Eso no parece el CSV de OddsHub (My Bets → Export CSV).")
+    out = {"rows": 0, "new": 0, "updated": 0, "claimed": 0}
+    async with undo.action(uid, "web"):
+        for t in texts:
+            r = service.import_oddshub(uid, t)
+            out["rows"] += r["rows"]; out["new"] += len(r["new"])
+            out["updated"] += len(r["updated"]); out["claimed"] += len(r["claimed"])
+        out["claimed"] += len(service.recheck_oddshub(uid))
+    out["status"] = service.oddshub_status(uid)
+    return out
+
+
+@router.post("/api/drafts/oddshub")
+async def drafts_oddshub(uid: int = Depends(current_user)):
+    """'Revisar con OddsHub': waiting bets that are OddsHub's go to OddsHub."""
+    saved = service.recheck_oddshub(uid)
+    picks.stamp(uid, saved)
+    return {"saved": len(saved)}
+
+
+@router.get("/api/doubts")
+async def doubts_list(uid: int = Depends(current_user)):
+    """The Dudas tab: bets that would be OddsHub's or a pick's if two team
+    names were the same club; `unasked`: pairs the AI hasn't looked at yet."""
+    found = doubts.find(uid)
+    return {"doubts": doubts.view(uid), "unasked": len(doubts.to_ask(found))}
+
+
+@router.post("/api/doubts/check")
+async def doubts_check(uid: int = Depends(current_user)):
+    """Ask the AI (it searches the web) about the names in doubt."""
+    r = await doubts.check(uid, saving=undo.action(uid, "web"))
+    if r["error"] and not r["saved"]:
+        raise HTTPException(502, r["error"])
+    return {"asked": r["asked"], "saved": len(r["saved"]), "doubts": doubts.view(uid)}
+
+
+@router.post("/api/doubts/answer")
+async def doubts_answer(body: dict, uid: int = Depends(current_user)):
+    """'Es la misma' / 'No es esa' in the Dudas tab."""
+    kind = body.get("kind")
+    if kind not in ("oddshub", "pick"):
+        raise HTTPException(400, "Tipo de duda desconocido.")
+    saved = doubts.answer(uid, int(body.get("bet_id") or 0), kind, int(body.get("other_id") or 0),
+                          bool(body.get("same")))
+    if saved is None:
+        raise HTTPException(404, "Esa duda ya no está: recarga la pestaña.")
+    picks.stamp(uid, saved)
+    return {"saved": len(saved), "doubts": doubts.view(uid)}
+
+
+@router.post("/api/drafts/save")
+async def save_drafts(body: dict, uid: int = Depends(current_user)):
+    saved = []
+    tips = {t["id"] for t in db.tipsters(uid)}
+    for item in body.get("items", []):
+        b = db.get_bet(uid, int(item["id"]))
+        tid = int(item.get("tipster_id") or 0)
+        if not b or b["state"] != "draft" or tid not in tips:
+            continue
+        # a draft already joined to others (same slip, Asian combo) goes with them
+        legs = [b] + ([o for o in db.bets_where(uid, "state='draft' AND group_id=?", (b["group_id"],))
+                       if o["id"] != b["id"]] if b.get("group_id") else [])
+        for leg in legs:
+            saved += db.save_batch(uid, leg["batch_id"], tid, only_bet=leg["id"])
+    picks.stamp(uid, saved)
+    merged = [{"id": gid, "label": label, "stake": round(sum(l["stake"] for l in legs), 2),
+               "event": legs[0].get("event") or "", "n": len(legs)}
+              for gid, label, legs, kind in service.auto_merge(uid, saved)]
+    sugg = [{"ids": [l["id"] for l in legs], "label": fit_label(
+                f, legs[0].get("home") or "Local", legs[0].get("away") or "Visitante"),
+             "odds": f.odds, "stake": f.stake, "event": legs[0].get("event") or ""}
+            for f, legs in service.suggest_groups(uid, saved)]
+    return {"saved": len(saved), "merged": merged, "suggestions": sugg}
+
+
+@router.post("/api/bets/discard")
+async def discard(body: dict, uid: int = Depends(current_user)):
+    ids = [int(i) for i in body.get("ids", [])]
+    service.discard_bets(uid, ids)
+    return {"discarded": len(ids), "ids": ids}
+
+
+@router.post("/api/bets/restore")
+async def restore(body: dict, uid: int = Depends(current_user)):
+    done, skipped = service.restore_bets(uid, [int(i) for i in body.get("ids", [])])
+    return {"restored": len(done), "skipped": skipped}
+
+
+@router.get("/api/discarded")
+async def discarded(uid: int = Depends(current_user)):
+    tips, groups = _lookup(uid)
+    return {"bets": [dict(bet_json(b, tips, groups), discarded_at=b.get("discarded_at") or "")
+                     for b in service.restorable(uid)]}
+
+
+@router.patch("/api/bets/{bet_id}")
+async def edit_bet(bet_id: int, body: dict, uid: int = Depends(current_user)):
+    b = db.get_bet(uid, bet_id)
+    if not b or b["state"] == "discarded":
+        raise HTTPException(404, "No existe.")
+    changes = {}
+    for k in ("odds", "stake", "payout"):
+        if k in body:
+            v = body[k]
+            try:
+                v = None if v in (None, "") else float(str(v).replace(",", "."))
+            except ValueError:
+                raise HTTPException(400, "Número no válido en %s." % k)
+            if k in ("odds", "stake") and (v is None or v <= (1.0 if k == "odds" else 0)):
+                raise HTTPException(400, "%s no válida." % ("Cuota" if k == "odds" else "Stake"))
+            changes[k] = v
+    for k in ("selection", "event"):
+        if k in body:
+            changes[k] = str(body[k]).strip()[:200]
+    if "bookmaker" in body:
+        changes["bookmaker"] = " ".join(str(body["bookmaker"] or "").split())[:40] or None
+    if "date" in body:
+        value, _ = parse_date(body["date"])
+        if not value:
+            raise HTTPException(400, "Fecha no válida.")
+        changes["placed_at"] = value
+    if "tipster_id" in body:
+        tid = int(body["tipster_id"] or 0)
+        if tid not in {t["id"] for t in db.tipsters(uid)}:
+            raise HTTPException(400, "Tipster no válido.")
+        service.set_tipster(uid, bet_id, tid)       # whole merged bet if it is one
+    if "status" in body:
+        if body["status"] not in STATUSES:
+            raise HTTPException(400, "Estado no válido.")
+        db.settle(uid, bet_id, body["status"], changes.pop("payout", b.get("payout")))
+    if "selection" in changes and b.get("market_type") in OU_MARKETS and b.get("team_side") in ("over", "under"):
+        side = ou_side(changes["selection"])           # "Menos de 2.5" -> "Más de 2.5": the side too
+        if side and (side[0] != b["team_side"] or side[1] != b.get("line")):
+            changes["team_side"], changes["line"] = side
+    if changes:
+        b.update(changes)
+        changes["dedup_key"] = dedup_key(b)
+        changes["needs_review"] = 0
+        db.update_bet(uid, bet_id, **changes)
+        service.bet_edited(uid, bet_id, changes)
+        if b.get("group_id") and ("odds" in changes or "stake" in changes):
+            service.rebuild_group(uid, b["group_id"])    # its line and odds came from the legs
+    tips, groups = _lookup(uid)
+    return bet_json(db.get_bet(uid, bet_id), tips, groups)
+
+
+@router.post("/api/tipsters")
+async def add_tipster(body: dict, uid: int = Depends(current_user)):
+    name = str(body.get("name", "")).strip()
+    if not name:
+        raise HTTPException(400, "Nombre vacío.")
+    tid = db.add_tipster(uid, name)
+    return {"id": tid, "tipsters": db.tipsters(uid)}
+
+
+def _filter_fields(uid, body):
+    """Validate {"tipster_id", "sport", "stake", "text"}; empty values mean "any"."""
+    tid = int(body.get("tipster_id") or 0) or None
+    if tid and tid not in {t["id"] for t in db.tipsters(uid)}:
+        raise HTTPException(400, "Tipster desconocido.")
+    sport = str(body.get("sport") or "").strip() or None
+    if sport and sport not in SPORTS:
+        raise HTTPException(400, "Deporte desconocido.")
+    raw = str(body.get("stake") or "").strip().replace("€", "").strip().replace(",", ".")
+    try:
+        stake = round(float(raw), 2) if raw else None
+    except ValueError:
+        raise HTTPException(400, "Importe no válido.")
+    if stake is not None and stake <= 0:
+        raise HTTPException(400, "Importe no válido.")
+    text = " ".join(str(body.get("text") or "").split())[:60] or None
+    return tid, sport, stake, text
+
+
+@router.post("/api/reset")
+async def reset(body: dict, uid: int = Depends(current_user)):
+    """Delete every bet of the user (tipsters and filters stay)."""
+    if str(body.get("confirm", "")).strip().upper() != "BORRAR":
+        raise HTTPException(400, "Falta la confirmación.")
+    if body.get("all"):                     # absolutely everything, tipsters too (but the built-in ones)
+        n, gone = db.wipe_all(uid)
+        undo.label("💣 Borrado todo (%d apuestas, %d tipsters)" % (n, gone))
+        return {"deleted": n, "tipsters_deleted": gone, "tipsters": db.tipsters(uid)}
+    n = db.wipe(uid)
+    undo.label("🗑 Borradas todas las apuestas (%d)" % n)
+    return {"deleted": n}
+
+
+@router.get("/api/filters")
+async def list_filters(uid: int = Depends(current_user)):
+    return {"filters": db.filters(uid)}
+
+
+@router.post("/api/filters")
+async def add_filter(body: dict, uid: int = Depends(current_user)):
+    db.add_filter(uid, *_filter_fields(uid, body))
+    return {"filters": db.filters(uid)}
+
+
+@router.patch("/api/filters/{filter_id}")
+async def edit_filter(filter_id: int, body: dict, uid: int = Depends(current_user)):
+    if not db.update_filter(uid, filter_id, *_filter_fields(uid, body)):
+        raise HTTPException(404, "Filtro no encontrado.")
+    return {"filters": db.filters(uid)}
+
+
+@router.delete("/api/filters/{filter_id}")
+async def delete_filter(filter_id: int, uid: int = Depends(current_user)):
+    if not db.delete_filter(uid, filter_id):
+        raise HTTPException(404, "Filtro no encontrado.")
+    return {"filters": db.filters(uid)}
+
+
+@router.post("/api/groups")
+async def make_group(body: dict, uid: int = Depends(current_user)):
+    try:
+        gid, f, label = service.make_group(uid, [int(i) for i in body.get("ids", [])],
+                                           allow_approx=bool(body.get("approx", True)),
+                                           force=bool(body.get("force")))
+    except service.DifferentMatch as e:
+        raise HTTPException(409, str(e))                 # the page asks, then sends force
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"id": gid, "label": label, "odds": f.odds, "stake": f.stake, "exact": f.exact}
+
+
+@router.delete("/api/groups/{group_id}")
+async def delete_group(group_id: int, uid: int = Depends(current_user)):
+    return {"ungrouped": db.ungroup(uid, group_id)}
+
+
+@router.get("/api/stats")
+async def get_stats(tipster: int = 0, month: str = "", sport: str = "", uid: int = Depends(current_user)):
+    rep = stats.report(uid, tipster or None, month or None, sport or None)
+    rep["months"] = [dict(month=m, **s) for m, s in rep["months"].items()]
+    return rep
+
+
+@router.get("/api/export/status")
+async def export_status(uid: int = Depends(current_user)):
+    return service.export_status(uid)
+
+
+@router.post("/api/export")
+async def export(body: dict, uid: int = Depends(current_user)):
+    mode = body.get("mode", "new")
+    month = body.get("month") or None
+    if mode not in ("new", "last", "all", "month", "newmonth") or (mode in ("month", "newmonth") and not month):
+        raise HTTPException(400, "Modo no válido.")
+    tipster_id = int(body.get("tipster_id") or 0) or None
+    files, pending = service.build_exports(uid, mode, month, tipster_id)
+    unpriced = service.missing_odds(uid)
+    if not files:
+        raise HTTPException(404, "No hay apuestas resueltas para exportar%s.%s" % (
+            " (%d pendientes)" % pending if pending else "",
+            " %d sin cuota: añádela en la pestaña Apuestas." % len(unpriced) if unpriced else ""))
+    if mode in ("new", "newmonth"):
+        db.mark_exported(uid, [i for f in files for i in f[3]])
+    head = {"X-Files": str(len(files)), "X-Pending": str(pending), "X-Unpriced": str(len(unpriced)),
+            "X-Rows": str(sum(f[2] for f in files))}
+    if len(files) == 1 and tipster_id:             # one tipster: its CSV, as is
+        name, data, n, ids = files[0]
+        return Response(data, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="%s"' % name, **head})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data, n, ids in files:
+            z.writestr(name, data)
+    stamp = now_local().strftime("%Y%m%d_%H%M")
+    return Response(buf.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="betanalytix_%s.zip"' % stamp, **head})
