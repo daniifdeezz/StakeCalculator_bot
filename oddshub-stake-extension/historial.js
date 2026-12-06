@@ -570,7 +570,8 @@
             logLine("nº " + n + ": detalles en una vista propia" + (ok ? ", vuelta a la lista" : ", NO vuelvo a la lista"));
             if (!ok) { res.error = "no sé volver a la lista desde la apuesta nº " + n + " (pásale el HTML a Claude)"; break; }
           } else if (dlg) {
-            got.set(it.key, (cur.card.innerText || "").trim() + "\n" + (dlg.innerText || "").trim());
+            got.set(it.key, SITE ? (dlg.innerText || "").trim()
+              : (cur.card.innerText || "").trim() + "\n" + (dlg.innerText || "").trim());
             const closed = await closeDialog(dlg, res.trusted);
             logLine("nº " + n + ": detalles en una ventana (" + (dlg.innerText || "").length + " car.)" + (closed ? ", cerrada" : ", NO se cierra"));
             if (!closed) { res.error = "no sé cerrar la ventana de la apuesta nº " + n; break; }
@@ -694,7 +695,7 @@
     res.entries = [];
     for (const it of range) {
       const now = it.card.innerText || "", kept = got.get(it.key) || "";
-      const t = (kept.length > now.length ? kept : now).replace(/\n{3,}/g, "\n\n").trim();
+      const t = ((SITE && kept) || kept.length > now.length ? kept : now).replace(/\n{3,}/g, "\n\n").trim();   // Luckia: its window, the whole ticket
       res.entries.push({ key: cardKey(t), settled: !PENDING_RE.test(t) });
       // the same card drawn several times (Betfair repeats its toggle): once.
       // Identical cards WITHOUT a reference may be twin bets: kept.
@@ -804,7 +805,7 @@
 
   // ── paging: lists where everything is visible but split into pages
   //    (Winamax "apuestas finalizadas"): copy each page, go to the next ─────
-  const NEXT_TEXT = /^\s*(siguiente|p[aá]gina\s+siguiente|next|next\s+page|suivante?|›|»|>|→|⟩)\s*$/i;
+  const NEXT_TEXT = /^\s*(siguiente|p[aá]gina\s+siguiente|next|next\s+page|suivante?|›|»|>|→|⟩|ver\s+m[aá]s|cargar\s+m[aá]s|mostrar\s+m[aá]s|m[aá]s\s+apuestas|load\s+more|show\s+more)\s*$/i;
   const NEXT_LABEL = /(siguiente|next|suivant)/i;
   const isDisabled = (el) => el.disabled || el.getAttribute("aria-disabled") === "true"
     || /(^|[\s_-])disabled([\s_-]|$)/i.test(typeof el.className === "string" ? el.className : "");
@@ -992,13 +993,17 @@
       const sig = await storageGet("sig:" + host);
       const t0 = Date.now();
       const texts = [], entries = [];
-      let reason = "", done = 0, opened = 0, reached = false, lastSig = null;
+      let reason = "", done = 0, opened = 0, reached = false, lastSig = null, prev = null;
       for (let i = 1; i <= total && !state.stop; i++) {
         await waitChange("", 600);                                    // let the page finish rendering
-        const n = scan(sig).length;
+        const list = scan(sig), n = list.length;
         if (!n) { reason = i === 1 ? "no encuentro apuestas que abrir: usa «🎯 Enseñar el botón de desplegar»" : "la página " + i + " no tiene apuestas"; break; }
-        msg("Página " + i + (known ? "" : " de " + total) + ": abriendo sus " + n + " apuestas…");
-        const r = await harvest(sig, 1, n, t0, known || null);
+        // "Ver más" keeps the ones there and adds more below: only those are new
+        const from = prev && list[0].key === prev.first && n > prev.n ? prev.n + 1 : 1;
+        if (prev && from === 1 && list[0].key === prev.first) { reason = "no han salido más apuestas: era la última"; break; }
+        prev = { first: list[0].key, n };
+        msg("Página " + i + (known ? "" : " de " + total) + ": abriendo sus " + (n - from + 1) + " apuestas…");
+        const r = await harvest(sig, from, n - from + 1, t0, known || null);
         lastSig = r.sig = sig;
         done += r.done; opened += r.opened;
         const body = (r.text || "").replace(/^BETTRACKER_CASA:.*\n\n/, "").trim();
