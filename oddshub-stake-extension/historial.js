@@ -819,6 +819,39 @@
     try { const u = new URL(href, location.href); return u.origin !== location.origin || u.pathname !== location.pathname; }
     catch (_) { return true; }
   }
+  // Numbered pages ("1 2 3 4 5 … 7", Luckia): the row of numbers on one line;
+  // the current one is marked (aria-current, an "active" class, or only its
+  // colour, as Luckia's grey circle).
+  function pageRow() {
+    const els = [...document.querySelectorAll("button, a, li, span, div, [role=button]")]
+      .filter((el) => /^\d{1,3}$/.test((el.innerText || "").trim()) && visible(el) && !(panelHost && panelHost.contains(el)));
+    const leaves = els.filter((el) => !els.some((o) => o !== el && el.contains(o)));
+    const rows = new Map();
+    for (const el of leaves) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 120 || r.height > 80) continue;
+      const k = Math.round((r.top + r.height / 2) / 8);
+      if (!rows.has(k)) rows.set(k, []);
+      rows.get(k).push(el);
+    }
+    // the row of the most numbers, at least 2, going up from left to right
+    let best = null;
+    for (const row of rows.values()) {
+      row.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+      const nums = row.map((el) => +(el.innerText || "").trim());
+      if (row.length < 2 || nums.some((x, i) => i && x <= nums[i - 1])) continue;
+      if (!best || row.length > best.length) best = row;
+    }
+    return best || [];
+  }
+  function looks(el) {
+    const parts = [];
+    for (let e = el, i = 0; e && i < 3; e = e.parentElement, i++) {
+      const cs = getComputedStyle(e);
+      parts.push(cs.backgroundColor, cs.color, cs.fontWeight, cs.borderColor, cs.opacity);
+    }
+    return parts.join("|");
+  }
   function currentPage() {
     const cur = document.querySelector('[aria-current="page"], [aria-current="true"]');
     if (cur && /^\s*\d{1,4}\s*$/.test(cur.innerText || "")) return parseInt(cur.innerText, 10);
@@ -827,8 +860,21 @@
       const cls = typeof el.className === "string" ? el.className : "";
       if (/^\d{1,4}$/.test(t) && /(active|selected|current)/i.test(cls) && visible(el)) return +t;
     }
-    return null;
+    const row = pageRow();
+    if (row.length >= 2) {                         // the one that looks unlike the others
+      const seen = new Map();
+      for (const el of row) { const k = looks(el); seen.set(k, (seen.get(k) || []).concat(el)); }
+      const odd = [...seen.values()].filter((g) => g.length === 1);
+      if (odd.length === 1 && seen.size === 2 || (odd.length === 1 && row.length === 2)) return +(odd[0][0].innerText || "").trim();
+    }
+    return pageHint;
   }
+  let pageHint = null;
+  // on the last of the numbered pages ("… 7" and we are on 7)
+  function lastNumbered() {
+    const row = pageRow(), cur = currentPage();
+    return !!(row.length && cur && cur >= +(row[row.length - 1].innerText || "").trim());
+  }                             // the page we went to last, when the page doesn't say
   async function findNext() {
     const taught = await storageGet("next:" + host);
     if (taught) {
@@ -844,8 +890,10 @@
     if (found.length) return found[found.length - 1];
     const n = currentPage();                                         // numbered pages: n + 1
     if (n) {
-      for (const el of document.querySelectorAll("button, a, [role=button], li")) {
-        if ((el.innerText || "").trim() === String(n + 1) && visible(el) && !leavesPage(el)) return clickable(el);
+      const el = pageRow().find((x) => (x.innerText || "").trim() === String(n + 1));
+      if (el && !leavesPage(el)) { el.__btPage = n + 1; return clickable(el); }
+      for (const x of document.querySelectorAll("button, a, [role=button], li")) {
+        if ((x.innerText || "").trim() === String(n + 1) && visible(x) && !leavesPage(x)) { x.__btPage = n + 1; return clickable(x); }
       }
     }
     return null;
@@ -1015,9 +1063,10 @@
         const before = pageText();
         const next = await findNext();
         if (!next || isDisabled(next)) {
-          reason = next ? "era la última página" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón «página siguiente»»";
+          reason = next || lastNumbered() ? "era la última página" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón «página siguiente»»";
           break;
         }
+        if (next.__btPage) pageHint = next.__btPage;
         next.click();
         if (!(await waitChange(before, 5000))) {
           if (!(await realClick(next)) || !(await waitChange(before, 8000))) { reason = "la página no cambió al pasar: puede que fuera la última"; break; }
@@ -1067,9 +1116,10 @@
         if (i === total) { if (known) reason = "⚠️ no he llegado a ninguna que ya copiaras en " + total + " páginas"; break; }
         const next = await findNext();
         if (!next || isDisabled(next)) {
-          reason = next ? "era la última" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón siguiente»";
+          reason = next || lastNumbered() ? "era la última" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón siguiente»";
           break;
         }
+        if (next.__btPage) pageHint = next.__btPage;
         next.click();                                                 // script click first…
         if (!(await waitChange(before, 5000))) {
           // …and a real one if the site ignored it

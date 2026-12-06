@@ -354,7 +354,8 @@ manera**: el icono mira la dirección de la pestaña y enseña solo lo de esa ca
   enseña selección ni cuota): pulsa cada tarjeta, copia su detalle (debajo, en
   una ventana o en una vista propia), la cierra o vuelve a la lista, y sigue.
   **Abrir y pasar páginas** hace eso en cada página y pasa a la siguiente
-  (botón «Siguiente», o «Ver más» que añade más debajo: solo abre las nuevas;
+  (botón «Siguiente», los números de página «1 2 3 … 7» —pulsa el siguiente
+  al actual, que reconoce por su color—, o «Ver más» que añade más debajo: solo abre las nuevas;
   si no lo encuentra, «🎯 Enseñar el botón «página siguiente»»). Copia solo la
   ventana de cada apuesta, que lo tiene todo (la tarjeta cerrada se leería
   como otra apuesta).
