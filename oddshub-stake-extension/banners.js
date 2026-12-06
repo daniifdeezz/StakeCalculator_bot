@@ -98,12 +98,25 @@
   const backdrops = new Map(); // hidden block -> the empty layers hidden with it
   const unhide = (el) => {
     el.style.removeProperty('display'); el.removeAttribute('data-oh-reg');
-    (gaps.get(el) || []).forEach((g) => g.removeAttribute('data-oh-gap')); gaps.delete(el);
+    if (gaps.has(el)) { gaps.get(el).forEach((g) => g.removeAttribute('data-oh-gap')); gaps.delete(el); gapVars.delete(el); gapCss(); }
   };
   // A notice laid over the top of the page (888sport's, position absolute)
   // whose room the page keeps with a margin or padding of its height on the
   // boxes next to it: that space goes with it, or a blank strip is left.
-  const gaps = new Map(); // hidden block -> the boxes whose top space was its room
+  // Those boxes may also be the screen's height less the notice's (888sport:
+  // "calc(100vh - …)"): they get the whole screen again, or a blank strip is
+  // left at the bottom. And a "--header-height"-like variable on <html> /
+  // <body> that counted the notice in (888sport's 206 px = notice + header,
+  // where its sports bar sticks) loses it.
+  const gaps = new Map();    // hidden block -> the boxes whose top space was its room
+  const gapVars = new Map(); // hidden block -> [[selector, variable, value without the notice]]
+  let gapStyle = null;
+  function gapCss() {
+    const rules = [...gapVars.values()].flat().map(([sel, prop, v]) => sel + '{' + prop + ':' + v + 'px!important}');
+    if (!rules.length) { if (gapStyle) { gapStyle.remove(); gapStyle = null; } return; }
+    if (!gapStyle) { gapStyle = document.createElement('style'); (document.head || document.documentElement).appendChild(gapStyle); }
+    gapStyle.textContent = rules.join('');
+  }
   function closeGap(el, r) {
     if (!(r.height > 20) || r.top + scrollY > 10 || !el.parentElement) return;
     const pos = getComputedStyle(el).position;
@@ -112,12 +125,27 @@
     for (const sib of el.parentElement.children) {
       if (sib === el || sib.hasAttribute('data-oh-reg')) continue;
       const cs = getComputedStyle(sib);
-      if (Math.abs(parseFloat(cs.marginTop) - r.height) <= 2) sib.setAttribute('data-oh-gap', 'm');
-      else if (Math.abs(parseFloat(cs.paddingTop) - r.height) <= 2) sib.setAttribute('data-oh-gap', 'p');
+      let kind;
+      if (Math.abs(parseFloat(cs.marginTop) - r.height) <= 2) kind = 'm';
+      else if (Math.abs(parseFloat(cs.paddingTop) - r.height) <= 2) kind = 'p';
       else continue;
+      if (Math.abs(parseFloat(cs.height) - (innerHeight - r.height)) <= 3) kind += 'h'; // the screen less the notice
+      sib.setAttribute('data-oh-gap', kind);
       list.push(sib);
     }
-    if (list.length) gaps.set(el, list);
+    if (!list.length) return;
+    gaps.set(el, list);
+    const vars = [];
+    for (const [host, sel] of [[document.documentElement, 'html'], [document.body, 'body']]) {
+      if (!host) continue;
+      for (const prop of [...host.style]) {
+        if (!prop.startsWith('--') || !/header|top/i.test(prop)) continue;
+        const raw = host.style.getPropertyValue(prop).trim();
+        const v = parseFloat(raw);
+        if (/^[\d.]+px$/.test(raw) && v - r.height >= 0) vars.push([sel, prop, Math.round((v - r.height) * 100) / 100]);
+      }
+    }
+    if (vars.length) { gapVars.set(el, vars); gapCss(); }
   }
   function hide(el) {
     if (!el || el.closest('[data-oh-reg]')) return;
@@ -189,7 +217,7 @@
         // block" after it was hidden): a style sheet rule with !important
         // wins over that.
         '[data-oh-reg]{display:none!important}' +
-        '[data-oh-gap=m]{margin-top:0!important}[data-oh-gap=p]{padding-top:0!important}' +
+        '[data-oh-gap^=m]{margin-top:0!important}[data-oh-gap^=p]{padding-top:0!important}[data-oh-gap$=h]{height:100vh!important}' +
         // a hidden Bootstrap modal (PokerStars' pop-up) must not keep the page
         // locked, nor leave the dark layer it adds when it opens
         'html[data-oh-regmodal] body.modal-open{overflow:auto!important;padding-right:0!important}' +
