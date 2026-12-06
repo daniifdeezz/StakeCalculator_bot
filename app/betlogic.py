@@ -61,6 +61,20 @@ def book_from_ticket(ticket):
     return None
 
 
+# Copied histories whose bookmaker the words of the page give away: Retabet's
+# tickets say "Nº de boleto: 742669873", Paf's "ID del cupón: 13430798391".
+TEXT_BOOKS = (
+    (re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\b", re.I), "Retabet"),
+    (re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I), "Paf"),
+)
+
+
+def book_from_text(text):
+    """'Retabet' / 'Paf' when a pasted history has their wording, else None."""
+    found = {book for rx, book in TEXT_BOOKS if rx.search(text or "")}
+    return found.pop() if len(found) == 1 else None
+
+
 # How people write the bookmakers they use ("b365", "wina", "pinna"): the
 # brand as the extension and the stats name it.
 BOOK_ALIASES = {

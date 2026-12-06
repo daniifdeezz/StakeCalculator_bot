@@ -147,7 +147,9 @@ Card variants on that page:
 - "Cashout" -> status cashout, payout = "Ganancias".
 - "Apuesta Freebets 1,00 €" in place of "Importe" -> is_freebet true, stake 1.00.
 - "The Walking Bet - Día 6" and similar lines are promotion labels: ignore them (never the stake, market or selection).
-- "La Gran Supercuota: Racing de Santander - Real Madrid" (no date/score) -> event "Racing de Santander vs Real Madrid", market_type OTHER, selection = the special ("Real Madrid marca al menos 3 goles"); placed_at from the "Ref" line below."""
+- "La Gran Supercuota: Racing de Santander - Real Madrid" (no date/score) -> event "Racing de Santander vs Real Madrid", market_type OTHER, selection = the special ("Real Madrid marca al menos 3 goles"); placed_at from the "Ref" line below.
+Retabet history (bookmaker "Retabet"; one card per ticket): state ("Premiado" = won, "No premiado" = lost, "Pendiente"/"En juego" = pending, "Anulado"/"Nulo"/"Devuelto" = void, "Cobrado"/"Cash out" = cashout) | date and time the ticket was placed ("05/12/2026 - 15:56" -> placed_at "2026-12-05 15:56") | "Nº de boleto: 742669873" (ticket_id "742669873") | sport and league ("BALONCESTO > SEGUNDA FEB": sport Basketball, competition "Segunda FEB") | the match's date ("05/12/2026 - 19:14" -> kickoff, never placed_at) | "Home - Away" (event "Home vs Away") | "Market: selection" | "Resultado: ..." | "Cuota: 1,65" (odds) | "Importe apostado 14,00 €" (stake) | "Ganancia 23,10 €" (payout: gross return, stake included). "Resultado:" is what happened in the match (or the winning selection), NOT the bet's selection: never use it for selection, line or status. "Ganancia máxima" (on lost or pending tickets) is only the potential return: payout 0 if lost, null if pending. Markets: "Ganador partido: 1" / "1-X-2: 1" -> MATCH_1X2 home ("X" draw, "2" away); "Más/menos goles: - de 51,5" -> TOTAL under 51.5 ("+ de" = over; also for handball/basketball points); "Hándicap: Busan Bnk Sum (-3,5)" -> ASIAN_HANDICAP on that team, line -3.5 (team_side from where it plays in "Home - Away"); "Doble oportunidad: 1X" -> DOUBLE_CHANCE home_draw. Several matches under one ticket -> is_parlay with one leg each.
+Paf history (bookmaker "Paf"; one card per ticket): "Sencilla @ 4.50 • Perdida" (type, odds, state: "Ganadas"/"Ganada" = won, "Perdida" = lost, "Nula" = void, "Abierta"/"Pendiente" = pending; the parts may come on separate lines: "Sencilla", "@", "4.50", "Perdida") | "5 dic 2026 • 15:13" (placed_at "2026-12-05 15:13") | "ID del cupón: 13430798391" (ticket_id "13430798391") | "Market: selection" | the event line | "Apuesta: 2.85€" (stake) | "Pago: 8.69€" (payout, gross; missing when lost -> payout 0). Odds in brackets ("@ (2.15)" on a "Nula" ticket) are still the odds. "Cuotas del partido: Isabella Barrera Aguirre" with the event "Luciana Moyano - Isabella Barrera Aguirre" -> MATCH_1X2 on that player (team_side from her place in the event: away here); a tennis-looking pair of names with no sport shown -> sport Tennis. "Mejor Posición Final: Miha Hrobat (Cameron Alexander - Miha Hrobat)" is a head-to-head: who of the two finishes better -> market_type MATCH_1X2, event "Cameron Alexander vs Miha Hrobat", home/away those two, selection "Miha Hrobat", team_side from his place in the brackets (away here); the line below ("Super G Men Beaver Creek (FIS World Cup 2026/27)") is the competition, and sport follows from it (skiing: "Winter sports")."""
 
 
 def _clean_json(text):
@@ -275,11 +277,40 @@ BET_START = re.compile(
 # the middle of the bet, after "Simple" and the result.)
 
 
+# Pages whose tickets start in a way of their own; there, the dates inside a
+# ticket (the match's) must not split it.
+# Retabet: "Premiado" / "05/12/2026 - 15:56" / "Nº de boleto: 742669873"
+# (state, date and reference may come on one line or on three).
+RETABET_REF = re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\b", re.I)
+RETABET_HEAD = re.compile(r"^\s*([A-Za-zÁÉÍÓÚáéíóúÑñ ]{3,20}|[\d/:\s-]{8,20})\s*$")
+# Paf: "Sencilla @ 4.50 • Perdida" (or "Sencilla" alone, the rest below) ...
+# "ID del cupón: 13430798391"
+PAF_REF = re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I)
+PAF_START = re.compile(r"^\s*(sencilla|combinada|doble|triple|sistema)\b", re.I)
+
+
+def _site_starts(lines):
+    """The lines that start a ticket on Retabet's or Paf's page, or None."""
+    if any(RETABET_REF.search(l) for l in lines):
+        out = set()
+        for i, l in enumerate(lines):
+            if RETABET_REF.search(l):
+                j = i
+                while j > 0 and i - j < 2 and RETABET_HEAD.match(lines[j - 1]):
+                    j -= 1
+                out.add(j)
+        return out
+    if any(PAF_REF.search(l) for l in lines):
+        return {i for i, l in enumerate(lines) if PAF_START.match(l)}
+    return None
+
+
 def _boundaries(lines):
     """(strong, weak): indexes of lines a chunk may start at. Strong: a line
     that starts a bet. Weak: a line after a blank one (some sites also leave
     blank lines inside a bet), used only when no strong one is near."""
-    strong = {i for i, l in enumerate(lines) if i == 0 or BET_START.search(l)}
+    site = _site_starts(lines)
+    strong = ({0} | site) if site else {i for i, l in enumerate(lines) if i == 0 or BET_START.search(l)}
     weak = {i for i in range(1, len(lines)) if not lines[i - 1].strip()}
     return strong, weak
 

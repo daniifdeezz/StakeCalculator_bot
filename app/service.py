@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db, undo
-from .betlogic import (HCAP_PRESETS, bet_book, drop_hcap_doubts, book_from_ticket, canonical_book, clean_extracted, to_three_way,
+from .betlogic import (HCAP_PRESETS, bet_book, drop_hcap_doubts, book_from_text, book_from_ticket, canonical_book, clean_extracted, to_three_way,
                        whole_line_handicap, dedup_key, norm_text, realized_profit)
 from .config import now_local
 from .equivalence import Fit, axis_of, fit, fit_label, fmt_line
@@ -172,6 +172,7 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
             continue
         got, f = await extract(images=images if k == 0 else (), text=part, note=note,
                                **({"typed": True} if source == TYPED else {}))
+        book = book or book_from_text(part)            # Retabet's "Nº de boleto", Paf's "ID del cupón"
         for r in got:
             if book:
                 r["_book"] = book
@@ -226,6 +227,14 @@ PLACED_RX = re.compile(r"(?:ID\s+de\s+apuesta|Ref(?:erencia)?)\s*[.:]?\s*\n?\s*(
                        r"(?:\s*(?:a\s+las|,)?\s*(\d{1,2}):(\d{2}))?", re.I)
 
 
+MONTHS_SHORT_ES = {m: i for i, m in enumerate("ene feb mar abr may jun jul ago sep oct nov dic".split(), 1)}
+# Retabet: "Premiado" / "05/12/2026 - 15:56" / "Nº de boleto: 742669873" (the
+# match's own date comes later, under the league).
+RETABET_PLACED = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})\s*-\s*(\d{1,2}):(\d{2})\s*N\s*[º°o]\.?\s*de\s+boleto\s*:?\s*(\d{5,})", re.I)
+# Paf: "5 dic 2026 • 15:13" / "ID del cupón: 13430798391"
+PAF_PLACED = re.compile(r"(\d{1,2})\s+([a-z]{3})[a-z]*\.?\s+(\d{4})\s*[•·\-,]?\s*(\d{1,2}):(\d{2})\s*ID\s+del\s+cup[oó]n\s*:?\s*(\d{5,})", re.I)
+
+
 def printed_placed(text):
     """{reference: 'YYYY-MM-DD HH:MM'} from a copied history that prints when
     each bet was placed after its reference (Betfair: "ID de Apuesta" /
@@ -239,6 +248,12 @@ def printed_placed(text):
             continue
         d = "%s-%02d-%02d" % (m.group(4), month, int(m.group(2)))
         out[m.group(1).strip()] = d + (" %02d:%s" % (int(m.group(5)), m.group(6)) if m.group(5) else "")
+    for m in RETABET_PLACED.finditer(text or ""):
+        out[m.group(6)] = "%s-%02d-%02d %02d:%s" % (m.group(3), int(m.group(2)), int(m.group(1)), int(m.group(4)), m.group(5))
+    for m in PAF_PLACED.finditer(text or ""):
+        month = MONTHS_SHORT_ES.get(m.group(2).lower())
+        if month:
+            out[m.group(6)] = "%s-%02d-%02d %02d:%s" % (m.group(3), month, int(m.group(1)), int(m.group(4)), m.group(5))
     return out
 
 
