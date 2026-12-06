@@ -1012,6 +1012,20 @@
       finish(r, start, state.stop);
     },
 
+    // "Copiar esta página": every bet on the page you are on, opened one by
+    // one; you turn the page yourself and press it again.
+    async page() {
+      const sig = await storageGet("sig:" + host);
+      const n = scan(sig).length;
+      if (!n) {
+        showPanel();
+        msg("No encuentro apuestas en esta página. Espera a que cargue y vuelve a pulsar.");
+        buttons([reportButton(sig), ["Cerrar", closePanel]]);
+        return;
+      }
+      return window.__betTracker.run({ start: 1, count: n });
+    },
+
     async number() {
       showPanel();
       const n = await number();

@@ -75,8 +75,8 @@ const CASAS = [
     how: 'Mis apuestas → Finalizadas. Copia cada página y pasa a la siguiente.' },
   { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages',
     how: 'Mis apuestas → Resueltas. Abre las apuestas de la página una a una (solo se abre una a la vez), las copia y pasa a la página siguiente.' },
-  { re: /luckia\./, name: 'Luckia', show: ['secNew', 'secOpenPages', 'secOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages',
-    how: 'Mis apuestas → Cerradas. Pulsa cada tarjeta (una a una), copia su detalle (selección y cuota, que cerrada no enseña), la cierra y pasa a la página siguiente. Si no encuentra el botón de pasar, enséñaselo con 🎯.' },
+  { re: /luckia\./, name: 'Luckia', show: ['secPage', 'secNew', 'secOpen', 'secHtml'], newOnly: 'run',
+    how: 'Mis apuestas → Cerradas. «Copiar esta página» abre cada tarjeta (una a una), copia su detalle y la cierra. Para la siguiente, pasa tú de página y vuelve a pulsar.' },
 ];
 const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run',
   how: 'Abre antes «Mis apuestas» en la casa. El panel de la página hace el resto: puedes cerrar esto.' };
@@ -100,6 +100,7 @@ $('histRun').addEventListener('click', () => {
   call('run', [{ start: $('histStart').value, count: $('histCount').value }]);
 });
 $('histNumber').addEventListener('click', () => call('number'));
+$('histPage').addEventListener('click', () => call('page'));
 $('histLearn').addEventListener('click', () => call('learn'));
 $('histPaginate').addEventListener('click', () => {
   chrome.storage.local.set({ histPages: $('histPages').value });

@@ -350,7 +350,8 @@ manera**: el icono mira la dirección de la pestaña y enseña solo lo de esa ca
 - **Winamax**: pasar páginas copiando cada una.
 - **PokerStars**: **Abrir y pasar páginas** — en cada página abre sus apuestas
   una a una (solo se abre una a la vez), las copia y pulsa «página siguiente».
-- **Luckia**: cada apuesta es una tarjeta sin «ver detalles» (cerrada no
+- **Luckia**: **📋 Copiar esta página** abre y copia todas las apuestas de la
+  página en la que estás; pasas tú de página y vuelves a pulsar. Cada apuesta es una tarjeta sin «ver detalles» (cerrada no
   enseña selección ni cuota): pulsa cada tarjeta, copia su detalle (debajo, en
   una ventana o en una vista propia), la cierra o vuelve a la lista, y sigue.
   **Abrir y pasar páginas** hace eso en cada página y pasa a la siguiente
