@@ -45,7 +45,10 @@
   const BOOK = (BOOKS.find(([re]) => re.test(host)) || [])[1]
     || (/^[\d.]+$|^localhost$|^\[/.test(host) ? ""                 // a test page, not a bookmaker
       : (host.split(".").slice(-2, -1)[0] || host).replace(/^./, (c) => c.toUpperCase()));
-  const withBook = (text) => BOOK ? "BETTRACKER_CASA: " + BOOK + "\n\n" + text : text;
+  // Personal data the tracker doesn't need (PokerStars prints the account
+  // number in each ticket) is left out of what is copied.
+  const private_ = (text) => String(text).replace(/^[ \t]*N[úu]mero de cuenta[ \t]+\S+[ \t]*\r?\n?/gim, "");
+  const withBook = (text) => BOOK ? "BETTRACKER_CASA: " + BOOK + "\n\n" + private_(text) : private_(text);
   // Casas whose bets are found their own way. Luckia: each bet is a card
   // (data-pin = its number) opened by tapping it, with no "ver detalles";
   // closed it shows neither the selection nor the odds ("Hándicap #X#").
