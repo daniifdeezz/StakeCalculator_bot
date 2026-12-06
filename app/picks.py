@@ -79,7 +79,7 @@ TYPE_FAMILY = {"MATCH_1X2": "winner", "DNB": "winner", "DOUBLE_CHANCE": "winner"
 # "Goztepe más de 2.5" (the goals of one team) is not "más de 3.5" (the match's)
 ONE_TEAM = re.compile(r"team\s*total|\b(home|away)\s+(team\s+)?(total|over|under|goals)|goles\s+del?\s+(local|visitante)|"
                       r"\b(local|visitante)\s+(m[aá]s|menos)|\b(over|under|m[aá]s|menos)\s+(del?\s+)?(local|visitante|home|away)\b|\btt\b|\b(it|tt|ti)\s?[12](?![.,\d])|"
-                      r"\btotal\s+[12](?![.,\d])|(total|goles)\s+individual", re.I)
+                      r"\btotal\s+[12](?![.,\d])|(total|goles)\s+individual|\btotals?\s+(home|away)\b", re.I)
 COUNTED = {"total", "shots", "sot", "corners", "cards", "fouls", "offsides"}
 # counted things with a line, one way or the other: más / menos
 OVER_UNDER = COUNTED | {"assists", "rebounds", "threes", "saves"}
@@ -542,7 +542,8 @@ def _is_player(text, fam, b, p, typed=False):
 
 
 # a player's bet or pick: "Lamine Yamal 2+ faltas", "Realiza 2 o más remates Frattesi", "Jugador X: tiros"
-PLAYER_RX = re.compile(r"\b\d+\+(?!\d)|\bjugador|\bplayer\b|escalera|\b\d+\s+o\s+m[aá]s\b|\bal\s+menos\s+\d|"
+# ("máx. 2 por jugador" in PokerStars' card points is a rule of the team's market, not a player)
+PLAYER_RX = re.compile(r"\b\d+\+(?!\d)|(?<!por )(?<!per )\bjugador|(?<!por )(?<!per )\bplayer\b|escalera|\b\d+\s+o\s+m[aá]s\b|\bal\s+menos\s+\d|"
                        r"\bor\s+more\b|\brealiza\b|\beffectue\b", re.I)
 # capitalised words of markets, not of people
 MARKET_WORDS = set("""
@@ -557,6 +558,7 @@ cuotas cuota odds alternativo alternativa alt asian european goleador scorer any
 target on to score the de del la el los las y and or o en at in a por un una realiza al menos total
 apuesta pick stake unidades fuera fueras juego offsides lineas carreras run puck line runs vs pinnacle
 bet365 betfair winamax bwin codere sportium pick live prematch hard soft medium drops arbs divergence
+totals max maximo maxima per
 """.split())
 
 

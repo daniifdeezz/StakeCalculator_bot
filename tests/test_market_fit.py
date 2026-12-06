@@ -106,3 +106,19 @@ def test_the_same_bet(b, p):
 ])
 def test_the_line_in_a_market(market, line):
     assert picks.pick_line({"market": market, "line": None}) == line
+
+
+def test_pokerstars_team_card_points_are_oddshub_bookings_totals():
+    """«EQUIPO 2: MÁS/MENOS DE 2.5 PUNTOS POR TARJETAS (MÁX. 2 POR JUGADOR)»
+    is no player's bet: it is OddsHub's «Over 2.5 Bookings Totals Away»."""
+    def bet(raw, sel, line):
+        return dict(market_raw=raw, selection=sel, market_type="OTHER", team_side="over", line=line,
+                    event="Chelsea FC vs Liverpool FC", home="Chelsea FC", away="Liverpool FC", sport="Football")
+    team = bet("EQUIPO 2: MÁS/MENOS DE 2.5 PUNTOS POR TARJETAS (MÁX. 2 POR JUGADOR)", "Liverpool FC Más de 2.5 tarjetas", 2.5)
+    match = bet("MÁS/MENOS DE 4.5 PUNTOS POR TARJETAS (MÁX. 2 POR JUGADOR)", "Más de 4.5 tarjetas", 4.5)
+    pick = lambda m: dict(market=m, home="Chelsea FC", away="Liverpool FC")
+    assert picks.market_fit(team, pick("Over 2.5 Bookings Totals Away")) == 2
+    assert picks.market_fit(team, pick("Over 2.5 Bookings Totals Home")) is None     # the other team
+    assert picks.market_fit(team, pick("Under 2.5 Bookings Totals Away")) is None
+    assert picks.market_fit(match, pick("Over 4.5 Bookings Totals")) == 2
+    assert picks.market_fit(match, pick("Over 2.5 Bookings Totals Away")) is None    # the team's, not the match's
