@@ -2,6 +2,7 @@
 settles the rest (searching the web) and what it isn't sure of waits in the
 Dudas tab, where your answer is remembered."""
 import asyncio
+from datetime import timedelta
 
 from app import db, doubts, extract, picks, service
 from app.betlogic import clean_extracted
@@ -218,3 +219,34 @@ def test_a_day_apart_is_still_its_oddshub_row(fresh_db):
         return b
     assert db.find_unit_twin(UID, bet("2026-12-04 23:26"), db.OUTSIDE) is not None
     assert db.find_unit_twin(UID, bet("2026-12-06 12:00"), db.OUTSIDE) is None
+
+
+def test_oddshub_box_says_whether_the_export_is_up_to_date(fresh_db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import web
+    from app.config import now_local
+    monkeypatch.setattr(web, "ALLOWED_USERS", {UID})
+    monkeypatch.setattr(web, "PUBLIC_URL", "https://example.up.railway.app")
+    app = FastAPI()
+    app.include_router(web.router)
+    c = TestClient(app, base_url="https://testserver")
+    c.get(web.login_link(UID).replace("https://example.up.railway.app", ""), follow_redirects=False)
+    assert c.get("/api/oddshub").json()["state"] == "none"
+    # a Betfair bet waiting, then the export that holds it
+    winamax(placed_at="2026-12-03 12:14", event="Germany (W) vs Peru (W)", home="Germany (W)", away="Peru (W)",
+            market_raw="Total de goles - Más/menos de 4,5", market_type="TOTAL", selection="Más 4,5 Goles",
+            team_side="over", line=4.5, home_handicap=None, odds=2.35, stake=5.06, status="won", payout=11.89)
+    db.update_bet(UID, 1, bookmaker="Betfair")
+    r = c.post("/api/oddshub", headers={"X-BT": "1"},
+               files=[("files", ("oddshub.csv", (HEAD + GERMANY + UNICS).encode(), "text/csv"))]).json()
+    assert r["rows"] == 2 and r["claimed"] == 1 and r["status"]["state"] == "ok" and r["status"]["rows"] >= 2
+    assert r["status"]["newest"] == "2026-12-03 18:10"
+    # a bet placed after the export was sent: it may be OddsHub's, not in it yet
+    later = (now_local() + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")
+    winamax(placed_at=later, event="A vs B", home="A", away="B", market_raw="1X2", market_type="MATCH_1X2",
+            selection="A", team_side="home", line=None, home_handicap=None, odds=2.0, stake=10, status="pending", payout=None)
+    st = c.get("/api/drafts").json()["oddshub"]
+    assert st["state"] == "behind" and st["after"] == 1
+    bad = c.post("/api/oddshub", headers={"X-BT": "1"}, files=[("files", ("x.csv", b"a,b\n1,2\n", "text/csv"))])
+    assert bad.status_code == 400

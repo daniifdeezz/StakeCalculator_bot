@@ -37,7 +37,7 @@ _KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_
 
 # Routes that read with the AI first: they record their own change once the
 # reading is done (so a slow read doesn't hold back the rest).
-SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check"}
+SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check", "/api/oddshub"}
 UNTRACKED = {"/api/logout", "/api/undo", "/api/export"}
 
 
@@ -308,7 +308,7 @@ async def drafts(uid: int = Depends(current_user)):
                      # what the pick said and when: why the bet is taken for that tipster's
                      "what": picks.describe(pk) if pk else "", "posted": (pk or {}).get("posted_at") or ""} if s else None
         out.append(j)
-    return {"bets": out, "doubts": len(doubts.find(uid))}
+    return {"bets": out, "doubts": len(doubts.find(uid)), "oddshub": service.oddshub_status(uid)}
 
 
 @router.get("/api/picks")
@@ -480,6 +480,41 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
     out["ask_hcap"] = sorted(res.get("ask_hcap") or {})
     out.update({"new": len(res["new"]), "updated": len(res["updated"]),
                 "dups": res["dups"], "failed": res["failed"], "batch_id": res["batch_id"]})
+    return out
+
+
+@router.get("/api/oddshub")
+async def oddshub_status(uid: int = Depends(current_user)):
+    return service.oddshub_status(uid)
+
+
+@router.post("/api/oddshub")
+async def oddshub_upload(files: list[UploadFile] = File(default=[]), uid: int = Depends(current_user)):
+    """The OddsHub box: its CSV export, read directly. Bets waiting for a
+    tipster that are in it are saved as OddsHub's."""
+    from . import oddshub
+    texts = []
+    for f in files[:MAX_FILES]:
+        data = await f.read()
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        for enc in ("utf-8-sig", "latin-1"):
+            try:
+                texts.append(data.decode(enc))
+                break
+            except UnicodeDecodeError:
+                continue
+    texts = [t for t in texts if oddshub.looks_like(t)]
+    if not texts:
+        raise HTTPException(400, "Eso no parece el CSV de OddsHub (My Bets → Export CSV).")
+    out = {"rows": 0, "new": 0, "updated": 0, "claimed": 0}
+    async with undo.action(uid, "web"):
+        for t in texts:
+            r = service.import_oddshub(uid, t)
+            out["rows"] += r["rows"]; out["new"] += len(r["new"])
+            out["updated"] += len(r["updated"]); out["claimed"] += len(r["claimed"])
+        out["claimed"] += len(service.recheck_oddshub(uid))
+    out["status"] = service.oddshub_status(uid)
     return out
 
 

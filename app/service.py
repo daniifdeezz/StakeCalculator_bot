@@ -105,6 +105,24 @@ def import_oddshub(user_id, text):
             "merged": [], "tipster": oddshub.TIPSTER, "batch_id": batch_id}
 
 
+def oddshub_status(user_id):
+    """Whether the OddsHub export is up to date: {state, imported, newest,
+    rows, after}. 'none': never sent; 'behind': bets waiting for a tipster
+    placed after the last export was sent (they may be OddsHub's, not in it
+    yet); 'ok': it covers everything waiting."""
+    with db.conn() as c:
+        last = c.execute("SELECT MAX(created_at) AS t FROM batches WHERE user_id=? AND source='oddshub'",
+                         (user_id,)).fetchone()["t"]
+        if not last:
+            return {"state": "none", "imported": None, "newest": None, "rows": 0, "after": 0}
+        row = c.execute("SELECT COUNT(*) AS n, MAX(placed_at) AS newest FROM bets WHERE user_id=? AND state=?",
+                        (user_id, db.OUTSIDE)).fetchone()
+        after = c.execute("SELECT COUNT(*) AS n FROM bets WHERE user_id=? AND state='draft' AND COALESCE(is_parlay,0)=0 "
+                          "AND COALESCE(placed_at,'')>?", (user_id, last)).fetchone()["n"]
+    return {"state": "behind" if after else "ok", "imported": last, "newest": row["newest"],
+            "rows": row["n"], "after": after}
+
+
 def recheck_oddshub(user_id):
     """Bets waiting for a tipster that are an OddsHub bet already imported
     (the 'Revisar con OddsHub' button): each goes to OddsHub, without sending

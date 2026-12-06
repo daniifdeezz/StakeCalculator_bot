@@ -136,6 +136,12 @@ textarea { width: 100%; min-height: 110px; resize: vertical; border-radius: var(
 .drop { display: block; border: 1.5px dashed var(--baseline); border-radius: var(--r-md); padding: 30px 16px; text-align: center; cursor: pointer;
   background: var(--surface-2); transition: border-color .2s ease, background-color .2s ease, transform .3s var(--ease); }
 .drop:hover { border-color: var(--accent); }
+.drop.slim { padding: 16px; }
+.ohstate { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; padding: 3px 10px; border-radius: 999px; }
+.ohstate::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.ohstate.ok { background: var(--pos-soft); color: var(--pos); }
+.ohstate.behind, .ohstate.none { background: var(--amber-soft); color: var(--amber); }
+button.ohstate { border: 0; cursor: pointer; font-family: inherit; }
 .drop.over { border-color: var(--accent); background: var(--accent-soft); transform: scale(1.01); }
 .drop input { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -460,6 +466,16 @@ td.betcell { white-space: normal; min-width: 240px; }
   <!-- SUBIR -->
   <section id="tab-upload" hidden>
     <h2>Subir apuestas</h2>
+    <div class="card" id="oh-card" style="margin-bottom:16px">
+      <div class="row" style="margin-bottom:6px"><b>CSV de OddsHub</b><span class="grow"></span><span id="oh-state" class="ohstate" hidden></span></div>
+      <p class="muted small" id="oh-info" style="margin:0 0 10px"></p>
+      <label class="drop slim" id="oh-drop">
+        <input type="file" id="oh-file" multiple accept=".csv,text/csv">
+        <b>Arrastra aquí el CSV de OddsHub</b> o toca para elegirlo<br>
+        <span class="muted small">En OddsHub: My Bets → Export CSV. Las que esperan tipster y estén en él se guardan como OddsHub.</span>
+      </label>
+      <div id="oh-msg"></div>
+    </div>
     <div class="card">
       <label class="drop" id="drop">
         <input type="file" id="files" multiple accept="image/*,.txt,.csv">
@@ -484,6 +500,7 @@ td.betcell { white-space: normal; min-width: 240px; }
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
       <select id="dv-stake" aria-label="Importe"><option value="">Todos los importes</option></select>
       <span class="grow"></span>
+      <button type="button" class="ohstate" id="oh-chip" hidden title="Estado del CSV de OddsHub: toca para subir uno nuevo"></button>
       <button class="link small" id="draft-oddshub" title="Busca, entre las apuestas de OddsHub ya importadas, las que están aquí esperando tipster">Revisar con OddsHub</button>
       <button class="link small neg" id="draft-discard" hidden>Eliminar marcadas</button>
       <button class="link small" id="trash-btn" hidden>Papelera</button>
@@ -959,10 +976,59 @@ const critText = f => [f.sport && sportName(f.sport), f.stake && money(f.stake),
 const filterName = f => tipName(f.tipster_id) || "Sin tipster";
 const amount = v => nf.format(v) + " €";
 
+/* the OddsHub export: when it was sent, and whether it covers what waits */
+function ago(t) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(t || "");
+  if (!m) return "";
+  const min = Math.round((Date.now() - new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5])) / 60000);
+  return min < 1 ? "ahora mismo" : min < 60 ? `hace ${min} min` : min < 48 * 60 ? `hace ${Math.round(min / 60)} h` : `hace ${Math.round(min / 1440)} días`;
+}
+function renderOh(st) {
+  if (!st) return;
+  const short = {ok: "OddsHub al día", behind: "OddsHub desactualizado", none: "Sin CSV de OddsHub"}[st.state];
+  const chip = $("#oh-chip"), badge = $("#oh-state");
+  for (const el of [chip, badge]) { el.hidden = false; el.className = "ohstate " + st.state; }
+  chip.textContent = short;
+  badge.textContent = {ok: "Al día", behind: "Desactualizado", none: "Sin subir"}[st.state];
+  $("#oh-info").innerHTML = st.state === "none" ? "Todavía no has subido ninguno."
+    : `Último subido <b>${esc(ago(st.imported))}</b> (${esc(shortDate(st.imported))}) · ${st.rows} apuestas, la última del ${esc(shortDate(st.newest))}.`
+      + (st.state === "behind" ? ` <span class="neg">${st.after === 1 ? "1 apuesta por guardar es posterior" : st.after + " apuestas por guardar son posteriores"}: si alguna es de OddsHub, sube el CSV nuevo.</span>`
+                               : " Cubre todo lo que tienes por guardar.");
+  chip.title = st.state === "behind" ? `${st.after} por guardar son de después del último CSV (${ago(st.imported)}): toca para subir el nuevo`
+    : st.state === "ok" ? `Último CSV ${ago(st.imported)}: cubre todo lo que tienes por guardar` : "Toca para subir el CSV de OddsHub";
+}
+$("#oh-chip").addEventListener("click", () => showTab("upload"));
+async function uploadOh(files) {
+  if (!files.length) return;
+  const fd = new FormData();
+  [...files].forEach(f => fd.append("files", f));
+  flash($("#oh-msg"), "Leyendo el CSV…");
+  try {
+    const r = await getJSON("/api/oddshub", {method: "POST", body: fd});
+    renderOh(r.status);
+    const parts = [`<b>${r.rows} apuestas</b> en el CSV`];
+    if (r.new) parts.push(pl(r.new, "nueva", "nuevas"));
+    if (r.updated) parts.push(pl(r.updated, "resuelta", "resueltas"));
+    if (r.claimed) parts.push(`<b>${pl(r.claimed, "que esperaba tipster guardada", "que esperaban tipster guardadas")} como OddsHub</b>`);
+    flash($("#oh-msg"), parts.join(" · "));
+    loadDrafts();
+  } catch (e) { if (e.message !== "401") flash($("#oh-msg"), esc(e.message), true); }
+  finally { $("#oh-file").value = ""; }
+}
+$("#oh-file").addEventListener("change", e => uploadOh(e.target.files));
+{
+  const d = $("#oh-drop");
+  ["dragenter", "dragover"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.remove("over"); }));
+  d.addEventListener("drop", e => uploadOh(e.dataTransfer.files));
+}
+loaders.upload = async () => renderOh(await getJSON("/api/oddshub"));
+
 async function loadDrafts() {
   const dr = await getJSON("/api/drafts");
   drafts = dr.bets;
   doubtCount(dr.doubts);
+  renderOh(dr.oddshub);
   $("#draft-count").textContent = drafts.length ? `(${drafts.length})` : "";
   $("#tab-draft-n").textContent = drafts.length || "";
   moveThumb($("#tabs"));
