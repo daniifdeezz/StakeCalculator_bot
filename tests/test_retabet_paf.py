@@ -286,6 +286,7 @@ def test_pokerstars_ticket_without_its_information_open():
 
 LUCKIA = """BETTRACKER_CASA: Luckia
 
+Volver
 SIMPLE
 04/12/2026 12:48
 PERDIDA
@@ -304,6 +305,7 @@ Importe apostado:
 Ganancias totales:
 0,00 €
 
+Volver
 SIMPLE
 03/12/2026 12:16
 GANADA
@@ -330,14 +332,14 @@ def test_luckia_pin_and_placed_date():
     assert got["1503024922154"] == "2026-12-04 12:48"           # not 13:00, the match
     assert got["1503012345678"] == "2026-12-03 12:16"
     chunks = extract.chunk_text(LUCKIA.split("\n\n", 1)[1] * 20, size=700)
-    assert len(chunks) > 5 and all(c.splitlines()[0].strip() == "SIMPLE" for c in chunks)
+    assert len(chunks) > 5 and all(c.splitlines()[0].strip() == "Volver" for c in chunks)   # the window's first line
 
 
 def test_luckia_card_then_window_is_cut_once():
     """An older copy: the closed card, then its window: one ticket, cut before the card only."""
     card = "SIMPLE 04/12/2026 12:48 PERDIDA\nDyn. Altai Barnaul - Ryazan | Hándicap -0.5\nApostado\n14,00 €\nGanancias\n0,00 €\n"
     lines = (card + LUCKIA.split("\n\n", 1)[1]).splitlines()
-    assert extract._site_starts(lines) == {0, lines.index("03/12/2026 12:16") - 1}
+    assert extract._site_starts(lines) == {0, lines.index("03/12/2026 12:16") - 2}
 
 
 def test_luckia_paste_is_saved_as_luckia(fresh_db, monkeypatch):
