@@ -12,7 +12,9 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
 
 1. **Bot nuevo:** en Telegram, @BotFather → `/newbot` → copia el token.
 2. **OpenRouter:** crea una API key en openrouter.ai (Keys) y añade saldo.
-3. **Railway:** New Project → *Deploy from GitHub repo* → `daniifdeezz/bet_tracker`.
+3. **Railway:** New Project → *Deploy from GitHub repo* → `daniifdeezz/StakeCalculator_bot`, y en
+   Settings: **Root Directory** `/bet_tracker`, **Config file path** `/bet_tracker/railway.json`,
+   **Watch Paths** `/bet_tracker/**` (el repo también tiene la extensión y la calculadora de stake).
 4. En el servicio:
    - **Volume** → *Add volume* montado en `/data`.
    - **Settings → Networking → Generate Domain** (el bot usará ese dominio
