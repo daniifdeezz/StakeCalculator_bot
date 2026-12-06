@@ -292,8 +292,8 @@ def side_of(bet):
     selection names one of the teams: Winamax's 'Broncos' in 'Wipptal Broncos
     Weihenstephan vs EK Die Zeller Eisbären' is the home side."""
     side = bet.get("team_side") or "other"
-    if side in ("home", "away"):
-        return side
+    if side in ("home", "away", "over", "under"):
+        return side                                # whose count an over/under is: db._ou_team
     sel = bet.get("selection") or ""
     home, away = teams_of(bet)
     if not (sel and home and away):

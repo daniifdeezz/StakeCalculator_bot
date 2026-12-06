@@ -1,3 +1,4 @@
+import pytest
 """Links between bets and picks through what you do: the same bet at two
 bookmakers, picks arriving late, changing a bet, deleting a pick; and the
 readings they depend on (line alerts, OddsHub exports, dates)."""
@@ -149,3 +150,38 @@ def test_oddshub_team_total_claims_only_its_teams_bet(fresh_db):
     service.import_oddshub(UID, HEAD + "2026-12-02T14:00:00.000Z,Football,X,Alpha FC v Beta FC,Team Totals,home over,1.5,"
                                       "Betfair,1.9,1,pending,,,\n")
     assert db.get_bet(UID, b["id"])["state"] == "draft"
+
+
+def _ps_cards(raw, sel, line, odds=2.4):
+    return draft(**dict(raw_bet(event="Chelsea FC vs Liverpool FC", home="Chelsea FC", away="Liverpool FC", market_raw=raw,
+                                market_type="OTHER", selection=sel, team_side="over", line=line, home_handicap=None,
+                                odds=odds, placed_at="2026-12-04 14:45", ticket_id="ES01FQJJJFKRQ46EBUOX",
+                                bookmaker="PokerStars")))
+
+
+def _oh_cards(market, sel, line, odds=2.4):
+    return HEAD + "2026-12-04T13:44:00.000Z,Football,Premier League,Chelsea FC v Liverpool FC,%s,%s,%s,PokerStars ES,%s,1.3,won,1.82,,\n" \
+        % (market, sel, line, odds)
+
+
+TEAM_CARDS = ("EQUIPO 2: MÁS/MENOS DE 2.5 PUNTOS POR TARJETAS (MÁX. 2 POR JUGADOR)", "Liverpool FC Más de 2.5 tarjetas", 2.5)
+
+
+@pytest.mark.parametrize("market,sel", [("Bookings Totals Away", "over"), ("Bookings Totals", "away over")])
+def test_oddshub_bookings_away_claims_the_team_named_by_the_bookmaker(fresh_db, market, sel):
+    """OddsHub says «Bookings Totals Away», PokerStars names the team: the same bet."""
+    b = _ps_cards(*TEAM_CARDS)
+    service.import_oddshub(UID, _oh_cards(market, sel, 2.5))
+    assert db.get_bet(UID, b["id"])["state"] != "draft"
+
+
+def test_oddshub_bookings_of_the_other_team_or_the_match_is_another_bet(fresh_db):
+    b = _ps_cards(*TEAM_CARDS)
+    service.import_oddshub(UID, _oh_cards("Bookings Totals Home", "over", 2.5))
+    service.import_oddshub(UID, _oh_cards("Bookings Totals", "over", 2.5))
+    assert db.get_bet(UID, b["id"])["state"] == "draft"
+    m = _ps_cards("MÁS/MENOS DE 4.5 PUNTOS POR TARJETAS (MÁX. 2 POR JUGADOR)", "Más de 4.5 tarjetas", 4.5, odds=1.9)
+    service.import_oddshub(UID, _oh_cards("Bookings Totals Away", "over", 4.5, odds=1.9))
+    assert db.get_bet(UID, m["id"])["state"] == "draft"
+    service.import_oddshub(UID, _oh_cards("Bookings Totals", "over", 4.5, odds=1.9))
+    assert db.get_bet(UID, m["id"])["state"] != "draft"

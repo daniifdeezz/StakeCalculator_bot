@@ -508,6 +508,8 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
         side = side_of(b)
         if side != side_of(row):
             continue                                   # the side the reader missed, from the selection
+        if side in ("over", "under") and _ou_team(b) != _ou_team(row) and not _mislabelled_total(b, row, wb):
+            continue                                   # one team's count is not the other's, nor the match's
         if b.get("line") is not None and row.get("line") is not None and abs(b["line"] - row["line"]) > 0.01:
             continue
         if abs(b["odds"] - row["odds"]) > 0.05 * max(b["odds"], row["odds"]):
@@ -523,6 +525,18 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
         if best_score is None or score < best_score:
             best, best_score = row, score
     return best
+
+
+def _ou_team(o):
+    """Whose count an over/under is: 'home' / 'away', or None (the match's).
+    A bookmaker names the team ("Liverpool FC Más de 2.5 tarjetas", "EQUIPO 2:
+    …"), OddsHub says Home / Away ("Bookings Totals Away")."""
+    import re
+    from . import picks
+    text = " ".join(x for x in (o.get("market_raw"), o.get("selection")) if x)
+    text = re.sub(r"\bequipo\s*1\b", " home ", text, flags=re.I)
+    text = re.sub(r"\bequipo\s*2\b", " away ", text, flags=re.I)
+    return picks._side_in(text, o, {})
 
 
 def _mislabelled_total(b, row, wb):

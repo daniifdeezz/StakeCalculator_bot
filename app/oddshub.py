@@ -91,6 +91,10 @@ def _pick(market, selection, line, home, away):
     if spread and side == "away" and line is not None:
         line = -line + 0.0      # OddsHub writes the home side's handicap: "away -11.5" is the away team +11.5
         num = "%+g" % line
+    if (PERIOD.search(m) or STATS.search(m)) and re.fullmatch(r"(home|away)\s+(over|under)", side):
+        # "Bookings Totals" / "away over": the away team's cards, over
+        who, side = side.split()
+        return "OTHER", side, ("%s %s: %s %s" % (market, who.capitalize(), s.split()[1], num)).strip(), line
     if PERIOD.search(m) or STATS.search(m):
         # a part of the match or a stat ("1st Half Totals", "Corners"): its own market, with its line
         return "OTHER", side if side in ("home", "away", "draw", "over", "under") else "other", \
