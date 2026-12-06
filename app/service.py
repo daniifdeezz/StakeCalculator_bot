@@ -255,12 +255,24 @@ def printed_sides(text):
             side = ou_side(lines[0][1])
             if side:
                 out[m.group(1)] = side
+    for m in PS_SIDE.finditer(text or ""):
+        out[m.group(3).upper()] = ("over" if m.group(2).upper().startswith("M") and not m.group(2).upper().startswith("ME") else "under",
+                                   float(m.group(1).replace(",", ".")))
     return out
+
+
+# PokerStars: the line in the market ("EQUIPO 2: MÁS/MENOS DE 2.5 PUNTOS POR
+# TARJETAS…"), the side below it ("MÁS DE (1.80)"), the result after
+# ("Informe: MENOS DE", not the bet), and the reference at the end.
+PS_SIDE = re.compile(r"(?:M[ÁA]S/MENOS|MENOS/M[ÁA]S)\s+DE\s+(\d+(?:[.,]\d+)?)[^\n]*\n\s*(?:\n\s*)?(M[ÁA]S|MENOS)\s+DE\s*\([\d.,]+\)"
+                     r"(?:(?!C[óo]digo de la hoja)[\s\S]){0,600}?C[óo]digo de la hoja de apuesta\s+([A-Z0-9]{8,})", re.I)
+PS_PLACED = re.compile(r"C[óo]digo de la hoja de apuesta\s+([A-Z0-9]{8,})[\s\S]{0,80}?Fecha de venta\s+(\d{1,2})/(\d{1,2})/(\d{4})\s*-\s*(\d{1,2}):(\d{2})", re.I)
 
 
 def fix_printed_side(b, sides):
     """The side and line the page prints for this ticket beat the reader's."""
-    side = sides.get(re.sub(r"\D", "", b.get("ticket_id") or ""))
+    t = (b.get("ticket_id") or "").strip().upper()
+    side = sides.get(t) or sides.get(re.sub(r"\D", "", t))
     if not side or b.get("market_type") not in OU_MARKETS or b.get("team_side") not in ("over", "under") or b.get("is_parlay"):
         return False
     return set_ou_side(b, *side)
@@ -281,6 +293,8 @@ def printed_placed(text):
         out[m.group(1).strip()] = d + (" %02d:%s" % (int(m.group(5)), m.group(6)) if m.group(5) else "")
     for m in RETABET_PLACED.finditer(text or ""):
         out[m.group(6)] = "%s-%02d-%02d %02d:%s" % (m.group(3), int(m.group(2)), int(m.group(1)), int(m.group(4)), m.group(5))
+    for m in PS_PLACED.finditer(text or ""):
+        out[m.group(1).upper()] = "%s-%02d-%02d %02d:%s" % (m.group(4), int(m.group(3)), int(m.group(2)), int(m.group(5)), m.group(6))
     for m in PAF_PLACED.finditer(text or ""):
         month = MONTHS_SHORT_ES.get(m.group(2).lower())
         if month:

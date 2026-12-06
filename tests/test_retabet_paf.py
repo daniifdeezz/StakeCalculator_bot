@@ -150,3 +150,135 @@ def test_editing_the_selection_moves_the_side(client, monkeypatch):
     client.patch("/api/bets/%d" % bid, json={"selection": "Más de 2.5"}, headers=H)
     b = db.get_bet(UID, bid)
     assert b["team_side"] == "over" and b["selection"] == "Más de 2.5"
+
+
+POKERSTARS = """BETTRACKER_CASA: PokerStars
+
+Apuesta total:
+14,00€
+Ganancia:
+No has ganado
+Ver detalle
+Detalle de la hoja de apuesta
+
+Individual
+
+1
+
+/1
+
+04/12/2026 20:12:09
+
+No has ganado
+Paraguay - Primera División
+4991550
+Sportivo Ameliano
+Club Libertad Asunción
+5/12 22:00
+1
+1
+MÁS/MENOS DE 2.5
+
+MÁS DE (1.65)
+
+Informe: MENOS DE
+
+Apuesta Total:
+
+14,00€
+
+Cuota:
+
+1.65
+
+Ganancia potencial:
+
+23,10€
+
+Información de la hoja de apuesta
+
+Código de la hoja de apuesta ES01FQJPFSCCMQ3UAIDT
+
+Fecha de venta 04/12/2026 - 20:12:09
+
+Fecha de caducidad 05/12/2026
+
+Hoja de apuesta anterior
+Entrada siguiente
+Apuesta total:
+10,91€
+Ganancia:
+19,63€
+Ver detalle
+Detalle de la hoja de apuesta
+
+Individual
+
+1
+
+/1
+
+05/12/2026 12:28:11
+
+Has ganado 19,63€
+Premier League
+4995545
+Aston Villa FC
+Crystal Palace FC
+5/12 16:00
+2
+1
+EQUIPO 2: MÁS/MENOS DE 2.5 PUNTOS POR TARJETAS (MÁX. 2 POR JUGADOR)
+
+MÁS DE (1.80)
+
+Apuesta Total:
+
+10,91€
+
+Cuota:
+
+1.79
+
+Ganancia:
+
+19,63€
+
+Información de la hoja de apuesta
+
+Código de la hoja de apuesta ES01FQJH3I6HZNKUAO5S
+
+Fecha de venta 05/12/2026 - 12:28:11
+
+Fecha de caducidad 06/12/2026
+"""
+
+
+def test_pokerstars_code_sale_date_and_side():
+    assert book_from_text(POKERSTARS) == "PokerStars"
+    placed = service.printed_placed(POKERSTARS)
+    assert placed["ES01FQJPFSCCMQ3UAIDT"] == "2026-12-04 20:12"
+    assert placed["ES01FQJH3I6HZNKUAO5S"] == "2026-12-05 12:28"
+    sides = service.printed_sides(POKERSTARS)
+    assert sides["ES01FQJPFSCCMQ3UAIDT"] == ("over", 2.5)            # not the «Informe: MENOS DE»
+    assert sides["ES01FQJH3I6HZNKUAO5S"] == ("over", 2.5)
+    chunks = extract.chunk_text(POKERSTARS.split("\n\n", 1)[1] * 20, size=900)
+    assert len(chunks) > 5 and all(c.splitlines()[0].strip() == "Apuesta total:" for c in chunks)
+
+
+def test_pokerstars_informe_is_not_the_bet(fresh_db, monkeypatch):
+    wrong = raw_bet(ticket_id="ES01FQJPFSCCMQ3UAIDT", placed_at="2026-12-05 22:00", event="Sportivo Ameliano vs Club Libertad Asunción",
+                    home="Sportivo Ameliano", away="Club Libertad Asunción", market_raw="MÁS/MENOS DE 2.5", market_type="TOTAL",
+                    selection="Menos de 2.5", team_side="under", line=2.5, home_handicap=None, odds=1.65, stake=14,
+                    status="lost", payout=0)
+    monkeypatch.setattr(service, "extract", fake_extract([wrong]))
+    b = db.get_bet(1, run(service.ingest(1, text=POKERSTARS))["new"][0])
+    assert b["bookmaker"] == "PokerStars" and b["placed_at"] == "2026-12-04 20:12"
+    assert b["team_side"] == "over" and b["selection"] == "Más de 2.5"
+
+
+def test_pokerstars_ticket_without_its_information_open():
+    one = POKERSTARS.split("Hoja de apuesta anterior")[1]
+    one = one.split("Información de la hoja")[0]
+    assert book_from_text(one) == "PokerStars"
+    assert extract._site_starts(one.splitlines()) == {2}           # "", "Entrada siguiente", "Apuesta total:"

@@ -13,6 +13,7 @@ from .config import OPENROUTER_MODEL, now_local
 REFS = (
     re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\s*:?\s*(\d{5,})", re.I),        # Retabet
     re.compile(r"\bID\s+del\s+cup[oó]n\s*:?\s*(\d{5,})", re.I),                # Paf
+    re.compile(r"\bC[oó]digo\s+de\s+la\s+hoja\s+de\s+apuesta\s+([A-Z0-9]{8,})", re.I),   # PokerStars
     re.compile(r"\bO/\d{6,}/\d+\b"),                                            # Betfair
     re.compile(r"\b[A-Z0-9]{8}\s*/\s*\d{8,12}\b"),                              # Winamax
 )
@@ -32,7 +33,10 @@ def refs_in(text):
 
 
 def _same_ref(a, b):
-    return re.sub(r"\D", "", a or "") == re.sub(r"\D", "", b or "") != ""
+    a, b = (a or "").strip().upper(), (b or "").strip().upper()
+    if re.search(r"[A-Z]", a) or re.search(r"[A-Z]", b):
+        return a == b != ""                            # PokerStars "ES01FQJH3I6HZNKUAO5S"
+    return re.sub(r"\D", "", a) == re.sub(r"\D", "", b) != ""
 
 
 async def run(text, note=""):
