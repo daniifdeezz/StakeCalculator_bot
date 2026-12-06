@@ -138,10 +138,7 @@
   function warnings(ctx) {
     if (!ctx) return '';
     const w = [];
-    if (ctx.cardsFair) {
-      w.push(ctx.ev <= 0 ? 'PS tarjetas: sin EV' : 'PS tarjetas: EV ' + fmt(ctx.ev * 100, '.', 1) + '%' +
-        (cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9 ? ' < ' + cfg.evMin : ''));
-    }
+    if (ctx.cardsFair) w.push(ctx.ev <= 0 ? 'PS tarjetas: sin EV' : 'PS tarjetas');   // the EV itself: big, next to OddsHub's
     if (ctx.ev > evCapFrac()) w.push('EV>' + cfg.evCap);
     if (!ctx.cardsFair && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) w.push('EV<' + cfg.evMin);
     if (cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) w.push('cuota>' + cfg.oddsWarn);
@@ -201,11 +198,35 @@
   function decorateRow(node, moneyStr, ctx) {
     const el = node.parentElement;
     if (!el) return;
+    markCardsEv(el, ctx);
     const warn = warnings(ctx).replace(/^\s+/, '');
     const gp = el.parentElement;
     const host = gp && gp !== document.body && !/^(TR|TBODY|TABLE)$/.test(gp.tagName) ? gp : null;
     if (moneyStr || (warn && !host)) el.setAttribute('data-osc-money', [moneyStr, host ? '' : warn].filter(Boolean).join(' '));
     if (warn && host) host.setAttribute('data-osc-warntext', warn);
+  }
+
+  // PokerStars' cards: OddsHub's "+6.0%" crossed out and, after it, big and
+  // red, the EV under PokerStars' count ("PS +1.4%"; amber when it is still
+  // above your minimum EV). Through an attribute and CSS, like the money.
+  const EV_ONLY_RE = /^\s*[+-]\d+(?:[.,]\d+)?\s*%\s*$/;
+  function markCardsEv(el, ctx) {
+    const tr = el.closest('tr');
+    if (!tr) return;
+    let evEl = tr.querySelector('[data-osc-psev]');
+    if (!evEl) {
+      const w = document.createTreeWalker(tr, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n && !evEl; n = w.nextNode()) if (EV_ONLY_RE.test(siteText(n))) evEl = n.parentElement;
+    }
+    if (!evEl) return;
+    if (!ctx || !ctx.cardsFair) {
+      evEl.removeAttribute('data-osc-psev'); evEl.removeAttribute('data-osc-psok');
+      return;
+    }
+    const v = ctx.ev * 100;
+    evEl.setAttribute('data-osc-psev', 'PS ' + (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), '.', 1) + '%');
+    if (cfg.evMin > 0 && ctx.ev >= cfg.evMin / 100 - 1e-9) evEl.setAttribute('data-osc-psok', '1');
+    else evEl.removeAttribute('data-osc-psok');
   }
 
   // Money to bet for a row ("7€"), or '' without a unit value.
@@ -1074,6 +1095,7 @@
   function restoreAll() {
     document.querySelectorAll('[data-osc="bets-summary"]').forEach((b) => b.remove());
     document.querySelectorAll('[data-osc-unit]').forEach((c) => { c.removeAttribute('data-osc-unit'); c.removeAttribute('data-osc-unit-old'); });
+    document.querySelectorAll('[data-osc-psev]').forEach((c) => { c.removeAttribute('data-osc-psev'); c.removeAttribute('data-osc-psok'); });
     for (const input of [...moneyFields.keys()]) removeMoneyField(input);
     for (const [input, rec] of stakeRecs) {
       if (input.isConnected && rec.ours !== null && input.value.trim() === rec.ours && rec.site !== null) {
@@ -1119,7 +1141,11 @@
       '[data-osc-warntext]::after{content:" " attr(data-osc-warntext);color:#ff5c5c;font-weight:600;white-space:nowrap;}' +
       '[data-osc-warn="1"]{color:#ff5c5c !important;font-weight:600;}' +
       '[data-osc-unit]::after{content:" · " attr(data-osc-unit);font-size:11px;opacity:.6;white-space:nowrap;}' +
-      '[data-osc-unit-old]::after{color:#f5a623;opacity:1;font-weight:600;}';
+      '[data-osc-unit-old]::after{color:#f5a623;opacity:1;font-weight:600;}' +
+      '[data-osc-psev]{text-decoration:line-through;text-decoration-color:rgba(255,92,92,.8);white-space:nowrap;}' +
+      '[data-osc-psev]::after{content:attr(data-osc-psev);display:inline-block;margin-left:8px;font-size:20px;line-height:1;' +
+      'font-weight:800;color:#ff4d4d;text-decoration:none;vertical-align:-2px;white-space:nowrap;}' +
+      '[data-osc-psok]::after{color:#f5a623;}';
     (document.head || document.documentElement).appendChild(style);
   }
 
