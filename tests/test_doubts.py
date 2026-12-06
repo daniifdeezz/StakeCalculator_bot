@@ -145,3 +145,43 @@ def test_web_tab(fresh_db, monkeypatch):
     r = c.post("/api/doubts/answer", headers={"X-BT": "1"},
                json={"kind": "oddshub", "bet_id": bid, "other_id": twin, "same": True}).json()
     assert r["saved"] == 1 and r["doubts"] == []
+
+
+GERMANY = ('2026-12-03T11:14:44.475Z,Football,"International - International Friendly Games, Women",Germany v Peru,'
+           'Totals,over,4.5,Betfair ES,2.35,0.84,won,1.13,1.615,45.51\n')
+BETFAIR_GERMANY = """BETTRACKER_CASA: Betfair
+
+Ganada
+Simple @ 2.35
+Más 4,5 Goles
+Cantidad apostada
+5,04 €
+Devoluciones
+11,84 €
+Germany (W) - Peru (W)
+ID de Apuesta
+O/14203801/0002790
+Realizada
+3 de diciembre de 2026 a las 12:14
+Asentadas
+4 de diciembre de 2026 a las 23:26
+"""
+
+
+def test_betfair_placed_date_is_the_printed_one(fresh_db, monkeypatch):
+    """The reader took Betfair's "Asentadas" (settled, 4/12 23:26) for when the
+    bet was placed: the page's "Realizada" (3/12 12:14) wins, and the bet
+    meets its OddsHub row."""
+    from tests.test_flow import fake_extract
+    service.import_oddshub(UID, HEAD + GERMANY)
+    assert service.printed_placed(BETFAIR_GERMANY) == {"O/14203801/0002790": "2026-12-03 12:14"}
+    read = raw_bet(placed_at="2026-12-04 23:26", event="Germany (W) vs Peru (W)", home="Germany (W)", away="Peru (W)",
+                   market_raw="Total de goles - Más/menos de 4,5", market_type="TOTAL", selection="Más 4,5 Goles",
+                   team_side="over", line=4.5, home_handicap=None, odds=2.35, stake=5.04, status="won", payout=11.84,
+                   ticket_id="O/14203801/0002790", bookmaker="Betfair")
+    monkeypatch.setattr(service, "extract", fake_extract([read]))
+    asyncio.run(service.ingest(UID, text=BETFAIR_GERMANY))
+    # with the right date it is its OddsHub row: no draft left waiting
+    rows = db.bets_where(UID, "1=1")
+    assert len(rows) == 1 and rows[0]["placed_at"] == "2026-12-03 12:14" and rows[0]["bookmaker"] == "Betfair"
+    assert db.bets_where(UID, "state='draft'") == []

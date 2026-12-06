@@ -200,12 +200,37 @@ def keep_unread(user_id, text):
     return ids
 
 
+MONTHS_ES = {m: i for i, m in enumerate(("enero febrero marzo abril mayo junio julio agosto septiembre octubre "
+                                           "noviembre diciembre").split(), 1)}
+MONTHS_ES["setiembre"] = 9
+PLACED_RX = re.compile(r"(?:ID\s+de\s+apuesta|Ref(?:erencia)?)\s*[.:]?\s*\n?\s*([A-Z0-9][A-Z0-9/ ]{5,40}?)\s*\n\s*"
+                       r"Realizada\s*:?\s*\n?\s*(\d{1,2})\s+de\s+([a-záéíóú]+)\s+de\s+(\d{4})"
+                       r"(?:\s*(?:a\s+las|,)?\s*(\d{1,2}):(\d{2}))?", re.I)
+
+
+def printed_placed(text):
+    """{reference: 'YYYY-MM-DD HH:MM'} from a copied history that prints when
+    each bet was placed after its reference (Betfair: "ID de Apuesta" /
+    "O/14203801/0002813" / "Realizada" / "4 de diciembre de 2026 a las
+    20:14"). What the page says beats the reader, which may take the settled
+    date ("Asentadas") for it."""
+    out = {}
+    for m in PLACED_RX.finditer(text or ""):
+        month = MONTHS_ES.get(m.group(3).lower())
+        if not month:
+            continue
+        d = "%s-%02d-%02d" % (m.group(4), month, int(m.group(2)))
+        out[m.group(1).strip()] = d + (" %02d:%s" % (int(m.group(5)), m.group(6)) if m.group(5) else "")
+    return out
+
+
 def _store_read(user_id, raw, failed, since, source, text, images):
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     ask_hcap = {}                                      # bookmaker -> a bet: how is its handicap?
     srcs = [r.get("_src") for r in raw]
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
+    placed = printed_placed(text)
     for b, r in zip(cleaned, raw):
         # the extension says where it copied from; failing that, the shape of
         # the reference does ("O/14203801/0002512" is Betfair's)
@@ -214,6 +239,12 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             # written as it is placed: its bet date is now (a settled one without a
             # date is more likely the result of one written before: left to match it)
             b["placed_at"] = now_local().strftime("%Y-%m-%d %H:%M")
+            b["review_reasons"] = "; ".join(_drop_reasons(b, *DATE_REASONS))
+            b["needs_review"] = 1 if b["review_reasons"] else 0
+            b["dedup_key"] = dedup_key(b)
+        when = placed.get(next((k for k in placed if b["ticket_id"] and db.same_ticket(k, b["ticket_id"])), None))
+        if when and when != b["placed_at"]:
+            b["placed_at"] = when                      # as the page prints it, not as the reader took it
             b["review_reasons"] = "; ".join(_drop_reasons(b, *DATE_REASONS))
             b["needs_review"] = 1 if b["review_reasons"] else 0
             b["dedup_key"] = dedup_key(b)
