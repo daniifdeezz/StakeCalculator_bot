@@ -12,7 +12,9 @@
 (() => {
   if (window.__ohRegBanners) return;
   window.__ohRegBanners = true;
-  const REG_SEL = ['.regulatory-header-block', '.top-rg-banner'];  // Betfair's, PokerStars' top bars
+  // Betfair's, PokerStars' top bars; 888sport's rotating notice (three
+  // messages taking turns in one box)
+  const REG_SEL = ['.regulatory-header-block', '.top-rg-banner', '.uc-gambling-warning', '[data-testid="gambling-warning"]'];
   // Sofascore's pop-up is an image under the title "Juego más seguro".
   // The texts of the DGOJ resolution of 18/09/2026 (BOE 6/10/2026, in force
   // from 5/12/2026) and the older ones.
@@ -80,11 +82,12 @@
   function blockFor(start) {
     let el = start;
     while (el.parentElement && el.parentElement !== document.body &&
-      restOf(el.parentElement) - restOf(el) <= 15 && textOf(el.parentElement).length <= 300 &&
+      restOf(el.parentElement) - restOf(el) <= 15 &&
+      (textOf(el.parentElement).length <= 300 || restOf(el.parentElement) <= 15) && // several notices taking turns
       !richOutside(el.parentElement, el) && !hasLogin(el.parentElement, el)) el = el.parentElement;
     if (el !== start && hasLogin(el, null)) el = start;
     const own = textOf(el).length;
-    if (own > 300 || el === document.body || el === document.documentElement) return null;
+    if ((own > 300 && restOf(el) > 15) || el === document.body || el === document.documentElement) return null;
     // A floating layer around it (pop-up) whose only other text is "Cerrar", "4"…
     for (let a = el.parentElement, i = 0; a && a !== document.body && i < 8; a = a.parentElement, i++) {
       if (isPopup(a) && textOf(a).length - own <= 40 && !a.querySelector('nav,input,[role=navigation]') && !hasLogin(a, el)) { el = a; break; }
