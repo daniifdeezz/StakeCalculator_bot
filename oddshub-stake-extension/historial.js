@@ -418,6 +418,46 @@
   // slow part). Clicked bottom-up, so a card opening never moves the ones
   // still to click.
   const BATCH = 8;
+
+  // Sites where only one bet opens at a time (Luckia, PokerStars): opening
+  // one closes the last, or its details come up in a window over the page
+  // that must be closed first. There each bet is opened, its text copied at
+  // once, and closed again before the next.
+  const DIALOG_SEL = '[role="dialog"],[aria-modal="true"],dialog[open],[class*="modal" i],[class*="dialog" i],' +
+    '[class*="drawer" i],[class*="popup" i],[class*="overlay" i],[class*="sheet" i],[class*="detail" i]';
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 120 && r.height > 80 && getComputedStyle(el).visibility !== "hidden"; };
+  function dialogs() {
+    return [...document.querySelectorAll(DIALOG_SEL)].filter((el) => el !== panelHost && !panelHost.contains(el) && shown(el));
+  }
+  // a window that came up (or changed) since `before`, with a bet in it
+  function newDialog(before, card) {
+    const fresh = dialogs().filter((d) => !d.contains(card) && !card.contains(d)
+      && (!before.has(d) || before.get(d) !== (d.innerText || "").length));
+    const withBet = fresh.filter((d) => MONEYISH.test(d.innerText || "") && (d.innerText || "").length < 8000);
+    return withBet.sort((a, b) => (b.innerText || "").length - (a.innerText || "").length)[0] || null;
+  }
+  const dialogSnapshot = () => new Map(dialogs().map((d) => [d, (d.innerText || "").length]));
+  const CLOSE_RE = /^\s*(×|✕|✖|x|cerrar|close|volver|atr[aá]s|back|ok|aceptar)\s*$/i;
+  function closeButton(d) {
+    const els = [...d.querySelectorAll('button,[role="button"],a,span,i,svg')];
+    return els.find((el) => /cerrar|close|volver|back/i.test(el.getAttribute("aria-label") || el.getAttribute("title") || ""))
+      || els.find((el) => CLOSE_RE.test(el.innerText || el.textContent || ""))
+      || els.find((el) => /close|cerrar|dismiss/i.test(String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className)));
+  }
+  async function closeDialog(d, trusted) {
+    for (let k = 0; k < 2 && d.isConnected && shown(d); k++) {
+      const b = closeButton(d);
+      if (b && k === 0) { if (trusted) await trustedClick(b); else synthClick(b); }
+      else {
+        for (const t of [document.activeElement || document.body, d, document]) {
+          t.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+        }
+      }
+      for (let w = 0; w < 15 && d.isConnected && shown(d); w++) await sleep(100);
+    }
+    return !(d.isConnected && shown(d));
+  }
+
   async function harvest(sig, start, count, t0, known = null) {
     let last = start + count - 1;
     const mode = await storageGet("click2:" + host);           // what worked here last time
@@ -428,6 +468,9 @@
     logLine("inicio: nº " + start + "–" + last + " · clics guardados: " + (mode || "ninguno") + " · botón enseñado: " + (sig ? sig.tag + "." + sig.classes.join(".") : "no"));
     const tried = new Map();            // key -> tries
     const lens = new Map();             // key -> card text length while closed (taught toggles)
+    const got = new Map();              // key -> its text, copied while it was open (one-at-a-time sites)
+    let one = (await storageGet("one:" + host)) === true;
+    if (one) logLine("esta web abre las apuestas de una en una: copio cada una al abrirla");
     let probes = 0, idle = 0, lastLen = document.body.innerText.length, stuck = 0, mostItems = 0;
     // room below the last bet, so the last ones can also scroll up to the
     // middle of the screen (clear of a bet slip bar or our own panel)
@@ -459,8 +502,8 @@
           // opened from the top down: each bet, once open, is new, updated or copied already
           for (; walkAt < Math.min(items.length, last); walkAt++) {
             const it = items[walkAt];
-            if (!it.open && (tried.get(it.key) || 0) < 2) break;
-            const t = it.card.innerText || "";
+            if (!it.open && !got.has(it.key) && (tried.get(it.key) || 0) < 2) break;
+            const t = got.get(it.key) || it.card.innerText || "";
             const d = walk(cardKey(t), !PENDING_RE.test(t));
             res.decide.set(it.key, d);
             if (d === "stop") {
@@ -472,9 +515,56 @@
           }
         }
         const range = items.slice(start - 1, last);
-        const batch = range.filter((it) => !it.open && (tried.get(it.key) || 0) < 2).slice(0, BATCH);
-        res.opened = range.filter((it) => it.open).length;
+        const batch = range.filter((it) => !it.open && !got.has(it.key) && (tried.get(it.key) || 0) < 2).slice(0, one ? 1 : BATCH);
+        res.opened = range.filter((it) => it.open || got.has(it.key)).length;
+        if (one) {
+          // the open one (if the site leaves it open): copied now
+          for (const it of range) if (it.open && !got.has(it.key)) got.set(it.key, it.card.innerText || "");
+        }
+        if (one && batch.length) {
+          const it = batch[0], n = items.indexOf(it) + 1;
+          msg("Copiando nº " + n + " (una a una) · " + res.opened + " de " + (known ? "las nuevas" : count) + " copiadas");
+          tried.set(it.key, (tried.get(it.key) || 0) + 1);
+          lens.set(it.key, (it.card.innerText || "").length);
+          const before = dialogSnapshot();
+          if (res.trusted) await trustedClick(it.el); else synthClick(it.el);
+          // open in place (the card grows) or in a window over the page
+          let dlg = null, cur = it;
+          const deadline = Date.now() + (res.trusted ? 5000 : 3000);
+          while (Date.now() < deadline && !state.stop) {
+            await sleep(120);
+            if (!cur.el.isConnected) cur = scan(sig, lens).find((x) => x.key === it.key) || cur;
+            if (cur.el.isConnected && isOpen(cur.el, sig, cur.card, lens.get(it.key) || 0)
+                && (cur.card.innerText || "").length > (lens.get(it.key) || 0) + 20) break;
+            dlg = newDialog(before, cur.card);
+            if (dlg) { await sleep(400); break; }        // its details may still be loading
+          }
+          if (dlg) {
+            got.set(it.key, (cur.card.innerText || "").trim() + "\n" + (dlg.innerText || "").trim());
+            const closed = await closeDialog(dlg, res.trusted);
+            logLine("nº " + n + ": detalles en una ventana (" + (dlg.innerText || "").length + " car.)" + (closed ? ", cerrada" : ", NO se cierra"));
+            if (!closed) { res.error = "no sé cerrar la ventana de la apuesta nº " + n; break; }
+          } else if (cur.el.isConnected && (cur.card.innerText || "").length > (lens.get(it.key) || 0) + 20) {
+            got.set(it.key, cur.card.innerText || "");
+            if (isOpen(cur.el, sig, cur.card, lens.get(it.key) || 0)) {     // closed again before the next
+              if (res.trusted) await trustedClick(cur.el); else synthClick(cur.el);
+              for (let w = 0; w < 12 && isOpen(cur.el, sig, cur.card, lens.get(it.key) || 0); w++) await sleep(100);
+            }
+            logLine("nº " + n + ": abierta en su sitio, copiada y cerrada");
+          } else {
+            logLine("nº " + n + ": no se abre" + (res.trusted ? "" : " (clic simulado)"));
+            if (!res.trusted && ++probes >= 2 && !got.size) {
+              res.trusted = true;
+              tried.clear();
+              logLine("los clics simulados no abren nada: paso a clics reales");
+              msg("Esta web no hace caso a los clics simulados: paso a clics reales (Brave avisará de la depuración)…");
+            }
+          }
+          if (got.has(it.key) && !mode) storageSet("click2:" + host, res.trusted ? "trusted" : "script");
+          continue;
+        }
         if (batch.length) {
+          const before = dialogSnapshot();
           const n = items.indexOf(batch[0]) + 1;
           msg("Abriendo nº " + n + "–" + (n + batch.length - 1) + " · " + res.opened + " de " + (known ? "las nuevas" : count) + " abiertas");
           for (const it of batch) {
@@ -488,6 +578,18 @@
             else { synthClick(it.el); clicked.push(it); }    // no scrolling for script clicks
           }
           const ok = clicked.length ? await waitOpen(clicked, res.trusted ? 4000 : 1500) : 0;
+          const dlg = clicked.length ? newDialog(before, clicked[0].card) : null;
+          const stillOpen = clicked.filter((it) => it.el.isConnected && isOpen(it.el, sig, it.card, lens.get(it.key) || 0)).length;
+          if (dlg || (clicked.length >= 2 && ok >= 1 && stillOpen <= 1)) {
+            if (dlg) await closeDialog(dlg, res.trusted);
+            one = true;
+            if (dlg) storageSet("one:" + host, true);   // a window: always so here (one closing the other is checked each run)
+            tried.clear();
+            logLine("solo se abre una a la vez (" + (dlg ? "en una ventana" : "abrir una cierra la otra") + "): paso a una a una");
+            msg("Esta web abre las apuestas de una en una: las copio así (va más despacio)…");
+            if (ok && !mode) storageSet("click2:" + host, res.trusted ? "trusted" : "script");
+            continue;
+          }
           if (ok && sig && !sig.classes.length && sig.text && !sig.openText) {
             // what the taught control says once its bet is open
             for (const it of clicked) {
@@ -557,11 +659,12 @@
       range = range.filter((it) => res.decide.get(it.key) !== "skip");
     }
     res.done = range.length;
-    res.opened = range.filter((it) => it.open).length;
+    res.opened = range.filter((it) => it.open || got.has(it.key)).length;
     const texts = [], seenTexts = new Set();
     res.entries = [];
     for (const it of range) {
-      const t = (it.card.innerText || "").replace(/\n{3,}/g, "\n\n").trim();
+      const now = it.card.innerText || "", kept = got.get(it.key) || "";
+      const t = (kept.length > now.length ? kept : now).replace(/\n{3,}/g, "\n\n").trim();
       res.entries.push({ key: cardKey(t), settled: !PENDING_RE.test(t) });
       // the same card drawn several times (Betfair repeats its toggle): once.
       // Identical cards WITHOUT a reference may be twin bets: kept.

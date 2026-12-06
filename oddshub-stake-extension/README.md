@@ -361,6 +361,11 @@ aquella). Abre **Mis apuestas** en la casa y pulsa el icono:
   más reciente) → **Empezar**. Despliega cada apuesta y copia su texto.
   «🔢 Numerar» pone el número a cada una; si el desplegable es una flecha,
   «🎯 Enseñar el botón de desplegar» y pulsas en el de una apuesta.
+  En casas donde solo se abre una apuesta a la vez (Luckia, PokerStars:
+  abrir una cierra la anterior, o sale en una ventana que hay que cerrar) lo
+  nota solo y va **una a una**: la abre, copia su texto, la cierra (la
+  ventana con su «×»/«Cerrar» o Escape) y pasa a la siguiente. Más lento,
+  pero completo; con ventana se acuerda para esa casa.
 - **Winamax: pasar páginas** — «Cuántas páginas» → **Pasar páginas y
   copiar**, desde la página en la que estés. Si no encuentra el botón,
   «🎯 Enseñar el botón «página siguiente»».

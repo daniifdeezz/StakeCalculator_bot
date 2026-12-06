@@ -187,11 +187,19 @@
     const ofEvent = (list) => (key ? list.filter((s) => s.eventKey === key) : list);
     // The selection of the event OddsHub linked to; if the link had no id,
     // the one whose odds are closest to OddsHub's price.
-    const pool = ofEvent(fresh);
+    let pool = ofEvent(fresh);
     if (!pool.length) {
       const left = ofEvent(sels);
-      if (left.length) return { leftover: left[0].event || 'selección sin nombre' };
-      return { mismatch: sels.map((s) => s.event + ' @ ' + s.odds).join(' | ') };
+      if (!left.length) return { mismatch: sels.map((s) => s.event + ' @ ' + s.odds).join(' | ') };
+      // Already there when the page loaded: many casas put the link's bet in
+      // the slip at once, before the first look. Of the link's own event (the
+      // slip says so) with odds near OddsHub's, or (no event in the slip, as
+      // Betfair) the only bet there at OddsHub's odds: it is this bet. Only
+      // an older bet on another price stays a leftover.
+      const near = (s, tol) => p.price && Math.abs(s.odds - p.price) / p.price <= tol;
+      const same = key ? left.filter((s) => near(s, 0.15)) : (sels.length === 1 ? left.filter((s) => near(s, 0.05)) : []);
+      if (!same.length) return { leftover: left[0].event || 'selección sin nombre' };
+      pool = same;
     }
     const best = p.price
       ? pool.reduce((a, b) => (Math.abs(b.odds - p.price) < Math.abs(a.odds - p.price) ? b : a))
