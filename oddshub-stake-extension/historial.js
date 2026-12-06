@@ -300,7 +300,8 @@
   // Every bet on the page, top to bottom: { el, card, key, open }.
   function scan(sig, lens) {
     if (SITE && document.querySelector(SITE.cards)) {
-      return [...document.querySelectorAll(SITE.cards)].map((card) => ({ el: SITE.target(card), card, key: SITE.key(card), open: false }));
+      return [...document.querySelectorAll(SITE.cards)].filter((card) => card.getClientRects().length > 0)
+        .map((card) => ({ el: SITE.target(card), card, key: SITE.key(card), open: false }));
     }
     let els = byText(CLOSED).concat(byText(OPENED));
     if (!els.length && sig) els = bySignature(sig);
@@ -1067,10 +1068,21 @@
           break;
         }
         if (next.__btPage) pageHint = next.__btPage;
+        logLine("paso de página: pulso «" + ((next.innerText || next.getAttribute("aria-label") || "").trim().slice(0, 20)) + "»"
+                + (next.__btPage ? " (la " + next.__btPage + ")" : ""));
         next.click();
         if (!(await waitChange(before, 5000))) {
           if (!(await realClick(next)) || !(await waitChange(before, 8000))) { reason = "la página no cambió al pasar: puede que fuera la última"; break; }
         }
+        // the list may hide while the next page loads: wait for its bets, the
+        // new ones (another first one, or more of them after "Ver más")
+        let fresh = false;
+        for (let w = 0; w < 60 && !state.stop; w++) {
+          const l = scan(sig);
+          if (l.length && (l[0].key !== prev.first || l.length > prev.n)) { fresh = true; break; }
+          await sleep(200);
+        }
+        logLine(fresh ? "página nueva con " + scan(sig).length + " apuestas" : "tras pasar, siguen las mismas apuestas");
         window.scrollTo(0, 0);
       }
       try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {}
