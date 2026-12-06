@@ -357,7 +357,7 @@ aquella). Abre **Mis apuestas** en la casa y pulsa el icono:
   y desde ahí se acuerda. Bajo el botón pone la fecha de la última copia en
   esa casa, con «olvidar» para empezar de cero. Si una apuesta se cuela dos
   veces no pasa nada: el tracker no la duplica.
-- **Betfair: desplegar apuestas** — «Desde la nº» y «Cuántas» (la nº 1 es la
+- **Abrir apuestas una a una (Betfair, Luckia, PokerStars, Retabet…)** — «Desde la nº» y «Cuántas» (la nº 1 es la
   más reciente) → **Empezar**. Despliega cada apuesta y copia su texto.
   «🔢 Numerar» pone el número a cada una; si el desplegable es una flecha,
   «🎯 Enseñar el botón de desplegar» y pulsas en el de una apuesta.
@@ -366,7 +366,7 @@ aquella). Abre **Mis apuestas** en la casa y pulsa el icono:
   nota solo y va **una a una**: la abre, copia su texto, la cierra (la
   ventana con su «×»/«Cerrar» o Escape) y pasa a la siguiente. Más lento,
   pero completo; con ventana se acuerda para esa casa.
-- **Winamax: pasar páginas** — «Cuántas páginas» → **Pasar páginas y
+- **Pasar páginas (Winamax)** — «Cuántas páginas» → **Pasar páginas y
   copiar**, desde la página en la que estés. Si no encuentra el botón,
   «🎯 Enseñar el botón «página siguiente»».
 
