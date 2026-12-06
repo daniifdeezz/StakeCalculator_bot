@@ -87,25 +87,80 @@ def _in_euros(b, oh):
     return bool(b.get("oddshub_claimed")) and (b.get("stake") or 0) > 0 and (oh.get("stake") or 0) > 0
 
 
-def oddshub_unit(user_id):
-    """(euros per OddsHub unit, how): 'set' with /unidad, 'guess' from the
-    bets read from a bookmaker too (the median of euros / units, to 0.50 €),
-    or (None, None) when nothing tells."""
+def _median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def _half(v):
+    return max(0.5, int(v * 2 + 0.5) / 2)          # to 0.50 €, halves up
+
+
+def manual_steps(user_id):
+    """The unit's history given with /unidad: [(from 'YYYY-MM-DD[ HH:MM]' or
+    '' for the start, euros)], oldest first."""
+    import json
     v = db.setting(user_id, "oddshub_unit")
-    if v:
-        return float(v), "set"
-    ratios = sorted(b["stake"] / oh["stake"] for b, oh in _oh_rows(user_id) if _in_euros(b, oh))
-    if not ratios:
-        return None, None
-    mid = ratios[len(ratios) // 2] if len(ratios) % 2 else (ratios[len(ratios) // 2 - 1] + ratios[len(ratios) // 2]) / 2
-    return max(0.5, round(mid * 2) / 2), "guess"
+    if not v:
+        return []
+    try:
+        got = json.loads(v)
+    except ValueError:
+        return []
+    if isinstance(got, (int, float)):               # one value, as first stored
+        return [("", float(got))]
+    return sorted((str(f), float(x)) for f, x in got)
+
+
+def guessed_steps(user_id):
+    """The unit's history read from the bets that are in OddsHub and in a
+    bookmaker's history too (euros / units, to 0.50 €): a new value counts
+    from the first of 3 bets in a row that agree on it (a bet under the
+    bookmaker's limit, or one a bit off, changes nothing)."""
+    pts = sorted((_date(b), b["stake"] / oh["stake"]) for b, oh in _oh_rows(user_id) if _in_euros(b, oh))
+    if not pts:
+        return []
+    vals = [_half(r) for _, r in pts]
+    smooth = [_half(_median(vals[max(0, i - 2):i + 3])) for i in range(len(vals))]
+    steps = [("", smooth[0])]
+    for i in range(1, len(smooth)):
+        run = smooth[i:i + 3]
+        if smooth[i] != steps[-1][1] and len(run) == 3 and len(set(run)) == 1:
+            steps.append((pts[i][0], smooth[i]))
+    return steps
+
+
+def oddshub_steps(user_id):
+    """(steps, how): the unit's history, 'set' with /unidad or 'guess'."""
+    m = manual_steps(user_id)
+    if m:
+        return m, "set"
+    g = guessed_steps(user_id)
+    return (g, "guess") if g else ([], None)
+
+
+def unit_at(steps, date):
+    """Euros per unit on `date` (the step in force then; before the first, the first)."""
+    v = steps[0][1] if steps else None
+    for f, x in steps:
+        if not f or f <= (date or ""):
+            v = x
+    return v
+
+
+def oddshub_unit(user_id):
+    """(the unit's euros now, how), or (None, None) when nothing tells."""
+    steps, how = oddshub_steps(user_id)
+    return (steps[-1][1], how) if steps else (None, None)
 
 
 def oddshub_units(user_id, unit=None):
     """OddsHub's settled bets, one per export row, with EV, fair odds, CLV and
     profile. Stake and profit as the export has them (units), or in euros
-    with `unit` (euros per unit): a bet also read from a bookmaker keeps what
-    it really staked and won there."""
+    with `unit` (euros per unit, or its history as steps, each bet at the
+    unit of its day): a bet also read from a bookmaker keeps what it really
+    staked and won there."""
     out = []
     for b, oh in _oh_rows(user_id):
         if oh.get("status") in (None, "pending") or oh.get("profit") is None:
@@ -117,7 +172,8 @@ def oddshub_units(user_id, unit=None):
                 k = b["stake"] / oh["stake"]
                 stake, profit = b["stake"], real if real is not None else profit * k
             else:
-                stake, profit = stake * unit, profit * unit
+                k = unit_at(unit, _date(b)) if isinstance(unit, list) else unit
+                stake, profit = stake * k, profit * k
         out.append({"tipster_id": None, "book": b.get("bookmaker") or "", "sport": b.get("sport") or "",
                     "date": _date(b), "odds": oh.get("odds") or b.get("odds") or 0.0,
                     "stake": stake, "profit": profit,

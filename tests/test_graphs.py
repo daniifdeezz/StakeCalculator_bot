@@ -139,7 +139,7 @@ def test_oddshub_in_euros(fresh_db):
     euros = stats.oddshub_units(1, 10.0)
     assert [e["stake"] for e in euros] == [u["stake"] * 10 for u in units]
     assert [e["profit"] for e in euros] == pytest.approx([u["profit"] * 10 for u in units])
-    assert stats_view._oh_name(1) == "OddsHub · 1u = 10,00 €"
+    assert stats_view._oh_name(1) == "OddsHub · 1u = 10 €"
     db.set_setting(1, "oddshub_unit", None)
     # bets read from the bookmaker: 25 € for 2u, 12 € for 1u, 13 € for 1u -> 12.50 €/u
     rows = db.bets_where(1, "oh IS NOT NULL")
@@ -154,3 +154,71 @@ def test_oddshub_in_euros(fresh_db):
     b0 = db.get_bet(1, rows[0]["id"])
     from app.betlogic import realized_profit
     assert got["profit"] == pytest.approx(realized_profit(b0) if b0["status"] != "pending" else one["profit"] * 12.5)
+
+
+def _claimed(n_units_euros):
+    """Bets in OddsHub and a bookmaker's history: [(date, units, euros)]."""
+    import json
+    for i, (date, u, e) in enumerate(n_units_euros):
+        bid = db.insert_bet(1, db.new_batch(1, "t"), dict(raw_bet(event="T%d vs U" % i, placed_at=date,
+                                                                 stake=e, status="won", payout=e * 2)))
+        db.update_bet(1, bid, state="oddshub", oddshub_claimed=1,
+                      oh=json.dumps({"stake": u, "profit": u, "odds": 2.0, "status": "won"}))
+
+
+def test_unit_going_up_is_read_from_the_bets(fresh_db):
+    from app.betlogic import clean_extracted  # noqa: F401
+    rows = [("2026-10-%02d 20:00" % d, 1.0, 10.0) for d in range(1, 8)]
+    rows.insert(3, ("2026-10-03 21:00", 1.0, 6.0))                        # under the bookmaker's limit
+    rows += [("2026-11-%02d 20:00" % d, 2.0, 30.0) for d in range(1, 6)]   # 15 €/u from November
+    _claimed(rows)
+    steps, how = stats.oddshub_steps(1)
+    assert how == "guess" and steps == [("", 10.0), ("2026-11-01 20:00", 15.0)]
+    assert stats.unit_at(steps, "2026-10-20") == 10.0 and stats.unit_at(steps, "2026-11-02") == 15.0
+    assert stats.unit_at(steps, "2026-09-01") == 10.0
+    assert stats_view._oh_name(1) == "OddsHub · 1u = 10 € → 15 € (calculado)"
+    assert stats_view._marks(1, stats_view.ODDSHUB) == [("2026-11-01 20:00", "1u = 15 €")]
+
+
+def test_csv_only_bets_take_the_unit_of_their_day(fresh_db):
+    import json
+    for i, date in enumerate(["2026-10-10 20:00", "2026-11-25 20:00"]):
+        bid = db.insert_bet(1, db.new_batch(1, "t"), dict(raw_bet(event="V%d vs W" % i, placed_at=date, stake=2.0)))
+        db.update_bet(1, bid, state="oddshub",
+                      oh=json.dumps({"stake": 2.0, "profit": -2.0, "odds": 2.0, "status": "lost"}))
+    steps = [("", 10.0), ("2026-11-20", 20.0)]
+    got = stats.oddshub_units(1, steps)
+    assert [(u["stake"], u["profit"]) for u in got] == [(20.0, -20.0), (40.0, -40.0)]
+
+
+class Msg:
+    def __init__(self):
+        self.from_user = type("U", (), {"id": 1})()
+        self.text = []
+
+    async def reply_text(self, text, **kw):
+        self.text.append(text)
+
+
+def _unit(*args):
+    msg = Msg()
+    upd = type("Up", (), {"message": msg})()
+    ctx = type("C", (), {"args": list(args)})()
+    asyncio.run(stats_view.cmd_unit(upd, ctx))
+    return msg.text[-1]
+
+
+def test_unit_command(fresh_db):
+    assert "No sé cuánto" in _unit()
+    assert "Primero dime" in _unit("15", "desde", "20/11/2026")
+    assert "al principio: 1u = <b>10 €</b>" in _unit("10")
+    out = _unit("15", "desde", "20/11/2026")
+    assert "desde el 20/11/2026: 1u = <b>15 €</b>" in out
+    _unit("12,5", "01/11/2026")
+    assert stats.oddshub_steps(1) == ([("", 10.0), ("2026-11-01", 12.5), ("2026-11-20", 15.0)], "set")
+    assert "No tengo" in _unit("quitar", "02/11/2026")
+    _unit("quitar", "01/11/2026")
+    assert stats.oddshub_steps(1)[0] == [("", 10.0), ("2026-11-20", 15.0)]
+    assert "Uso" in _unit("mucho")
+    _unit("auto")
+    assert stats.oddshub_steps(1) == ([], None)

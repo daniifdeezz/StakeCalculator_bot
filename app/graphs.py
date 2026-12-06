@@ -78,9 +78,10 @@ def _won(u):
     return _pnl(u) > MONEY_EPS
 
 
-def build(settled, which="all", tipsters=None, unit="€"):
+def build(settled, which="all", tipsters=None, unit="€", marks=()):
     """PNG BytesIOs (each named '<kind>.png') for `which`, or (None, reason).
-    Units carrying `ev` / `fair` / `profile` (OddsHub's) get the EV panels."""
+    Units carrying `ev` / `fair` / `profile` (OddsHub's) get the EV panels.
+    marks: [('YYYY-MM-DD[ HH:MM]', label)] drawn on the cumulative profit (the unit going up)."""
     dated = sorted([u for u in settled if ts(u)], key=ts)
     if len(dated) < 2:
         return None, "no_dates"
@@ -163,6 +164,11 @@ def build(settled, which="all", tipsters=None, unit="€"):
             ax1.axhline(0, color=GREY, linewidth=0.8, linestyle="--")
             ax1.fill_between(xs, cum, 0, where=[c >= 0 for c in cum], color=GREEN, alpha=0.12)
             ax1.fill_between(xs, cum, 0, where=[c < 0 for c in cum], color=RED, alpha=0.12)
+            for when, text in marks:
+                at = ts({"date": when})
+                if at and xs[0] <= at <= xs[-1]:
+                    ax1.axvline(at, color=GREY, linewidth=0.9, linestyle=":")
+                    ax1.text(at, ax1.get_ylim()[1], " " + text, fontsize=8, color=NAVY, va="top")
             ax1.set_title("Beneficio acumulado  (%d apuestas resueltas)" % len(dated),
                           color=NAVY, fontweight="bold")
             ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))

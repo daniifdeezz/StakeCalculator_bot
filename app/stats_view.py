@@ -121,16 +121,31 @@ ODDSHUB = -1                                       # the "tipster" of the OddsHu
 
 def _units(user_id, tid):
     if tid == ODDSHUB:
-        return stats.oddshub_units(user_id, stats.oddshub_unit(user_id)[0])
+        return stats.oddshub_units(user_id, stats.oddshub_steps(user_id)[0] or None)
     settled, _ = stats.units(user_id)
     return [u for u in settled if u["tipster_id"] == tid] if tid else settled
 
 
+def _euros(v):
+    return ("%.2f" % v).rstrip("0").rstrip(".").replace(".", ",") + " €"
+
+
+def _day(f):
+    return "%s/%s/%s" % (f[8:10], f[5:7], f[:4]) if len(f) >= 10 else f
+
+
 def _oh_name(user_id):
-    unit, how = stats.oddshub_unit(user_id)
-    if not unit:
+    steps, how = stats.oddshub_steps(user_id)
+    if not steps:
         return "OddsHub (unidades: dime cuánto es 1u con /unidad)"
-    return "OddsHub · 1u = %s%s" % (money(unit), "" if how == "set" else " (calculado)")
+    return "OddsHub · 1u = %s%s" % (" → ".join(_euros(x) for _, x in steps), "" if how == "set" else " (calculado)")
+
+
+def _marks(user_id, tid):
+    if tid != ODDSHUB:
+        return ()
+    steps = stats.oddshub_steps(user_id)[0]
+    return [(f, "1u = " + _euros(x)) for f, x in steps[1:]]
 
 
 def _scope(user_id, tid, period):
@@ -184,7 +199,8 @@ async def send_graphs(bot, chat_id, user_id, tid, which="all", period="all"):
         return
     tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     bufs, err = graphs.build(settled, which, tips,
-                             unit="u" if tid == ODDSHUB and not stats.oddshub_unit(user_id)[0] else "€")
+                             unit="u" if tid == ODDSHUB and not stats.oddshub_unit(user_id)[0] else "€",
+                             marks=_marks(user_id, tid))
     if not bufs:
         msg = ("Ninguna apuesta tiene CLV todavía (llega con las exportaciones de OddsHub)." if err == "no_clv"
                else "Tus apuestas resueltas no tienen fechas que se puedan dibujar." if err == "no_dates"
@@ -242,31 +258,74 @@ async def cmd_graphs(update: Update, context: ContextTypes.DEFAULT_TYPE):
                          parse_mode=ParseMode.HTML, reply_markup=graphs_menu(tid or 0, period))
 
 
+UNIT_USE = ("Uso:\n<code>/unidad 10</code> · 1u = 10 € siempre\n"
+            "<code>/unidad 15 desde 20/11</code> · subió a 15 € el 20/11 (las de antes, a lo de antes)\n"
+            "<code>/unidad quitar 20/11</code> · quita esa subida\n"
+            "<code>/unidad auto</code> · que lo calcule yo con las apuestas leídas también de la casa")
+
+
+def _unit_args(text):
+    """'15 desde 20/11' -> (15.0, '2026-11-20'); '10' -> (10.0, ''); else (None, None)."""
+    import re
+    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(?:€|e|eur|euros?)?(?:\s+(?:desde|el|a\s+partir\s+del?)?\s*(.+))?",
+                     text.strip(), re.I)
+    if not m:
+        return None, None
+    v = float(m.group(1).replace(",", "."))
+    if not 0 < v < 100000:
+        return None, None
+    if not m.group(2):
+        return v, ""
+    from .bot import parse_user_date
+    when = parse_user_date(m.group(2))
+    return (v, when) if when else (None, None)
+
+
 async def cmd_unit(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/unidad [euros]: what one OddsHub unit is in euros, for its graphs."""
+    """/unidad [euros [desde fecha]]: what one OddsHub unit was in euros, and
+    when it went up, for its graphs."""
+    import json
     msg, uid = update.message, update.message.from_user.id
-    arg = " ".join(context.args or []).strip().replace("€", "").replace(",", ".").strip().lower()
-    if arg in ("auto", "calcular", "borrar"):
+    arg = " ".join(context.args or []).strip()
+    low = arg.lower()
+    if low in ("auto", "calcular", "borrar"):
         db.set_setting(uid, "oddshub_unit", None)
-    elif arg:
-        try:
-            v = float(arg)
-            assert 0 < v < 100000
-        except (ValueError, AssertionError):
-            await msg.reply_text("Uso: /unidad 10  (1 unidad de OddsHub = 10 €)")
+    elif low.startswith("quitar"):
+        from .bot import parse_user_date
+        when = parse_user_date(arg[6:].strip()) if arg[6:].strip() else ""
+        steps = stats.manual_steps(uid)
+        keep = [s for s in steps if not (s[0] and when and s[0][:10] == when[:10])]
+        if not when or len(keep) == len(steps):
+            await msg.reply_text("No tengo ninguna subida ese día.\n\n" + UNIT_USE, parse_mode=ParseMode.HTML)
             return
-        db.set_setting(uid, "oddshub_unit", v)
-    unit, how = stats.oddshub_unit(uid)
-    if not unit:
+        db.set_setting(uid, "oddshub_unit", json.dumps(keep))
+    elif arg:
+        v, when = _unit_args(arg)
+        if v is None:
+            await msg.reply_text(UNIT_USE, parse_mode=ParseMode.HTML)
+            return
+        if not when:
+            steps = [("", v)]
+        else:
+            steps = stats.manual_steps(uid) or stats.guessed_steps(uid)
+            if not steps:
+                await msg.reply_text("Primero dime cuánto era al principio: <code>/unidad 10</code>, y luego la "
+                                     "subida.", parse_mode=ParseMode.HTML)
+                return
+            steps = [s for s in steps if s[0][:10] != when[:10]] + [(when, v)]
+        db.set_setting(uid, "oddshub_unit", json.dumps(sorted(steps)))
+    steps, how = stats.oddshub_steps(uid)
+    if not steps:
         text = ("No sé cuánto es tu unidad de OddsHub: dímelo con <code>/unidad 10</code> (si 1u = 10 €). "
-                "Mientras, sus gráficas van en unidades.")
-    elif how == "set":
-        text = ("1 unidad de OddsHub = <b>%s</b>. Las gráficas de OddsHub van en euros; las apuestas que leí "
-                "también de la casa, con lo que apostaste allí. <code>/unidad auto</code> para que lo calcule yo."
-                % money(unit))
+                "Mientras, sus gráficas van en unidades.\n\n" + UNIT_USE)
     else:
-        text = ("1 unidad de OddsHub = <b>%s</b>, calculado con las apuestas que leí también de la casa. "
-                "Si no es eso, dímelo: <code>/unidad 10</code>." % money(unit))
+        lines = ["<b>Tu unidad de OddsHub</b> (%s)" % ("la que me dijiste" if how == "set"
+                                                       else "calculada con las apuestas leídas también de la casa")]
+        for f, x in steps:
+            lines.append("• %s: 1u = <b>%s</b>" % ("desde el %s" % _day(f) if f else "al principio", _euros(x)))
+        lines.append("\nCada apuesta va en euros con la unidad de su día; las leídas también de la casa, con lo "
+                     "que apostaste y ganaste allí.\n\n" + UNIT_USE)
+        text = "\n".join(lines)
     await msg.reply_text(text, parse_mode=ParseMode.HTML)
 
 
