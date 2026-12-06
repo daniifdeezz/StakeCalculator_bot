@@ -1125,8 +1125,15 @@ def parse_edit(text):
     """What you actually took, written your way -> (market, line, odds):
     'Over 229.5 @ 1.85' -> ('Over 229.5', 229.5, 1.85); 'Más de 2,5 1,90' ->
     ('Más de 2,5', 2.5, 1.9); 'Home win 1.70' -> ('Home win', None, 1.7);
-    'Real Madrid -1 2' -> ('Real Madrid -1', -1, 2.0); '1X 1.30' -> ('1X', None, 1.3)."""
+    'Real Madrid -1 2' -> ('Real Madrid -1', -1, 2.0); '1X 1.30' -> ('1X', None, 1.3);
+    'Emlak + 19.5' -> ('Emlak +19.5', 19.5, None)."""
     t = " ".join((text or "").split())
+    # "Emlak + 19.5" is the line +19.5 (not the odds 19.5); "Madrid - 1.5" too,
+    # when it is the only number and looks like a line
+    t = re.sub(r"(^|\s)\+\s+(?=\d)", r"\1+", t)
+    lone = re.fullmatch(r"(.*?\s)-\s+(\d+(?:[.,](?:0|00|25|5|50|75))?)", t)
+    if lone and not NUM.search(lone.group(1)):
+        t = lone.group(1) + "-" + lone.group(2)
     odds = None
     m = re.search(r"(?:@|\bcuota\b:?|\bx(?=\d+[.,]\d))\s*(\d+(?:[.,]\d+)?)", t, re.I)
     if m:

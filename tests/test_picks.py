@@ -1453,3 +1453,24 @@ def test_team_to_score_the_nth_goal(fresh_db):
                   market_type="OTHER", selection=sel, team_side=None, line=None, home_handicap=None,
                   placed_at="2026-12-05 14:58", odds=2.1, stake=5)
         assert picks.market_fit(o, db.get_pick(UID, pid)) is None, sel
+
+
+def test_edit_pick_sign_apart_is_the_line(fresh_db):
+    # "Emlak + 19.5" (a space after the sign) is the line +19.5, not the odds 19.5
+    assert picks.parse_edit("Emlak + 19.5") == ("Emlak +19.5", 19.5, None)
+    assert picks.parse_edit("Emlak + 19.5 @ 1.91") == ("Emlak +19.5", 19.5, 1.91)
+    assert picks.parse_edit("Madrid - 1.5") == ("Madrid -1.5", -1.5, None)
+    assert picks.parse_edit("Over 2.5 - 1.85") == ("Over 2.5", 2.5, 1.85)
+    text = ("🏀 Turkiye TKBSL Women\nBesiktas (W) vs Emlak Konut (W)\nAway spread from +21.00 to +16.00\n"
+            "starts in 25m")
+    read = {"home": "Besiktas (W)", "away": "Emlak Konut (W)", "market": "Away spread +16.0", "line": 16.0,
+            "odds": None, "sport": "Basketball", "date": None}
+    pid = pick("BetAlert", "Pinnacle 🏀 Late Prematch Hard", "2026-12-06 14:35", read=read, text=text)
+    p = picks.edit(UID, pid, "Emlak + 19.5")
+    assert p["market"] == "Emlak +19.5" and p["line"] == 19.5 and p["odds"] is None
+    # and a second bet when the line dropped again (+18.5) is the same pick's
+    b = draft(sport="Basketball", event="Besiktas JK Women vs Emlak Konut SK Women", home="Besiktas JK Women",
+              away="Emlak Konut SK Women", market_raw="Apuestas con hándicap", market_type="HANDICAP",
+              selection="Emlak Konut SK Women (+18.5)", team_side="away", line=18.5, home_handicap=-18.5,
+              placed_at="2026-12-06 14:38", odds=1.91)
+    assert sugg(b)["pick_id"] == pid
