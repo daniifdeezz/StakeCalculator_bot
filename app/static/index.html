@@ -157,6 +157,7 @@ th[data-sort].on { color: var(--accent); }
 .ba-row .btn { white-space: nowrap; }
 .ba-row .nnew { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right; }
 .ba-row .nnew.zero { color: var(--muted); font-weight: 500; }
+.ba-row .ba-month { max-width: 150px; }
 .ba-months { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .ba-months .btn .muted { margin-left: 4px; font-variant-numeric: tabular-nums; }
 .ba-months .btn[disabled] { opacity: .45; cursor: default; }
@@ -2053,12 +2054,31 @@ function renderExport(st) {
     return `<div class="ba-row">
       <span class="nnew${t.new ? "" : " zero"}" title="Nuevas por exportar">${t.new}</span>
       <div class="who"><b>${esc(t.name)}</b><span class="muted small">${notes.join(" · ")}${t.last ? ` · <button class="link small" data-ba-last="${t.id ?? 0}">repetir la última</button>` : ""}</span></div>
+      ${monthPicker(st, t.id ?? 0)}
       ${t.new ? `<button class="btn primary" data-ba-new="${t.id ?? 0}">Descargar ${t.new}</button>` : `<span class="muted small">Al día</span>`}
     </div>`;
   }).join("") : `<p class="muted">Todavía no tienes apuestas guardadas con tipster.</p>`;
   $("#ba-allrow").hidden = rows.filter(t => t.new).length < 2;
   $$("[data-ba-new]").forEach(b => b.addEventListener("click", () => download({mode: "new", tipster_id: +b.dataset.baNew || null}, $("#export-msg"))));
   $$("[data-ba-last]").forEach(b => b.addEventListener("click", () => download({mode: "last", tipster_id: +b.dataset.baLast || null}, $("#export-msg"))));
+  $$("[data-ba-month]").forEach(sel => sel.addEventListener("change", () => {
+    const [m, mode] = sel.value.split("|");
+    sel.value = "";
+    if (m) download({mode, month: m, tipster_id: +sel.dataset.baMonth || null}, $("#export-msg"));
+  }));
+}
+// One tipster's months: the new ones of a month (then marked as exported), or,
+// when it has none left, all of that month again.
+function monthPicker(st, tid) {
+  const opts = (st.months || []).map(x => {
+    const [n, nw] = x.by[String(tid)] || [0, 0];
+    if (!n) return "";
+    const [y, mo] = x.month.split("-");
+    const label = `${MONTHS_LONG[+mo - 1]} ${y}`;
+    return nw ? `<option value="${x.month}|newmonth">${label} · ${pl(nw, "nueva", "nuevas")}</option>`
+              : `<option value="${x.month}|month">${label} · ${n} ya exportada${n === 1 ? "" : "s"} (otra vez)</option>`;
+  }).join("");
+  return opts ? `<select class="ba-month" data-ba-month="${tid}" aria-label="Por mes"><option value="">Por mes…</option>${opts}</select>` : "";
 }
 async function loadExport() {
   try { renderExport(await getJSON("/api/export/status")); } catch (e) { /* shown on the next visit */ }
