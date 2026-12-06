@@ -499,7 +499,8 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
         if (loose_orientation(b, row) != 1) if names else (loose_orientation(b, row) != 0):
             continue
         mb, mr = b.get("market_type"), row.get("market_type")
-        if _FAMILY.get(mb, mb) != _FAMILY.get(mr, mr) and "OTHER" not in (mb, mr):
+        if _FAMILY.get(mb, mb) != _FAMILY.get(mr, mr) and "OTHER" not in (mb, mr) \
+                and not _mislabelled_total(b, row, wb):
             continue
         side = side_of(b)
         if side != side_of(row):
@@ -519,6 +520,19 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
         if best_score is None or score < best_score:
             best, best_score = row, score
     return best
+
+
+def _mislabelled_total(b, row, wb):
+    """OddsHub may track a bookmaker's team total as the match's ("Totals over
+    4.5" for Betfair's "Equipo local - Más/menos de 4,5"): the same bet when
+    nothing else could be, the same odds (1 %) and placed within 15 minutes."""
+    from datetime import timedelta
+    kinds = {b.get("market_type"), row.get("market_type")}
+    if "TEAM_TOTAL" not in kinds or not kinds & {"TOTAL", "ASIAN_TOTAL"}:
+        return False
+    wr = _when(row)
+    return bool(wr) and abs(wb - wr) <= timedelta(minutes=15) \
+        and abs(b["odds"] - row["odds"]) <= 0.01 * max(b["odds"], row["odds"])
 
 
 def _same_scope(b, row):

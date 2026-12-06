@@ -185,3 +185,21 @@ def test_betfair_placed_date_is_the_printed_one(fresh_db, monkeypatch):
     rows = db.bets_where(UID, "1=1")
     assert len(rows) == 1 and rows[0]["placed_at"] == "2026-12-03 12:14" and rows[0]["bookmaker"] == "Betfair"
     assert db.bets_where(UID, "state='draft'") == []
+
+
+def test_a_team_total_oddshub_tracked_as_the_match_total(fresh_db):
+    """Betfair "Equipo local - Más/menos de 4,5 goles" @2.35 at 12:14, which
+    OddsHub tracked as "Totals over 4.5" @2.35 at 12:14: the same bet. Hours
+    apart or at other odds, a team total is not the match's."""
+    service.import_oddshub(UID, HEAD + GERMANY)
+    def bet(**kw):
+        b = clean_extracted(raw_bet(**{**dict(placed_at="2026-12-03 12:14", event="Germany (W) vs Peru (W)",
+                                              home="Germany (W)", away="Peru (W)",
+                                              market_raw="Equipo local - Más/menos de 4,5 goles", market_type="TEAM_TOTAL",
+                                              selection="Más 4,5 Goles", team_side="over", line=4.5, home_handicap=None,
+                                              odds=2.35, stake=5.06, status="won", payout=11.89), **kw}))
+        b["bookmaker"] = "Betfair"
+        return b
+    assert db.find_unit_twin(UID, bet(), db.OUTSIDE) is not None
+    assert db.find_unit_twin(UID, bet(placed_at="2026-12-03 15:00"), db.OUTSIDE) is None
+    assert db.find_unit_twin(UID, bet(odds=2.25), db.OUTSIDE) is None
