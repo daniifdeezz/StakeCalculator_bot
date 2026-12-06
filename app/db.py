@@ -164,6 +164,9 @@ MIGRATIONS = [
     ("bets", "channel", "ALTER TABLE bets ADD COLUMN channel TEXT"),
     # an OddsHub export proved it OddsHub's (not a mark you made in a history)
     ("bets", "oddshub_claimed", "ALTER TABLE bets ADD COLUMN oddshub_claimed INTEGER NOT NULL DEFAULT 0"),
+    # the OddsHub export's own row (JSON: stake and profit in units, odds, EV,
+    # fair odds, profile...), for the OddsHub graphs
+    ("bets", "oh", "ALTER TABLE bets ADD COLUMN oh TEXT"),
 ]
 
 

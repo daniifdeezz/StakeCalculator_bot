@@ -116,8 +116,18 @@ WORDS = {"general": "overview", "resumen": "overview", "desglose": "breakdown", 
          "calidad": "quality", "perfiles": "profiles", "todas": "all", "todo": "all"}
 
 
+ODDSHUB = -1                                       # the "tipster" of the OddsHub graphs
+
+
+def _units(user_id, tid):
+    if tid == ODDSHUB:
+        return stats.oddshub_units(user_id)
+    settled, _ = stats.units(user_id)
+    return [u for u in settled if u["tipster_id"] == tid] if tid else settled
+
+
 def _scope(user_id, tid, period):
-    name = (db.tipster(tid) or {}).get("name", "?") if tid else "Todos"
+    name = "OddsHub (unidades)" if tid == ODDSHUB else (db.tipster(tid) or {}).get("name", "?") if tid else "Todos"
     p = graphs.period_of(period)
     return name + (" · " + p[2] if p else "")
 
@@ -134,11 +144,13 @@ def graphs_menu(tid, period):
         b("🏷 Perfiles — tipsters y deportes", "profiles"),
         b("🗂 Las seis", "all"),
         [InlineKeyboardButton("📅 Por mes / periodo…", callback_data="gx:p:%d:%s" % (tid, period))],
+        [InlineKeyboardButton("↩️ Ver las tuyas", callback_data="gx:m:0:%s" % period) if tid == ODDSHUB
+         else InlineKeyboardButton("🟣 Ver las de OddsHub", callback_data="gx:m:%d:%s" % (ODDSHUB, period))],
     ])
 
 
 def period_menu(user_id, tid):
-    settled, _ = stats.units(user_id)
+    settled = _units(user_id, tid or None)
     months = sorted({(u.get("date") or "")[:7] for u in settled if len(u.get("date") or "") >= 7}, reverse=True)[:6]
     rows, row = [], []
     for m in months:
@@ -155,17 +167,16 @@ def period_menu(user_id, tid):
 
 
 async def send_graphs(bot, chat_id, user_id, tid, which="all", period="all"):
-    settled, _ = stats.units(user_id)
-    if tid:
-        settled = [u for u in settled if u["tipster_id"] == tid]
-    settled = graphs.in_period(settled, period)
+    settled = graphs.in_period(_units(user_id, tid), period)
     scope = _scope(user_id, tid, period)
     if len(settled) < 2:
-        await bot.send_message(chat_id, "No hay apuestas resueltas suficientes para graficar (%s)." % esc(scope),
-                               parse_mode=ParseMode.HTML)
+        extra = ("\nSi ya subiste el CSV de OddsHub, vuelve a subirlo entero una vez: antes no se guardaban "
+                 "el EV, la cuota justa ni el perfil." if tid == ODDSHUB and period == "all" else "")
+        await bot.send_message(chat_id, "No hay apuestas resueltas suficientes para graficar (%s).%s"
+                               % (esc(scope), extra), parse_mode=ParseMode.HTML)
         return
     tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
-    bufs, err = graphs.build(settled, which, tips)
+    bufs, err = graphs.build(settled, which, tips, unit="u" if tid == ODDSHUB else "€")
     if not bufs:
         msg = ("Ninguna apuesta tiene CLV todavía (llega con las exportaciones de OddsHub)." if err == "no_clv"
                else "Tus apuestas resueltas no tienen fechas que se puedan dibujar." if err == "no_dates"
@@ -175,7 +186,8 @@ async def send_graphs(bot, chat_id, user_id, tid, which="all", period="all"):
     for i, buf in enumerate(bufs):
         kind = buf.name.rsplit(".", 1)[0]
         head = "%d/%d · " % (i + 1, len(bufs)) if len(bufs) > 1 else ""
-        await bot.send_photo(chat_id, photo=buf, caption=head + graphs.CAPTIONS.get(kind, "") + " · " + scope)
+        caps = graphs.CAPTIONS_EV if any(u.get("ev") is not None for u in settled) else graphs.CAPTIONS
+        await bot.send_photo(chat_id, photo=buf, caption=head + caps.get(kind, "") + " · " + scope)
 
 
 async def on_graphs(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -205,6 +217,8 @@ async def cmd_graphs(update: Update, context: ContextTypes.DEFAULT_TYPE):
         w = a.lower()
         if w in graphs.KINDS or w in WORDS or w == "all":
             which = WORDS.get(w, w)
+        elif w == "oddshub":
+            tid = ODDSHUB
         elif graphs.period_of(w):
             period = w
         else:

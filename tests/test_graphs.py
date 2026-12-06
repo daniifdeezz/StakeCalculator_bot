@@ -77,3 +77,48 @@ def test_bot_flow(fresh_db, monkeypatch):
     kb = str(stats_view.period_menu(1, 0).to_dict())
     assert "gx:m:0:2026-10" in kb and "gx:m:0:last30" in kb
     assert stats.units(1)[0][0]["clv"] is None
+
+
+def test_oddshub_graphs(fresh_db):
+    """OddsHub's bets: the export's own figures are kept, and its graphs carry
+    the EV panels, as the stake calculator bot's."""
+    import json
+    import os
+    csv = open(os.path.join(os.path.dirname(__file__), "fixtures_oddshub.csv"), encoding="utf-8").read()
+    old = csv.replace(",value:vp", ",x", 1)                    # what an earlier import left: no "oh"
+    service.import_oddshub(1, csv)
+    us = stats.oddshub_units(1)
+    assert len(us) == 16 and stats.report(1)["total"]["n"] == 0     # still out of your own stats
+    first = next(u for u in us if u["label"].startswith("Pelle Larsson"))
+    assert (first["stake"], first["profit"], first["ev"], first["fair"], first["clv"], first["profile"]) == \
+        (2.0, 2.8, 20.0, 2.0, -5.94, "Value: cash")
+    db.update_bet(1, db.bets_where(1)[0]["id"], oh=None)             # imported before this change
+    assert len(stats.oddshub_units(1)) == 15
+    service.import_oddshub(1, old)                                    # importing again fills it in
+    assert len(stats.oddshub_units(1)) == 16
+    assert json.loads(db.bets_where(1)[0]["oh"])["status"] in ("won", "lost", "void")
+    bot = Bot()
+    asyncio.run(stats_view.send_graphs(bot, 5, 1, stats_view.ODDSHUB, "all", "all"))
+    assert [k for k, _ in bot.sent] == ["photo"] * 6
+    assert bot.sent[1][1].startswith("2/6 · " + graphs.CAPTIONS_EV["breakdown"]) and "OddsHub" in bot.sent[1][1]
+    menu = str(stats_view.graphs_menu(stats_view.ODDSHUB, "all").to_dict())
+    assert "gx:m:0:all" in menu and "gx:o:-1:all" in menu
+    assert "gx:m:-1:all" in str(stats_view.graphs_menu(0, "all").to_dict())
+
+
+def test_claimed_bet_keeps_the_export_row(fresh_db, monkeypatch):
+    """A bet read from a bookmaker (euros) and claimed by the export: the
+    OddsHub graphs use the export's units, once."""
+    import os
+    from app import oddshub
+    csv = open(os.path.join(os.path.dirname(__file__), "fixtures_oddshub.csv"), encoding="utf-8").read()
+    row = oddshub.parse(csv)[0]
+    twin = {"id": 999, "batch_id": 1}
+    monkeypatch.setattr(db, "find_unit_twin", lambda uid, b, state, exclude=(): twin if state == "draft"
+                        and b["selection"] == row["selection"] else None)
+    monkeypatch.setattr(db, "save_batch", lambda *a, **k: [])
+    seen = {}
+    real = db.update_bet
+    monkeypatch.setattr(db, "update_bet", lambda uid, bid, **f: seen.setdefault(bid, {}).update(f) or real(uid, bid, **f))
+    service.import_oddshub(1, csv)
+    assert "oh" in seen[999] and '"ev": 20.0' in seen[999]["oh"]

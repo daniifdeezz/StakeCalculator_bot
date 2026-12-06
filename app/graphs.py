@@ -30,6 +30,11 @@ CAPTIONS = {
     "clv": "CLV por apuesta, por rango de cuota, CLV en € vs beneficio real y distribución del CLV.",
     "profiles": "Beneficio por tipster y por deporte (yield · n).",
 }
+CAPTIONS_EV = dict(CAPTIONS,                       # OddsHub's bets carry the alert's EV and fair odds
+                   breakdown="Beneficio por rango de cuota y por EV (yield · acierto · n).",
+                   quality="Calibración (probabilidad justa vs acierto real) y beneficio esperado (EV) vs real.",
+                   clv="CLV por apuesta, EV declarado vs CLV por rango, EV vs CLV acumulado y distribución del CLV.",
+                   profiles="Beneficio por perfil y por deporte (yield · n).")
 NAVY, BLUE, GREEN, RED, GREY = "#17212B", "#2B9FD8", "#27AE60", "#E74C3C", "#8A99A8"
 
 
@@ -73,14 +78,18 @@ def _won(u):
     return _pnl(u) > MONEY_EPS
 
 
-def build(settled, which="all", tipsters=None):
-    """PNG BytesIOs (each named '<kind>.png') for `which`, or (None, reason)."""
+def build(settled, which="all", tipsters=None, unit="€"):
+    """PNG BytesIOs (each named '<kind>.png') for `which`, or (None, reason).
+    Units carrying `ev` / `fair` / `profile` (OddsHub's) get the EV panels."""
     dated = sorted([u for u in settled if ts(u)], key=ts)
     if len(dated) < 2:
         return None, "no_dates"
     if which == "clv" and not any(u.get("clv") is not None for u in dated):
         return None, "no_clv"
     tipsters = tipsters or {}
+    has_ev = any(u.get("ev") is not None for u in dated)
+    has_fair = any(u.get("fair") for u in dated)
+    has_profile = any(u.get("profile") for u in dated)
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": GREY, "axes.grid": True,
                          "grid.color": "#E4EBF1", "grid.linewidth": 0.6})
 
@@ -194,8 +203,24 @@ def build(settled, which="all", tipsters=None):
             ax3.set_xticklabels(blabels)
             ax3.set_title("Beneficio por rango de cuota", color=NAVY, fontweight="bold")
             ax3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
-            bar_groups(ax4, grouped(lambda u: u.get("book") or "Sin casa", width=12),
-                       "Beneficio por casa  (yield · acierto · n)", hit=True)
+            if has_ev:
+                ev_defs = [("<3%", 0, 3), ("3-6%", 3, 6), ("6-10%", 6, 10),
+                           ("10-15%", 10, 15), ("15-20%", 15, 20), ("20%+", 20, 1e9)]
+                evb = OrderedDict((lbl, {"pnl": 0.0, "stake": 0.0, "n": 0, "wins": 0}) for lbl, _, _ in ev_defs)
+                for u in dated:
+                    ev = u.get("ev")
+                    for lbl, lo, hi in ev_defs:
+                        if ev is not None and lo <= ev < hi:
+                            d = evb[lbl]
+                            d["pnl"] += _pnl(u)
+                            d["stake"] += u.get("stake") or 0
+                            d["n"] += 1
+                            d["wins"] += _won(u)
+                            break
+                bar_groups(ax4, evb, "Beneficio por EV  (yield · acierto · n)", hit=True)
+            else:
+                bar_groups(ax4, grouped(lambda u: u.get("book") or "Sin casa", width=12),
+                           "Beneficio por casa  (yield · acierto · n)", hit=True)
             fig.tight_layout(pad=2.0)
             out.append(save(fig, "breakdown.png"))
 
@@ -243,8 +268,8 @@ def build(settled, which="all", tipsters=None):
                         ("50-65%", 50, 65), ("65%+", 65, 101)]
             cal = OrderedDict((lbl, {"n": 0, "wins": 0, "impsum": 0.0}) for lbl, _, _ in cal_defs)
             for u in dated:
-                o = u.get("odds") or 0
-                if o <= 1 or abs(_pnl(u)) <= MONEY_EPS:          # pushes say nothing
+                o = (u.get("fair") or 0) if has_fair else (u.get("odds") or 0)
+                if o <= 1 or abs(_pnl(u)) <= MONEY_EPS or u.get("push"):      # pushes say nothing
                     continue
                 imp = 100.0 / o
                 for lbl, lo, hi in cal_defs:
@@ -261,7 +286,7 @@ def build(settled, which="all", tipsters=None):
                 act = [c["wins"] / c["n"] * 100 for _, c in usedc]
                 w = 0.38
                 ax7.bar([x - w / 2 for x in xs2], exp, width=w, color=GREY, alpha=0.7,
-                        label="implícita (cuota)")
+                        label="justa (fair)" if has_fair else "implícita (cuota)")
                 ax7.bar([x + w / 2 for x in xs2], act, width=w,
                         color=[GREEN if a >= e else RED for a, e in zip(act, exp)],
                         alpha=0.9, label="acierto real")
@@ -273,29 +298,31 @@ def build(settled, which="all", tipsters=None):
             else:
                 ax7.text(0.5, 0.5, "Sin cuotas todavía", ha="center", va="center",
                          transform=ax7.transAxes, color=GREY)
-            ax7.set_title("Calibración — probabilidad implícita vs acierto real",
+            ax7.set_title("Calibración — probabilidad %s vs acierto real" % ("justa" if has_fair else "implícita"),
                           color=NAVY, fontweight="bold")
             ax7.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
 
-            # expected (CLV) vs actual cumulative profit; the expected line
-            # starts at the first bet with CLV, from the actual profit there
+            # expected (EV, or else CLV) vs actual cumulative profit; the
+            # expected line starts at the first bet with it, from the actual
+            # profit there, so the gap after is like for like
+            edge = "ev" if has_ev else "clv"
             act_cum, xs3, a_r, first = [], [], 0.0, None
             for i, u in enumerate(dated, 1):
                 a_r += _pnl(u)
                 act_cum.append(a_r)
                 xs3.append(i)
-                if first is None and u.get("clv") is not None:
+                if first is None and u.get(edge) is not None:
                     first = i - 1
             ax8.plot(xs3, act_cum, color=BLUE, linewidth=2, label="real")
             if first is not None:
                 anchor = act_cum[first]
                 exp_cum, xs_exp, e_r = [], [], anchor
                 for i, u in enumerate(dated[first:], first + 1):
-                    if u.get("clv") is not None:
-                        e_r += (u.get("stake") or 0) * u["clv"] / 100.0
+                    if u.get(edge) is not None:
+                        e_r += (u.get("stake") or 0) * u[edge] / 100.0
                     exp_cum.append(e_r)
                     xs_exp.append(i)
-                ax8.plot(xs_exp, exp_cum, color=GREY, linewidth=2, linestyle="--", label="esperado (CLV)")
+                ax8.plot(xs_exp, exp_cum, color=GREY, linewidth=2, linestyle="--", label="esperado (EV declarado)" if has_ev else "esperado (CLV)")
                 tail = act_cum[first:]
                 ax8.fill_between(xs_exp, tail, exp_cum, where=[a < e for a, e in zip(tail, exp_cum)],
                                  color=RED, alpha=0.10)
@@ -303,14 +330,15 @@ def build(settled, which="all", tipsters=None):
                                  color=GREEN, alpha=0.10)
                 if first > 0:
                     ax8.axvline(first + 1, color=GREY, linewidth=0.8, linestyle=":", alpha=0.7)
-                    ax8.text(first + 1, anchor, " empieza el CLV", fontsize=7, color=GREY, va="bottom")
+                    ax8.text(first + 1, anchor, " empieza el " + edge.upper(), fontsize=7, color=GREY, va="bottom")
             else:
                 ax8.text(0.5, 0.92, "Sin CLV: solo el beneficio real", ha="center", va="center",
                          transform=ax8.transAxes, color=GREY, fontsize=8)
             ax8.axhline(0, color=GREY, linewidth=0.8)
             ax8.set_xlabel("apuesta nº")
             ax8.legend(fontsize=8)
-            ax8.set_title("Beneficio esperado vs real", color=NAVY, fontweight="bold")
+            ax8.set_title("Beneficio esperado vs real" + (" — el hueco del EV inflado" if has_ev else ""),
+                          color=NAVY, fontweight="bold")
             ax8.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
             fig.tight_layout(pad=2.0)
             out.append(save(fig, "quality.png"))
@@ -329,29 +357,79 @@ def build(settled, which="all", tipsters=None):
             ax9.set_ylabel("CLV %")
             ax9.legend(fontsize=8, loc="upper left")
 
-            # mean CLV by odds range
-            o_defs = [("<2.0", 0, 2), ("2-3", 2, 3), ("3-3.5", 3, 3.5), ("3.5-6", 3.5, 6), ("6+", 6, 1e9)]
-            ob = OrderedDict((lbl, []) for lbl, _, _ in o_defs)
-            for u in withclv:
-                o = u.get("odds") or 0
-                for lbl, lo, hi in o_defs:
-                    if lo <= o < hi:
-                        ob[lbl].append(u["clv"])
-                        break
-            used = [(lbl, v) for lbl, v in ob.items() if v]
-            means = [statistics.mean(v) for _, v in used]
-            ax10.bar(range(len(used)), means, color=[GREEN if m > 0 else RED for m in means], alpha=0.9)
-            ax10.axhline(0, color=NAVY, linewidth=0.6)
-            ax10.set_xticks(range(len(used)))
-            ax10.set_xticklabels(["%s\n(n=%d)" % (lbl, len(v)) for lbl, v in used])
-            for x, m in enumerate(means):
-                ax10.text(x, m, "%+.1f%%" % m, ha="center", va="bottom" if m >= 0 else "top", fontsize=8)
-            ax10.margins(y=0.2)
-            ax10.set_title("CLV medio por rango de cuota", color=NAVY, fontweight="bold")
-            ax10.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.1f%%" % v))
+            # stated EV vs realized CLV by EV bucket (OddsHub); else mean CLV by odds range
+            paired = [u for u in withclv if u.get("ev") is not None]
+            if paired:
+                ev_defs = [("<6%", 0, 6), ("6-10%", 6, 10), ("10-15%", 10, 15), ("15-20%", 15, 20), ("20%+", 20, 1e9)]
+                bk = OrderedDict((lbl, [0, 0.0, 0.0]) for lbl, _, _ in ev_defs)
+                for u in paired:
+                    for lbl, lo, hi in ev_defs:
+                        if lo <= u["ev"] < hi:
+                            bk[lbl][0] += 1
+                            bk[lbl][1] += u["ev"]
+                            bk[lbl][2] += u["clv"]
+                            break
+                used = [(lbl, d) for lbl, d in bk.items() if d[0]]
+                xs9 = range(len(used))
+                stated = [d[1] / d[0] for _, d in used]
+                real = [d[2] / d[0] for _, d in used]
+                w = 0.38
+                ax10.bar([x - w / 2 for x in xs9], stated, width=w, color=GREY, alpha=0.7, label="EV declarado")
+                ax10.bar([x + w / 2 for x in xs9], real, width=w, color=[GREEN if r > 0 else RED for r in real],
+                         alpha=0.9, label="CLV real")
+                ax10.axhline(0, color=NAVY, linewidth=0.6)
+                ax10.set_xticks(list(xs9))
+                ax10.set_xticklabels(["%s\n(n=%d)" % (lbl, d[0]) for lbl, d in used])
+                for x, r in enumerate(real):
+                    ax10.text(x + w / 2, r, "%.1f%%" % r, ha="center", va="bottom" if r >= 0 else "top", fontsize=8)
+                ax10.legend(fontsize=8)
+                ax10.set_title("EV declarado vs CLV real, por rango de EV", color=NAVY, fontweight="bold")
+                ax10.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f%%" % v))
+            else:
+                o_defs = [("<2.0", 0, 2), ("2-3", 2, 3), ("3-3.5", 3, 3.5), ("3.5-6", 3.5, 6), ("6+", 6, 1e9)]
+                ob = OrderedDict((lbl, []) for lbl, _, _ in o_defs)
+                for u in withclv:
+                    o = u.get("odds") or 0
+                    for lbl, lo, hi in o_defs:
+                        if lo <= o < hi:
+                            ob[lbl].append(u["clv"])
+                            break
+                used = [(lbl, v) for lbl, v in ob.items() if v]
+                means = [statistics.mean(v) for _, v in used]
+                ax10.bar(range(len(used)), means, color=[GREEN if m > 0 else RED for m in means], alpha=0.9)
+                ax10.axhline(0, color=NAVY, linewidth=0.6)
+                ax10.set_xticks(range(len(used)))
+                ax10.set_xticklabels(["%s\n(n=%d)" % (lbl, len(v)) for lbl, v in used])
+                for x, m in enumerate(means):
+                    ax10.text(x, m, "%+.1f%%" % m, ha="center", va="bottom" if m >= 0 else "top", fontsize=8)
+                ax10.margins(y=0.2)
+                ax10.set_title("CLV medio por rango de cuota", color=NAVY, fontweight="bold")
+                ax10.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.1f%%" % v))
 
-            # the value the closing line gave, in €, against what results gave
-            if len(withclv) >= 3:
+            # OddsHub: the value claimed (EV) vs what the closing line gave
+            # (CLV), cumulative; else the CLV against what results gave
+            if len(paired) >= 3:
+                exp_e, real_e, xs11, ce, cr = [], [], [], 0.0, 0.0
+                for i, u in enumerate(paired, 1):
+                    ce += (u.get("stake") or 0) * u["ev"] / 100.0
+                    cr += (u.get("stake") or 0) * u["clv"] / 100.0
+                    exp_e.append(ce)
+                    real_e.append(cr)
+                    xs11.append(i)
+                ax11.plot(xs11, exp_e, color=GREY, linewidth=2, linestyle="--", label="EV declarado")
+                ax11.plot(xs11, real_e, color=BLUE, linewidth=2, label="CLV real")
+                ax11.fill_between(xs11, real_e, exp_e, where=[r < e for r, e in zip(real_e, exp_e)],
+                                  color=RED, alpha=0.10)
+                ax11.fill_between(xs11, real_e, exp_e, where=[r >= e for r, e in zip(real_e, exp_e)],
+                                  color=GREEN, alpha=0.10)
+                ax11.axhline(0, color=GREY, linewidth=0.8)
+                surv = (cr / ce * 100) if ce > 0 else 0
+                ax11.set_title("EV declarado vs CLV real  (%s, acumulado) — sobrevive el %d%%" % (unit, round(surv)),
+                               color=NAVY, fontweight="bold")
+                ax11.set_xlabel("apuesta nº (con EV y CLV)")
+                ax11.legend(fontsize=8)
+                ax11.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
+            elif len(withclv) >= 3:
                 clv_e, real_e, xs11, ce, cr = [], [], [], 0.0, 0.0
                 for i, u in enumerate(withclv, 1):
                     ce += (u.get("stake") or 0) * u["clv"] / 100.0
@@ -359,21 +437,21 @@ def build(settled, which="all", tipsters=None):
                     clv_e.append(ce)
                     real_e.append(cr)
                     xs11.append(i)
-                ax11.plot(xs11, clv_e, color=GREY, linewidth=2, linestyle="--", label="CLV en €")
+                ax11.plot(xs11, clv_e, color=GREY, linewidth=2, linestyle="--", label="CLV en " + unit)
                 ax11.plot(xs11, real_e, color=BLUE, linewidth=2, label="beneficio real")
                 ax11.fill_between(xs11, real_e, clv_e, where=[r < e for r, e in zip(real_e, clv_e)],
                                   color=RED, alpha=0.10)
                 ax11.fill_between(xs11, real_e, clv_e, where=[r >= e for r, e in zip(real_e, clv_e)],
                                   color=GREEN, alpha=0.10)
                 ax11.axhline(0, color=GREY, linewidth=0.8)
-                ax11.set_title("CLV en € vs beneficio real  (acumulado)", color=NAVY, fontweight="bold")
+                ax11.set_title("CLV en %s vs beneficio real  (acumulado)" % unit, color=NAVY, fontweight="bold")
                 ax11.set_xlabel("apuesta nº (con CLV)")
                 ax11.legend(fontsize=8)
                 ax11.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "%.0f" % v))
             else:
                 ax11.text(0.5, 0.5, "Hacen falta más apuestas con CLV", ha="center", va="center",
                           transform=ax11.transAxes, color=GREY)
-                ax11.set_title("CLV en € vs beneficio real", color=NAVY, fontweight="bold")
+                ax11.set_title("CLV en %s vs beneficio real" % unit, color=NAVY, fontweight="bold")
 
             if len(vals) >= 5:
                 lo_c, hi_c = min(vals), max(vals)
@@ -404,8 +482,12 @@ def build(settled, which="all", tipsters=None):
 
         if which in ("all", "profiles"):
             fig, (ax13, ax14) = plt.subplots(1, 2, figsize=(13, 5))
-            bar_groups(ax13, grouped(lambda u: tipsters.get(u.get("tipster_id")) or "Sin tipster"),
-                       "Beneficio por tipster  (yield · n)")
+            if has_profile:
+                bar_groups(ax13, grouped(lambda u: (u.get("profile") or "Sin perfil").split(":")[-1].strip(), width=12),
+                           "Beneficio por perfil  (yield · n)")
+            else:
+                bar_groups(ax13, grouped(lambda u: tipsters.get(u.get("tipster_id")) or "Sin tipster"),
+                           "Beneficio por tipster  (yield · n)")
             bar_groups(ax14, grouped(lambda u: u.get("sport") or "Otro"), "Beneficio por deporte  (yield · n)")
             fig.tight_layout(pad=2.0)
             out.append(save(fig, "profiles.png"))

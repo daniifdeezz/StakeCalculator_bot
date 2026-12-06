@@ -73,6 +73,27 @@ def units(user_id):
     return settled, pending
 
 
+def oddshub_units(user_id):
+    """OddsHub's settled bets as its export has them (stake and profit in
+    units), with EV, fair odds, CLV and profile: one per export row."""
+    import json
+    out = []
+    for b in db.bets_where(user_id, "oh IS NOT NULL AND state != 'discarded'"):
+        try:
+            oh = json.loads(b["oh"])
+        except ValueError:
+            continue
+        if oh.get("status") in (None, "pending") or oh.get("profit") is None:
+            continue
+        out.append({"tipster_id": None, "book": b.get("bookmaker") or "", "sport": b.get("sport") or "",
+                    "date": _date(b), "odds": oh.get("odds") or b.get("odds") or 0.0,
+                    "stake": oh.get("stake") or 0.0, "profit": oh["profit"],
+                    "label": b.get("selection") or "", "clv": b.get("clv"), "ev": oh.get("ev"),
+                    "fair": oh.get("fair"), "profile": oh.get("profile"), "push": oh["status"] == "void"})
+    out.sort(key=lambda u: u["date"])
+    return out
+
+
 def summarize(us):
     n = len(us)
     wins = sum(1 for u in us if u["profit"] > EPS)

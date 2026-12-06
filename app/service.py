@@ -1,5 +1,6 @@
 """Use-cases shared by the Telegram bot and (later) the web panel."""
 
+import json
 import re
 from collections import OrderedDict
 from datetime import datetime, timedelta
@@ -56,7 +57,7 @@ def import_oddshub(user_id, text):
     tid = db.add_tipster(user_id, oddshub.TIPSTER)
     batch_id = db.new_batch(user_id, "oddshub")
     now = now_local()
-    saved, updated, dups, matched, claimed = [], [], 0, set(), []
+    saved, updated, dups, matched, claimed, keep_oh = [], [], 0, set(), [], []
     for raw in rows:
         b = clean_extracted(raw, now=now)
         b["bookmaker"] = raw.get("_bookmaker")
@@ -71,15 +72,18 @@ def import_oddshub(user_id, text):
                 matched.add(draft["id"])
                 claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
                 db.update_bet(user_id, draft["id"], oddshub_claimed=1)
+                keep_oh.append((draft["id"], raw))
                 continue
             kept = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched | set(saved))
             if kept:                                   # claimed from a history in an earlier import
                 matched.add(kept["id"])
+                keep_oh.append((kept["id"], raw))
                 db.update_bet(user_id, kept["id"], oddshub_claimed=1)
                 dups += 1
                 continue
         if old:
             matched.add(old["id"])
+            keep_oh.append((old["id"], raw))
             # imported before: a bookmaker's history read since may hold the
             # same bet in euros, still waiting for a tipster
             draft = db.find_unit_twin(user_id, b, "draft", exclude=matched | set(saved)) \
@@ -102,7 +106,11 @@ def import_oddshub(user_id, text):
             continue
         bid = db.insert_bet(user_id, batch_id, b)
         saved += db.save_batch(user_id, batch_id, tid, only_bet=bid)
+        keep_oh.append((bid, raw))
     claimed += claim_split_bets(user_id)
+    for bid, raw in keep_oh:                           # the export's own figures, for the OddsHub graphs
+        if raw.get("_oh"):
+            db.update_bet(user_id, bid, oh=json.dumps(raw["_oh"], ensure_ascii=False))
     return {"rows": len(rows), "new": saved, "updated": updated, "dups": dups, "claimed": claimed,
             "merged": [], "tipster": oddshub.TIPSTER, "batch_id": batch_id}
 
