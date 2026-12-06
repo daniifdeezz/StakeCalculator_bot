@@ -224,12 +224,38 @@
   }
   function clearCardsEv(e) {
     e.removeAttribute('data-osc-psev'); e.removeAttribute('data-osc-pstone');
-    if (e.title && e.title.startsWith('PokerStars cuenta')) e.removeAttribute('title');
+    e.removeAttribute('data-osc-fairps'); e.removeAttribute('data-osc-fairtone');
+    if (e.hasAttribute('data-osc-fairtitle')) {           // the site's own title back
+      const t = e.getAttribute('data-osc-fairtitle');
+      if (t) e.title = t; else e.removeAttribute('title');
+      e.removeAttribute('data-osc-fairtitle');
+    } else if (e.title && e.title.startsWith('PokerStars cuenta')) e.removeAttribute('title');
+  }
+  // OddsHub's fair figures in the row ("fair 2.61" under the EV, the "2.61"
+  // column): the real one shown instead, red ("Más") or green ("Menos"),
+  // through CSS (the site's number stays in the page, hidden, so the row is
+  // still read with OddsHub's fair).
+  function markCardsFair(tr, siteFair, psFair, tone) {
+    const out = [];
+    const w = document.createTreeWalker(tr, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const t = siteText(n).trim();
+      if (!NUM_VALUE_RE.test(t) || Math.abs(parseNum(t) - siteFair) > 0.0051) continue;
+      const el = n.parentElement;
+      const prev = (n.previousSibling && n.previousSibling.textContent) || (el.previousSibling && el.previousSibling.textContent) || '';
+      if (!el.hasAttribute('data-osc-fairtitle') && !el.closest('[title="Value above this price"]') && !/fair\s*$/i.test(prev)) continue;
+      if (!el.hasAttribute('data-osc-fairtitle')) el.setAttribute('data-osc-fairtitle', el.title || '');
+      el.setAttribute('data-osc-fairps', fmt(psFair, t, 2));
+      el.setAttribute('data-osc-fairtone', tone);
+      el.title = 'Fair con la regla de tarjetas de PokerStars: ' + fmt(psFair, t, 3) + ' (OddsHub/Pinnacle: ' + t + ')';
+      out.push(el);
+    }
+    return out;
   }
   function markCardsEv(el, ctx) {
     const tr = el.closest('tr');
     if (!tr) return;
-    const had = [...tr.querySelectorAll('[data-osc-psev]')];
+    const had = [...tr.querySelectorAll('[data-osc-psev],[data-osc-fairps]')];
     const ps = ctx && (ctx.cardsFair ? 'over' : ctx.under ? 'under' : null);
     if (!ps) { had.forEach(clearCardsEv); return; }
     const siteEv = (ps === 'over' ? ctx.siteEv : ctx.ev) * 100;
@@ -239,7 +265,9 @@
       const t = siteText(n);
       if (EV_ONLY_RE.test(t) && Math.abs(parseNum(t.replace('%', '').trim()) - siteEv) < 0.051) evEl = n.parentElement;
     }
-    had.forEach((e) => { if (e !== evEl) clearCardsEv(e); });
+    const siteFair = ctx.fair || ctx.odds / (1 + siteEv / 100);
+    const fairEls = markCardsFair(tr, siteFair, ps === 'over' ? ctx.cardsFair : ctx.under.fair, ps === 'over' ? 'bad' : 'up');
+    had.forEach((e) => { if (e !== evEl && !fairEls.includes(e)) clearCardsEv(e); });
     if (!evEl) return;
     const min = cfg.evMin > 0 ? cfg.evMin : 0;
     let text, tone, tip;
@@ -264,6 +292,14 @@
     evEl.setAttribute('data-osc-psev', text);
     evEl.setAttribute('data-osc-pstone', tone);
     evEl.title = tip;
+  }
+
+  // OddsHub redraws parts of a row (the EV, the fair) while the stake stays:
+  // put the PokerStars marks back when they are gone.
+  function keepCardsEv(node, ctx) {
+    if (!ctx || !(ctx.cardsFair || ctx.under) || !node.parentElement) return;
+    const tr = node.parentElement.closest('tr');
+    if (tr && (!tr.querySelector('[data-osc-psev]') || !tr.querySelector('[data-osc-fairps]'))) markCardsEv(node.parentElement, ctx);
   }
 
   // Money to bet for a row ("7€"), or '' without a unit value.
@@ -332,9 +368,9 @@
     if (!ct) return null;
     const f = OHCards.fair(ct.side, ct.line, ct.team, fair);
     if (!f) return null;
-    if (ct.side === 'under') return f < fair - 0.0005 ? { ev, odds, under: { ev: odds / f - 1, fair: f } } : null;
+    if (ct.side === 'under') return f < fair - 0.0005 ? { ev, odds, fair, under: { ev: odds / f - 1, fair: f } } : null;
     if (f <= fair) return null;
-    return { ev: odds / f - 1, odds, siteEv: ev, cardsFair: f };
+    return { ev: odds / f - 1, odds, fair, siteEv: ev, cardsFair: f };
   }
 
   function scan() {
@@ -356,7 +392,7 @@
       if (m) {
         const ctx = rowContext(node);
         const key = ctxKey(ctx) + '|' + m[2];
-        if (upToDate(node, key)) continue;
+        if (upToDate(node, key)) { keepCardsEv(node, ctx); continue; }
         const s = sizeStake(parseNum(m[2]), ctx, decimalsOf(m[2]));
         if (!isFinite(s.site)) continue;
         const at = src.search(STAKE_INLINE_RE) + m[0].length;
@@ -391,7 +427,7 @@
 
     const ctx = rowContext(node);
     const key = ctxKey(ctx) + '|' + mm[2];
-    if (upToDate(a, key)) return true;
+    if (upToDate(a, key)) { keepCardsEv(a, ctx); return true; }
     const s = sizeStake(parseNum(mm[2]), ctx, decimalsOf(mm[2]));
     if (!isFinite(s.site)) return false;
     // OddsHub's money figure, if it sits in the next text node: rescale it too.
@@ -1136,7 +1172,7 @@
   function restoreAll() {
     document.querySelectorAll('[data-osc="bets-summary"]').forEach((b) => b.remove());
     document.querySelectorAll('[data-osc-unit]').forEach((c) => { c.removeAttribute('data-osc-unit'); c.removeAttribute('data-osc-unit-old'); });
-    document.querySelectorAll('[data-osc-psev]').forEach(clearCardsEv);
+    document.querySelectorAll('[data-osc-psev],[data-osc-fairps]').forEach(clearCardsEv);
     for (const input of [...moneyFields.keys()]) removeMoneyField(input);
     for (const [input, rec] of stakeRecs) {
       if (input.isConnected && rec.ours !== null && input.value.trim() === rec.ours && rec.site !== null) {
@@ -1189,7 +1225,12 @@
       'font-weight:800;text-decoration:none;vertical-align:-1px;white-space:nowrap;}' +
       '[data-osc-pstone=ok]::after{color:#2ecc71;}' +
       '[data-osc-pstone=bad]::after{color:#ff4d4d;}' +
-      '[data-osc-pstone=up]::after{color:#2ecc71;font-size:12px;font-weight:700;}';
+      '[data-osc-pstone=up]::after{color:#2ecc71;font-size:12px;font-weight:700;}' +
+      '[data-osc-fairps]{font-size:0 !important;cursor:help;}' +
+      '[data-osc-fairps]::before{content:attr(data-osc-fairps);font-size:13px;font-weight:800;}' +
+      'span[data-osc-fairps]::before{font-size:11px;}' +
+      '[data-osc-fairtone=bad]::before{color:#ff4d4d;}' +
+      '[data-osc-fairtone=up]::before{color:#2ecc71;}';
     (document.head || document.documentElement).appendChild(style);
   }
 

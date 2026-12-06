@@ -294,6 +294,10 @@ la tarjeta de la apuesta lo avisa en naranja.
   «sin EV» en rojo, con tu EV mínimo. Junto al stake, «fair PokerStars 2.72».
   En los «Menos», un aviso verde pequeño «▲ EV en PokerStars +18.2% (mayor)»
   (el stake no se toca). Al pasar el ratón por el EV, la explicación (ⓘ).
+  **1.60.6:** el fair de OddsHub de la fila (la columna y el «fair 2.61» bajo el
+  EV) se sustituye por el de PokerStars, en rojo en los «Más» y en verde en los
+  «Menos» (al pasar el ratón, el de OddsHub). Y si OddsHub vuelve a pintar el EV
+  o el fair, las marcas se ponen otra vez.
 - **Tus avisos:** en Configuración → Reglas de las casas, casa (parte de su web
   o nombre, vacío = todas), palabras que debe tener la apuesta o el partido y
   el texto del aviso.
