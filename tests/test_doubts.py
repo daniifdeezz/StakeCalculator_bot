@@ -250,3 +250,20 @@ def test_oddshub_box_says_whether_the_export_is_up_to_date(fresh_db, monkeypatch
     assert st["state"] == "behind" and st["after"] == 1
     bad = c.post("/api/oddshub", headers={"X-BT": "1"}, files=[("files", ("x.csv", b"a,b\n1,2\n", "text/csv"))])
     assert bad.status_code == 400
+
+
+def test_initials_are_the_same_club_next_to_the_same_rival(fresh_db):
+    """«GV Club Deportivo San Jose de Oruro» (OddsHub) is Retabet's «CD
+    Gualberto Villarroel SJ»: GV and SJ are initials."""
+    row = ('2026-12-02T16:29:00.000Z,Football,Bolivia - Division Profesional,San Antonio Bulo Bulo v GV Club Deportivo '
+           'San Jose de Oruro,ML,away,,Retabet ES,4.70,0.5,lost,-0.5,4.50,1.04\n')
+    service.import_oddshub(UID, HEAD + row)
+    b = clean_extracted(raw_bet(placed_at="2026-12-02 17:29", event="San Antonio Bulo Bulo vs CD Gualberto Villarroel SJ",
+                                home="San Antonio Bulo Bulo", away="CD Gualberto Villarroel SJ", market_raw="1-X-2: 2",
+                                market_type="MATCH_1X2", selection="Gana CD Gualberto Villarroel SJ", team_side="away",
+                                home_handicap=None, odds=4.7, stake=5, status="lost", payout=0))
+    b["bookmaker"] = "Retabet"
+    bid = db.insert_bet(UID, db.new_batch(UID, "t"), b)
+    assert service.recheck_oddshub(UID) == [bid]
+    from app.matching import _initials_link
+    assert not _initials_link("Manchester United", "Manchester City") and not _initials_link("Paris SG", "Paris FC")

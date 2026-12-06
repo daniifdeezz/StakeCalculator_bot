@@ -254,12 +254,29 @@ def loose_orientation(a, b):
     if not (ha and aa and hb and ab):
         return 0
     st = loose_same_team
-    near = lambda x, y: st(x, y) or _shares_word_free(x, y)
+    near = lambda x, y: st(x, y) or _shares_word_free(x, y) or _initials_link(x, y)
     if (st(ha, hb) and near(aa, ab)) or (st(aa, ab) and near(ha, hb)):
         return 1
     if (st(ha, ab) and near(aa, hb)) or (st(aa, hb) and near(ha, ab)):
         return -1
     return 0
+
+
+def _initials_link(x, y):
+    """One name's short word is the initials of words in a row of the other:
+    "GV Club Deportivo San Jose de Oruro" / "CD Gualberto Villarroel SJ" (GV:
+    Gualberto Villarroel; SJ: San José). Only next to everything else alike,
+    like _shares_word_free."""
+    (qa, a), (qb, b) = team_key(x), team_key(y)
+    if (qa - {"women"}) != (qb - {"women"}) or not a or not b:
+        return False
+    for short, long in ((a, b), (b, a)):
+        for t in short:
+            n = len(t)
+            if 2 <= n <= 4 and t.isalpha() and any(
+                    "".join(w[0] for w in long[i:i + n]) == t for i in range(len(long) - n + 1)):
+                return True
+    return False
 
 
 def _shares_word_free(x, y):
