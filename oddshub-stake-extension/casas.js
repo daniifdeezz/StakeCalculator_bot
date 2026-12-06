@@ -1186,6 +1186,25 @@ $('tlAdd').addEventListener('click', () => {
   chrome.storage.local.set({ unitTimeline: list });
 });
 
+// The same table for BetTracker: one line per value, "YYYY-MM-DD HH:MM = euros"
+// (local time, the minute it starts). BetTracker uses only these lines.
+function unitsText() {
+  const lines = timeline().map((e) => e.from + ' = ' + String(r2(e.eur)));
+  return ['BETTRACKER_UNIDAD',
+    '(Valor de la unidad de OddsHub, copiado de la extensión el ' + minuteKey(new Date()) + ')',
+    ...lines].join('\n');
+}
+$('tlCopy').addEventListener('click', async () => {
+  const tl = timeline();
+  if (!tl.length) { $('tlCopyInfo').textContent = 'No hay ningún valor apuntado todavía.'; return; }
+  try {
+    await navigator.clipboard.writeText(unitsText());
+    $('tlCopyInfo').textContent = '✓ Copiado (' + tl.length + (tl.length === 1 ? ' valor' : ' valores') + '). Pégalo en el bot de BetTracker.';
+  } catch (e) {
+    $('tlCopyInfo').textContent = 'No he podido copiar: ' + e.message;
+  }
+});
+
 const KEYS = ['readStatus', 'readRequest', 'baDone', 'removedBooks', 'autoInBets', 'inBetsMeta', 'unitTimeline', 'csvHistory', 'liveHistory', 'openByBook', 'balances', 'inBets', 'balancesTs', 'balancesMeta', 'autoCash', 'bookFlags', 'balanceUnit', 'ohPlan', 'unitHistory'];
 function load() {
   chrome.storage.local.get([...KEYS, 'manualOnly', 'readOnClick'], (o) => {

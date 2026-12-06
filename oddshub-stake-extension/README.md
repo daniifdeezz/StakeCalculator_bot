@@ -192,6 +192,9 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   6 € desde el 21/11/2026 por la mañana). Cada apuesta se pasa a euros con el
   valor de su fecha (resultado por casa y total). Los cambios de "1 unit is
   worth" en OddsHub se apuntan solos; se pueden añadir o corregir a mano.
+  **📋 Copiar para BetTracker** copia esta tabla (una línea por valor,
+  `2026-11-21 08:00 = 6`) para pegarla en el bot de BetTracker: sus gráficas de
+  OddsHub pasan cada apuesta a euros con ella, igual que el CSV para Bet-Analytix.
 - **¿Subo el stake?:** con tu banca real (efectivo + en apuestas) te dice si subir,
   mantener o bajar la unidad. El stake sigue a la banca, no a la racha:
   sube solo cuando la banca está un 20 % por encima de la que corresponde a tu
