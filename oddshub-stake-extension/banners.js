@@ -12,9 +12,9 @@
 (() => {
   if (window.__ohRegBanners) return;
   window.__ohRegBanners = true;
-  // Betfair's, PokerStars' top bars; 888sport's rotating notice (three
-  // messages taking turns in one box)
-  const REG_SEL = ['.regulatory-header-block', '.top-rg-banner', '.uc-gambling-warning', '[data-testid="gambling-warning"]'];
+  // Betfair's, PokerStars' top bars (888sport's notice goes by its text: its
+  // height is measured before hiding it, to close the room left for it)
+  const REG_SEL = ['.regulatory-header-block', '.top-rg-banner'];
   // Sofascore's pop-up is an image under the title "Juego más seguro".
   // The texts of the DGOJ resolution of 18/09/2026 (BOE 6/10/2026, in force
   // from 5/12/2026) and the older ones.
@@ -96,11 +96,35 @@
   }
   const BD_RICH = 'img,video,canvas,iframe,svg,input,button,select,textarea,a[href],form,[role=button]';
   const backdrops = new Map(); // hidden block -> the empty layers hidden with it
-  const unhide = (el) => { el.style.removeProperty('display'); el.removeAttribute('data-oh-reg'); };
+  const unhide = (el) => {
+    el.style.removeProperty('display'); el.removeAttribute('data-oh-reg');
+    (gaps.get(el) || []).forEach((g) => g.removeAttribute('data-oh-gap')); gaps.delete(el);
+  };
+  // A notice laid over the top of the page (888sport's, position absolute)
+  // whose room the page keeps with a margin or padding of its height on the
+  // boxes next to it: that space goes with it, or a blank strip is left.
+  const gaps = new Map(); // hidden block -> the boxes whose top space was its room
+  function closeGap(el, r) {
+    if (!(r.height > 20) || r.top + scrollY > 10 || !el.parentElement) return;
+    const pos = getComputedStyle(el).position;
+    if (pos !== 'absolute' && pos !== 'fixed') return;
+    const list = [];
+    for (const sib of el.parentElement.children) {
+      if (sib === el || sib.hasAttribute('data-oh-reg')) continue;
+      const cs = getComputedStyle(sib);
+      if (Math.abs(parseFloat(cs.marginTop) - r.height) <= 2) sib.setAttribute('data-oh-gap', 'm');
+      else if (Math.abs(parseFloat(cs.paddingTop) - r.height) <= 2) sib.setAttribute('data-oh-gap', 'p');
+      else continue;
+      list.push(sib);
+    }
+    if (list.length) gaps.set(el, list);
+  }
   function hide(el) {
     if (!el || el.closest('[data-oh-reg]')) return;
+    const room = el.getBoundingClientRect();              // measured while it is still there
     el.setAttribute('data-oh-reg', '1');
     el.style.setProperty('display', 'none', 'important');
+    closeGap(el, room);
     if (el.matches('.modal, .modal *') || el.querySelector('.modal-dialog')) document.documentElement.setAttribute('data-oh-regmodal', '1');
     const bds = [];
     backdrops.set(el, bds);
@@ -165,6 +189,7 @@
         // block" after it was hidden): a style sheet rule with !important
         // wins over that.
         '[data-oh-reg]{display:none!important}' +
+        '[data-oh-gap=m]{margin-top:0!important}[data-oh-gap=p]{padding-top:0!important}' +
         // a hidden Bootstrap modal (PokerStars' pop-up) must not keep the page
         // locked, nor leave the dark layer it adds when it opens
         'html[data-oh-regmodal] body.modal-open{overflow:auto!important;padding-right:0!important}' +
