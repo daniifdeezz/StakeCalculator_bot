@@ -7,7 +7,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from . import charts, db, stats
+from . import charts, db, graphs, stats
 from .ui import esc, money
 
 log = logging.getLogger(__name__)
@@ -89,6 +89,7 @@ def keyboard(user_id, current):
     if row:
         rows.append(row)
     rows.append([InlineKeyboardButton(("• " if current is None else "") + "Todos", callback_data="es:0")])
+    rows.append([InlineKeyboardButton("📈 Gráficas", callback_data="gx:m:%d:all" % (current or 0))])
     return InlineKeyboardMarkup(rows)
 
 
@@ -106,6 +107,117 @@ async def send_stats(bot, chat_id, user_id, tipster_id):
         await bot.send_photo(chat_id, photo=png)
     except Exception:
         log.exception("chart failed")
+
+
+# ── 📈 Gráficas: the stake calculator bot's /summary graphs ─────────────
+KIND_OF = {"o": "overview", "b": "breakdown", "t": "trends", "q": "quality", "c": "clv", "f": "profiles", "a": "all"}
+CODE_OF = {v: k for k, v in KIND_OF.items()}
+WORDS = {"general": "overview", "resumen": "overview", "desglose": "breakdown", "tendencias": "trends",
+         "calidad": "quality", "perfiles": "profiles", "todas": "all", "todo": "all"}
+
+
+def _scope(user_id, tid, period):
+    name = (db.tipster(tid) or {}).get("name", "?") if tid else "Todos"
+    p = graphs.period_of(period)
+    return name + (" · " + p[2] if p else "")
+
+
+def graphs_menu(tid, period):
+    def b(text, kind):
+        return [InlineKeyboardButton(text, callback_data="gx:%s:%d:%s" % (CODE_OF[kind], tid, period))]
+    return InlineKeyboardMarkup([
+        b("📈 General — beneficio + yield por mes", "overview"),
+        b("🧮 Desglose — cuotas y casas", "breakdown"),
+        b("📉 Tendencias — yield móvil + semanas", "trends"),
+        b("🎯 Calidad — calibración y esperado vs real", "quality"),
+        b("📊 CLV — por apuesta, cuotas, € y distribución", "clv"),
+        b("🏷 Perfiles — tipsters y deportes", "profiles"),
+        b("🗂 Las seis", "all"),
+        [InlineKeyboardButton("📅 Por mes / periodo…", callback_data="gx:p:%d:%s" % (tid, period))],
+    ])
+
+
+def period_menu(user_id, tid):
+    settled, _ = stats.units(user_id)
+    months = sorted({(u.get("date") or "")[:7] for u in settled if len(u.get("date") or "") >= 7}, reverse=True)[:6]
+    rows, row = [], []
+    for m in months:
+        row.append(InlineKeyboardButton(month_name(m), callback_data="gx:m:%d:%s" % (tid, m)))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton("Últimos %dd" % n, callback_data="gx:m:%d:last%d" % (tid, n))
+                 for n in (7, 30, 90)])
+    rows.append([InlineKeyboardButton("🗂 Todo", callback_data="gx:m:%d:all" % tid)])
+    return InlineKeyboardMarkup(rows)
+
+
+async def send_graphs(bot, chat_id, user_id, tid, which="all", period="all"):
+    settled, _ = stats.units(user_id)
+    if tid:
+        settled = [u for u in settled if u["tipster_id"] == tid]
+    settled = graphs.in_period(settled, period)
+    scope = _scope(user_id, tid, period)
+    if len(settled) < 2:
+        await bot.send_message(chat_id, "No hay apuestas resueltas suficientes para graficar (%s)." % esc(scope),
+                               parse_mode=ParseMode.HTML)
+        return
+    tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
+    bufs, err = graphs.build(settled, which, tips)
+    if not bufs:
+        msg = ("Ninguna apuesta tiene CLV todavía (llega con las exportaciones de OddsHub)." if err == "no_clv"
+               else "Tus apuestas resueltas no tienen fechas que se puedan dibujar." if err == "no_dates"
+               else "No he podido hacer las gráficas: " + esc(err or "?"))
+        await bot.send_message(chat_id, msg, parse_mode=ParseMode.HTML)
+        return
+    for i, buf in enumerate(bufs):
+        kind = buf.name.rsplit(".", 1)[0]
+        head = "%d/%d · " % (i + 1, len(bufs)) if len(bufs) > 1 else ""
+        await bot.send_photo(chat_id, photo=buf, caption=head + graphs.CAPTIONS.get(kind, "") + " · " + scope)
+
+
+async def on_graphs(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    _, op, tid, period = q.data.split(":", 3)
+    tid = int(tid) or None
+    uid = q.from_user.id
+    if op == "m":
+        await q.answer()
+        await q.message.reply_text("<b>📈 ¿Qué gráficas?</b> (%s)" % esc(_scope(uid, tid, period)),
+                                   parse_mode=ParseMode.HTML, reply_markup=graphs_menu(tid or 0, period))
+    elif op == "p":
+        await q.answer()
+        await q.message.reply_text("<b>📅 ¿Qué periodo?</b>", parse_mode=ParseMode.HTML,
+                                   reply_markup=period_menu(uid, tid or 0))
+    else:
+        await q.answer("Haciendo las gráficas…")
+        await send_graphs(context.bot, q.message.chat_id, uid, tid, KIND_OF.get(op, "all"), period)
+
+
+async def cmd_graphs(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/graficas [tipo] [periodo] [tipster]: tipo general|desglose|tendencias|calidad|clv|perfiles|todas;
+    periodo 2026-11 | last30. Without a type, the menu."""
+    msg = update.message
+    which, period, tid = None, "all", None
+    for a in context.args or []:
+        w = a.lower()
+        if w in graphs.KINDS or w in WORDS or w == "all":
+            which = WORDS.get(w, w)
+        elif graphs.period_of(w):
+            period = w
+        else:
+            match = [t for t in db.tipsters(msg.from_user.id) if t["name"].lower().startswith(w)]
+            if not match:
+                await msg.reply_text("No entiendo «%s». Usa /graficas y elige con los botones." % a)
+                return
+            tid = match[0]["id"]
+    if which:
+        await send_graphs(context.bot, msg.chat_id, msg.from_user.id, tid, which, period)
+        return
+    await msg.reply_text("<b>📈 ¿Qué gráficas?</b> (%s)" % esc(_scope(msg.from_user.id, tid, period)),
+                         parse_mode=ParseMode.HTML, reply_markup=graphs_menu(tid or 0, period))
 
 
 async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):

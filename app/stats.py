@@ -37,6 +37,7 @@ def units(user_id):
                 "date": _date(b), "odds": b["odds"] or 0.0,
                 "stake": 0.0 if b.get("is_freebet") else (b["stake"] or 0.0),
                 "profit": realized_profit(b), "label": b.get("selection") or "",
+                "clv": b.get("clv"),
             })
     for gid, legs in groups.items():
         g = db.get_group(user_id, gid)

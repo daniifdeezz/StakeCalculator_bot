@@ -2188,6 +2188,7 @@ COMMANDS = [                                    # the menu: the rest still work,
     ("deshacer", "Deshacer un cambio"),
     ("picks", "Últimos picks"),
     ("estadisticas", "Beneficio y yield por tipster"),
+    ("graficas", "Gráficas (las del /summary)"),
     ("exportar", "CSV para Bet-Analytix"),
     ("ayuda", "Cómo funciona"),
 ]
@@ -2207,11 +2208,14 @@ def build_application(token, updater=True):
                      ("tipsters", cmd_tipsters), ("nuevotipster", cmd_add_tipster),
                      ("borrartipster", cmd_del_tipster), ("estadisticas", stats_view.cmd_stats),
                      ("stats", stats_view.cmd_stats), ("resumen", stats_view.cmd_stats),
+                     ("summary", stats_view.cmd_stats), ("graficas", stats_view.cmd_graphs),
+                     ("graph", stats_view.cmd_graphs),
                      ("web", cmd_web), ("lista", cmd_list), ("picks", cmd_picks),
                      ("backup", cmd_backup), ("borrartodo", cmd_wipe)]:
         app.add_handler(CommandHandler(name, tracked(fn)))
     app.add_handler(CallbackQueryHandler(tracked(browse.on_browse), pattern=r"^l"))
     app.add_handler(CallbackQueryHandler(stats_view.on_stats, pattern=r"^es:"))
+    app.add_handler(CallbackQueryHandler(stats_view.on_graphs, pattern=r"^gx:"))
     app.add_handler(CallbackQueryHandler(tracked(on_callback)))
     # forwarded from a tipster's channel: a pick, not a bet (before the photo / text handlers)
     app.add_handler(MessageHandler(filters.FORWARDED & (filters.PHOTO | filters.Document.IMAGE | filters.TEXT

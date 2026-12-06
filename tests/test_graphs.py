@@ -1,0 +1,79 @@
+"""The stake calculator bot's /summary graphs, in the tracker."""
+import asyncio
+
+import pytest
+
+from app import db, graphs, service, stats, stats_view
+from tests.test_flow import fake_extract, raw_bet
+
+
+def _units(n=30, clv=True):
+    out = []
+    for i in range(n):
+        out.append({"tipster_id": 1 + i % 2, "book": ["Bet365", "Luckia", ""][i % 3], "sport": ["Football", "Basketball"][i % 2],
+                    "date": "2026-%02d-%02d 20:00" % (10 + i % 3, 1 + i % 27), "odds": 1.6 + (i % 7) * 0.8,
+                    "stake": 10.0, "profit": 12.0 if i % 3 else -10.0 if i % 5 else 0.0,
+                    "clv": (i % 9 - 3) * 1.5 if clv else None})
+    return out
+
+
+@pytest.mark.parametrize("which", list(graphs.KINDS))
+def test_each_set_renders(which):
+    bufs, err = graphs.build(_units(), which, {1: "Uno", 2: "Dos"})
+    assert err is None and len(bufs) == 1 and bufs[0].name == which + ".png"
+    assert bufs[0].getvalue()[:4] == b"\x89PNG"
+
+
+def test_all_and_without_clv():
+    bufs, _ = graphs.build(_units(), "all")
+    assert [b.name for b in bufs] == [k + ".png" for k in graphs.KINDS]
+    bufs, _ = graphs.build(_units(clv=False), "all")      # no CLV: that set is left out
+    assert "clv.png" not in [b.name for b in bufs] and len(bufs) == 5
+    assert graphs.build(_units(clv=False), "clv") == (None, "no_clv")
+    assert graphs.build(_units(1), "all") == (None, "no_dates")
+    bufs, _ = graphs.build(_units(5), "all")              # few bets: placeholders, no crash
+    assert len(bufs) == 6
+
+
+def test_periods():
+    us = _units()
+    assert len(graphs.in_period(us, "2026-11")) == 10
+    assert graphs.in_period(us, "all") == us
+    assert graphs.period_of("last30")[2] == "últimos 30 días"
+    assert graphs.period_of("x") is None
+
+
+class Bot:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, chat_id, text, **kw):
+        self.sent.append(("text", text))
+
+    async def send_photo(self, chat_id, photo, caption=None, **kw):
+        self.sent.append(("photo", caption))
+
+
+def test_bot_flow(fresh_db, monkeypatch):
+    bets = [raw_bet(event="A%d vs B" % i, status="won" if i % 3 else "lost", payout=21.0,
+                    placed_at="2026-%02d-%02d 20:00" % (9 + i % 2, 1 + i)) for i in range(12)]
+    monkeypatch.setattr(service, "extract", fake_extract(bets))
+    res = asyncio.run(service.ingest(1, text="x"))
+    t1 = db.add_tipster(1, "Uno")
+    db.save_batch(1, res["batch_id"], t1)
+    assert "gx:m:0:all" in str(stats_view.keyboard(1, None).to_dict())
+    bot = Bot()
+    asyncio.run(stats_view.send_graphs(bot, 5, 1, None, "all", "all"))
+    assert [k for k, _ in bot.sent] == ["photo"] * 5 and "Todos" in bot.sent[0][1]   # no CLV yet
+    bot = Bot()
+    asyncio.run(stats_view.send_graphs(bot, 5, 1, t1, "overview", "2026-10"))
+    assert bot.sent == [("photo", graphs.CAPTIONS["overview"] + " · Uno · 10/2026")]
+    bot = Bot()
+    asyncio.run(stats_view.send_graphs(bot, 5, 1, None, "clv", "all"))
+    assert bot.sent[0][0] == "text" and "CLV" in bot.sent[0][1]
+    bot = Bot()
+    asyncio.run(stats_view.send_graphs(bot, 5, 1, None, "all", "2025-01"))
+    assert bot.sent[0][0] == "text"
+    kb = str(stats_view.period_menu(1, 0).to_dict())
+    assert "gx:m:0:2026-10" in kb and "gx:m:0:last30" in kb
+    assert stats.units(1)[0][0]["clv"] is None
