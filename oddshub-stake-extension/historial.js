@@ -46,6 +46,15 @@
     || (/^[\d.]+$|^localhost$|^\[/.test(host) ? ""                 // a test page, not a bookmaker
       : (host.split(".").slice(-2, -1)[0] || host).replace(/^./, (c) => c.toUpperCase()));
   const withBook = (text) => BOOK ? "BETTRACKER_CASA: " + BOOK + "\n\n" + text : text;
+  // Casas whose bets are found their own way. Luckia: each bet is a card
+  // (data-pin = its number) opened by tapping it, with no "ver detalles";
+  // closed it shows neither the selection nor the odds ("Hándicap #X#").
+  const SITE = /(^|\.)luckia\./.test(host) ? {
+    cards: ".c-tickets-betscontainer-content-card[data-pin]",
+    target: (card) => card.querySelector(".c-tickets-betscontainer-content-card__events-event, .c-tickets-betscontainer-content-card__events") || card,
+    key: (card) => "pin:" + card.getAttribute("data-pin"),
+    one: true,
+  } : null;
   // Debug log of the last run: what was clicked, what opened, what loaded.
   // Copied with "🩺 Copiar informe" so a failure can be fixed in one go.
   let runLog = [], runT0 = Date.now();
@@ -287,6 +296,9 @@
 
   // Every bet on the page, top to bottom: { el, card, key, open }.
   function scan(sig, lens) {
+    if (SITE && document.querySelector(SITE.cards)) {
+      return [...document.querySelectorAll(SITE.cards)].map((card) => ({ el: SITE.target(card), card, key: SITE.key(card), open: false }));
+    }
     let els = byText(CLOSED).concat(byText(OPENED));
     if (!els.length && sig) els = bySignature(sig);
     els = [...new Set(els)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
@@ -469,7 +481,7 @@
     const tried = new Map();            // key -> tries
     const lens = new Map();             // key -> card text length while closed (taught toggles)
     const got = new Map();              // key -> its text, copied while it was open (one-at-a-time sites)
-    let one = (await storageGet("one:" + host)) === true;
+    let one = !!(SITE && SITE.one) || (await storageGet("one:" + host)) === true;
     if (one) logLine("esta web abre las apuestas de una en una: copio cada una al abrirla");
     let probes = 0, idle = 0, lastLen = document.body.innerText.length, stuck = 0, mostItems = 0;
     // room below the last bet, so the last ones can also scroll up to the
@@ -529,17 +541,32 @@
           const before = dialogSnapshot();
           if (res.trusted) await trustedClick(it.el); else synthClick(it.el);
           // open in place (the card grows) or in a window over the page
-          let dlg = null, cur = it;
+          let dlg = null, cur = it, view = false;
+          const listBefore = pageText();
           const deadline = Date.now() + (res.trusted ? 5000 : 3000);
           while (Date.now() < deadline && !state.stop) {
             await sleep(120);
             if (!cur.el.isConnected) cur = scan(sig, lens).find((x) => x.key === it.key) || cur;
+            if (!cur.card.isConnected && !scan(sig, lens).length && pageText() !== listBefore) {
+              await sleep(600);                          // the list gave way to this bet's own view
+              view = true;
+              break;
+            }
             if (cur.el.isConnected && isOpen(cur.el, sig, cur.card, lens.get(it.key) || 0)
                 && (cur.card.innerText || "").length > (lens.get(it.key) || 0) + 20) break;
             dlg = newDialog(before, cur.card);
             if (dlg) { await sleep(400); break; }        // its details may still be loading
           }
-          if (dlg) {
+          if (view) {
+            got.set(it.key, (it.card.innerText || "").trim() + "\n" + pageText());
+            const back = closeButton(document.body);
+            if (back) { if (res.trusted) await trustedClick(back); else synthClick(back); }
+            else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+            let ok = false;
+            for (let w = 0; w < 50 && !(ok = scan(sig, lens).length > 0); w++) await sleep(100);
+            logLine("nº " + n + ": detalles en una vista propia" + (ok ? ", vuelta a la lista" : ", NO vuelvo a la lista"));
+            if (!ok) { res.error = "no sé volver a la lista desde la apuesta nº " + n + " (pásale el HTML a Claude)"; break; }
+          } else if (dlg) {
             got.set(it.key, (cur.card.innerText || "").trim() + "\n" + (dlg.innerText || "").trim());
             const closed = await closeDialog(dlg, res.trusted);
             logLine("nº " + n + ": detalles en una ventana (" + (dlg.innerText || "").length + " car.)" + (closed ? ", cerrada" : ", NO se cierra"));

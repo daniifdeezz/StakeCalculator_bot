@@ -57,8 +57,8 @@ const CASAS = [
     how: 'Mis apuestas → Finalizadas. Copia cada página y pasa a la siguiente.' },
   { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages',
     how: 'Mis apuestas → Resueltas. Abre las apuestas de la página una a una (solo se abre una a la vez), las copia y pasa a la página siguiente.' },
-  { re: /luckia\./, name: 'Luckia', show: ['secHtml'], newOnly: null, htmlFirst: true,
-    how: 'Todavía no sé copiar en Luckia: su botón de abrir no responde a la extensión. Guarda la página con una apuesta abierta a mano y pásasela a Claude para prepararlo.' },
+  { re: /luckia\./, name: 'Luckia', show: ['secNew', 'secOpen', 'secHtml'], newOnly: 'run',
+    how: 'Mis apuestas. Pulsa cada tarjeta (una a una), copia su detalle (selección y cuota, que cerrada no enseña) y la cierra. Si falla, guarda la página con una apuesta abierta a mano y pásasela a Claude.' },
 ];
 const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run',
   how: 'Abre antes «Mis apuestas» en la casa. El panel de la página hace el resto: puedes cerrar esto.' };
