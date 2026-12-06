@@ -846,13 +846,13 @@
     try { return await trustedClick(el); } catch (_) { return false; }
   }
 
-  function finishPages(texts, stopped, reason, entries) {
+  function finishPages(texts, stopped, reason, entries, extra = []) {
     const text = withBook(texts.join("\n\n"));
     window.__betTracker.lastText = text;
     if (!texts.length) {
       const why = reason || "no hay nada que copiar";
       msg((stopped ? "Parado. " : "✅ ") + why.charAt(0).toUpperCase() + why.slice(1) + ".");
-      buttons([["Cerrar", closePanel]]);
+      buttons([...extra, ["Cerrar", closePanel]]);
       return;
     }
     msg((stopped ? "Parado. " : "✅ Listo. ") + texts.length + " página" + (texts.length === 1 ? "" : "s")
@@ -871,6 +871,7 @@
         a.download = "apuestas_" + host.split(".")[0] + "_" + texts.length + "pag.txt";
         a.click();
       }],
+      ...extra,
       ["Cerrar", closePanel],
     ]);
   }
@@ -934,6 +935,51 @@
     learnNext() {
       learnClick("next:", "🎯 Pulsa ahora el botón de PÁGINA SIGUIENTE (la flecha o el número). Se abrirá la página siguiente; no pasa nada.",
         () => "Vuelve a la página por la que quieras empezar, abre la extensión y pulsa «Pasar páginas».");
+    },
+
+    // PokerStars: each page's bets opened one by one (they don't open
+    // together), copied, and then on to the next page with its button.
+    async openPages(opts = {}) {
+      const known = opts.newOnly ? await loadMark() : undefined;
+      const total = known ? 30 : Math.max(1, parseInt(opts.pages, 10) || 5);
+      state.stop = false;
+      clearBadges();
+      showPanel();
+      buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
+      const sig = await storageGet("sig:" + host);
+      const t0 = Date.now();
+      const texts = [], entries = [];
+      let reason = "", done = 0, opened = 0, reached = false, lastSig = null;
+      for (let i = 1; i <= total && !state.stop; i++) {
+        await waitChange("", 600);                                    // let the page finish rendering
+        const n = scan(sig).length;
+        if (!n) { reason = i === 1 ? "no encuentro apuestas que abrir: usa «🎯 Enseñar el botón de desplegar»" : "la página " + i + " no tiene apuestas"; break; }
+        msg("Página " + i + (known ? "" : " de " + total) + ": abriendo sus " + n + " apuestas…");
+        const r = await harvest(sig, 1, n, t0, known || null);
+        lastSig = r.sig = sig;
+        done += r.done; opened += r.opened;
+        const body = (r.text || "").replace(/^BETTRACKER_CASA:.*\n\n/, "").trim();
+        if (body) texts.push(body);
+        entries.push(...(r.entries || []));
+        if (r.error) { reason = r.error; break; }
+        if (known && r.stopAt != null) { reached = true; reason = "hasta las que ya copiaste"; break; }
+        if (i === total) { if (known) reason = "⚠️ no he llegado a ninguna que ya copiaras en " + total + " páginas"; break; }
+        const before = pageText();
+        const next = await findNext();
+        if (!next || isDisabled(next)) {
+          reason = next ? "era la última página" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón «página siguiente»»";
+          break;
+        }
+        next.click();
+        if (!(await waitChange(before, 5000))) {
+          if (!(await realClick(next)) || !(await waitChange(before, 8000))) { reason = "la página no cambió al pasar: puede que fuera la última"; break; }
+        }
+        window.scrollTo(0, 0);
+      }
+      try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {}
+      if (opened < done) reason = (reason ? reason + "; " : "") + "⚠️ " + (done - opened) + " sin abrir";
+      if (known === null && !reached) reason = (reason ? reason + "; " : "") + "primera copia en esta web: desde ahora me acuerdo de dónde llegué";
+      finishPages(texts, state.stop, reason, entries, [reportButton(lastSig)]);
     },
 
     async pages(opts = {}) {

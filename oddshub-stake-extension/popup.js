@@ -48,8 +48,33 @@ async function call(name, args = []) {
     $('hstatus').textContent = '❌ ' + (e.message || e);
   }
 }
+// Each casa copies its own way: the tab's address says which, and only its
+// tools are shown. Any other casa gets them all.
+const CASAS = [
+  { re: /betfair\./, name: 'Betfair', show: ['secNew', 'secOpen', 'secTeachOpen', 'secHtml'], newOnly: 'run',
+    how: 'Mis apuestas → Liquidadas. Despliega cada apuesta («Mostrar información de selección») y copia su texto.' },
+  { re: /winamax\./, name: 'Winamax', show: ['secNew', 'secPages', 'secTeachNext', 'secHtml'], newOnly: 'pages',
+    how: 'Mis apuestas → Finalizadas. Copia cada página y pasa a la siguiente.' },
+  { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages',
+    how: 'Mis apuestas → Resueltas. Abre las apuestas de la página una a una (solo se abre una a la vez), las copia y pasa a la página siguiente.' },
+  { re: /luckia\./, name: 'Luckia', show: ['secHtml'], newOnly: null, htmlFirst: true,
+    how: 'Todavía no sé copiar en Luckia: su botón de abrir no responde a la extensión. Guarda la página con una apuesta abierta a mano y pásasela a Claude para prepararlo.' },
+];
+const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run',
+  how: 'Abre antes «Mis apuestas» en la casa. El panel de la página hace el resto: puedes cerrar esto.' };
+let casa = OTHER;
+(async () => {
+  let host = '';
+  try { host = new URL((await activeTab()).url).hostname; } catch (_) {}
+  casa = CASAS.find((c) => c.re.test(host)) || OTHER;
+  $('histCasa').textContent = casa.name ? 'En ' + casa.name + ':' : '';
+  $('histHow').textContent = casa.how;
+  for (const id of casa.show) $(id).hidden = false;
+  if (casa.htmlFirst) { $('htmlTitle').textContent = 'Guardar la página para Claude'; $('histHtml').className = 'primary'; }
+})();
+
 // The last numbers used.
-const HIST = ['histStart', 'histCount', 'histPages'];
+const HIST = ['histStart', 'histCount', 'histPages', 'histOPages'];
 chrome.storage.local.get(HIST, (v) => { for (const k of HIST) if (v[k]) $(k).value = v[k]; });
 for (const k of HIST) $(k).addEventListener('change', () => chrome.storage.local.set({ [k]: $(k).value }));
 $('histRun').addEventListener('click', () => {
@@ -62,15 +87,47 @@ $('histPaginate').addEventListener('click', () => {
   chrome.storage.local.set({ histPages: $('histPages').value });
   call('pages', [{ pages: $('histPages').value }]);
 });
+$('histOpenPages').addEventListener('click', () => {
+  chrome.storage.local.set({ histOPages: $('histOPages').value });
+  call('openPages', [{ pages: $('histOPages').value }]);
+});
 $('histLearnNext').addEventListener('click', () => call('learnNext'));
 // "Copiar apuestas nuevas": from the top until the first bet already copied
-// on this site (historial.js remembers them when you press Copiar/Descargar).
-// Winamax goes page by page; the rest open their bets one by one.
-$('histNew').addEventListener('click', async () => {
-  let host = '';
-  try { host = new URL((await activeTab()).url).hostname; } catch (_) {}
-  if (/winamax/.test(host)) call('pages', [{ newOnly: true, pages: $('histPages').value }]);
+// on this site (historial.js remembers them when you press Copiar/Descargar),
+// the casa's own way.
+$('histNew').addEventListener('click', () => {
+  if (casa.newOnly === 'pages') call('pages', [{ newOnly: true, pages: $('histPages').value }]);
+  else if (casa.newOnly === 'openPages') call('openPages', [{ newOnly: true, pages: $('histOPages').value }]);
   else call('run', [{ newOnly: true, count: $('histCount').value }]);
+});
+// The page as it is, without scripts, styles or what is typed in its fields,
+// to show Claude how a casa builds its bets.
+$('histHtml').addEventListener('click', async () => {
+  try {
+    const tab = await activeTab();
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const doc = document.documentElement.cloneNode(true);
+        doc.querySelectorAll('script, style, noscript, iframe, link, meta, img, video, canvas, [data-bt-panel]').forEach((el) => el.remove());
+        doc.querySelectorAll('input, textarea').forEach((el) => { el.removeAttribute('value'); el.textContent = ''; });
+        doc.querySelectorAll('*').forEach((el) => {
+          for (const at of [...el.attributes]) {
+            if (/^(on|style$|srcset$|src$)|token|auth|session|csrf/i.test(at.name) || at.value.length > 300) el.removeAttribute(at.name);
+          }
+        });
+        const html = '<!-- ' + location.href.split('?')[0] + ' · ' + new Date().toISOString() + ' -->\n' + doc.outerHTML;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+        a.download = 'pagina_' + location.hostname.replace(/^www\./, '').split('.')[0] + '.html';
+        document.body.append(a); a.click(); a.remove();
+      },
+    });
+    $('hstatus').style.color = '#3ecf8e';
+    $('hstatus').textContent = '✓ Descargada: súbesela a Claude.';
+  } catch (e) {
+    $('hstatus').textContent = '❌ ' + (e.message || e);
+  }
 });
 // Buttons taught on this site, with a way to forget them.
 (async () => {

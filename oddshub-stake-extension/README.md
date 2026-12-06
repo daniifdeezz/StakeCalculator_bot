@@ -344,7 +344,18 @@ qué paso se queda. "Copiar diagnóstico" copia los detalles para pasarlos al ch
 
 ## Copiar historial (para BetTracker)
 Lo que hacía la extensión aparte de BetTracker, ahora aquí (ya puedes quitar
-aquella). Abre **Mis apuestas** en la casa y pulsa el icono:
+aquella). Abre **Mis apuestas** en la casa y pulsa el icono. **Cada casa a su
+manera**: el icono mira la dirección de la pestaña y enseña solo lo de esa casa.
+- **Betfair**: abrir apuestas una a una (desplegar cada tarjeta).
+- **Winamax**: pasar páginas copiando cada una.
+- **PokerStars**: **Abrir y pasar páginas** — en cada página abre sus apuestas
+  una a una (solo se abre una a la vez), las copia y pulsa «página siguiente».
+- **Luckia**: aún no se puede (su botón de abrir no responde a la extensión):
+  **💾 Guardar la página (.html)** descarga la página limpia (sin scripts,
+  estilos ni lo escrito en los campos) para pasársela a Claude.
+- Cualquier otra casa: todas las herramientas.
+
+Las herramientas:
 - **📥 Copiar apuestas nuevas** — copia solo lo que no copiaste antes en esa
   casa. Al pulsar **Copiar** o **Descargar .txt** la extensión apunta la
   referencia de cada apuesta copiada (Betfair «O/…/…», Winamax «6KTB7WAW /
