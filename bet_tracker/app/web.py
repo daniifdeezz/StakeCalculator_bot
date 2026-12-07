@@ -32,13 +32,29 @@ LOGIN_TTL = 15 * 60
 SESSION_TTL = 30 * 24 * 3600
 MAX_FILES = 40
 MAX_FILE_BYTES = 12 * 1024 * 1024
+MAX_TOTAL_BYTES = 80 * 1024 * 1024
+
+
+async def _read_upload(f, used):
+    """A file's bytes, refused past MAX_FILE_BYTES without holding more than
+    that in memory (and past MAX_TOTAL_BYTES for the whole upload). `used` is
+    a one-item list with the bytes read so far in this request."""
+    data = await f.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+    used[0] += len(data)
+    if used[0] > MAX_TOTAL_BYTES:
+        raise HTTPException(400, "Demasiado en una sola subida (máx. 80 MB): súbelo en varias veces.")
+    return data
 
 _KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_TOKEN)).encode()).digest()
 
 # Routes that read with the AI first: they record their own change once the
 # reading is done (so a slow read doesn't hold back the rest).
 SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check", "/api/oddshub"}
-UNTRACKED = {"/api/logout", "/api/undo", "/api/export", "/api/readtest", "/api/readtest/report"}
+# (Exporting is tracked: marking the bets as exported can be undone if the
+# file never got to Bet-Analytix.)
+UNTRACKED = {"/api/logout", "/api/undo", "/api/readtest", "/api/readtest/report"}
 
 
 class TrackedRoute(APIRoute):
@@ -334,13 +350,11 @@ async def add_picks(files: list[UploadFile] = File(default=[]), text: str = Form
         raise HTTPException(400, "Elige de qué tipster son.")
     if len(files) > MAX_FILES:
         raise HTTPException(400, "Máximo %d capturas por envío." % MAX_FILES)
-    jobs = []
+    jobs, used = [], [0]
     for f in files:
-        data = await f.read()
         if not (f.content_type or "").startswith("image/"):
             raise HTTPException(400, "%s no es una imagen." % f.filename)
-        if len(data) > MAX_FILE_BYTES:
-            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        data = await _read_upload(f, used)
         jobs.append(extract_picks(images=[(data, f.content_type)]))
     if text.strip():
         jobs.append(extract_picks(text=text))
@@ -381,15 +395,15 @@ async def edit_pick(pick_id: int, body: dict, uid: int = Depends(current_user)):
         # its bet, looked for again with the pick as it is now
         found, tid = picks.late_link(uid, [pick_id])
     out = {"what": picks.describe(p), "tipster_id": tid,
-           "tipster": (db.tipster(tid) or {}).get("name", "") if tid else "",
+           "tipster": (db.tipster(tid, uid) or {}).get("name", "") if tid else "",
            "found": [{"id": b["id"], "state": b["state"], "selection": b.get("selection") or "",
-                      "saved_as": (db.tipster(b["tipster_id"]) or {}).get("name", "") if b["state"] == "saved" else ""}
+                      "saved_as": (db.tipster(b["tipster_id"], uid) or {}).get("name", "") if b["state"] == "saved" else ""}
                      for b in found]}
     if not found:
         out["why"], offer = picks.why_not_offer(uid, p)
         if offer:
             out["offer"] = {"id": offer["id"], "selection": offer.get("selection") or "",
-                            "tipster": (db.tipster(p["tipster_id"]) or {}).get("name", "")}
+                            "tipster": (db.tipster(p["tipster_id"], uid) or {}).get("name", "")}
     return out
 
 
@@ -464,10 +478,9 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
     if len(files) > MAX_FILES:
         raise HTTPException(400, "Máximo %d archivos por envío." % MAX_FILES)
     images, texts = [], [text] if text.strip() else []
+    used = [0]
     for f in files:
-        data = await f.read()
-        if len(data) > MAX_FILE_BYTES:
-            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        data = await _read_upload(f, used)
         mime = f.content_type or ""
         name = (f.filename or "").lower()
         if mime.startswith("image/"):
@@ -530,10 +543,9 @@ async def oddshub_upload(files: list[UploadFile] = File(default=[]), uid: int = 
     tipster that are in it are saved as OddsHub's."""
     from . import oddshub
     texts = []
+    used = [0]
     for f in files[:MAX_FILES]:
-        data = await f.read()
-        if len(data) > MAX_FILE_BYTES:
-            raise HTTPException(400, "%s pesa demasiado (máx. 12 MB)." % f.filename)
+        data = await _read_upload(f, used)
         for enc in ("utf-8-sig", "latin-1"):
             try:
                 texts.append(data.decode(enc))
@@ -800,7 +812,11 @@ async def export(body: dict, uid: int = Depends(current_user)):
             " (%d pendientes)" % pending if pending else "",
             " %d sin cuota: añádela en la pestaña Apuestas." % len(unpriced) if unpriced else ""))
     if mode in ("new", "newmonth"):
-        db.mark_exported(uid, [i for f in files for i in f[3]])
+        # marked before the file is downloaded: «Deshacer» puts them back as new
+        # if the download fails
+        ids = [i for f in files for i in f[3]]
+        db.mark_exported(uid, ids)
+        undo.label("Exportadas a Bet-Analytix (%d apuesta%s)" % (len(ids), "" if len(ids) == 1 else "s"))
     head = {"X-Files": str(len(files)), "X-Pending": str(pending), "X-Unpriced": str(len(unpriced)),
             "X-Rows": str(sum(f[2] for f in files))}
     if len(files) == 1 and tipster_id:             # one tipster: its CSV, as is

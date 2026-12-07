@@ -54,6 +54,8 @@ async function betFrame(tabId) {
 async function call(name, args = []) {
   try {
     const tab = await activeTab();
+    // you started it: real clicks are allowed in this tab for a while
+    await chrome.runtime.sendMessage({ type: 'armTrusted', tabId: tab.id });
     const target = { tabId: tab.id, frameIds: [await betFrame(tab.id)] };
     await chrome.scripting.executeScript({ target, files: ['historial.js'] });
     await chrome.scripting.executeScript({

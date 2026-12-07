@@ -120,7 +120,7 @@ def group_view(user_id, gid):
     g = db.get_group(user_id, gid)
     if not g or not legs:
         return None
-    t = db.tipster(legs[0]["tipster_id"]) if legs[0].get("tipster_id") else None
+    t = db.tipster(legs[0]["tipster_id"], user_id) if legs[0].get("tipster_id") else None
     text = fmt_cluster(legs, g["label"], "<b>Apuesta unida</b> (grupo %d)" % gid)
     text += "\n    👤 %s" % esc(t["name"] if t else "sin tipster")
     text += "\n\nEn Bet-Analytix va como <b>una sola apuesta</b>. Toca una línea para cambiar su resultado."
@@ -157,7 +157,7 @@ def list_view(user_id, st):
     if st["month"]:
         title.append(month_label(st["month"]))
     if st["tip"]:
-        t = db.tipster(st["tip"])
+        t = db.tipster(st["tip"], user_id)
         title.append("👤 " + (t["name"] if t else "?"))
     if st["q"]:
         title.append("🔍 «%s»" % st["q"])
@@ -212,7 +212,7 @@ def list_view(user_id, st):
 
 def detail_view(user_id, b):
     lines = [fmt_bet(b)]
-    t = db.tipster(b["tipster_id"]) if b.get("tipster_id") else None
+    t = db.tipster(b["tipster_id"], user_id) if b.get("tipster_id") else None
     lines.append("    👤 " + esc(t["name"] if t else "sin tipster"))
     if b.get("market_raw") and b.get("market_raw") != b.get("selection"):
         lines.append("    🏷 " + esc(b["market_raw"]))

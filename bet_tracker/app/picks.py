@@ -1061,7 +1061,7 @@ def why_not_offer(user_id, pick):
     if b["state"] == "saved" and b.get("pick_id") == pick["id"]:
         return "Ya está enlazada: apuesta %s." % name, None
     if b["state"] == "saved":
-        who = (db.tipster(b["tipster_id"]) or {}).get("name", "?")
+        who = (db.tipster(b["tipster_id"], user_id) or {}).get("name", "?")
         if b["tipster_id"] == pick["tipster_id"]:
             return "La apuesta %s ya está guardada con %s, con otro pick suyo." % (name, who), None
         return "La apuesta %s está guardada con %s, y otro pick encaja igual o mejor. Si es de este, guárdala con el botón." % (name, who), b

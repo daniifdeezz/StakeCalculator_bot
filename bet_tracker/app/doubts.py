@@ -191,7 +191,7 @@ def view(user_id):
             other = {"id": o["id"], "event": o.get("event"), "selection": o.get("selection") or o.get("market_raw"),
                      "odds": o.get("odds"), "when": o.get("placed_at"), "who": "OddsHub", "stake": o.get("stake")}
         else:
-            who = (db.tipster(o["tipster_id"]) or {}).get("name") if o.get("tipster_id") else None
+            who = (db.tipster(o["tipster_id"], user_id) or {}).get("name") if o.get("tipster_id") else None
             other = {"id": o["id"], "event": o.get("event") or " vs ".join(t for t in (o.get("home"), o.get("away")) if t),
                      "selection": o.get("market"), "odds": o.get("odds"), "when": o.get("posted_at"),
                      "who": who, "channel": o.get("channel")}

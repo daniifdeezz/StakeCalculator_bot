@@ -179,7 +179,7 @@ def report(user_id, tipster_id=None, month=None, sport=None):
     tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     for u in settled + pending:
         if u["tipster_id"] not in tips:
-            t = db.tipster(u["tipster_id"]) if u["tipster_id"] else None
+            t = db.tipster(u["tipster_id"], user_id) if u["tipster_id"] else None
             tips[u["tipster_id"]] = t["name"] if t else "Sin tipster"
     if tipster_id:
         settled = [u for u in settled if u["tipster_id"] == tipster_id]

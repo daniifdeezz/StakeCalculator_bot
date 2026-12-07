@@ -1208,7 +1208,7 @@ def _export_entries(user_id, mode="new", month=None, tipster_id=None):
     tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     for b in bets:
         if b["tipster_id"] not in tips:
-            t = db.tipster(b["tipster_id"])
+            t = db.tipster(b["tipster_id"], user_id)
             tips[b["tipster_id"]] = t["name"] if t else "Sin tipster"
 
     items, pending = [], {}
@@ -1290,12 +1290,17 @@ def export_status(user_id):
     settled bets are not in Bet-Analytix yet, how many wait for a result,
     and when the last export was. {state: 'ok'|'behind'|'none', new,
     tipsters: [{id, name, new, pending, unpriced, exported, last, last_n}]}"""
-    entries, pending = _export_entries(user_id, "new")
+    # every exportable row once; the new ones are those with a leg not exported yet
+    every, pending = _export_entries(user_id, "all")
+    with db.conn() as c:
+        done_ids = {r[0] for r in c.execute("SELECT id FROM bets WHERE user_id=? AND state='saved' "
+                                            "AND exported_at IS NOT NULL", (user_id,))}
+    entries = [e for e in every if not all(i in done_ids for i in e[5])]
     rows = {}
 
     def row(tid):
         if tid not in rows:
-            t = db.tipster(tid) if tid else None
+            t = db.tipster(tid, user_id) if tid else None
             rows[tid] = {"id": tid, "name": t["name"] if t else "Sin tipster", "new": 0, "pending": 0,
                          "unpriced": 0, "exported": 0, "last": None, "last_n": 0}
         return rows[tid]
@@ -1323,7 +1328,7 @@ def export_status(user_id):
     # and how many new, for everyone and per tipster ({tipster id: [all, new]})
     fresh = {tuple(e[5]) for e in entries}
     months = OrderedDict()
-    for tid, tname, m, when, row_, ids in sorted(_export_entries(user_id, "all")[0], key=lambda e: e[2] or "", reverse=True):
+    for tid, tname, m, when, row_, ids in sorted(every, key=lambda e: e[2] or "", reverse=True):
         x = months.setdefault(m or "", {"month": m, "n": 0, "new": 0, "by": {}})
         isnew = tuple(ids) in fresh
         x["n"] += 1

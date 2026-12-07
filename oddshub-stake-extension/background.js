@@ -192,8 +192,29 @@ async function frameOffset(tabId, sender) {
   return { dx: 0, dy: 0 };
 }
 chrome.debugger.onDetach.addListener((src) => debugged.delete(src.tabId));
-chrome.tabs.onRemoved.addListener((tabId) => debugged.delete(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  debugged.delete(tabId);
+  chrome.storage.session.remove('armed_' + tabId).catch(() => {});
+});
+// Real clicks only in a tab where you started a copy from the popup: it arms
+// that tab for ARM_MS, and every click made since keeps it armed (a long copy,
+// or one continued from the panel in the page). A content script can't arm a
+// tab, so a mistake in bookie.js or banners.js can never click on a casa.
+const ARM_MS = 15 * 60 * 1000;
+const armKey = (tabId) => 'armed_' + tabId;
+async function arm(tabId) {
+  await chrome.storage.session.set({ [armKey(tabId)]: Date.now() + ARM_MS });
+}
+async function isArmed(tabId) {
+  const v = (await chrome.storage.session.get(armKey(tabId)))[armKey(tabId)];
+  return !!v && v > Date.now();
+}
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  // from the popup only (an extension page: no tab of its own)
+  if (msg && msg.type === 'armTrusted' && !sender.tab && sender.id === chrome.runtime.id && msg.tabId) {
+    arm(msg.tabId).then(() => reply({ ok: true }), (e) => reply({ ok: false, error: String(e) }));
+    return true;
+  }
   const tabId = sender.tab && sender.tab.id;
   if (!msg || !tabId) return;
   if (msg.trustedDone) {
@@ -206,6 +227,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg.trustedClick && !msg.trustedWheel) return;
   (async () => {
     try {
+      if (!(await isArmed(tabId))) {
+        reply({ ok: false, error: 'Copia no iniciada desde la extensión: vuelve a pulsar el botón en el popup' });
+        return;
+      }
+      await arm(tabId);                           // still copying: keep it armed
       if (!debugged.has(tabId)) {
         try { await chrome.debugger.attach({ tabId }, '1.3'); } catch (e) {
           // still attached from before this worker restarted: use it

@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 from contextlib import contextmanager
+from datetime import timedelta
 
 from .betlogic import norm_text
 from .config import DATA_DIR, now_str
@@ -205,6 +206,11 @@ def init():
         for table, column, sql in MIGRATIONS:          # databases created before the column
             if column not in {r["name"] for r in c.execute("PRAGMA table_info(%s)" % table)}:
                 c.execute(sql)
+        # looking a bet up by its reference and by its stake (find_existing)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(bets)")}
+        for col in ("ticket_id", "stake"):
+            if col in cols:
+                c.execute("CREATE INDEX IF NOT EXISTS bets_%s ON bets (user_id, %s)" % (col, col))
         # bets saved under OddsHub before they stopped being kept here
         if "tipster_id" in {r["name"] for r in c.execute("PRAGMA table_info(bets)")}:
             gone = c.execute("UPDATE bets SET state='oddshub', group_id=NULL WHERE state='saved' AND "
@@ -300,9 +306,13 @@ def tipsters(user_id):
     return [dict(r) for r in rows]
 
 
-def tipster(tipster_id):
+def tipster(tipster_id, user_id=None):
+    """A tipster by id; with `user_id`, only if it is that user's."""
     with conn() as c:
-        r = c.execute("SELECT * FROM tipsters WHERE id=?", (tipster_id,)).fetchone()
+        if user_id is None:
+            r = c.execute("SELECT * FROM tipsters WHERE id=?", (tipster_id,)).fetchone()
+        else:
+            r = c.execute("SELECT * FROM tipsters WHERE id=? AND user_id=?", (tipster_id, user_id)).fetchone()
     return dict(r) if r else None
 
 
@@ -408,9 +418,23 @@ def find_existing(user_id, b, exclude=()):
                 return _bet(r)
         if not b.get("stake"):
             return None
+        # Only rows _similar() could take: with fixed stakes, "the same stake"
+        # alone is almost the whole history. Two referenced bets were settled by
+        # the ticket step, and two dated more than 48 h apart are different bets
+        # (_conflict); rows whose date isn't a plain date are kept, as before.
+        near, args = "", []
+        if b.get("ticket_id"):
+            near += " AND COALESCE(ticket_id,'')=''"
+        when = _when(b)
+        if when:
+            near += (" AND (placed_at IS NULL OR placed_at NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'"
+                     " OR placed_at BETWEEN ? AND ?)")
+            args += [(when - timedelta(days=3)).strftime("%Y-%m-%d"),
+                     (when + timedelta(days=3)).strftime("%Y-%m-%d") + "~"]
         rows = [_bet(x) for x in c.execute(
-            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND ABS(stake - ?) < 0.011" + skip
-            + " ORDER BY (status='pending') DESC, id", (user_id, b["stake"])).fetchall()]
+            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND stake > ? AND stake < ?" + near + skip
+            + " ORDER BY (status='pending') DESC, id",
+            [user_id, b["stake"] - 0.011, b["stake"] + 0.011] + args).fetchall()]
     best, best_score = None, 0.0
     for row in rows:
         sc = _similar(b, row)
@@ -435,8 +459,15 @@ def same_ticket(x, y):
 
 def _ticket_match(c, user_id, ticket, excluded):
     """A stored bet whose reference is the same one written another way."""
+    parts = sorted(ticket_parts(ticket))
+    if not parts:
+        return None
+    # same_ticket() needs one reference's parts all in the other's, so a match
+    # contains at least one of these parts: only those rows are compared
+    like = " OR ".join("UPPER(ticket_id) LIKE ?" for _ in parts)
     for r in c.execute("SELECT id, ticket_id FROM bets WHERE user_id=? AND state!='discarded' "
-                       "AND COALESCE(ticket_id,'')!=''", (user_id,)).fetchall():
+                       "AND COALESCE(ticket_id,'')!='' AND (" + like + ")",
+                       [user_id] + ["%" + p + "%" for p in parts]).fetchall():
         if r["id"] not in excluded and same_ticket(ticket, r["ticket_id"]):
             return _bet(c.execute("SELECT * FROM bets WHERE id=?", (r["id"],)).fetchone())
     return None

@@ -147,10 +147,10 @@ button.ohstate { border: 0; cursor: pointer; font-family: inherit; }
 .rt-table .rt-mal { white-space: nowrap; font-size: 13px; }
 .rt-warn { color: var(--neg); font-weight: 600; margin: 8px 0; }
 th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
-th[data-sort]:hover { color: var(--text); }
+th[data-sort]:hover { color: var(--ink); }
 th[data-sort].on { color: var(--accent); }
 .ba-list { display: flex; flex-direction: column; margin: 4px 0 6px; }
-.ba-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.ba-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--grid); }
 .ba-row:first-child { border-top: 0; }
 .ba-row .who { flex: 1; min-width: 0; }
 .ba-row .who b { display: block; }
@@ -250,6 +250,8 @@ span.st-pending { background: var(--amber-soft); color: var(--amber); }
 .pickbar .grow { flex: 1; }
 #drafts tr.grp td { padding: 18px 6px 6px; background: transparent; border: 0; font-size: 15px; }
 #drafts tr.grp:first-of-type td { padding-top: 4px; }
+/* the tipster cell wraps: its buttons and its reason line must fit the table, not widen it past the screen */
+#drafts td.tipcell { white-space: normal; min-width: 260px; }
 .tipwhy { margin-top: 6px; line-height: 1.35; color: var(--ink-2); }
 .tipwhy.amber { color: var(--amber); }
 .tipwhy.muted { color: var(--muted); }
@@ -2012,8 +2014,13 @@ async function download(body, msg) {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     const files = +r.headers.get("X-Files"), rows = +r.headers.get("X-Rows");
     const zip = /\.zip$/.test(name);
+    // marking them as exported can be undone: the file may never have arrived
+    const undoId = +r.headers.get("X-Undo-Id") || 0;
+    if (undoId) lastUndo = null;                     // offered here instead of in a toast
     flash(msg, `<span class="pos">✓ ${pl(rows, "apuesta", "apuestas")}</span> → ${esc(name)}` + (zip ? ` (${pl(files, "archivo", "archivos")})` : "")
-      + (body.mode === "new" || body.mode === "newmonth" ? " · ya marcadas como exportadas" : ""));
+      + (body.mode === "new" || body.mode === "newmonth" ? " · ya marcadas como exportadas" : "")
+      + (undoId ? ` <button class="link" data-unexport>¿No te ha llegado? Desmárcalas</button>` : ""));
+    $("[data-unexport]", msg)?.addEventListener("click", () => undoAction(undoId));
   } catch (e) { if (e.message !== "401") flash(msg, esc(e.message), true); }
   loadExport();
 }

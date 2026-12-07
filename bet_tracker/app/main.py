@@ -5,10 +5,11 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi import FastAPI, Header, HTTPException, Request
 from telegram import Update
 
-from . import db, service, web
+from . import db, repairs, web
 from .bot import build_application, publish_commands, tell_cut_readings
 from .config import BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
 
@@ -25,25 +26,7 @@ async def lifespan(app: FastAPI):
     if not BOT_TOKEN:
         raise RuntimeError("Falta la variable BOT_TOKEN")
     db.init()
-    from . import picks
-    picks.repair_divergence()
-    refs = picks.drop_betalert_refs()
-    if refs:
-        log.info("BetAlert reference lines no longer kept as picks: %d", refs)
-    unlinked = picks.unlink_wrong_picks()
-    if unlinked:
-        log.info("Saved bets unlinked from a pick of another market: %d", unlinked)
-    if service.relabel_double_chances():
-        log.info("Merged double chances relabelled")
-    spreads = service.fix_oddshub_away_spreads()
-    if spreads:
-        log.info("OddsHub away spreads given their own line: %d", spreads)
-    fixed = service.fix_handicaps()
-    if fixed:
-        log.info("Betfair handicaps moved to their Asian line (-1 -> -1.5): %d", fixed)
-    dropped = service.drop_ticket_copies()
-    if dropped:
-        log.info("discarded %d copies of bets already stored (same reference)", dropped)
+    repairs.run()                      # data stored by older code, once per database
     tg = build_application(BOT_TOKEN, updater=not PUBLIC_URL)
     await tg.initialize()
     await tg.start()
@@ -69,6 +52,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(GZipMiddleware, minimum_size=1024)    # the bets list is ~0.5 KB a bet
 app.include_router(web.router)
 
 
