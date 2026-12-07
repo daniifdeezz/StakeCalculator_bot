@@ -1847,6 +1847,7 @@ $("#del-btn").addEventListener("click", () => removeBets(pickedBets(), loadBets)
 /* ── stats ────────────────────────────────────────────── */
 ["#s-tip", "#s-month", "#s-sport"].forEach(x => $(x).addEventListener("change", loadStats));
 const MONTH_LONG = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+const MONTH_SHORT = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
 const monthLong = (m, year = false) => { const [y, mo] = m.split("-"); return MONTH_LONG[+mo - 1] + (year ? " " + y.slice(2) : ""); };
 const sgn0 = v => (v > 0.5 ? "+" : v < -0.5 ? "−" : "") + nf0.format(Math.abs(Math.round(v)));
 const isOh = t => /oddshub/i.test(t?.name || "");
@@ -1894,30 +1895,15 @@ async function loadStats() {
   $("#tiles").innerHTML = tiles.map(([k, v, sub, kind]) => `<div class="tile ${kind || ""}"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`).join("");
 
   // a month chosen: its chart, every tipster with OddsHub and the sum; otherwise the whole history
-  $("#month-card").hidden = !sel; $("#all-card").hidden = !!sel;
-  if (sel) {
-    const ohM = oh ? ohP : null;
-    $("#m-title").textContent = tid ? `${r.name} en ${monthLong(sel).toLowerCase()}: ${signed(s.profit)}`
-      : oh ? (ohM > s.profit ? `En ${monthLong(sel).toLowerCase()}, OddsHub ${sgn0(ohM)} € y el resto ${sgn0(rest)} €` : `En ${monthLong(sel).toLowerCase()}, OddsHub aporta ${sgn0(ohM)} € de ${sgn0(s.profit)} €`)
-      : `${monthLong(sel)}: ${signed(s.profit)}`;
-    $("#m-key").innerHTML = `beneficio acumulado día a día` + (tid ? "" : ` &nbsp;<span class="ckey"><i></i>Total</span>${oh ? `<span class="ckey"><i class="dash"></i>OddsHub</span>` : ""}<span class="ckey"><i class="thin"></i>${oh ? "Resto de tipsters" : "Tipsters"}</span>`);
-    const series = [{name: tid ? r.name : "Total", kind: "total", pts: r.curve}];
-    if (!tid) r.tipsters.filter(t => t.curve.length).forEach(t => series.push({name: t.name, kind: isOh(t) ? "oh" : "other", pts: t.curve}));
-    drawMonthChart($("#mchart"), series, sel);
-  } else {
-    const slot = id => { const i = r.color_order.indexOf(id); return i >= 0 && i < 8 ? `var(--s${i + 1})` : "var(--muted)"; };
-    let series;
-    if (tid) series = [{name: r.name, color: slot(tid), points: r.curve}];
-    else series = r.tipsters.filter(t => t.curve.length).sort((a, b) => b.n - a.n).slice(0, 8)
-      .sort((a, b) => r.color_order.indexOf(a.tipster_id) - r.color_order.indexOf(b.tipster_id))
-      .map(t => ({name: t.name, color: isOh(t) ? "var(--ink)" : slot(t.tipster_id), points: t.curve}));
-    $("#chart-title").textContent = tid ? `${r.name} · beneficio acumulado` : "Beneficio acumulado por tipster";
-    allSeries = series;
-    hiddenSeries = new Set([...hiddenSeries].filter(n => series.some(x => x.name === n)));
-    renderLegend();
-    moveThumb($("#xmode"));
-    drawChart($("#chart"), shownSeries());
-  }
+  $("#month-card").hidden = false; $("#all-card").hidden = true;
+  const when = sel ? `en ${monthLong(sel).toLowerCase()}` : "en total";
+  $("#m-title").textContent = tid ? `${r.name} ${when}: ${signed(s.profit)}`
+    : oh ? (ohP > s.profit ? `${sel ? "En " + monthLong(sel).toLowerCase() : "En total"}, OddsHub ${sgn0(ohP)} € y el resto ${sgn0(rest)} €` : `${sel ? "En " + monthLong(sel).toLowerCase() : "En total"}, OddsHub aporta ${sgn0(ohP)} € de ${sgn0(s.profit)} €`)
+    : `Beneficio ${when}: ${signed(s.profit)}`;
+  $("#m-key").innerHTML = `beneficio acumulado día a día` + (tid ? "" : ` &nbsp;<span class="ckey"><i></i>Total</span>${oh ? `<span class="ckey"><i class="dash"></i>OddsHub</span>` : ""}<span class="ckey"><i class="thin"></i>${oh ? "Resto de tipsters" : "Tipsters"}</span>`);
+  const series = [{name: tid ? r.name : "Total", kind: "total", pts: r.curve}];
+  if (!tid) r.tipsters.filter(t => t.curve.length).forEach(t => series.push({name: t.name, kind: isOh(t) ? "oh" : "other", pts: t.curve}));
+  drawMonthChart($("#mchart"), series, sel);
 
   // month by month: the total and OddsHub's part; a bar opens its month
   const ohAll = !tid ? (tipsters.find(isOh) || null) : null;
@@ -1966,10 +1952,22 @@ $("#months").addEventListener("click", e => { const tr = e.target.closest("tr[da
 /* a month's chart: the balance at the close of each day, smoothed; the total thick,
    OddsHub dashed, the other tipsters thin and grey, each named at its end */
 function drawMonthChart(box, series, month) {
+  // month given: that month, day by day; otherwise from the first bet's month to today
+  const ymd = d => { const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(d || ""); return m ? [+m[1], +m[2], +m[3], (+m[4] || 0) + (+m[5] || 0) / 60] : null; };
+  let y = +(month || "").slice(0, 4), mo = +(month || "").slice(5, 7);
+  if (!month) {
+    const first = series.flatMap(s => s.pts.map(p => p[0])).filter(Boolean).sort()[0];
+    const f = ymd(first) || (() => { const n = new Date(); return [n.getFullYear(), n.getMonth() + 1]; })();
+    y = f[0]; mo = f[1];
+  }
+  const start = Date.UTC(y, mo - 1, 1);
+  const now = new Date(), today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const lastPt = series.flatMap(s => s.pts.map(p => ymd(p[0]))).filter(Boolean).map(a => Date.UTC(a[0], a[1] - 1, a[2])).reduce((a, b) => Math.max(a, b), start);
+  const days = month ? new Date(y, mo, 0).getDate() : Math.max(2, Math.round((Math.max(today, lastPt) - start) / 864e5) + 1);
+  const dateAt = d => new Date(start + (d - 1) * 864e5);
   const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
   const H = narrow ? 250 : 330, L = narrow ? 40 : 52, T = 12, B = 28, R = narrow ? 104 : 168;
-  const days = new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate();
-  const dayOf = d => { const m = /^\d{4}-\d{2}-(\d{2})(?: (\d{2}):(\d{2}))?/.exec(d || ""); return m ? +m[1] - 1 + ((+m[2] || 0) + (+m[3] || 0) / 60) / 24 : 0; };
+  const dayOf = d => { const a = ymd(d); return a ? (Date.UTC(a[0], a[1] - 1, a[2]) - start) / 864e5 + a[3] / 24 : 0; };
   // one value per day: what the line stood at when the day closed
   const daily = pts => { const out = [0]; let k = 0, cur = 0; for (let day = 1; day <= days; day++) { while (k < pts.length && dayOf(pts[k][0]) < day) cur = pts[k++][1]; out.push(cur); } return out; };
   const S = series.map(s => ({...s, v: daily(s.pts)}));
@@ -1982,8 +1980,20 @@ function drawMonthChart(box, series, month) {
   let g = "";
   for (let v = y0; v <= y1 + 1e-9; v += step)
     g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${Math.abs(v) < 1e-9 ? "baseline" : "grid"})"/><text x="${L - 8}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${sgn0(v)}</text>`;
-  for (const d of (narrow ? [1, 10, 20, days] : [1, 5, 10, 15, 20, 25, days]))
-    g += `<text x="${sx(d - .5)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--muted)">${d}</text>`;
+  if (month) {
+    for (const d of (narrow ? [1, 10, 20, days] : [1, 5, 10, 15, 20, 25, days]))
+      g += `<text x="${sx(d - .5)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--muted)">${d}</text>`;
+  } else {
+    // the first day of each month, thinned so the labels never touch
+    const starts = [];
+    for (let d = 1; d <= days; d++) { const t = dateAt(d); if (t.getUTCDate() === 1) starts.push([d, t]); }
+    const every = Math.max(1, Math.ceil(starts.length / (narrow ? 4 : 9)));
+    starts.forEach(([d, t], i) => {
+      if (i % every) return;
+      g += `<line x1="${sx(d - 1)}" x2="${sx(d - 1)}" y1="${H - B}" y2="${H - B + 4}" stroke="var(--baseline)"/>`;
+      if (sx(d - 1) + 20 < W - R) g += `<text x="${sx(d - 1) + 3}" y="${H - 8}" font-size="11" fill="var(--muted)">${MONTH_SHORT[t.getUTCMonth()]}${t.getUTCMonth() === 0 || i === 0 ? " " + String(t.getUTCFullYear()).slice(2) : ""}</text>`;
+    });
+  }
   const style = {total: ["var(--ink)", 2.6, ""], oh: ["var(--ink)", 1.7, "5 4"], other: ["var(--line2)", 1.3, ""]};
   const ends = [];
   [...S].sort((a, b) => ["other", "oh", "total"].indexOf(a.kind) - ["other", "oh", "total"].indexOf(b.kind)).forEach(s => {
@@ -1998,13 +2008,13 @@ function drawMonthChart(box, series, month) {
   for (const e of ends) g += `<text class="lab" x="${W - R + 8}" y="${e.y}" font-size="${narrow ? 11 : 12}" ${e.s.kind !== "other" ? 'font-weight="600" fill="var(--ink)"' : 'fill="var(--ink-2)"'}>${esc(cut(e.s.name))} <tspan font-family="var(--mono)" font-size="11" font-weight="500" fill="var(--${e.v >= 0 ? "pos" : "neg"})">${sgn0(e.v)}</tspan></text>`;
   g += `<line id="mx" y1="${T}" y2="${H - B}" stroke="var(--baseline)" visibility="hidden"/>`;
   g += `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="mhit"/>`;
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado de ${monthLong(month)}">${g}</svg><div class="tip" hidden></div>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado${month ? " de " + monthLong(month) : ""}">${g}</svg><div class="tip" hidden></div>`;
   const svg = $("svg", box), tip = $(".tip", box), mx = $("#mx", box);
   $("#mhit", box).addEventListener("pointermove", e => {
     const rect = svg.getBoundingClientRect(), px = (e.clientX - rect.left) / rect.width * W;
     const d = Math.max(1, Math.min(days, Math.round((px - L) / (W - L - R) * days + .5)));
     mx.setAttribute("x1", sx(d)); mx.setAttribute("x2", sx(d)); mx.setAttribute("visibility", "visible");
-    tip.innerHTML = `<b>${d} de ${monthLong(month).toLowerCase()}</b><br>` + [...S].sort((a, b) => b.v[d] - a.v[d])
+    tip.innerHTML = `<b>${month ? `${d} de ${monthLong(month).toLowerCase()}` : (t => `${t.getUTCDate()} ${MONTH_SHORT[t.getUTCMonth()]} ${t.getUTCFullYear()}`)(dateAt(d))}</b><br>` + [...S].sort((a, b) => b.v[d] - a.v[d])
       .map(s => `${s.kind !== "other" ? "<b>" : ""}${esc(s.name)}${s.kind !== "other" ? "</b>" : ""}: <span class="${cls(s.v[d])}">${signed(s.v[d])}</span>`).join("<br>");
     tip.hidden = false;
     const left = sx(d) / W * rect.width;
@@ -2068,9 +2078,9 @@ $$("#xmode button").forEach(b => {
     drawChart($("#chart"), shownSeries());
   });
 });
-window.addEventListener("resize", () => { if (lastChart && !$("#tab-stats").hidden) drawChart(...lastChart, false); });
-let statsResize;
-window.addEventListener("resize", () => { clearTimeout(statsResize); statsResize = setTimeout(() => { if (!$("#tab-stats").hidden && $("#s-month").value) loadStats(); }, 250); });
+// the charts are drawn to the card's width: redraw when the width (not just the height) changes
+let statsResize, statsW = innerWidth;
+window.addEventListener("resize", () => { clearTimeout(statsResize); statsResize = setTimeout(() => { if (innerWidth !== statsW && !$("#tab-stats").hidden) { statsW = innerWidth; loadStats(); } }, 250); });
 /* monotone cubic (Fritsch–Carlson): a smooth line that still passes through
    every bet and never overshoots between two of them */
 function smoothPath(P) {
