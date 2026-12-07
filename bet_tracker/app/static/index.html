@@ -97,6 +97,18 @@ header { position: sticky; top: 0; z-index: 20; background: var(--surface); bord
 .iconbtn { width: 34px; height: 34px; border-radius: var(--r-btn); border: 0; background: transparent; color: var(--ink-2); cursor: pointer; padding: 0;
   display: inline-grid; place-items: center; font-size: 16px; transition: transform .15s ease, background-color .2s ease; }
 .iconbtn:hover { background: var(--surface-2); color: var(--ink); }
+/* on a wide screen, as in the proposal: brand and tabs on the left, the tools in words on the right */
+.iconbtn .lbl { display: none; }
+@media (min-width: 761px) {
+  .bar { gap: 28px; }
+  .bar .sp1 { display: none; }
+  .iconbtn:has(.lbl) { width: auto; padding: 6px 8px; font: 13px var(--sans); }
+  .iconbtn:has(.lbl) svg { display: none; }
+  .iconbtn .lbl { display: inline; white-space: nowrap; }
+  .iconbtn kbd { font: 11px var(--mono); border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; margin-left: 4px; color: var(--muted); }
+  #undo-btn { margin-right: -24px; } #theme-btn { margin-right: -24px; }
+}
+#tab-export-n { background: var(--fill); color: var(--ink-2); }
 .iconbtn:active { transform: scale(.92); }
 
 main { max-width: 1200px; margin: 0 auto; padding: 28px 20px 96px; }
@@ -348,13 +360,6 @@ td.betcell { white-space: normal; min-width: 240px; }
 @media (hover: none) { .chipbtn kbd { display: none; } }
 
 /* ── stats ── */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
-.tile { background: var(--surface); border-radius: var(--r-lg); padding: 14px 16px; box-shadow: var(--shadow); }
-.tile.hero { grid-column: span 2; }
-.tile .k { font-size: 12.5px; color: var(--muted); font-weight: 400; }
-.tile .v { font: 500 21px/1.25 var(--mono); margin-top: 4px; letter-spacing: -.01em; }
-.tile.hero .v { font-size: 28px; letter-spacing: -.02em; }
-.tile .s { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
 .chart svg .ln { transition: opacity .25s ease; }
@@ -364,35 +369,65 @@ td.betcell { white-space: normal; min-width: 240px; }
 @keyframes bt-fade { to { opacity: 1; } }
 .chart .tip { position: absolute; pointer-events: none; background: var(--surface);
   border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px; font-size: 12.5px; box-shadow: var(--shadow-lg); white-space: nowrap; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; font-size: 13px; }
-.legend button { border: 0; background: var(--surface-2); border-radius: var(--r-btn); padding: 4px 11px; cursor: pointer; color: var(--ink-2); display: inline-flex; align-items: center; gap: 7px;
-  transition: opacity .2s ease, transform .15s ease; }
-.legend button:active { transform: scale(.95); }
-.legend button.off { opacity: .4; text-decoration: line-through; }
-.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
 .mbar { display: inline-block; height: 8px; border-radius: 4px; vertical-align: middle; }
 /* the months: one button each; the chosen one loads its chart */
 .months { display: flex; width: fit-content; max-width: 100%; overflow-x: auto; background: var(--surface); box-shadow: var(--shadow); border-radius: var(--r-lg);
   margin: 0 0 12px; scrollbar-width: none; }
 .months::-webkit-scrollbar { display: none; }
-.months button { flex: none; border: 0; border-left: 1px solid var(--grid); background: none; padding: 7px 14px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.months button { flex: none; border: 0; border-left: 1px solid var(--grid); background: none; padding: 6px 14px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
 .months button:first-child { border-left: 0; }
 .months button:hover { background: var(--surface-2); }
 .months button[aria-pressed="true"] { background: var(--ink); color: var(--accent-ink); font-weight: 500; }
 .months button small { font: 11.5px var(--mono); margin-left: 6px; }
-.months button[aria-pressed="true"] small { color: inherit; opacity: .7; }
-.chead { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 8px; }
-.chead b { font-size: 15.5px; font-weight: 600; }
-.ckey { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; color: var(--ink-2); white-space: nowrap; }
+.months button[aria-pressed="true"] small { color: inherit !important; opacity: .7; }
+/* Estadísticas, as in the proposal: a ledger strip, panels, two tables side by side */
+.shead { display: flex; align-items: baseline; gap: 6px 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.shead h2 { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+.shead .sub { color: var(--muted); font-size: 13px; }
+.shead .filters { margin-left: auto; display: flex; gap: 6px; }
+.shead select { font-size: 13px; padding: 5px 26px 5px 9px; background-position: right 9px center; }
+.ledger { display: grid; grid-template-columns: 1.35fr 1.35fr repeat(4, 1fr); background: var(--surface); box-shadow: var(--shadow); border-radius: var(--r-lg); margin: 0; overflow: hidden; }
+.ledger.solo { grid-template-columns: 1.35fr repeat(5, 1fr); }
+.ledger > div { padding: 14px 16px; border-left: 1px solid var(--grid); }
+.ledger > div:first-child { border-left: 0; }
+.ledger dt { color: var(--muted); font-size: 12.5px; margin-bottom: 4px; }
+.ledger dd { margin: 0; font: 500 20px/1.2 var(--mono); }
+.ledger .big dd { font-size: 28px; letter-spacing: -.02em; }
+.ledger small { display: block; color: var(--muted); font: 12px/1.4 var(--sans); margin-top: 4px; }
+.ledger small .mono { font-family: var(--mono); }
+.panel { overflow: hidden; background: var(--surface); box-shadow: var(--shadow); border-radius: var(--r-lg); margin-top: 14px; }
+.panel[hidden] { display: none; }
+.panel-h { display: flex; align-items: baseline; gap: 12px; padding: 14px 16px 0; flex-wrap: wrap; }
+.panel-h h2 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: 0; }
+.panel-h p { margin: 0; color: var(--muted); font-size: 13px; }
+#tab-stats .chart { padding: 4px 0 0; }
+.ckey { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; color: var(--ink-2); white-space: nowrap; }
 .ckey i { display: inline-block; width: 18px; height: 0; border-top: 2.5px solid var(--ink); }
 .ckey i.dash { border-top: 2px dashed var(--ink); }
 .ckey i.thin { border-top: 1.5px solid var(--line2); }
-.ckey i.box { width: 10px; height: 10px; border: 0; border-radius: 2px; }
+.ckey i.box { width: 10px; height: 10px; border: 0; }
+.cols { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; align-items: stretch; margin-top: 14px; }
+.cols .panel { margin-top: 0; }
+.cols.one { grid-template-columns: 1fr; }
+.cols .panel-h { padding-bottom: 4px; }
+.tscroll { overflow-x: auto; }
+#tab-stats .panel table th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 10px 12px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+#tab-stats .panel table td { padding: 8px 12px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+#tab-stats .panel table th.num, #tab-stats .panel table td.num { text-align: right; }
+#tab-stats .panel table td.num { font-size: 13px; }
+#tab-stats .panel table tbody tr:last-child td { border-bottom: 0; }
+#tab-stats .panel table tfoot td { border-top: 1px solid var(--border); border-bottom: 0; font-weight: 500; }
 .share { height: 6px; background: var(--grid); border-radius: 3px; margin-top: 8px; display: flex; overflow: hidden; }
-.share span { background: var(--ink); border-radius: 3px; }
+.share span { background: var(--ink); }
 #months tr.on td { background: var(--surface-2); font-weight: 500; }
-#months tr[data-m] { cursor: pointer; }
-#months tr.tot td { border-top: 1px solid var(--border); }
+#months tbody tr[data-m] { cursor: pointer; }
+.more { padding: 0; }
+.more > summary { cursor: pointer; padding: 12px 16px; font-size: 14px; font-weight: 500; color: var(--ink-2); list-style: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::before { content: "›"; display: inline-block; width: 14px; transition: transform .2s; }
+.more[open] > summary::before { transform: rotate(90deg); }
+.more h3 { font-size: 15px; margin: 6px 16px 6px; }
+.more .tablewrap { box-shadow: none; border-radius: 0; border-top: 1px solid var(--border); margin-bottom: 10px; }
 .chart svg text { font-family: var(--mono); }
 .chart svg text.lab { font-family: var(--sans); }
 .pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 12px; }
@@ -421,8 +456,20 @@ td.betcell { white-space: normal; min-width: 240px; }
   .seg#tabs .short { display: inline; }
   main { padding: 20px 14px 96px; }
   h2 { font-size: 20px; }
-  .tile .v { font-size: 18px; } .tile.hero .v { font-size: 24px; }
-  .tiles { grid-template-columns: repeat(2, 1fr); }
+  /* Estadísticas on a phone: the ledger in two columns, the tables one under the other */
+  .shead .filters { margin-left: 0; width: 100%; }
+  .shead .filters select { flex: 1; }
+  .ledger, .ledger.solo { grid-template-columns: 1fr 1fr; }
+  .ledger > div { border-left: 0; border-top: 1px solid var(--grid); }
+  .ledger > div:nth-child(even) { border-left: 1px solid var(--grid); }
+  .ledger > div:first-child, .ledger > div:nth-child(2) { border-top: 0; }
+  .ledger .big dd { font-size: 22px; } .ledger dd { font-size: 18px; }
+  .ledger.solo > div.big { grid-column: span 2; }
+  .ledger.solo > div:nth-child(even) { border-left: 0; } .ledger.solo > div:nth-child(odd):not(:first-child) { border-left: 1px solid var(--grid); }
+  .ledger.solo > div:nth-child(2) { border-top: 1px solid var(--grid); }
+  .cols { grid-template-columns: 1fr; }
+  .ckey { margin-left: 0; margin-right: 12px; }
+  .panel-h .kt { display: block; margin-bottom: 2px; }
   /* bet tables become one card per bet */
   table.cards thead { display: none; }
   table.cards, table.cards tbody { display: block; }
@@ -517,7 +564,7 @@ td.betcell { white-space: normal; min-width: 240px; }
 <header>
   <div class="bar">
     <span class="brand"><i></i>BetTracker</span>
-    <span class="spacer"></span>
+    <span class="spacer sp1"></span>
     <nav id="tabs" role="tablist" class="seg instant">
       <span class="thumb"></span>
       <button role="tab" data-tab="upload">Subir</button>
@@ -529,9 +576,9 @@ td.betcell { white-space: normal; min-width: 240px; }
       <button role="tab" data-tab="export">Exportar<span class="tabn" id="tab-export-n"></span></button>
     </nav>
     <span class="spacer"></span>
-    <button class="iconbtn" id="undo-btn" title="Deshacer: tus últimos cambios" aria-label="Deshacer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-    <button class="iconbtn" id="theme-btn" title="Cambiar entre claro y oscuro" aria-label="Cambiar tema"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg></button>
-    <button class="iconbtn" id="logout" title="Salir" aria-label="Salir"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l4-4-4-4M14 12H4"/></svg></button>
+    <button class="iconbtn" id="undo-btn" title="Deshacer: tus últimos cambios" aria-label="Deshacer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span class="lbl">Deshacer <kbd>Ctrl Z</kbd></span></button>
+    <button class="iconbtn" id="theme-btn" title="Cambiar entre claro y oscuro" aria-label="Cambiar tema"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg><span class="lbl">Tema</span></button>
+    <button class="iconbtn" id="logout" title="Salir" aria-label="Salir"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l4-4-4-4M14 12H4"/></svg><span class="lbl">Salir</span></button>
   </div>
 </header>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -701,43 +748,32 @@ td.betcell { white-space: normal; min-width: 240px; }
 
   <!-- ESTADISTICAS -->
   <section id="tab-stats" hidden>
-    <div class="row" style="justify-content:space-between;margin-bottom:12px">
-      <h2 style="margin:0">Estadísticas</h2>
-      <div class="row">
+    <div class="shead">
+      <h2>Estadísticas</h2><span class="sub" id="s-period"></span>
+      <div class="filters">
         <select id="s-tip" aria-label="Tipster"><option value="0">Todos los tipsters</option></select>
         <select id="s-month" aria-label="Mes" hidden><option value="">Desde el principio</option></select>
-        <select id="s-sport" aria-label="Deporte" hidden><option value="">Todos los deportes</option></select>
+        <select id="s-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
       </div>
     </div>
     <div class="months" id="s-months" role="group" aria-label="Mes"></div>
-    <p class="muted small period" id="s-period"></p>
-    <div class="tiles" id="tiles"></div>
-    <div class="card" id="month-card" style="margin-top:12px" hidden>
-      <div class="chead"><b id="m-title"></b><span class="muted small" id="m-key"></span></div>
+    <dl class="ledger" id="tiles"></dl>
+    <section class="panel" id="month-card" hidden>
+      <div class="panel-h"><h2 id="m-title"></h2><p id="m-key"></p></div>
       <div class="chart" id="mchart"></div>
-    </div>
-    <div class="card" id="all-card" style="margin-top:12px">
-      <div class="row" style="justify-content:space-between">
-        <b id="chart-title" style="font-size:17px;letter-spacing:-.01em">Beneficio acumulado</b>
-        <div class="seg small" id="xmode" role="group" aria-label="Eje horizontal">
-          <span class="thumb"></span>
-          <button data-x="n" aria-pressed="true">Por apuesta</button>
-          <button data-x="date" aria-pressed="false">Por fecha</button>
-        </div>
-      </div>
-      <div class="legend" id="legend"></div>
-      <div class="chart" id="chart"></div>
-    </div>
-    <div class="card" id="bars-card" style="margin-top:12px" hidden>
-      <div class="chead"><b id="bars-title">Mes a mes</b><span class="muted small" id="bars-key"></span></div>
+    </section>
+    <section class="panel" id="bars-card" hidden>
+      <div class="panel-h"><h2 id="bars-title">Mes a mes</h2><p id="bars-key"></p></div>
       <div class="chart" id="bars"></div>
+    </section>
+    <div class="cols">
+      <section class="panel"><div class="panel-h"><h2>Por mes</h2></div><div class="tscroll"><table id="months"></table></div></section>
+      <section class="panel" id="rank-card"><div class="panel-h"><h2 id="rank-title">Tipsters</h2></div><div class="tscroll"><table id="ranking"></table></div></section>
     </div>
-    <div id="ranking"></div>
-    <div id="sports"></div>
-    <div id="books"></div>
-    <div id="channels"></div>
-    <h3>Por mes</h3>
-    <div class="tablewrap"><table id="months"></table></div>
+    <details class="panel more" id="more-card" hidden>
+      <summary>Por deporte, casa y canal</summary>
+      <div id="sports"></div><div id="books"></div><div id="channels"></div>
+    </details>
   </section>
 
   <!-- EXPORTAR -->
@@ -863,6 +899,12 @@ $("#undo-btn").addEventListener("click", () => {
   if (!p.hidden) { loadUndo(); p.scrollIntoView({behavior: "smooth", block: "start"}); }
 });
 $("#undo-close").addEventListener("click", () => { $("#undo-panel").hidden = true; });
+// Ctrl Z (⌘ Z) opens the list of your last changes, unless you are typing
+document.addEventListener("keydown", e => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z" || $("#app").hidden) return;
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+  e.preventDefault(); $("#undo-btn").click();
+});
 const getJSON = async (p, o) => (await api(p, o)).json();
 
 function showLogin() {
@@ -924,6 +966,9 @@ function moveThumb(seg) {
   requestAnimationFrame(() => seg.classList.remove("instant"));
 }
 window.addEventListener("resize", () => $$(".seg").forEach(seg => { seg.classList.add("instant"); moveThumb(seg); }));
+// the tabs move when the font arrives or a scrollbar appears: keep the line under the chosen one
+if (window.ResizeObserver) { const ro = new ResizeObserver(es => es.forEach(e => { const seg = e.target.closest(".seg"); if (seg) { seg.classList.add("instant"); moveThumb(seg); } })); $$("#tabs button").forEach(b => ro.observe(b)); new ResizeObserver(() => { $("#tabs").classList.add("instant"); moveThumb($("#tabs")); }).observe(document.querySelector("header .bar")); }
+document.fonts?.ready.then(() => $$(".seg").forEach(seg => { seg.classList.add("instant"); moveThumb(seg); }));
 $("#theme-btn").addEventListener("click", () => {
   const dark = (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
   document.documentElement.dataset.theme = dark ? "light" : "dark";
@@ -1872,75 +1917,90 @@ async function loadStats() {
     `<button data-m="${m}" aria-pressed="${m === sel}">${monthLong(m, years)}${m in made ? `<small class="${cls(made[m])}">${sgn0(made[m])}</small>` : ""}</button>`).join("");
   $("#s-months").hidden = !chips.length;
   $("#s-months [aria-pressed=true]")?.scrollIntoView({block: "nearest", inline: "nearest"});
-  $("#s-period").textContent = [tid ? tipName(tid) : "Todos los tipsters", sel ? monthLong(sel) + " de " + sel.slice(0, 4) : "desde el principio",
-    sport ? sportName(sport) : null].filter(Boolean).join(" · ") + " · cuentan solo las apuestas ya resueltas";
+  // what is being counted: N bets, from the first month to the last (or the month chosen)
+  const realMonths = byMonth.map(m => m.month);
+  const span = sel ? `${monthLong(sel).toLowerCase()} de ${sel.slice(0, 4)}`
+    : !realMonths.length ? "sin apuestas resueltas"
+    : realMonths.length === 1 ? `${monthLong(realMonths[0]).toLowerCase()} de ${realMonths[0].slice(0, 4)}`
+    : realMonths[0].slice(0, 4) === realMonths.at(-1).slice(0, 4) ? `${monthLong(realMonths[0]).toLowerCase()} a ${monthLong(realMonths.at(-1)).toLowerCase()} de ${realMonths[0].slice(0, 4)}`
+    : `${monthLong(realMonths[0]).toLowerCase()} de ${realMonths[0].slice(0, 4)} a ${monthLong(realMonths.at(-1)).toLowerCase()} de ${realMonths.at(-1).slice(0, 4)}`;
+  $("#s-period").textContent = [tid ? tipName(tid) : null, sport ? sportName(sport) : null, `${nf0.format(s.n)} apuesta${s.n === 1 ? "" : "s"} resuelta${s.n === 1 ? "" : "s"}`, s.n || sel ? span : null].filter(Boolean).join(" · ");
 
-  // OddsHub's share, when all tipsters are shown
+  // the ledger: profit, OddsHub's part, its yield, hit rate, worst drop, bets
   const oh = !tid ? r.tipsters.find(isOh) : null;
   const ohP = oh ? oh.profit : 0, rest = s.profit - ohP;
   const share = oh && s.profit > 0.004 && ohP > 0 ? Math.round(ohP / s.profit * 100) : null;
-  const tiles = [
-    [sel ? "Beneficio de " + monthLong(sel).toLowerCase() : "Beneficio", `<span class="${cls(s.profit)}">${signed(s.profit)}</span>`, s.n ? `sobre ${money(s.staked)} · yield <span class="${cls(s.yield)}">${pct(s.yield)}</span>` : "", "hero"],
-    ...(oh ? [["De OddsHub", `<span class="${cls(ohP)}">${signed(ohP)}</span>`,
-      `${share !== null && share <= 100 ? share + " % del total · " : ""}el resto, <span class="${cls(rest)}">${signed(rest)}</span>` +
-      (share !== null ? `<div class="share"><span style="width:${Math.min(100, share)}%"></span></div>` : ""), "hero"]] : []),
-    ...(oh ? [["Yield OddsHub", `<span class="${cls(oh.yield)}">${oh.n ? pct(oh.yield) : "—"}</span>`, `${oh.n} apuesta${oh.n === 1 ? "" : "s"}`]]
-           : [["Yield", `<span class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</span>`, "beneficio ÷ dinero apostado"]]),
-    ["Acierto", s.n ? pct(s.hit_rate).replace("+", "") : "—", s.n ? `<span class="pos">${s.wins} G</span> · <span class="neg">${s.losses} P</span>${s.pushes ? ` · ${s.pushes} N` : ""} de ${s.n}` : ""],
-    ...(sel ? [] : [["Últimos 30 días", `<span class="${cls(r.last30.profit)}">${signed(r.last30.profit)}</span>`, r.last30.n ? `${r.last30.n} apuestas · yield ${pct(r.last30.yield)}` : "sin apuestas resueltas"]]),
-    ["Racha", s.streak ? `<span class="${s.streak[0] === "W" ? "pos" : "neg"}">${s.streak[1]} ${s.streak[0] === "W" ? "G" : "P"}</span>` : "—", s.streak ? (s.streak[1] > 1 ? (s.streak[0] === "W" ? "ganadas" : "perdidas") + " seguidas" : "la última") : ""],
-    ["Máx. caída", s.max_drawdown ? `<span class="neg">−${money(s.max_drawdown)}</span>` : "—", "desde un máximo"],
-    ["Pendientes", r.pending ? money(r.at_risk) : "—", r.pending ? `${r.pending} apuesta${r.pending === 1 ? "" : "s"} sin resolver` : "nada pendiente"],
+  const mono = (v, c = "") => `<span class="mono ${c}">${v}</span>`;
+  const cells = [
+    [sel ? "Beneficio de " + monthLong(sel).toLowerCase() : tid ? "Beneficio" : "Beneficio total", `<dd class="${cls(s.profit)}">${signed(s.profit)}</dd>`,
+      s.n ? `sobre ${mono(money(s.staked))} · yield ${mono(pct(s.yield), cls(s.yield))}` : "nada resuelto", "big"],
+    ...(oh ? [["De OddsHub", `<dd class="${cls(ohP)}">${signed(ohP)}</dd>`,
+      `${share !== null && share <= 100 ? mono(share + " %") + " del total · " : ""}el resto, ${mono(signed(rest), cls(rest))}`,
+      "big", share !== null ? `<div class="share"><span style="width:${Math.min(100, share)}%"></span></div>` : ""],
+      ["Yield OddsHub", `<dd class="${cls(oh.yield)}">${oh.n ? pct(oh.yield) : "—"}</dd>`, `${mono(oh.n)} apuesta${oh.n === 1 ? "" : "s"}`]]
+      : [["Yield", `<dd class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</dd>`, "beneficio ÷ apostado"]]),
+    ["Acierto", `<dd>${s.n ? pct(s.hit_rate).replace("+", "") : "—"}</dd>`, s.n ? `${mono(s.wins)} G · ${mono(s.losses)} P${s.pushes ? ` · ${mono(s.pushes)} N` : ""}` : ""],
+    ["Máx. caída", `<dd class="${s.max_drawdown ? "neg" : ""}">${s.max_drawdown ? "−" + money(s.max_drawdown) : "—"}</dd>`, "desde un máximo"],
+    ["Apuestas", `<dd>${nf0.format(s.n)}</dd>`, r.pending && !sel ? `resueltas · ${mono(r.pending)} pendiente${r.pending === 1 ? "" : "s"}` : "resueltas"],
+    ...(oh ? [] : [["Pendientes", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} sin resolver` : "nada pendiente"]]),
   ];
-  $("#tiles").innerHTML = tiles.map(([k, v, sub, kind]) => `<div class="tile ${kind || ""}"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`).join("");
+  $("#tiles").className = "ledger" + (oh ? "" : " solo");
+  $("#tiles").innerHTML = cells.map(([k, dd, sub, kind, extra]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}${extra || ""}</div>`).join("");
 
-  // a month chosen: its chart, every tipster with OddsHub and the sum; otherwise the whole history
-  $("#month-card").hidden = false; $("#all-card").hidden = true;
-  const when = sel ? `en ${monthLong(sel).toLowerCase()}` : "en total";
-  $("#m-title").textContent = tid ? `${r.name} ${when}: ${signed(s.profit)}`
-    : oh ? (ohP > s.profit ? `${sel ? "En " + monthLong(sel).toLowerCase() : "En total"}, OddsHub ${sgn0(ohP)} € y el resto ${sgn0(rest)} €` : `${sel ? "En " + monthLong(sel).toLowerCase() : "En total"}, OddsHub aporta ${sgn0(ohP)} € de ${sgn0(s.profit)} €`)
-    : `Beneficio ${when}: ${signed(s.profit)}`;
-  $("#m-key").innerHTML = `beneficio acumulado día a día` + (tid ? "" : ` &nbsp;<span class="ckey"><i></i>Total</span>${oh ? `<span class="ckey"><i class="dash"></i>OddsHub</span>` : ""}<span class="ckey"><i class="thin"></i>${oh ? "Resto de tipsters" : "Tipsters"}</span>`);
-  const series = [{name: tid ? r.name : "Total", kind: "total", pts: r.curve}];
-  if (!tid) r.tipsters.filter(t => t.curve.length).forEach(t => series.push({name: t.name, kind: isOh(t) ? "oh" : "other", pts: t.curve}));
-  drawMonthChart($("#mchart"), series, sel);
-
-  // month by month: the total and OddsHub's part; a bar opens its month
+  // a month chosen: its chart, every tipster with OddsHub and the sum, day by day
   const ohAll = !tid ? (tipsters.find(isOh) || null) : null;
+  const showLine = !!sel || byMonth.length < 2;
+  $("#month-card").hidden = !showLine || !s.n;
+  if (showLine && s.n) {
+    const when = sel ? monthLong(sel).toLowerCase() : "total";
+    $("#m-title").textContent = tid ? `${r.name}${sel ? " en " + when : ""}: ${signed(s.profit)}`
+      : oh ? (ohP > s.profit ? `En ${when}, OddsHub ${sgn0(ohP)} € y el resto ${sgn0(rest)} €` : `En ${when}, OddsHub aporta ${sgn0(ohP)} € de ${sgn0(s.profit)} €`)
+      : `${sel ? monthLong(sel) : "Beneficio"}: ${signed(s.profit)}`;
+    $("#m-key").innerHTML = `<span class="kt">beneficio acumulado día a día</span>` + (tid ? "" : `<span class="ckey"><i></i>Total</span>${oh ? `<span class="ckey"><i class="dash"></i>OddsHub</span>` : ""}<span class="ckey"><i class="thin"></i>${oh ? "Resto de tipsters" : "Tipsters"}</span>`);
+    const series = [{name: tid ? r.name : "Total", kind: "total", pts: r.curve}];
+    if (!tid) r.tipsters.filter(t => t.curve.length).forEach(t => series.push({name: t.name, kind: isOh(t) ? "oh" : "other", pts: t.curve}));
+    drawMonthChart($("#mchart"), series, sel);
+  }
+
+  // month by month: the total and OddsHub's part; a month opens its chart
   $("#bars-card").hidden = byMonth.length < 2;
   if (byMonth.length >= 2) {
-    const won = ohAll ? byMonth.filter(m => (m.by[String(ohAll.id)] || 0) > 0).length : 0, up = byMonth.filter(m => m.profit > 0).length;
-    $("#bars-title").textContent = sel ? "Mes a mes" : ohAll ? `OddsHub gana ${won} de ${byMonth.length} meses; el total, ${up}` : `En positivo ${up} de ${byMonth.length} meses`;
-    $("#bars-key").innerHTML = `beneficio de cada mes; toca uno para ver su gráfica &nbsp;<span class="ckey"><i class="box" style="background:var(--ink)"></i>${tid ? esc(r.name) : "Total"}</span>` +
+    const nM = byMonth.length, won = ohAll ? byMonth.filter(m => (m.by[String(ohAll.id)] || 0) > 0).length : 0, up = byMonth.filter(m => m.profit > 0).length;
+    const of = k => k === nM ? (nM === 2 ? "los 2 meses" : `los ${nM} meses`) : `${k} de ${nM} meses`;
+    $("#bars-title").textContent = sel ? "Mes a mes" : ohAll ? `OddsHub gana ${of(won)}; el total, ${up} de ${nM}` : `En positivo ${of(up)}`;
+    $("#bars-key").innerHTML = `<span class="kt">beneficio de cada mes; toca un mes para abrir su gráfica</span><span class="ckey"><i class="box" style="background:var(--ink)"></i>${tid ? esc(r.name) : "Total"}</span>` +
       (ohAll ? `<span class="ckey"><i class="box" style="background:var(--bar2)"></i>OddsHub</span>` : "");
     drawBars($("#bars"), byMonth.slice(-12), ohAll, sel);
   }
 
-  const mon = sel ? " en " + monthLong(sel).toLowerCase() : "";
-  $("#ranking").innerHTML = !tid && r.tipsters.length > 1 ? `<h3>Tipsters${mon}</h3><div class="tablewrap"><table>
-    <thead><tr><th>Tipster</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
-    r.tipsters.map(t => `<tr><td${isOh(t) ? ' style="font-weight:600"' : ""}>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
-
-  $("#sports").innerHTML = !sport && (r.per_sport || []).length > 1 ? `<h3>Por deporte${mon}</h3><div class="tablewrap"><table>
-    <thead><tr><th>Deporte</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
-    r.per_sport.map(t => `<tr><td>${esc(sportName(t.name))}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
-  $("#books").innerHTML = (r.books || []).length > 1 ? `<h3>Por casa${mon}</h3><div class="tablewrap"><table>
-    <thead><tr><th>Casa</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
-    r.books.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
-  $("#channels").innerHTML = (r.channels || []).length > 1 ? `<h3>Por canal${mon}</h3><div class="tablewrap"><table>
-    <thead><tr><th>Canal</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
-    r.channels.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
-
-  // by month: every month (the chosen one marked), with OddsHub and the rest apart
-  const rows = (r.by_month || []).slice().sort((a, b) => a.month < b.month ? 1 : -1);
+  // Por mes: every month, oldest first, OddsHub and the rest apart; the chosen month marked
+  const rows = (r.by_month || []).slice().sort((a, b) => a.month < b.month ? -1 : 1);
   const ohOf = m => ohAll ? (m.by[String(ohAll.id)] || 0) : 0;
   const tot = rows.reduce((a, m) => ({n: a.n + m.n, st: a.st + m.staked, p: a.p + m.profit, oh: a.oh + ohOf(m)}), {n: 0, st: 0, p: 0, oh: 0});
-  $("#months").innerHTML = `<thead><tr><th>Mes</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">${ohAll ? "Total" : "Beneficio"}</th>${ohAll ? `<th class="num">OddsHub</th><th class="num hide-sm">Resto</th>` : ""}<th class="num">Yield</th></tr></thead><tbody>` +
-    (rows.length ? rows.map(m => `<tr class="${m.month === sel ? "on" : ""}" ${/^\d{4}-\d{2}$/.test(m.month) ? `data-m="${m.month}"` : ""}><td>${/^\d{4}-\d{2}$/.test(m.month) ? monthLong(m.month) + " " + m.month.slice(0, 4) : esc(m.month)}</td><td class="num">${m.n}</td><td class="num hide-sm">${m.hit_rate.toFixed(1).replace(".", ",")} %</td><td class="num hide-sm">${money(m.staked)}</td>
-      <td class="num ${cls(m.profit)}">${signed(m.profit)}</td>${ohAll ? `<td class="num ${cls(ohOf(m))}">${signed(ohOf(m))}</td><td class="num hide-sm ${cls(m.profit - ohOf(m))}">${signed(m.profit - ohOf(m))}</td>` : ""}
-      <td class="num ${cls(m.yield)}">${pct(m.yield)}</td></tr>`).join("") +
-      (rows.length > 1 ? `<tr class="tot"><td><b>Total</b></td><td class="num">${tot.n}</td><td class="num hide-sm"></td><td class="num hide-sm">${money(tot.st)}</td><td class="num ${cls(tot.p)}"><b>${signed(tot.p)}</b></td>${ohAll ? `<td class="num ${cls(tot.oh)}"><b>${signed(tot.oh)}</b></td><td class="num hide-sm ${cls(tot.p - tot.oh)}">${signed(tot.p - tot.oh)}</td>` : ""}<td class="num ${cls(tot.p)}">${tot.st ? pct(tot.p / tot.st * 100) : "—"}</td></tr>` : "")
-      : `<tr><td colspan="8" class="muted">Sin apuestas resueltas.</td></tr>`) + "</tbody>";
+  const real = m => /^\d{4}-\d{2}$/.test(m);
+  $("#months").innerHTML = `<thead><tr><th>Mes</th><th class="num hide-sm">Apuestas</th><th class="num hide-sm">Apostado</th><th class="num">${ohAll ? "Total" : "Beneficio"}</th>${ohAll ? `<th class="num">OddsHub</th><th class="num hide-sm">Resto</th>` : ""}<th class="num">Yield</th></tr></thead><tbody>` +
+    (rows.length ? rows.map(m => `<tr class="${m.month === sel ? "on" : ""}" ${real(m.month) ? `data-m="${m.month}"` : ""}><td>${real(m.month) ? monthLong(m.month, years) : esc(m.month)}</td><td class="num hide-sm">${m.n}</td><td class="num hide-sm">${money(m.staked)}</td>` +
+      `<td class="num ${cls(m.profit)}">${signed(m.profit)}</td>${ohAll ? `<td class="num ${cls(ohOf(m))}">${signed(ohOf(m))}</td><td class="num hide-sm ${cls(m.profit - ohOf(m))}">${signed(m.profit - ohOf(m))}</td>` : ""}` +
+      `<td class="num ${cls(m.yield)}">${pct(m.yield)}</td></tr>`).join("") + "</tbody>" +
+      (rows.length > 1 ? `<tfoot><tr><td>Total</td><td class="num hide-sm">${tot.n}</td><td class="num hide-sm">${money(tot.st)}</td><td class="num ${cls(tot.p)}">${signed(tot.p)}</td>${ohAll ? `<td class="num ${cls(tot.oh)}">${signed(tot.oh)}</td><td class="num hide-sm ${cls(tot.p - tot.oh)}">${signed(tot.p - tot.oh)}</td>` : ""}<td class="num ${cls(tot.p)}">${tot.st ? pct(tot.p / tot.st * 100) : "—"}</td></tr></tfoot>` : "")
+      : `<tr><td colspan="7" class="muted">Sin apuestas resueltas.</td></tr></tbody>`);
+
+  // Tipsters (in the month chosen)
+  const mon = sel ? " en " + monthLong(sel).toLowerCase() : "";
+  $("#rank-card").hidden = !!tid || !r.tipsters.length;
+  $("#rank-title").textContent = "Tipsters" + mon;
+  $("#ranking").innerHTML = `<thead><tr><th>Tipster</th><th class="num">Apuestas</th><th class="num">Beneficio</th><th class="num">Yield</th></tr></thead><tbody>` +
+    r.tipsters.map(t => `<tr><td${isOh(t) ? ' style="font-weight:600"' : ""}>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td></tr>`).join("") + "</tbody>";
+  $(".cols").classList.toggle("one", $("#rank-card").hidden);
+
+  // the other breakdowns, folded away under the tables
+  const breakdown = (title, list, name) => list.length > 1 ? `<h3>${title}${mon}</h3><div class="tablewrap"><table>
+    <thead><tr><th>${title[4].toUpperCase() + title.slice(5)}</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
+    list.map(t => `<tr><td>${esc(name(t.name))}</td><td class="num">${t.n}</td><td class="num hide-sm">${t.n ? t.hit_rate.toFixed(1).replace(".", ",") + " %" : "—"}</td><td class="num hide-sm">${money(t.staked)}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div>" : "";
+  $("#sports").innerHTML = sport ? "" : breakdown("Por deporte", r.per_sport || [], sportName);
+  $("#books").innerHTML = breakdown("Por casa", r.books || [], x => x);
+  $("#channels").innerHTML = breakdown("Por canal", r.channels || [], x => x);
+  $("#more-card").hidden = !($("#sports").innerHTML + $("#books").innerHTML + $("#channels").innerHTML);
 }
 function pickMonth(m) {
   $("#s-month").value = m || "";
@@ -1961,12 +2021,14 @@ function drawMonthChart(box, series, month) {
     y = f[0]; mo = f[1];
   }
   const start = Date.UTC(y, mo - 1, 1);
-  const now = new Date(), today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const lastPt = series.flatMap(s => s.pts.map(p => ymd(p[0]))).filter(Boolean).map(a => Date.UTC(a[0], a[1] - 1, a[2])).reduce((a, b) => Math.max(a, b), start);
-  const days = month ? new Date(y, mo, 0).getDate() : Math.max(2, Math.round((Math.max(today, lastPt) - start) / 864e5) + 1);
+  // a month still running stops on its last day with a result, not at the month's end
+  const inMonth = month ? new Date(y, mo, 0).getDate() : Infinity;
+  const now = new Date(), running = !month || (y === now.getFullYear() && mo === now.getMonth() + 1) || Date.UTC(y, mo - 1, 1) > Date.now();
+  const days = running ? Math.max(2, Math.min(inMonth, Math.round((lastPt - start) / 864e5) + 1)) : inMonth;
   const dateAt = d => new Date(start + (d - 1) * 864e5);
   const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
-  const H = narrow ? 250 : 330, L = narrow ? 40 : 52, T = 12, B = 28, R = narrow ? 104 : 168;
+  const H = narrow ? 250 : 340, L = narrow ? 40 : 56, T = 16, B = 30, R = narrow ? 104 : 170;
   const dayOf = d => { const a = ymd(d); return a ? (Date.UTC(a[0], a[1] - 1, a[2]) - start) / 864e5 + a[3] / 24 : 0; };
   // one value per day: what the line stood at when the day closed
   const daily = pts => { const out = [0]; let k = 0, cur = 0; for (let day = 1; day <= days; day++) { while (k < pts.length && dayOf(pts[k][0]) < day) cur = pts[k++][1]; out.push(cur); } return out; };
@@ -1981,8 +2043,9 @@ function drawMonthChart(box, series, month) {
   for (let v = y0; v <= y1 + 1e-9; v += step)
     g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${Math.abs(v) < 1e-9 ? "baseline" : "grid"})"/><text x="${L - 8}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${sgn0(v)}</text>`;
   if (month) {
-    for (const d of (narrow ? [1, 10, 20, days] : [1, 5, 10, 15, 20, 25, days]))
-      g += `<text x="${sx(d - .5)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--muted)">${d}</text>`;
+    const few = days <= (narrow ? 7 : 12);
+    for (const d of few ? Array.from({length: days}, (_, i) => i + 1) : [...(narrow ? [1, 10, 20] : [1, 5, 10, 15, 20, 25]).filter(d => d <= days - (narrow ? 4 : 3)), days])
+      g += `<text x="${sx(d - .5)}" y="${H - 9}" text-anchor="middle" font-size="11" fill="var(--muted)">${d}</text>`;
   } else {
     // the first day of each month, thinned so the labels never touch
     const starts = [];
@@ -2002,10 +2065,10 @@ function drawMonthChart(box, series, month) {
     ends.push({y: sy(s.v[days]) + 4, v: s.v[days], s});
   });
   ends.sort((a, b) => a.y - b.y);
-  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
-  for (let i = ends.length - 2; i >= 0; i--) ends[i].y = Math.min(ends[i].y, ends[i + 1].y - 15);
+  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 16);
+  for (let i = ends.length - 2; i >= 0; i--) ends[i].y = Math.min(ends[i].y, ends[i + 1].y - 16);
   const cut = t => narrow && t.length > 9 ? t.slice(0, 8) + "…" : t;
-  for (const e of ends) g += `<text class="lab" x="${W - R + 8}" y="${e.y}" font-size="${narrow ? 11 : 12}" ${e.s.kind !== "other" ? 'font-weight="600" fill="var(--ink)"' : 'fill="var(--ink-2)"'}>${esc(cut(e.s.name))} <tspan font-family="var(--mono)" font-size="11" font-weight="500" fill="var(--${e.v >= 0 ? "pos" : "neg"})">${sgn0(e.v)}</tspan></text>`;
+  for (const e of ends) g += `<text class="lab" x="${W - R + 10}" y="${e.y}" font-size="${narrow ? 11 : 12}" ${e.s.kind !== "other" ? 'font-weight="600" fill="var(--ink)"' : 'fill="var(--ink-2)"'}>${esc(cut(e.s.name))} <tspan font-family="var(--mono)" font-size="11" font-weight="500" fill="var(--${e.v >= 0 ? "pos" : "neg"})">${sgn0(e.v)}</tspan></text>`;
   g += `<line id="mx" y1="${T}" y2="${H - B}" stroke="var(--baseline)" visibility="hidden"/>`;
   g += `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="mhit"/>`;
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado${month ? " de " + monthLong(month) : ""}">${g}</svg><div class="tip" hidden></div>`;
@@ -2026,7 +2089,7 @@ function drawMonthChart(box, series, month) {
 /* month by month: two bars a month, the total in ink and OddsHub in grey */
 function drawBars(box, months, oh, sel) {
   const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
-  const H = sel ? (narrow ? 170 : 200) : (narrow ? 210 : 280), L = narrow ? 40 : 52, R = 8, T = 22, B = 28;
+  const H = sel ? (narrow ? 170 : 200) : (narrow ? 220 : 300), L = narrow ? 40 : 56, R = 16, T = 24, B = 32;
   const ohOf = m => oh ? (m.by[String(oh.id)] || 0) : null;
   const vals = months.flatMap(m => [m.profit, ohOf(m) || 0]);
   let y0 = Math.min(0, ...vals), y1 = Math.max(0, ...vals);
@@ -2034,50 +2097,27 @@ function drawBars(box, months, oh, sel) {
   const step = niceStep((y1 - y0) / 4);
   y0 = Math.floor(y0 / step) * step; y1 = Math.ceil(y1 / step) * step;
   const sy = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
-  const slot = (W - L - R) / months.length, bw = Math.max(6, Math.min(38, slot * (oh ? .26 : .4)));
+  const slot = (W - L - R) / months.length, bw = Math.max(6, Math.min(40, slot * (oh ? .22 : .4)));
   let g = "";
-  months.forEach((m, i) => { if (m.month === sel) g += `<rect x="${L + slot * i + 3}" y="2" width="${slot - 6}" height="${H - 4}" rx="6" fill="var(--surface-2)"/>`; });
+  months.forEach((m, i) => { if (m.month === sel) g += `<rect x="${L + slot * i + 4}" y="${T - 20}" width="${slot - 8}" height="${H - T + 18}" fill="var(--surface-2)"/>`; });
   for (let v = y0; v <= y1 + 1e-9; v += step)
     g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${Math.abs(v) < 1e-9 ? "baseline" : "grid"})"/><text x="${L - 8}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${sgn0(v)}</text>`;
   const showV = slot >= (oh ? 64 : 36);           // the figures only where they fit
   months.forEach((m, i) => {
     const cx = L + slot * i + slot / 2;
-    const bars = oh ? [[m.profit, "var(--ink)", cx - bw - 2], [ohOf(m), "var(--bar2)", cx + 2]] : [[m.profit, "var(--ink)", cx - bw / 2]];
+    const bars = oh ? [[m.profit, "var(--ink)", cx - bw - 3], [ohOf(m), "var(--bar2)", cx + 3]] : [[m.profit, "var(--ink)", cx - bw / 2]];
     for (const [v, fill, x] of bars) {
       const a = sy(0), b = sy(v);
-      g += `<rect x="${x}" y="${Math.min(a, b)}" width="${bw}" height="${Math.max(1, Math.abs(b - a))}" rx="2" fill="${fill}"/>`;
-      if (showV) g += `<text x="${x + bw / 2}" y="${v >= 0 ? b - 5 : b + 13}" text-anchor="middle" font-size="${narrow ? 10 : 11}" font-weight="500" fill="var(--${v >= 0 ? "pos" : "neg"})">${sgn0(v)}</text>`;
+      g += `<rect x="${x}" y="${Math.min(a, b)}" width="${bw}" height="${Math.max(1, Math.abs(b - a))}" fill="${fill}"/>`;
+      if (showV) g += `<text x="${x + bw / 2}" y="${v >= 0 ? b - 5 : b + 13}" text-anchor="middle" font-size="${narrow ? 10 : 11.5}" font-weight="500" fill="var(--${v >= 0 ? "pos" : "neg"})">${sgn0(v)}</text>`;
     }
     const name = narrow || slot < 80 ? monthLong(m.month).slice(0, 3) : monthLong(m.month);
-    g += `<text class="lab" x="${cx}" y="${H - 8}" text-anchor="middle" font-size="12" ${m.month === sel ? 'font-weight="600" fill="var(--ink)"' : 'fill="var(--ink-2)"'}>${name}</text>`;
+    g += `<text class="lab" x="${cx}" y="${H - 10}" text-anchor="middle" font-size="12.5" ${m.month === sel ? 'font-weight="600" fill="var(--ink)"' : 'fill="var(--ink-2)"'}>${name}</text>`;
     g += `<rect class="mhit" data-m="${m.month}" x="${L + slot * i}" y="0" width="${slot}" height="${H}" fill="transparent" style="cursor:pointer"><title>${monthLong(m.month)}: ${signed(m.profit)}${oh ? " · OddsHub " + signed(ohOf(m)) : ""}</title></rect>`;
   });
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio por mes">${g}</svg>`;
   $$(".mhit", box).forEach(r => r.addEventListener("click", () => pickMonth(r.dataset.m)));
 }
-let lastChart = null, allSeries = [], hiddenSeries = new Set(), xMode = "n";
-try { xMode = localStorage.getItem("bt-xmode") === "date" ? "date" : "n"; } catch (_) {}
-const shownSeries = () => allSeries.filter(x => !hiddenSeries.has(x.name));
-function renderLegend() {
-  $("#legend").innerHTML = allSeries.length > 1 ? allSeries.map(x => `<button class="${hiddenSeries.has(x.name) ? "off" : ""}" data-s="${esc(x.name)}" title="Mostrar u ocultar"><i style="background:${x.color}"></i>${esc(x.name)}</button>`).join("") : "";
-}
-$("#legend").addEventListener("click", e => {
-  const b = e.target.closest("[data-s]");
-  if (!b) return;
-  const name = b.dataset.s;
-  hiddenSeries.has(name) ? hiddenSeries.delete(name) : (shownSeries().length > 1 && hiddenSeries.add(name));
-  renderLegend(); drawChart($("#chart"), shownSeries(), false);
-});
-$$("#xmode button").forEach(b => {
-  b.setAttribute("aria-pressed", b.dataset.x === xMode);
-  b.addEventListener("click", () => {
-    xMode = b.dataset.x;
-    try { localStorage.setItem("bt-xmode", xMode); } catch (_) {}
-    $$("#xmode button").forEach(o => o.setAttribute("aria-pressed", o === b));
-    moveThumb($("#xmode"));
-    drawChart($("#chart"), shownSeries());
-  });
-});
 // the charts are drawn to the card's width: redraw when the width (not just the height) changes
 let statsResize, statsW = innerWidth;
 window.addEventListener("resize", () => { clearTimeout(statsResize); statsResize = setTimeout(() => { if (innerWidth !== statsW && !$("#tab-stats").hidden) { statsW = innerWidth; loadStats(); } }, 250); });
@@ -2104,104 +2144,6 @@ function smoothPath(P) {
 }
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const MONTHS = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
-function drawChart(box, series, animate = true) {
-  lastChart = [box, series];
-  const time = d => Date.parse(String(d || "").replace(" ", "T"));
-  // x = number of bets settled so far (0 = start), or the date of each bet
-  const byDate = xMode === "date" && series.every(s => s.points.every(([d]) => !isNaN(time(d))));
-  const pts = series.map(s => ({...s, pts: s.points.map(([d, v], i) => [byDate ? time(d) : i, v, d, i])}));
-  const all = pts.flatMap(s => s.pts);
-  if (all.length < 2) { box.innerHTML = `<p class="muted">Sin apuestas resueltas todavía.</p>`; return; }
-  // drawn at the box's real width so text stays 11px on a phone
-  const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
-  const H = narrow ? 260 : 360, L = 58, T = 16, B = 30;
-  const labels = series.length <= 4 && !narrow, R = labels ? 132 : 16;
-  const x0 = byDate ? Math.min(...all.map(p => p[0])) : 0;
-  let x1 = Math.max(...all.map(p => p[0]));
-  if (x1 <= x0) x1 = x0 + 1;
-  let y0 = Math.min(0, ...all.map(p => p[1])), y1 = Math.max(0, ...all.map(p => p[1]));
-  if (y1 === y0) y1 = y0 + 10;
-  const step = niceStep((y1 - y0) / 4);
-  y0 = Math.floor(y0 / step) * step; y1 = Math.ceil(y1 / step) * step;
-  const sx = t => L + (t - x0) / (x1 - x0) * (W - L - R);
-  const sy = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
-  const zero = sy(0);
-  let defs = "", g = "";
-  for (let v = y0; v <= y1 + 1e-9; v += step) {
-    const z = Math.abs(v) < 1e-9;
-    g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--${z ? "baseline" : "grid"})" stroke-width="1" ${z ? "" : 'stroke-dasharray="2 4"'}/>`;
-    g += `<text x="${L - 10}" y="${sy(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v > 0 ? "+" : v < 0 ? "−" : ""}${nf0.format(Math.abs(v))} €</text>`;
-  }
-  const ticks = narrow ? 3 : 6;
-  if (byDate) {
-    for (let k = 0; k <= ticks; k++) {
-      const t = x0 + (x1 - x0) * k / ticks, d = new Date(t);
-      g += `<text x="${sx(t)}" y="${H - 9}" text-anchor="${k === 0 ? "start" : k === ticks ? "end" : "middle"}" font-size="11" fill="var(--muted)">${d.getDate()} ${MONTHS[d.getMonth()]}</text>`;
-    }
-  } else {
-    const xstep = Math.max(1, niceStep(x1 / ticks));
-    for (let t = 0; t <= x1 + 1e-9; t += xstep)
-      g += `<text x="${sx(t)}" y="${H - 9}" text-anchor="${t === 0 ? "start" : "middle"}" font-size="11" fill="var(--muted)">${Math.round(t)}</text>`;
-  }
-
-  const single = pts.length === 1, ends = [];
-  pts.forEach((s, k) => {
-    if (s.pts.length < 2) return;
-    const P = s.pts.map(p => [sx(p[0]), sy(p[1])]);
-    const line = smoothPath(P);
-    // a soft wash under the line, strongest at the curve and fading to the zero line
-    const top = Math.min(zero, ...P.map(p => p[1])), bot = Math.max(zero, ...P.map(p => p[1]));
-    const a = .26;
-    defs += `<linearGradient id="ga${k}" gradientUnits="userSpaceOnUse" x1="0" y1="${top}" x2="0" y2="${bot}">
-      <stop offset="0" stop-color="${s.color}" stop-opacity="${top < zero ? a : .02}"/>
-      <stop offset="${((zero - top) / ((bot - top) || 1)).toFixed(3)}" stop-color="${s.color}" stop-opacity=".01"/>
-      <stop offset="1" stop-color="${s.color}" stop-opacity="${bot > zero ? a : .02}"/></linearGradient>`;
-    if (single) g += `<path class="area" d="${line} L${P[P.length - 1][0].toFixed(1)} ${zero} L${P[0][0].toFixed(1)} ${zero} Z" fill="url(#ga${k})"/>`;
-    g += `<path class="ln" data-k="${k}" pathLength="1" d="${line}" fill="none" stroke="${s.color}" stroke-width="${single ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round"/>`;
-    const last = P[P.length - 1];
-    g += `<circle class="end" cx="${last[0]}" cy="${last[1]}" r="5" fill="${s.color}" stroke="var(--surface)" stroke-width="2.5"/>`;
-    ends.push({x: last[0] + 10, y: last[1] + 4, text: (series.length > 1 ? esc(s.name) + " " : "") + signed(s.pts[s.pts.length - 1][1])});
-  });
-  if (labels) {
-    // nudge end labels apart so lines finishing close together stay readable
-    ends.sort((a, b) => a.y - b.y);
-    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
-    for (let i = ends.length - 2; i >= 0; i--) ends[i].y = Math.min(ends[i].y, ends[i + 1].y - 15);
-    for (const e of ends) g += `<text class="end" x="${e.x}" y="${e.y}" font-size="12" font-weight="600" fill="var(--ink-2)">${e.text}</text>`;
-  }
-  g += `<line id="xh" y1="${T}" y2="${H - B}" stroke="var(--baseline)" stroke-width="1" visibility="hidden"/><g id="hdots"></g>`;
-  g += `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="hit"/>`;
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio acumulado"><defs>${defs}</defs>${g}</svg><div class="tip" hidden></div>`;
-  const svg = $("svg", box), tip = $(".tip", box), xh = $("#xh", box), hd = $("#hdots", box);
-  if (animate && !calm()) svg.classList.add("anim");
-  // the point of each line that the pointer is on: the same bet number, or the last bet up to that date
-  const at = (s, x) => {
-    let best = null;
-    for (const p of s.pts) { if (byDate ? p[0] <= x : Math.abs(p[0] - x) <= .5) best = p; }
-    return best;
-  };
-  $("#hit", box).addEventListener("pointermove", e => {
-    const rect = svg.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width * W;
-    let x = x0 + Math.max(0, Math.min(1, (px - L) / (W - L - R))) * (x1 - x0);
-    if (byDate) { let near = all[0]; for (const p of all) if (Math.abs(p[0] - x) < Math.abs(near[0] - x)) near = p; x = near[0]; }
-    else x = Math.round(x);
-    xh.setAttribute("x1", sx(x)); xh.setAttribute("x2", sx(x)); xh.setAttribute("visibility", "visible");
-    const hits = pts.map(s => [s, at(s, x)]).filter(h => h[1]);
-    hd.innerHTML = hits.map(([s, p]) => `<circle cx="${sx(p[0])}" cy="${sy(p[1])}" r="5.5" fill="${s.color}" stroke="var(--surface)" stroke-width="2.5"/>`).join("");
-    const one = single && hits[0] ? hits[0][1] : null;
-    const head = byDate ? esc(fmtDate(new Date(x - new Date(x).getTimezoneOffset() * 6e4).toISOString().slice(0, 10)))
-      : (x ? "Apuesta nº " + x : "Inicio") + (one && x ? ` <span class="muted">${esc(fmtDate(one[2]).split(" ")[0])}</span>` : "");
-    tip.innerHTML = `<b>${head}</b><br>` + hits.sort((a, b) => b[1][1] - a[1][1])
-      .map(([s, p]) => `<span style="color:${s.color}">●</span> ${esc(s.name)}: <b>${signed(p[1])}</b>${byDate ? ` <span class="muted">· ${p[3]} ap.</span>` : ""}`).join("<br>");
-    tip.hidden = false;
-    const left = sx(x) / W * rect.width;
-    tip.style.left = (left + 14 + tip.offsetWidth > rect.width ? left - tip.offsetWidth - 14 : left + 14) + "px";
-    tip.style.top = "8px";
-  });
-  $("#hit", box).addEventListener("pointerleave", () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); hd.innerHTML = ""; });
-}
 function niceStep(raw) {
   const p = Math.pow(10, Math.floor(Math.log10(raw || 1)));
   const f = raw / p;
