@@ -100,13 +100,17 @@ header { position: sticky; top: 0; z-index: 20; background: var(--surface); bord
 /* on a wide screen, as in the proposal: brand and tabs on the left, the tools in words on the right */
 .iconbtn .lbl { display: none; }
 @media (min-width: 761px) {
-  .bar { gap: 28px; }
+  .bar { gap: 16px; }
   .bar .sp1 { display: none; }
+  #undo-btn, #theme-btn { margin-right: -12px; }
+}
+@media (min-width: 1060px) {
+  .bar { gap: 28px; }
+  #undo-btn, #theme-btn { margin-right: -24px; }
   .iconbtn:has(.lbl) { width: auto; padding: 6px 8px; font: 13px var(--sans); }
   .iconbtn:has(.lbl) svg { display: none; }
   .iconbtn .lbl { display: inline; white-space: nowrap; }
   .iconbtn kbd { font: 11px var(--mono); border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; margin-left: 4px; color: var(--muted); }
-  #undo-btn { margin-right: -24px; } #theme-btn { margin-right: -24px; }
 }
 #tab-export-n { background: var(--fill); color: var(--ink-2); }
 .iconbtn:active { transform: scale(.92); }
@@ -409,6 +413,7 @@ td.betcell { white-space: normal; min-width: 240px; }
 .cols { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; align-items: stretch; margin-top: 14px; }
 .cols .panel { margin-top: 0; }
 .cols.one { grid-template-columns: 1fr; }
+@media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }
 .cols .panel-h { padding-bottom: 4px; }
 .tscroll { overflow-x: auto; }
 #tab-stats .panel table th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 10px 12px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
@@ -421,6 +426,13 @@ td.betcell { white-space: normal; min-width: 240px; }
 .share span { background: var(--ink); }
 #months tr.on td { background: var(--surface-2); font-weight: 500; }
 #months tbody tr[data-m] { cursor: pointer; }
+/* Tipsters: the yield bar, both halves the same width so the centre lines up row to row */
+#tab-stats .panel table td.ycol, #tab-stats .panel table th.ycol { width: 112px; min-width: 112px; padding-left: 4px; padding-right: 16px; }
+.ycell { display: grid; grid-template-columns: 1fr 1fr; align-items: center; width: 100%; height: 16px; }
+.ycell .l { display: flex; justify-content: flex-end; height: 100%; align-items: center; }
+.ycell .r { display: flex; height: 100%; align-items: center; border-left: 1px solid var(--baseline); }
+.ybar { display: block; height: 8px; }
+.ybar.pos { background: var(--pos); } .ybar.neg { background: var(--neg); }
 .more { padding: 0; }
 .more > summary { cursor: pointer; padding: 12px 16px; font-size: 14px; font-weight: 500; color: var(--ink-2); list-style: none; }
 .more > summary::-webkit-details-marker { display: none; }
@@ -470,6 +482,7 @@ td.betcell { white-space: normal; min-width: 240px; }
   .cols { grid-template-columns: 1fr; }
   .ckey { margin-left: 0; margin-right: 12px; }
   .panel-h .kt { display: block; margin-bottom: 2px; }
+  #tab-stats .panel table td.ycol, #tab-stats .panel table th.ycol { width: 64px; min-width: 64px; padding-right: 14px; }
   /* bet tables become one card per bet */
   table.cards thead { display: none; }
   table.cards, table.cards tbody { display: block; }
@@ -1989,8 +2002,12 @@ async function loadStats() {
   const mon = sel ? " en " + monthLong(sel).toLowerCase() : "";
   $("#rank-card").hidden = !!tid || !r.tipsters.length;
   $("#rank-title").textContent = "Tipsters" + mon;
-  $("#ranking").innerHTML = `<thead><tr><th>Tipster</th><th class="num">Apuestas</th><th class="num">Beneficio</th><th class="num">Yield</th></tr></thead><tbody>` +
-    r.tipsters.map(t => `<tr><td${isOh(t) ? ' style="font-weight:600"' : ""}>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td></tr>`).join("") + "</tbody>";
+  // the yield as a bar from a centre line: right and blue when it wins, left and red when it loses
+  const yMax = Math.max(10, ...r.tipsters.filter(t => t.n).map(t => Math.abs(t.yield)));
+  const ybar = t => { const w = t.n ? Math.max(t.yield ? 2 : 0, Math.abs(t.yield) / yMax * 100) : 0;
+    return `<div class="ycell" title="Yield ${t.n ? pct(t.yield) : "—"}"><div class="l">${t.yield < 0 ? `<span class="ybar neg" style="width:${w}%"></span>` : ""}</div><div class="r">${t.yield > 0 ? `<span class="ybar pos" style="width:${w}%"></span>` : ""}</div></div>`; };
+  $("#ranking").innerHTML = `<thead><tr><th>Tipster</th><th class="num hide-sm">Apuestas</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="ycol" aria-label="Yield en barra"></th></tr></thead><tbody>` +
+    r.tipsters.map(t => `<tr><td${isOh(t) ? ' style="font-weight:600"' : ""}>${esc(t.name)}</td><td class="num hide-sm">${t.n}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="ycol">${ybar(t)}</td></tr>`).join("") + "</tbody>";
   $(".cols").classList.toggle("one", $("#rank-card").hidden);
 
   // the other breakdowns, folded away under the tables
