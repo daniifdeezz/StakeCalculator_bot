@@ -116,3 +116,27 @@ def test_tipster_of_another_user(fresh_db):
     assert db.tipster(mine, UID)["name"] == "Pepe"
     assert db.tipster(theirs, UID) is None
     assert db.tipster(theirs)["name"] == "Juan"            # without a user: as before
+
+
+def test_stats_month_by_month_ignores_the_chosen_month(client, monkeypatch):
+    """The month bars show every month, with each tipster's part, whatever
+    month is open."""
+    legs = [raw_bet(event="T%d vs U%d" % (i, i), home="T%d" % i, away="U%d" % i, status="won", payout=21,
+                    ticket_id="M/9/%07d" % i, placed_at="2026-%02d-10 12:00" % (9 + i),
+                    kickoff="2026-%02d-10 20:00" % (9 + i)) for i in range(2)]
+    monkeypatch.setattr(service, "extract", fake_extract(legs))
+    client.post("/api/import", data={"text": "x", "note": ""}, headers=H)
+    ids = [d["id"] for d in client.get("/api/drafts").json()["bets"]]
+    tid = client.post("/api/tipsters", json={"name": "Pepe"}, headers=H).json()["id"]
+    client.post("/api/drafts/save", json={"items": [{"id": i, "tipster_id": tid} for i in ids]}, headers=H)
+    r = client.get("/api/stats?month=2026-09").json()
+    assert r["total"]["n"] == 1
+    assert [m["month"] for m in r["by_month"]] == ["2026-09", "2026-10"]
+    assert all(m["by"][str(tid)] == m["profit"] == 11 for m in r["by_month"])
+
+
+def test_fonts_are_served_and_nothing_else(client):
+    r = client.get("/web/fonts/IBMPlexMono-500.woff2")
+    assert r.status_code == 200 and r.headers["content-type"] == "font/woff2" and "immutable" in r.headers["cache-control"]
+    assert client.get("/web/fonts/..%2Fweb.py").status_code == 404
+    assert client.get("/web/fonts/index.html").status_code == 404

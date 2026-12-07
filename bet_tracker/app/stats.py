@@ -147,11 +147,15 @@ def summarize(us):
     }
 
 
-def monthly(us):
+def monthly_units(us):
     by = OrderedDict()
     for u in us:
         by.setdefault(u["date"][:7] or "sin fecha", []).append(u)
-    return OrderedDict((m, summarize(v)) for m, v in by.items())
+    return by
+
+
+def monthly(us):
+    return OrderedDict((m, summarize(v)) for m, v in monthly_units(us).items())
 
 
 def curve(us):
@@ -170,6 +174,14 @@ def report(user_id, tipster_id=None, month=None, sport=None):
     settled, pending = units(user_id)
     months_all = sorted({u["date"][:7] for u in settled + pending if len(u.get("date") or "") >= 7}, reverse=True)
     sports_all = sorted({u.get("sport") or "" for u in settled + pending} - {""})
+    # every month, whatever month is chosen: the month-by-month bars, with each tipster's share
+    every = [u for u in settled if (not sport or u.get("sport") == sport) and (not tipster_id or u["tipster_id"] == tipster_id)]
+    by_month = []
+    for m, us in monthly_units(every).items():
+        s = summarize(us)
+        s.update(month=m, by={str(t or 0): round(sum(u["profit"] for u in us if u["tipster_id"] == t), 2)
+                              for t in {u["tipster_id"] for u in us}})
+        by_month.append(s)
     if month:
         settled = [u for u in settled if (u.get("date") or "").startswith(month)]
         pending = [u for u in pending if (u.get("date") or "").startswith(month)]
@@ -219,6 +231,7 @@ def report(user_id, tipster_id=None, month=None, sport=None):
         "total": summarize(settled),
         "last30": summarize([u for u in settled if u["date"] >= since]),
         "months": monthly(settled),
+        "by_month": by_month,
         "curve": curve(settled),
         "pending": len(pending),
         "at_risk": round(sum(u["stake"] for u in pending), 2),

@@ -128,6 +128,18 @@ async def root():
     return RedirectResponse("/web", status_code=307)
 
 
+FONTS = {"IBMPlexSans-var.woff2", "IBMPlexMono-400.woff2", "IBMPlexMono-500.woff2", "IBMPlexMono-600.woff2"}
+
+
+@router.get("/web/fonts/{name}")
+async def font(name: str):
+    # the panel's own type (IBM Plex, OFL): served from here, nothing loaded from outside
+    if name not in FONTS:
+        raise HTTPException(404)
+    return FileResponse(os.path.join(STATIC, "fonts", name), media_type="font/woff2",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
 @router.get("/web")
 async def page():
     return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-store"})
@@ -322,7 +334,10 @@ async def drafts(uid: int = Depends(current_user)):
         j["pick"] = {"tipsters": s["others"], "sure": s["sure"], "channel": s.get("channel") or "", "id": s.get("pick_id"),
                      "other_market": bool(s.get("other_market")), "doubt": bool(s.get("doubt")),
                      # what the pick said and when: why the bet is taken for that tipster's
-                     "what": picks.describe(pk) if pk else "", "posted": (pk or {}).get("posted_at") or ""} if s else None
+                     "what": picks.describe(pk) if pk else "", "posted": (pk or {}).get("posted_at") or "",
+                     # the parts, to set the pick against the bet field by field, and the message as it came
+                     "event": (pk or {}).get("event") or "", "market": (pk or {}).get("market") or "",
+                     "odds": (pk or {}).get("odds"), "text": ((pk or {}).get("text") or "")[:1200]} if s else None
         out.append(j)
     return {"bets": out, "doubts": len(doubts.find(uid)), "oddshub": service.oddshub_status(uid)}
 

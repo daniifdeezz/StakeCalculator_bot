@@ -202,6 +202,9 @@ def test_web_drafts_show_the_pick_and_lists_are_read(client, monkeypatch):
     d = {x["id"]: x for x in client.get("/api/drafts").json()["bets"]}[bid]
     assert {k: d["pick"][k] for k in ("tipsters", "sure", "channel")} == {"tipsters": [tid], "sure": True, "channel": ""}
     assert d["pick"]["what"].startswith("FC Barcelona vs Atl. Madrid")
+    # the parts and the message as it came: what the (i) of Por guardar sets against the bet
+    assert d["pick"]["event"].startswith("FC Barcelona") and d["pick"]["odds"] == 1.72 and d["pick"]["market"]
+    assert "text" in d["pick"]
     r = client.post("/api/drafts/save", json={"items": [{"id": bid, "tipster_id": tid}]}, headers=H)
     assert r.json()["saved"] == 1 and db.get_bet(WEB_UID, bid)["pick_id"] == 1
 
