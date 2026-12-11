@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from functools import lru_cache
 import sqlite3
 from contextlib import contextmanager
 from datetime import timedelta
@@ -502,8 +503,13 @@ def _teams(bet):
 
 
 def _when(bet):
-    from datetime import datetime
     v = bet.get("placed_at") or ""
+    return _when_str(v if isinstance(v, str) else str(v))
+
+
+@lru_cache(maxsize=200000)
+def _when_str(v):
+    from datetime import datetime
     for fmt, n in (("%Y-%m-%d %H:%M", 16), ("%Y-%m-%d", 10)):
         try:
             return datetime.strptime(v[:n], fmt)
@@ -530,7 +536,7 @@ def _book_key(name):
 _FAMILY = {"TOTAL": "total", "ASIAN_TOTAL": "total", "ASIAN_HANDICAP": "hcap", "EURO_HANDICAP": "hcap"}
 
 
-def find_unit_twin(user_id, b, state, exclude=(), names=True):
+def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None):
     """The bet in `state` that is `b` read from the other side: a bookmaker's
     bet and the same bet in OddsHub's export, whose stakes are in units
     (1.25u = 12.50 €), so the stake can't tell. Same match, market, side,
@@ -540,7 +546,9 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
     time and odds, wins. One already taken by
     another bet is no longer in `state`.
     names=False: the one where everything but the team names fits, placed
-    within 3 hours, whose names don't tell (a doubt, for the Dudas tab)."""
+    within 3 hours, whose names don't tell (a doubt, for the Dudas tab).
+    pool: the bets in `state` (by id) already loaded, from twin_pool, so that
+    many drafts don't each ask the database again."""
     from datetime import timedelta
     from .matching import loose_orientation, side_of
     wb = _when(b)
@@ -549,7 +557,10 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
     gap = timedelta(hours=48 if names else 3)
     span = (wb - gap).strftime("%Y-%m-%d %H:%M"), (wb + gap).strftime("%Y-%m-%d %H:%M")
     best, best_score = None, None
-    for row in bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?", (state,) + span):
+    rows = (bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?", (state,) + span) if pool is None else
+            [r for r in pool if r.get("state") == state and isinstance(r.get("placed_at"), str)
+             and span[0] <= r["placed_at"] <= span[1]])
+    for row in rows:
         if row["id"] in exclude or not row.get("odds") or _conflict(b, row):
             continue
         if b.get("ticket_id") and row.get("ticket_id"):
@@ -580,6 +591,18 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
         if best_score is None or score < best_score:
             best, best_score = row, score
     return best
+
+
+def twin_pool(user_id, bets, state):
+    """The bets in `state` that find_unit_twin can pick for any of `bets`
+    (placed within 48 hours of one of them), by id."""
+    from datetime import timedelta
+    times = [t for t in (_when(b) for b in bets) if t]
+    if not times:
+        return []
+    gap = timedelta(hours=48)
+    return bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?",
+                      (state, (min(times) - gap).strftime("%Y-%m-%d %H:%M"), (max(times) + gap).strftime("%Y-%m-%d %H:%M")))
 
 
 def find_split_sibling(user_id, b):

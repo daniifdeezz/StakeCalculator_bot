@@ -238,7 +238,12 @@ def store(user_id, read, tipster_id, channel, posted_at, text, dated=False):
 
 def _parse(s):
     """(datetime, has_time) of "YYYY-MM-DD[ HH:MM]"; (None, False) if not a date."""
-    s = (s or "").strip()
+    return _parse_str((s or "").strip()) if isinstance(s, str) or s is None else _parse_str(str(s).strip())
+
+
+@lru_cache(maxsize=200000)
+def _parse_str(s):
+    # every bet is matched against every pick: the same dates are read over and over
     for fmt, timed in (("%Y-%m-%d %H:%M", True), ("%Y-%m-%d", False)):
         try:
             return datetime.strptime(s[:16] if timed else s[:10], fmt), timed

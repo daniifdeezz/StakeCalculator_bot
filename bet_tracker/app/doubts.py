@@ -52,16 +52,19 @@ def pairs(b, other, kind):
     return best
 
 
-def find(user_id):
+def find(user_id, sugg=None):
     """[{kind: 'oddshub' | 'pick', bet, other, pairs}]: each bet waiting for a
-    tipster with a candidate only its team names keep apart."""
+    tipster with a candidate only its team names keep apart. `sugg`: the
+    picks' suggestions for the drafts, when the caller has them already
+    (each bet's is its own: the same for any set of bets)."""
     no = db.doubt_noes(user_id)
     drafts = [d for d in db.bets_where(user_id, "state='draft'", order="id") if not d.get("is_parlay")]
     out, used, taken = [], set(), set()
+    pool = db.twin_pool(user_id, drafts, db.OUTSIDE)    # one query for all of them
     for d in drafts:
-        if db.find_unit_twin(user_id, d, db.OUTSIDE):
+        if db.find_unit_twin(user_id, d, db.OUTSIDE, pool=pool):
             continue                                   # the 'Revisar con OddsHub' button saves it
-        t = db.find_unit_twin(user_id, d, db.OUTSIDE, exclude=used, names=False)
+        t = db.find_unit_twin(user_id, d, db.OUTSIDE, exclude=used, names=False, pool=pool)
         if not t or (d["id"], "oddshub", t["id"]) in no:
             continue
         pr = pairs(d, t, "oddshub")
@@ -70,7 +73,8 @@ def find(user_id):
             used.add(t["id"])
             taken.add(d["id"])
     rest = [d for d in drafts if d["id"] not in taken]
-    sugg = picks.suggestions(user_id, rest)
+    if sugg is None:
+        sugg = picks.suggestions(user_id, rest)
     rest = [d for d in rest if d["id"] not in sugg]
     times = [t for t in (picks.bet_time(d)[0] for d in rest) if t]
     if not times:

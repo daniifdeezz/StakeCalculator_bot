@@ -1279,11 +1279,38 @@ $("#oh-file").addEventListener("change", e => uploadOh(e.target.files));
 }
 loaders.upload = async () => renderOh(await getJSON("/api/oddshub"));
 
-async function loadDrafts() {
+/* Saving takes a bet off the list at once: the page doesn't wait for the
+   server. `savingIds`: bets on their way, kept off any list that arrives
+   meanwhile; `draftsSeq`: only the latest list asked for is drawn. */
+let draftsSeq = 0;
+const savingIds = new Set();
+async function fetchDrafts() {
+  const seq = ++draftsSeq;
   const dr = await getJSON("/api/drafts");
-  drafts = dr.bets;
+  if (seq !== draftsSeq) return null;                 // a newer one is on its way
   doubtCount(dr.doubts);
   renderOh(dr.oddshub);
+  return dr.bets.filter(b => !savingIds.has(b.id));
+}
+async function loadDrafts() {
+  const list = await fetchDrafts();
+  if (!list) return;
+  drafts = list;
+  renderDrafts();
+}
+/* after a save: the list again from the server (another bet may now fit a
+   pick), drawn only if something changed and never under an open menu */
+async function refreshDraftsQuietly(tries = 0) {
+  let list;
+  try { list = await fetchDrafts(); } catch (_) { return; }
+  if (!list) return;
+  if (JSON.stringify(list) === JSON.stringify(drafts)) return;
+  const busy = () => !$("#pop").hidden || document.activeElement?.closest?.("#drafts select") || savingIds.size;
+  if (busy() && tries < 20) { setTimeout(() => refreshDraftsQuietly(tries + 1), 1500); return; }
+  drafts = list;
+  renderDrafts();
+}
+function renderDrafts() {
   $("#draft-count").textContent = drafts.length ? `(${drafts.length})` : "";
   $("#tab-draft-n").textContent = drafts.length || "";
   moveThumb($("#tabs"));
@@ -1716,19 +1743,34 @@ function tipReason(b, fromPick, sure) {
 const betName = b => b ? `<b>#${b.id}</b> ${esc((b.selection || "").slice(0, 40))}` : "";
 async function saveItems(items) {
   const ids = new Set(items.map(i => i.id));
-  const rows = draftRows().filter(tr => ids.has(+tr.dataset.id));
-  rows.forEach(tr => tr.classList.add("leaving"));
+  // the bets joined to them (same slip, Asian combo) are saved with them
+  const groups = new Set(drafts.filter(b => ids.has(b.id) && b.group?.id).map(b => b.group.id));
+  drafts.forEach(b => { if (b.group?.id && groups.has(b.group.id)) ids.add(b.id); });
+  const one = items.length === 1 ? drafts.find(b => b.id === items[0].id) : null;
+  ids.forEach(i => savingIds.add(i));
+  draftRows().filter(tr => ids.has(+tr.dataset.id)).forEach(tr => tr.classList.add("leaving"));
+  const req = getJSON("/api/drafts/save", {method: "POST", json: {items}});
+  req.catch(() => {});
+  // off the list now, the next one up in its place; the server saves meanwhile
+  await new Promise(ok => setTimeout(ok, calm() ? 0 : 200));
+  drafts = drafts.filter(b => !ids.has(b.id));
+  renderDrafts();
+  let r;
   try {
-    const [r] = await Promise.all([getJSON("/api/drafts/save", {method: "POST", json: {items}}), new Promise(ok => setTimeout(ok, calm() ? 0 : 260))]);
-    renderSuggestions(r.suggestions, r.merged);
-    const who = [...new Set(items.map(i => tipName(i.tipster_id)))].join(", ");
-    const one = items.length === 1 ? drafts.find(b => b.id === items[0].id) : null;
-    toast(`${one ? betName(one) + " guardada" : r.saved === 1 ? "Guardada" : r.saved + " guardadas"} para <b>${esc(who)}</b>`);
-    await loadDrafts();
+    r = await req;
   } catch (e) {
-    rows.forEach(tr => tr.classList.remove("leaving"));
-    if (e.message !== "401") alert(e.message);
+    ids.forEach(i => savingIds.delete(i));
+    draftsSeq++;
+    await loadDrafts().catch(() => {});               // it comes back where it was
+    if (e.message !== "401") alert("No se pudo guardar: " + e.message);
+    return;
   }
+  draftsSeq++;                                         // a list asked for before this save is stale
+  ids.forEach(i => savingIds.delete(i));
+  renderSuggestions(r.suggestions, r.merged);
+  const who = [...new Set(items.map(i => tipName(i.tipster_id)))].join(", ");
+  toast(`${one ? betName(one) + " guardada" : r.saved === 1 ? "Guardada" : r.saved + " guardadas"} para <b>${esc(who)}</b>`);
+  refreshDraftsQuietly();
 }
 $("#draft-oddshub").addEventListener("click", async e => {
   const btn = e.currentTarget;

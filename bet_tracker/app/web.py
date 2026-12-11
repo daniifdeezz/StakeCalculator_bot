@@ -339,7 +339,7 @@ async def drafts(uid: int = Depends(current_user)):
                      "event": (pk or {}).get("event") or "", "market": (pk or {}).get("market") or "",
                      "odds": (pk or {}).get("odds"), "text": ((pk or {}).get("text") or "")[:1200]} if s else None
         out.append(j)
-    return {"bets": out, "doubts": len(doubts.find(uid)), "oddshub": service.oddshub_status(uid)}
+    return {"bets": out, "doubts": len(doubts.find(uid, sugg)), "oddshub": service.oddshub_status(uid)}
 
 
 @router.get("/api/picks")

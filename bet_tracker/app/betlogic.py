@@ -3,6 +3,7 @@ keys, and settled profit. Everything numeric about a bet lives here so the
 bot, the export and the tests agree on it."""
 
 import re
+from functools import lru_cache
 import unicodedata
 from datetime import datetime, timedelta
 
@@ -43,6 +44,12 @@ def _str(v):
 def norm_text(s):
     """Lowercase, accent-free, punctuation-free: the same fixture written as
     'Atlético - Getafe' and 'Atletico vs Getafe' must compare equal."""
+    return _norm_text(s or "") if isinstance(s, str) or s is None else _norm_text(str(s))
+
+
+@lru_cache(maxsize=200000)
+def _norm_text(s):
+    # the same team names are compared over and over when matching
     s = unicodedata.normalize("NFKD", s or "")
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     s = re.sub(r"\b(vs|v)\b", " ", s)
