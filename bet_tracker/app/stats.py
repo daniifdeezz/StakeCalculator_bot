@@ -73,9 +73,10 @@ def units(user_id):
     return settled, pending
 
 
-def _oh_rows(user_id):
+def _oh_rows(user_id, outside_only=False):
     import json
-    for b in db.bets_where(user_id, "oh IS NOT NULL AND state != 'discarded'"):
+    where = "oh IS NOT NULL AND state = '%s'" % db.OUTSIDE if outside_only else "oh IS NOT NULL AND state != 'discarded'"
+    for b in db.bets_where(user_id, where):
         try:
             yield b, json.loads(b["oh"])
         except ValueError:
@@ -168,10 +169,55 @@ def curve(us):
     return out
 
 
-def report(user_id, tipster_id=None, month=None, sport=None):
+def oddshub_as_tipster(user_id):
+    """OddsHub's bets as its tipster's, in euros, for the web's stats:
+    (settled, pending, info). Its bets are kept in OddsHub, so they come from
+    its export (one per row) × the value of the unit on each bet's date, as
+    the extension's CSV for Bet-Analytix. Without that value (never pasted)
+    nothing is added and info says so: units and euros don't add up."""
+    tid = next((t["id"] for t in db.tipsters(user_id) if t["name"].lower() == db.OUTSIDE), None)
+    if not tid:
+        return [], [], None
+    rows = list(_oh_rows(user_id, outside_only=True))
+    steps = oddshub_steps(user_id)
+    info = {"tipster_id": tid, "rows": len(rows), "unit": bool(steps)}
+    if not steps:
+        return [], [], info
+    from .unit_table import unit_at
+    settled, pending = [], []
+    for b, oh in rows:
+        date = oh_date(b, oh)
+        k = unit_at(steps, date)
+        base = {"tipster_id": tid, "book": b.get("bookmaker") or "", "sport": b.get("sport") or "",
+                "channel": b.get("channel") or "", "date": date, "event": b.get("event") or "",
+                "label": b.get("selection") or ""}
+        if oh.get("status") in (None, "pending") or oh.get("profit") is None:
+            pending.append(dict(base, stake=(oh.get("stake") or 0.0) * k))
+            continue
+        settled.append(dict(base, odds=oh.get("odds") or b.get("odds") or 0.0,
+                            stake=(oh.get("stake") or 0.0) * k, profit=oh["profit"] * k,
+                            clv=b.get("clv"), status=oh.get("status")))
+    return settled, pending, info
+
+
+def report(user_id, tipster_id=None, month=None, sport=None, with_oddshub=False):
     """Everything the bot and the web need. tipster_id None = all tipsters;
-    month 'YYYY-MM' and sport narrow it to that month / sport."""
+    month 'YYYY-MM' and sport narrow it to that month / sport. with_oddshub:
+    OddsHub's bets (kept in OddsHub, see db.OUTSIDE) count as its tipster's,
+    in euros (the web)."""
     settled, pending = units(user_id)
+    oh_info, oh_recent = None, []
+    if with_oddshub:
+        oh_s, oh_p, oh_info = oddshub_as_tipster(user_id)
+        settled = sorted(settled + oh_s, key=lambda u: u["date"])
+        pending = pending + oh_p
+        if oh_info and tipster_id == oh_info["tipster_id"]:
+            # its latest bets, for its page (they are not in the bets list)
+            oh_recent = [{"date": u["date"], "event": u["event"], "selection": u["label"],
+                          "odds": u.get("odds"), "stake": round(u["stake"], 2),
+                          "status": u.get("status") or "pending",
+                          "profit": round(u["profit"], 2) if "profit" in u else None}
+                         for u in sorted(oh_s + oh_p, key=lambda u: u["date"], reverse=True)[:8]]
     months_all = sorted({u["date"][:7] for u in settled + pending if len(u.get("date") or "") >= 7}, reverse=True)
     sports_all = sorted({u.get("sport") or "" for u in settled + pending} - {""})
     # every month, whatever month is chosen: the month-by-month bars, with each tipster's share
@@ -240,6 +286,8 @@ def report(user_id, tipster_id=None, month=None, sport=None):
         "channels": per_channel,
         "color_order": sorted(tips, key=lambda t: t or 0),
         "all_months": months_all,
+        "oddshub": oh_info,
+        "recent": oh_recent,
         "all_sports": sports_all,
         "per_sport": [dict(summarize([u for u in settled if u.get("sport") == sp]), name=sp,
                            pending=sum(1 for u in pending if u.get("sport") == sp))

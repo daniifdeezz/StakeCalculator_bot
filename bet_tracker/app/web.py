@@ -803,7 +803,7 @@ async def delete_group(group_id: int, uid: int = Depends(current_user)):
 
 @router.get("/api/stats")
 async def get_stats(tipster: int = 0, month: str = "", sport: str = "", uid: int = Depends(current_user)):
-    rep = stats.report(uid, tipster or None, month or None, sport or None)
+    rep = stats.report(uid, tipster or None, month or None, sport or None, with_oddshub=True)
     rep["months"] = [dict(month=m, **s) for m, s in rep["months"].items()]
     return rep
 

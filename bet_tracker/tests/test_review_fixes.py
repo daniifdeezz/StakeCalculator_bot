@@ -140,3 +140,32 @@ def test_fonts_are_served_and_nothing_else(client):
     assert r.status_code == 200 and r.headers["content-type"] == "font/woff2" and "immutable" in r.headers["cache-control"]
     assert client.get("/web/fonts/..%2Fweb.py").status_code == 404
     assert client.get("/web/fonts/index.html").status_code == 404
+
+
+def test_stats_count_oddshub_in_euros_once_the_unit_is_known(client, monkeypatch):
+    """OddsHub's bets are kept in OddsHub, not as saved bets: the web's stats
+    take them from its export, in euros with the unit's value on each date.
+    Without that value they add nothing (units and euros don't add up), and
+    the web is told why. The bot's report stays without them."""
+    from app import stats, unit_table
+    from tests.test_graphs import TABLE, _csv
+    service.import_oddshub(UID, _csv())
+    _settled(client, monkeypatch)                                      # Pepe: 2 won bets, +11 € each
+    r = client.get("/api/stats").json()
+    oh = r["oddshub"]
+    assert oh["unit"] is False and oh["rows"] == 16
+    assert r["total"]["n"] == 2 and r["total"]["profit"] == 22
+    assert not [t for t in r["tipsters"] if t["tipster_id"] == oh["tipster_id"]]
+
+    unit_table.save(UID, unit_table.parse(TABLE))
+    euros = stats.oddshub_units(UID, stats.oddshub_steps(UID))
+    r = client.get("/api/stats").json()
+    assert r["oddshub"]["unit"] is True
+    row = next(t for t in r["tipsters"] if t["tipster_id"] == oh["tipster_id"])
+    assert row["n"] == len(euros) and row["profit"] == round(sum(u["profit"] for u in euros), 2)
+    assert r["total"]["n"] == len(euros) + 2
+    assert r["total"]["profit"] == round(sum(u["profit"] for u in euros) + 22, 2)
+    page = client.get("/api/stats?tipster=%d" % oh["tipster_id"]).json()
+    assert page["total"]["n"] == len(euros) and 0 < len(page["recent"]) <= 8
+    assert page["recent"][0]["date"] >= page["recent"][-1]["date"]
+    assert stats.report(UID)["total"]["n"] == 2                       # the bot's: without OddsHub

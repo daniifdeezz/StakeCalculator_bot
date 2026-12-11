@@ -458,6 +458,9 @@ td.betcell { white-space: normal; min-width: 240px; }
 #tp-last td .se { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 #tp-last span.st { font-size: 12px; padding: 2px 8px; border-radius: 6px; }
 #tp-more .panel { margin-top: 0; }
+.ohnote { background: var(--warn-bg); color: var(--warn-ink); box-shadow: 0 0 0 1px var(--amber-rule); border-radius: var(--r-lg);
+  padding: 10px 14px; font-size: 13.5px; line-height: 1.5; margin: 0 0 12px; }
+.ohnote b { font-weight: 600; }
 .sm-only { display: none; }
 @media (max-width: 760px) { .sm-only { display: inline; } #tp-last td .se, #tp-last td .ev { max-width: 190px; } }
 .more { padding: 0; }
@@ -791,6 +794,7 @@ td.betcell { white-space: normal; min-width: 240px; }
       </div>
     </div>
     <div class="months" id="s-months" role="group" aria-label="Mes"></div>
+    <div id="s-ohnote"></div>
     <dl class="ledger" id="tiles"></dl>
     <section class="panel" id="month-card" hidden>
       <div class="panel-h"><h2 id="m-title"></h2><p id="m-key"></p></div>
@@ -841,7 +845,7 @@ td.betcell { white-space: normal; min-width: 240px; }
         <section class="panel"><div class="panel-h"><h2>Últimas apuestas</h2><p><button class="link" id="tp-all">Ver todas en Apuestas</button></p></div><div class="tscroll"><table id="tp-last"></table></div></section>
       </div>
       <div class="cols" id="tp-more"></div>
-      <p class="muted" id="tp-empty" hidden>Este tipster aún no tiene apuestas.</p>
+      <div class="muted" id="tp-empty" hidden>Este tipster aún no tiene apuestas.</div>
     </div>
   </section>
 
@@ -1975,6 +1979,7 @@ async function loadStats() {
     : `${monthLong(realMonths[0]).toLowerCase()} de ${realMonths[0].slice(0, 4)} a ${monthLong(realMonths.at(-1)).toLowerCase()} de ${realMonths.at(-1).slice(0, 4)}`;
   $("#s-period").textContent = [tid ? tipName(tid) : null, sport ? sportName(sport) : null, `${nf0.format(s.n)} apuesta${s.n === 1 ? "" : "s"} resuelta${s.n === 1 ? "" : "s"}`, s.n || sel ? span : null].filter(Boolean).join(" · ");
 
+  $("#s-ohnote").innerHTML = !tid ? ohNotice(r) : "";
   // the ledger: profit, OddsHub's part, its yield, hit rate, worst drop, bets
   const oh = !tid ? r.tipsters.find(isOh) : null;
   const ohP = oh ? oh.profit : 0, rest = s.profit - ohP;
@@ -1997,7 +2002,7 @@ async function loadStats() {
   $("#tiles").innerHTML = cells.map(([k, dd, sub, kind, extra]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}${extra || ""}</div>`).join("");
 
   // a month chosen: its chart, every tipster with OddsHub and the sum, day by day
-  const ohAll = !tid ? (tipsters.find(isOh) || null) : null;
+  const ohAll = !tid && !ohMissing(r) ? (tipsters.find(isOh) || null) : null;
   const showLine = !!sel || byMonth.length < 2;
   $("#month-card").hidden = !showLine || !s.n;
   if (showLine && s.n) {
@@ -2140,6 +2145,11 @@ function drawMonthChart(box, series, month) {
   $("#mhit", box).addEventListener("pointerleave", () => { tip.hidden = true; mx.setAttribute("visibility", "hidden"); });
 }
 /* ── tipsters: a card each, and a page for each ─────────── */
+/* OddsHub's bets are in its export, in units: without the unit's value they can't be added */
+const ohMissing = r => r.oddshub && !r.oddshub.unit && r.oddshub.rows > 0;
+const OH_UNIT_HELP = `Faltan los euros de la unidad de OddsHub: tiene <b>${"{n}"}</b> apuestas en su export, pero en unidades. ` +
+  `En la extensión, <b>Casas y saldos → Valor de la unidad por fechas → 📋 Copiar para BetTracker</b>, y pégalo en <b>Subir</b>.`;
+const ohNotice = r => ohMissing(r) ? `<div class="ohnote">${OH_UNIT_HELP.replace("{n}", r.oddshub.rows)}</div>` : "";
 let tpSel = 0, tpData = null;
 const tpDay = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 864e5 : null; };
 /* a tipster's line, small: the balance at each day's close, smoothed */
@@ -2176,13 +2186,13 @@ async function loadTipsters() {
   rows.sort((a, b) => (!a.n && !a.pending) - (!b.n && !b.pending) ||
     (key === "name" ? a.name.localeCompare(b.name, "es") : key === "n" ? b.n - a.n : key === "yield" ? b.yield - a.yield : b.profit - a.profit));
   $("#tp-grid").innerHTML = rows.length ? rows.map(t => {
-    const l30 = last30Of(t.curve), empty = !t.n;
+    const l30 = last30Of(t.curve), empty = !t.n, noUnit = ohMissing(r) && t.tipster_id === r.oddshub.tipster_id;
     return `<button class="tcard${empty ? " empty" : ""}" data-tid="${t.tipster_id}">
       <div class="tc-h"><b${isOh(t) ? ' title="OddsHub"' : ""}>${esc(t.name)}</b>${t.pending ? `<span class="pend">${t.pending} pendiente${t.pending === 1 ? "" : "s"}</span>` : ""}</div>
       <div class="tc-v ${cls(t.profit)}">${empty ? "—" : signed(t.profit)}</div>
       <div class="tc-s">${empty ? "sin apuestas resueltas" : `yield <span class="mono ${cls(t.yield)}">${pct(t.yield)}</span> · ${t.n} apuesta${t.n === 1 ? "" : "s"} · ${Math.round(t.hit_rate)} % acierto`}</div>
       ${sparkline(t.curve)}
-      <div class="tc-f">${empty ? "<span>Toca para ver su página</span>" : `<span>30 días <span class="mono ${cls(l30)}">${signed(l30)}</span></span>` +
+      <div class="tc-f">${noUnit ? `<span class="neg">Falta el valor de su unidad</span>` : empty ? "<span>Toca para ver su página</span>" : `<span>30 días <span class="mono ${cls(l30)}">${signed(l30)}</span></span>` +
         (t.streak ? `<span>racha <span class="mono ${t.streak[0] === "W" ? "pos" : "neg"}">${t.streak[1]} ${t.streak[0] === "W" ? "G" : "P"}</span></span>` : "") +
         (t.avg_odds ? `<span>cuota <span class="mono">${t.avg_odds.toFixed(2)}</span></span>` : "")}</div>
     </button>`;
@@ -2201,7 +2211,9 @@ async function showTipster(tid) {
   const name = tipName(tid) || "?";
   $("#tp-pick").innerHTML = tipsters.map(t => `<option value="${t.id}" ${t.id === tid ? "selected" : ""}>${esc(t.name)}</option>`).join("");
   $("#tp-name").textContent = name;
-  const [r, bl] = await Promise.all([getJSON("/api/stats?" + new URLSearchParams({tipster: tid})), getJSON("/api/bets?" + new URLSearchParams({tipster: tid, sec: "a"})).catch(() => ({bets: []}))]);
+  const isOhPage = tid === tpData?.oddshub?.tipster_id || isOh({name});
+  const [r, bl] = await Promise.all([getJSON("/api/stats?" + new URLSearchParams({tipster: tid})),
+    isOhPage ? null : getJSON("/api/bets?" + new URLSearchParams({tipster: tid, sec: "a"})).catch(() => ({bets: []}))]);
   if (tpSel !== tid) return;                      // another one was chosen meanwhile
   const s = r.total, months = (r.by_month || []).filter(m => /^\d{4}-\d{2}$/.test(m.month)).sort((a, b) => a.month < b.month ? -1 : 1);
   const span = !months.length ? "" : months.length === 1 ? `${monthLong(months[0].month).toLowerCase()} de ${months[0].month.slice(0, 4)}`
@@ -2210,6 +2222,7 @@ async function showTipster(tid) {
   $("#tp-dsub").textContent = [`${nf0.format(s.n)} apuesta${s.n === 1 ? "" : "s"} resuelta${s.n === 1 ? "" : "s"}`, span].filter(Boolean).join(" · ");
   const none = !s.n && !r.pending;
   $("#tp-empty").hidden = !none;
+  $("#tp-empty").innerHTML = ohMissing(r) ? ohNotice(r) : "Este tipster aún no tiene apuestas.";
   ["#tp-ledger", "#tp-chart-card", "#tp-bars-card", "#tp-cols", "#tp-more"].forEach(x => $(x).hidden = none);
   if (none) return;
 
@@ -2245,9 +2258,11 @@ async function showTipster(tid) {
       : `<tr><td colspan="6" class="muted">Sin apuestas resueltas.</td></tr>`) + "</tbody>" +
     (months.length > 1 ? `<tfoot><tr><td>Total</td><td class="num">${tot.n}</td><td class="num hide-sm"></td><td class="num hide-sm">${money(tot.st)}</td><td class="num ${cls(tot.p)}">${signed(tot.p)}</td><td class="num ${cls(tot.p)}">${tot.st ? pct(tot.p / tot.st * 100) : "—"}</td></tr></tfoot>` : "");
   // the latest bets
-  const last = (bl.bets || []).slice().sort((a, b) => (b.date || "") < (a.date || "") ? -1 : 1).slice(0, 8);
-  $("#tp-last").innerHTML = `<thead><tr><th class="hide-sm">Fecha</th><th>Apuesta</th><th class="num hide-sm">Cuota</th><th class="hide-sm">Estado</th><th class="num">Beneficio</th></tr></thead><tbody>` +
-    (last.length ? last.map(b => `<tr><td class="muted small hide-sm">${shortDate(b.date)}</td><td><span class="se">${esc(b.selection)}</span><span class="ev"><span class="sm-only">${shortDate(b.date).split(",")[0]}${b.odds ? " · @ " + (+b.odds).toFixed(2) : ""} · </span>${esc(b.event)}</span></td><td class="num hide-sm">${b.odds ? (+b.odds).toFixed(2) : ""}</td><td class="hide-sm"><span class="st st-${b.status}">${STATUS[b.status] || b.status}</span></td><td class="num ${cls(b.profit)}">${b.profit == null ? `<span class="hide-sm">—</span><span class="sm-only muted">pendiente</span>` : signed(b.profit)}</td></tr>`).join("")
+  // OddsHub's are not in the bets list: they come with its stats, from its export
+  const last = isOhPage ? (r.recent || []) : (bl.bets || []).slice().sort((a, b) => (b.date || "") < (a.date || "") ? -1 : 1).slice(0, 8);
+  $("#tp-all").hidden = isOhPage;
+  $("#tp-last").innerHTML = `<thead><tr><th>Apuesta</th><th class="hide-sm">Estado</th><th class="num">Beneficio</th></tr></thead><tbody>` +
+    (last.length ? last.map(b => `<tr><td><span class="se">${esc(b.selection)}</span><span class="ev">${shortDate(b.date).split(",")[0]}${b.odds ? " · @ " + (+b.odds).toFixed(2) : ""}${b.event ? " · " + esc(b.event) : ""}</span></td><td class="hide-sm"><span class="st st-${b.status}">${STATUS[b.status] || b.status}</span></td><td class="num ${cls(b.profit)}">${b.profit == null ? `<span class="hide-sm">—</span><span class="sm-only muted">pendiente</span>` : signed(b.profit)}</td></tr>`).join("")
       : `<tr><td colspan="5" class="muted">Sin apuestas.</td></tr>`) + "</tbody>";
   // by sport, bookmaker, channel: only where there is more than one
   const table = (title, list, nm) => list.length > 1 ? `<section class="panel"><div class="panel-h"><h2>${title}</h2></div><div class="tscroll"><table>
