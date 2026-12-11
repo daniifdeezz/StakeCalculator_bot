@@ -697,6 +697,14 @@ td.betcell { white-space: normal; min-width: 240px; }
     <div class="row" style="margin-bottom:8px">
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
       <select id="dv-stake" aria-label="Importe"><option value="">Todos los importes</option></select>
+      <select id="dv-sort" aria-label="Ordenar" title="Ordenar las apuestas por guardar (dentro de cada grupo)">
+        <option value="id-desc">Últimas añadidas</option>
+        <option value="date-desc">Más recientes</option><option value="date-asc">Más antiguas</option>
+        <option value="stake-desc">Stake: mayor primero</option><option value="stake-asc">Stake: menor primero</option>
+        <option value="odds-desc">Cuota: mayor primero</option><option value="odds-asc">Cuota: menor primero</option>
+        <option value="bookmaker-asc">Casa (A-Z)</option><option value="sport-asc">Deporte (A-Z)</option>
+        <option value="status-asc">Estado (A-Z)</option><option value="status-desc">Estado (Z-A)</option>
+      </select>
       <span class="grow"></span>
       <button type="button" class="ohstate" id="oh-chip" hidden title="Estado del CSV de OddsHub: toca para subir uno nuevo"></button>
       <button class="link small" id="draft-oddshub" title="Busca, entre las apuestas de OddsHub ya importadas, las que están aquí esperando tipster">Revisar con OddsHub</button>
@@ -1318,9 +1326,16 @@ function renderDrafts() {
   if (!drafts.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">Nada por guardar. <button class="link" data-go="upload">Subir apuestas</button></td></tr>`; $("[data-go]", t).addEventListener("click", () => showTab("upload")); renderViews(); return; }
   // those a pick explains first, then the doubtful ones, then those without a pick
   const kinds = drafts.map(draftKind);
-  const order = drafts.map((b, i) => i).sort((a, b) => DRAFT_KINDS.indexOf(kinds[a]) - DRAFT_KINDS.indexOf(kinds[b]) || a - b);
+  // inside each group, in the order chosen above the list (the last added first unless you choose)
+  const rank = new Map(sortBets(drafts, $("#dv-sort").value).map((b, i) => [b.id, i]));
+  const order = drafts.map((b, i) => i).sort((a, b) => DRAFT_KINDS.indexOf(kinds[a]) - DRAFT_KINDS.indexOf(kinds[b])
+    || rank.get(drafts[a].id) - rank.get(drafts[b].id));
   let last = null;
-  t.innerHTML = `<thead><tr><th></th><th>Fecha</th><th>Apuesta</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th>Tipster</th></tr></thead><tbody>` +
+  const dTh = (key, label, num) => {
+    const [k, d] = $("#dv-sort").value.split("-");
+    return `<th class="${num ? "num " : ""}${k === key ? "on" : ""}" data-dsort="${key}" title="Ordenar por ${label.toLowerCase()}">${label}${k === key ? (d === "asc" ? " ↑" : " ↓") : ""}</th>`;
+  };
+  t.innerHTML = `<thead><tr><th></th>${dTh("date", "Fecha")}<th>Apuesta</th>${dTh("odds", "Cuota", 1)}${dTh("stake", "Stake", 1)}${dTh("status", "Estado")}<th>Tipster</th></tr></thead><tbody>` +
     order.map(i => {
       const b = drafts[i], k = kinds[i];
       const head = k !== last ? `<tr class="grp grp-${k}" data-grp="${k}"><td colspan="8"><div class="grph">${DRAFT_HEAD[k](kinds.filter(x => x === k).length)}</div></td></tr>` : "";
@@ -1329,9 +1344,25 @@ function renderDrafts() {
       <td data-label="Tipster" class="tipcell wide"></td></tr>`;
     }).join("") + "</tbody>";
   $$("tbody tr", t).forEach(tr => wireRow(tr, +tr.dataset.id, () => {}));
+  $$("th[data-dsort]", t).forEach(th => th.addEventListener("click", () => {
+    // a column: the biggest / newest first (A-Z for words); again: the other way round
+    const k = th.dataset.dsort, [cur, d] = $("#dv-sort").value.split("-");
+    const alpha = k === "status" || k === "bookmaker" || k === "sport";
+    const next = cur === k ? `${k}-${d === "asc" ? "desc" : "asc"}` : `${k}-${alpha ? "asc" : "desc"}`;
+    const sel = $("#dv-sort");
+    if (![...sel.options].some(o => o.value === next))
+      sel.append(new Option(th.textContent.replace(/\s*[↑↓]$/, "") + (next.endsWith("asc") ? ": de menor a mayor" : ": de mayor a menor"), next));
+    sel.value = next;
+    sel.dispatchEvent(new Event("change"));
+  }));
   renderViews();
   renderPickBar();
 }
+try { const o = localStorage.getItem("bt-dsort"); if (o && [...$("#dv-sort").options].some(x => x.value === o)) $("#dv-sort").value = o; } catch (_) {}
+$("#dv-sort").addEventListener("change", () => {
+  renderDrafts();
+  try { localStorage.setItem("bt-dsort", $("#dv-sort").value); } catch (_) {}
+});
 /* where a waiting bet stands: a pick explains it, it may be a pick's, or no pick at all */
 const DRAFT_KINDS = ["sure", "maybe", "none"];
 const DRAFT_HEAD = {
@@ -1838,11 +1869,12 @@ $("#f-sort").addEventListener("change", () => {
   page = 0; renderBets();
   try { localStorage.setItem("bt-sort", $("#f-sort").value); } catch (_) {}
 });
-function sortBets(list) {
-  const [key, dir] = $("#f-sort").value.split("-");
+function sortBets(list, how = $("#f-sort").value) {
+  const [key, dir] = how.split("-");
   const sign = dir === "asc" ? 1 : -1;
   const val = b => key === "date" ? b.date || "" : key === "tipster" ? (b.tipster || "").toLowerCase()
-    : key === "bookmaker" ? (b.bookmaker || "").toLowerCase() : b[key];
+    : key === "bookmaker" ? (b.bookmaker || "").toLowerCase() : key === "sport" ? sportName(b.sport || "").toLowerCase()
+    : key === "status" ? (STATUS[b.status] || b.status || "").toLowerCase() : b[key];
   const ok = v => v != null && v !== "" && !(typeof v === "number" && isNaN(v));
   // ties (and what has no value: pending ones' profit, no tipster…) by date, newest first; those go last
   return list.map((b, i) => [b, i]).sort(([a, i], [b, j]) => {
