@@ -416,25 +416,50 @@ td.betcell { white-space: normal; min-width: 240px; }
 .cols .panel { margin-top: 0; }
 .cols.one { grid-template-columns: 1fr; }
 @media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }
+#tp-more:empty { display: none; }
 .cols .panel-h { padding-bottom: 4px; }
 .tscroll { overflow-x: auto; }
-#tab-stats .panel table th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 10px 12px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-#tab-stats .panel table td { padding: 8px 12px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
-#tab-stats .panel table th.num, #tab-stats .panel table td.num { text-align: right; }
-#tab-stats .panel table td.num { font-size: 13px; }
-#tab-stats .panel table tbody tr:last-child td { border-bottom: 0; }
-#tab-stats .panel table tfoot td { border-top: 1px solid var(--border); border-bottom: 0; font-weight: 500; }
+.panel table th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 10px 12px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.panel table td { padding: 8px 12px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.panel table th.num, .panel table td.num { text-align: right; }
+.panel table td.num { font-size: 13px; }
+.panel table tbody tr:last-child td { border-bottom: 0; }
+.panel table tfoot td { border-top: 1px solid var(--border); border-bottom: 0; font-weight: 500; }
 .share { height: 6px; background: var(--grid); border-radius: 3px; margin-top: 8px; display: flex; overflow: hidden; }
 .share span { background: var(--ink); }
 #months tr.on td { background: var(--surface-2); font-weight: 500; }
 #months tbody tr[data-m] { cursor: pointer; }
 /* Tipsters: the yield bar, both halves the same width so the centre lines up row to row */
-#tab-stats .panel table td.ycol, #tab-stats .panel table th.ycol { width: 112px; min-width: 112px; padding-left: 4px; padding-right: 16px; }
+.panel table td.ycol, .panel table th.ycol { width: 112px; min-width: 112px; padding-left: 4px; padding-right: 16px; }
 .ycell { display: grid; grid-template-columns: 1fr 1fr; align-items: center; width: 100%; height: 16px; }
 .ycell .l { display: flex; justify-content: flex-end; height: 100%; align-items: center; }
 .ycell .r { display: flex; height: 100%; align-items: center; border-left: 1px solid var(--baseline); }
 .ybar { display: block; height: 8px; }
 .ybar.pos { background: var(--pos); } .ybar.neg { background: var(--neg); }
+/* Tipsters: a card each, with its line; one opens its page */
+.tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
+.tcard { text-align: left; font: inherit; color: inherit; cursor: pointer; background: var(--surface); box-shadow: var(--shadow); border: 0;
+  border-radius: var(--r-lg); padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 2px; transition: box-shadow .15s ease, transform .15s ease; }
+.tcard:hover { box-shadow: 0 0 0 1px var(--baseline), var(--shadow-lg); }
+.tcard:active { transform: scale(.99); }
+.tcard .tc-h { display: flex; align-items: baseline; gap: 8px; }
+.tcard .tc-h b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcard .tc-h .pend { margin-left: auto; font: 500 11.5px/17px var(--mono); background: var(--amber-soft); color: var(--amber); border-radius: 5px; padding: 0 6px; white-space: nowrap; }
+.tcard .tc-v { font: 500 26px/1.2 var(--mono); letter-spacing: -.02em; margin-top: 6px; }
+.tcard .tc-s { font-size: 12.5px; color: var(--muted); }
+.tcard .tc-s .mono { font-family: var(--mono); }
+.tcard svg { display: block; width: 100%; height: 56px; margin: 10px 0 6px; overflow: visible; }
+.tcard .tc-f { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); border-top: 1px solid var(--grid); padding-top: 8px; }
+.tcard .tc-f .mono { font-family: var(--mono); }
+.tcard.empty .tc-v { color: var(--muted); }
+.tp-back { font-size: 13.5px; margin: 0 0 10px; text-decoration: none; color: var(--ink-2); }
+.tp-back:hover { color: var(--ink); }
+#tp-last td .ev { display: block; color: var(--muted); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+#tp-last td .se { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+#tp-last span.st { font-size: 12px; padding: 2px 8px; border-radius: 6px; }
+#tp-more .panel { margin-top: 0; }
+.sm-only { display: none; }
+@media (max-width: 760px) { .sm-only { display: inline; } #tp-last td .se, #tp-last td .ev { max-width: 190px; } }
 .more { padding: 0; }
 .more > summary { cursor: pointer; padding: 12px 16px; font-size: 14px; font-weight: 500; color: var(--ink-2); list-style: none; }
 .more > summary::-webkit-details-marker { display: none; }
@@ -484,7 +509,7 @@ td.betcell { white-space: normal; min-width: 240px; }
   .cols { grid-template-columns: 1fr; }
   .ckey { margin-left: 0; margin-right: 12px; }
   .panel-h .kt { display: block; margin-bottom: 2px; }
-  #tab-stats .panel table td.ycol, #tab-stats .panel table th.ycol { width: 64px; min-width: 64px; padding-right: 14px; }
+  .panel table td.ycol, .panel table th.ycol { width: 64px; min-width: 64px; padding-right: 14px; }
   /* bet tables become one card per bet */
   table.cards thead { display: none; }
   table.cards, table.cards tbody { display: block; }
@@ -586,6 +611,7 @@ td.betcell { white-space: normal; min-width: 240px; }
       <button role="tab" data-tab="import" aria-selected="true"><span class="long">Por guardar</span><span class="short">Guardar</span><span class="tabn" id="tab-draft-n"></span></button>
       <button role="tab" data-tab="bets">Apuestas</button>
       <button role="tab" data-tab="stats"><span class="long">Estadísticas</span><span class="short">Stats</span></button>
+      <button role="tab" data-tab="tipsters"><span class="long">Tipsters</span><span class="short">Tips</span></button>
       <button role="tab" data-tab="doubts" hidden>Dudas<span class="tabn" id="tab-doubt-n"></span></button>
       <button role="tab" data-tab="picks">Picks</button>
       <button role="tab" data-tab="export">Exportar<span class="tabn" id="tab-export-n"></span></button>
@@ -782,6 +808,41 @@ td.betcell { white-space: normal; min-width: 240px; }
       <summary>Por deporte, casa y canal</summary>
       <div id="sports"></div><div id="books"></div><div id="channels"></div>
     </details>
+  </section>
+
+  <!-- TIPSTERS -->
+  <section id="tab-tipsters" hidden>
+    <div id="tp-list">
+      <div class="shead">
+        <h2>Tipsters</h2><span class="sub" id="tp-sub"></span>
+        <div class="filters"><select id="tp-sort" aria-label="Ordenar">
+          <option value="profit">Por beneficio</option><option value="yield">Por yield</option>
+          <option value="n">Por apuestas</option><option value="name">Por nombre</option></select></div>
+      </div>
+      <div class="tgrid" id="tp-grid"></div>
+    </div>
+    <div id="tp-detail" hidden>
+      <button class="link tp-back" id="tp-back">‹ Todos los tipsters</button>
+      <div class="shead">
+        <h2 id="tp-name"></h2><span class="sub" id="tp-dsub"></span>
+        <div class="filters"><select id="tp-pick" aria-label="Tipster"></select></div>
+      </div>
+      <dl class="ledger solo" id="tp-ledger"></dl>
+      <section class="panel" id="tp-chart-card">
+        <div class="panel-h"><h2 id="tp-ctitle"></h2><p><span class="kt">beneficio acumulado día a día</span></p></div>
+        <div class="chart" id="tp-chart"></div>
+      </section>
+      <section class="panel" id="tp-bars-card">
+        <div class="panel-h"><h2 id="tp-btitle"></h2><p><span class="kt">beneficio de cada mes</span></p></div>
+        <div class="chart" id="tp-bars"></div>
+      </section>
+      <div class="cols" id="tp-cols">
+        <section class="panel"><div class="panel-h"><h2>Por mes</h2></div><div class="tscroll"><table id="tp-months"></table></div></section>
+        <section class="panel"><div class="panel-h"><h2>Últimas apuestas</h2><p><button class="link" id="tp-all">Ver todas en Apuestas</button></p></div><div class="tscroll"><table id="tp-last"></table></div></section>
+      </div>
+      <div class="cols" id="tp-more"></div>
+      <p class="muted" id="tp-empty" hidden>Este tipster aún no tiene apuestas.</p>
+    </div>
   </section>
 
   <!-- EXPORTAR -->
@@ -1983,7 +2044,7 @@ async function loadStats() {
     return `<div class="ycell" title="Yield ${t.n ? pct(t.yield) : "—"}"><div class="l">${t.yield < 0 ? `<span class="ybar neg" style="width:${w}%"></span>` : ""}</div><div class="r">${t.yield > 0 ? `<span class="ybar pos" style="width:${w}%"></span>` : ""}</div></div>`; };
   $("#ranking").innerHTML = `<thead><tr><th>Tipster</th><th class="num hide-sm">Apuestas</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="ycol" aria-label="Yield en barra"></th></tr></thead><tbody>` +
     r.tipsters.map(t => `<tr><td${isOh(t) ? ' style="font-weight:600"' : ""}>${esc(t.name)}</td><td class="num hide-sm">${t.n}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="ycol">${ybar(t)}</td></tr>`).join("") + "</tbody>";
-  $(".cols").classList.toggle("one", $("#rank-card").hidden);
+  $("#tab-stats .cols").classList.toggle("one", $("#rank-card").hidden);
 
   // the other breakdowns, folded away under the tables
   const breakdown = (title, list, name) => list.length > 1 ? `<h3>${title}${mon}</h3><div class="tablewrap"><table>
@@ -2078,8 +2139,124 @@ function drawMonthChart(box, series, month) {
   });
   $("#mhit", box).addEventListener("pointerleave", () => { tip.hidden = true; mx.setAttribute("visibility", "hidden"); });
 }
+/* ── tipsters: a card each, and a page for each ─────────── */
+let tpSel = 0, tpData = null;
+const tpDay = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 864e5 : null; };
+/* a tipster's line, small: the balance at each day's close, smoothed */
+function sparkline(pts) {
+  const W = 300, H = 56;
+  const days = pts.map(p => tpDay(p[0])).filter(x => x != null);
+  if (pts.length < 2 || !days.length) return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="var(--grid)" stroke-dasharray="3 3"/></svg>`;
+  const d0 = Math.min(...days), d1 = Math.max(d0 + 1, ...days), v = [];
+  let k = 0, cur = 0;
+  for (let d = d0; d <= d1; d++) { while (k < pts.length && (tpDay(pts[k][0]) ?? d0) <= d) cur = pts[k++][1]; v.push(cur); }
+  const lo = Math.min(0, ...v), hi = Math.max(0, ...v), span = hi - lo || 1;
+  const sx = i => i / (v.length - 1) * W, sy = x => 3 + (hi - x) / span * (H - 6);
+  const end = v[v.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
+    `<line x1="0" x2="${W}" y1="${sy(0)}" y2="${sy(0)}" stroke="var(--baseline)" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>` +
+    `<path d="${smoothPath(v.map((x, i) => [sx(i), sy(x)]))}" fill="none" stroke="var(--${end >= 0 ? "pos" : "neg"})" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+/* what a curve made in its last 30 days */
+function last30Of(pts) {
+  if (!pts.length) return 0;
+  const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const before = pts.filter(p => p[0] < since);
+  return pts[pts.length - 1][1] - (before.length ? before[before.length - 1][1] : 0);
+}
+async function loadTipsters() {
+  if (tpSel) return showTipster(tpSel);
+  $("#tp-list").hidden = false; $("#tp-detail").hidden = true;
+  const r = await getJSON("/api/stats");
+  tpData = r;
+  const rows = tipsters.map(t => r.tipsters.find(x => x.tipster_id === t.id) || {tipster_id: t.id, name: t.name, n: 0, profit: 0, yield: 0, hit_rate: 0, pending: 0, curve: [], streak: null, staked: 0});
+  const nBets = rows.reduce((a, t) => a + t.n, 0);
+  $("#tp-sub").textContent = `${rows.length} tipster${rows.length === 1 ? "" : "s"} · ${nf0.format(nBets)} apuestas resueltas`;
+  const key = $("#tp-sort").value;
+  rows.sort((a, b) => (!a.n && !a.pending) - (!b.n && !b.pending) ||
+    (key === "name" ? a.name.localeCompare(b.name, "es") : key === "n" ? b.n - a.n : key === "yield" ? b.yield - a.yield : b.profit - a.profit));
+  $("#tp-grid").innerHTML = rows.length ? rows.map(t => {
+    const l30 = last30Of(t.curve), empty = !t.n;
+    return `<button class="tcard${empty ? " empty" : ""}" data-tid="${t.tipster_id}">
+      <div class="tc-h"><b${isOh(t) ? ' title="OddsHub"' : ""}>${esc(t.name)}</b>${t.pending ? `<span class="pend">${t.pending} pendiente${t.pending === 1 ? "" : "s"}</span>` : ""}</div>
+      <div class="tc-v ${cls(t.profit)}">${empty ? "—" : signed(t.profit)}</div>
+      <div class="tc-s">${empty ? "sin apuestas resueltas" : `yield <span class="mono ${cls(t.yield)}">${pct(t.yield)}</span> · ${t.n} apuesta${t.n === 1 ? "" : "s"} · ${Math.round(t.hit_rate)} % acierto`}</div>
+      ${sparkline(t.curve)}
+      <div class="tc-f">${empty ? "<span>Toca para ver su página</span>" : `<span>30 días <span class="mono ${cls(l30)}">${signed(l30)}</span></span>` +
+        (t.streak ? `<span>racha <span class="mono ${t.streak[0] === "W" ? "pos" : "neg"}">${t.streak[1]} ${t.streak[0] === "W" ? "G" : "P"}</span></span>` : "") +
+        (t.avg_odds ? `<span>cuota <span class="mono">${t.avg_odds.toFixed(2)}</span></span>` : "")}</div>
+    </button>`;
+  }).join("") : `<p class="muted">Aún no tienes tipsters. Se crean al guardar una apuesta.</p>`;
+}
+$("#tp-sort").addEventListener("change", loadTipsters);
+$("#tp-grid").addEventListener("click", e => { const c = e.target.closest("[data-tid]"); if (c) { tpSel = +c.dataset.tid; showTipster(tpSel); scrollTo({top: 0}); } });
+$("#tp-back").addEventListener("click", () => { tpSel = 0; loadTipsters(); });
+$("#tp-pick").addEventListener("change", e => { tpSel = +e.target.value; showTipster(tpSel); });
+$("#tp-all").addEventListener("click", () => {
+  $("#f-tip").value = String(tpSel); $("#f-month").value = "";
+  showTab("bets");
+});
+async function showTipster(tid) {
+  $("#tp-list").hidden = true; $("#tp-detail").hidden = false;
+  const name = tipName(tid) || "?";
+  $("#tp-pick").innerHTML = tipsters.map(t => `<option value="${t.id}" ${t.id === tid ? "selected" : ""}>${esc(t.name)}</option>`).join("");
+  $("#tp-name").textContent = name;
+  const [r, bl] = await Promise.all([getJSON("/api/stats?" + new URLSearchParams({tipster: tid})), getJSON("/api/bets?" + new URLSearchParams({tipster: tid, sec: "a"})).catch(() => ({bets: []}))]);
+  if (tpSel !== tid) return;                      // another one was chosen meanwhile
+  const s = r.total, months = (r.by_month || []).filter(m => /^\d{4}-\d{2}$/.test(m.month)).sort((a, b) => a.month < b.month ? -1 : 1);
+  const span = !months.length ? "" : months.length === 1 ? `${monthLong(months[0].month).toLowerCase()} de ${months[0].month.slice(0, 4)}`
+    : months[0].month.slice(0, 4) === months.at(-1).month.slice(0, 4) ? `${monthLong(months[0].month).toLowerCase()} a ${monthLong(months.at(-1).month).toLowerCase()} de ${months[0].month.slice(0, 4)}`
+    : `${monthLong(months[0].month).toLowerCase()} de ${months[0].month.slice(0, 4)} a ${monthLong(months.at(-1).month).toLowerCase()} de ${months.at(-1).month.slice(0, 4)}`;
+  $("#tp-dsub").textContent = [`${nf0.format(s.n)} apuesta${s.n === 1 ? "" : "s"} resuelta${s.n === 1 ? "" : "s"}`, span].filter(Boolean).join(" · ");
+  const none = !s.n && !r.pending;
+  $("#tp-empty").hidden = !none;
+  ["#tp-ledger", "#tp-chart-card", "#tp-bars-card", "#tp-cols", "#tp-more"].forEach(x => $(x).hidden = none);
+  if (none) return;
+
+  const mono = (v, c = "") => `<span class="mono ${c}">${v}</span>`;
+  const cells = [
+    ["Beneficio", `<dd class="${cls(s.profit)}">${signed(s.profit)}</dd>`, s.n ? `sobre ${mono(money(s.staked))} · 30 días ${mono(signed(r.last30.profit), cls(r.last30.profit))}` : "nada resuelto", "big"],
+    ["Yield", `<dd class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</dd>`, "beneficio ÷ apostado"],
+    ["Acierto", `<dd>${s.n ? pct(s.hit_rate).replace("+", "") : "—"}</dd>`, s.n ? `${mono(s.wins)} G · ${mono(s.losses)} P${s.pushes ? ` · ${mono(s.pushes)} N` : ""}` : ""],
+    ["Cuota media", `<dd>${s.avg_odds ? s.avg_odds.toFixed(2) : "—"}</dd>`, s.streak ? `racha ${mono(s.streak[1] + " " + (s.streak[0] === "W" ? "G" : "P"), s.streak[0] === "W" ? "pos" : "neg")}` : ""],
+    ["Máx. caída", `<dd class="${s.max_drawdown ? "neg" : ""}">${s.max_drawdown ? "−" + money(s.max_drawdown) : "—"}</dd>`, "desde un máximo"],
+    ["Pendientes", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} sin resolver` : "nada pendiente"],
+  ];
+  $("#tp-ledger").innerHTML = cells.map(([k, dd, sub, kind]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}</div>`).join("");
+
+  // the line: the whole history, day by day
+  $("#tp-chart-card").hidden = r.curve.length < 2;
+  if (r.curve.length >= 2) {
+    $("#tp-ctitle").textContent = `Beneficio acumulado: ${signed(s.profit)}`;
+    drawMonthChart($("#tp-chart"), [{name: name, kind: "total", pts: r.curve}], "");
+  }
+  // month by month
+  $("#tp-bars-card").hidden = months.length < 2;
+  if (months.length >= 2) {
+    const up = months.filter(m => m.profit > 0).length;
+    $("#tp-btitle").textContent = up === months.length ? `En positivo los ${months.length} meses` : `En positivo ${up} de ${months.length} meses`;
+    drawBars($("#tp-bars"), months.slice(-12), null, null, null);
+  }
+  // Por mes
+  const tot = months.reduce((a, m) => ({n: a.n + m.n, st: a.st + m.staked, p: a.p + m.profit}), {n: 0, st: 0, p: 0});
+  const years = new Set(months.map(m => m.month.slice(0, 4))).size > 1;
+  $("#tp-months").innerHTML = `<thead><tr><th>Mes</th><th class="num">Apuestas</th><th class="num hide-sm">Acierto</th><th class="num hide-sm">Apostado</th><th class="num">Beneficio</th><th class="num">Yield</th></tr></thead><tbody>` +
+    (months.length ? months.map(m => `<tr><td>${monthLong(m.month, years)}</td><td class="num">${m.n}</td><td class="num hide-sm">${m.hit_rate.toFixed(1).replace(".", ",")} %</td><td class="num hide-sm">${money(m.staked)}</td><td class="num ${cls(m.profit)}">${signed(m.profit)}</td><td class="num ${cls(m.yield)}">${pct(m.yield)}</td></tr>`).join("")
+      : `<tr><td colspan="6" class="muted">Sin apuestas resueltas.</td></tr>`) + "</tbody>" +
+    (months.length > 1 ? `<tfoot><tr><td>Total</td><td class="num">${tot.n}</td><td class="num hide-sm"></td><td class="num hide-sm">${money(tot.st)}</td><td class="num ${cls(tot.p)}">${signed(tot.p)}</td><td class="num ${cls(tot.p)}">${tot.st ? pct(tot.p / tot.st * 100) : "—"}</td></tr></tfoot>` : "");
+  // the latest bets
+  const last = (bl.bets || []).slice().sort((a, b) => (b.date || "") < (a.date || "") ? -1 : 1).slice(0, 8);
+  $("#tp-last").innerHTML = `<thead><tr><th class="hide-sm">Fecha</th><th>Apuesta</th><th class="num hide-sm">Cuota</th><th class="hide-sm">Estado</th><th class="num">Beneficio</th></tr></thead><tbody>` +
+    (last.length ? last.map(b => `<tr><td class="muted small hide-sm">${shortDate(b.date)}</td><td><span class="se">${esc(b.selection)}</span><span class="ev"><span class="sm-only">${shortDate(b.date).split(",")[0]}${b.odds ? " · @ " + (+b.odds).toFixed(2) : ""} · </span>${esc(b.event)}</span></td><td class="num hide-sm">${b.odds ? (+b.odds).toFixed(2) : ""}</td><td class="hide-sm"><span class="st st-${b.status}">${STATUS[b.status] || b.status}</span></td><td class="num ${cls(b.profit)}">${b.profit == null ? `<span class="hide-sm">—</span><span class="sm-only muted">pendiente</span>` : signed(b.profit)}</td></tr>`).join("")
+      : `<tr><td colspan="5" class="muted">Sin apuestas.</td></tr>`) + "</tbody>";
+  // by sport, bookmaker, channel: only where there is more than one
+  const table = (title, list, nm) => list.length > 1 ? `<section class="panel"><div class="panel-h"><h2>${title}</h2></div><div class="tscroll"><table>
+    <thead><tr><th>${title.slice(4, 5).toUpperCase() + title.slice(5)}</th><th class="num">Apuestas</th><th class="num">Beneficio</th><th class="num">Yield</th><th class="num hide-sm">Pend.</th></tr></thead><tbody>` +
+    list.map(t => `<tr><td>${esc(nm(t.name))}</td><td class="num">${t.n}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div></section>" : "";
+  $("#tp-more").innerHTML = table("Por deporte", r.per_sport || [], sportName) + table("Por casa", r.books || [], x => x) + table("Por canal", r.channels || [], x => x);
+}
 /* month by month: two bars a month, the total in ink and OddsHub in grey */
-function drawBars(box, months, oh, sel) {
+function drawBars(box, months, oh, sel, onPick = pickMonth) {
   const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
   const H = sel ? (narrow ? 170 : 200) : (narrow ? 220 : 300), L = narrow ? 40 : 56, R = 16, T = 24, B = 32;
   const ohOf = m => oh ? (m.by[String(oh.id)] || 0) : null;
@@ -2105,14 +2282,14 @@ function drawBars(box, months, oh, sel) {
     }
     const name = narrow || slot < 80 ? monthLong(m.month).slice(0, 3) : monthLong(m.month);
     g += `<text class="lab" x="${cx}" y="${H - 10}" text-anchor="middle" font-size="12.5" ${m.month === sel ? 'font-weight="600" fill="var(--ink)"' : 'fill="var(--ink-2)"'}>${name}</text>`;
-    g += `<rect class="mhit" data-m="${m.month}" x="${L + slot * i}" y="0" width="${slot}" height="${H}" fill="transparent" style="cursor:pointer"><title>${monthLong(m.month)}: ${signed(m.profit)}${oh ? " · OddsHub " + signed(ohOf(m)) : ""}</title></rect>`;
+    g += `<rect class="mhit" data-m="${m.month}" x="${L + slot * i}" y="0" width="${slot}" height="${H}" fill="transparent" ${onPick ? 'style="cursor:pointer"' : ""}><title>${monthLong(m.month)}: ${signed(m.profit)}${oh ? " · OddsHub " + signed(ohOf(m)) : ""}</title></rect>`;
   });
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Beneficio por mes">${g}</svg>`;
-  $$(".mhit", box).forEach(r => r.addEventListener("click", () => pickMonth(r.dataset.m)));
+  if (onPick) $$(".mhit", box).forEach(r => r.addEventListener("click", () => onPick(r.dataset.m)));
 }
 // the charts are drawn to the card's width: redraw when the width (not just the height) changes
 let statsResize, statsW = innerWidth;
-window.addEventListener("resize", () => { clearTimeout(statsResize); statsResize = setTimeout(() => { if (innerWidth !== statsW && !$("#tab-stats").hidden) { statsW = innerWidth; loadStats(); } }, 250); });
+window.addEventListener("resize", () => { clearTimeout(statsResize); statsResize = setTimeout(() => { if (innerWidth !== statsW) { statsW = innerWidth; if (!$("#tab-stats").hidden) loadStats(); if (!$("#tab-tipsters").hidden && tpSel) showTipster(tpSel); } }, 250); });
 /* monotone cubic (Fritsch–Carlson): a smooth line that still passes through
    every bet and never overshoots between two of them */
 function smoothPath(P) {
@@ -2302,6 +2479,7 @@ $("#ba-all").addEventListener("click", () => download({mode: "new"}, $("#export-
 loaders.import = loadDrafts;
 loaders.bets = loadBets;
 loaders.stats = loadStats;
+loaders.tipsters = loadTipsters;
 loaders.export = () => { loadExport(); return loadBets(); };
 $("#wipe-btn").addEventListener("click", async () => {
   const typed = prompt("Se borran todas tus apuestas. Escribe BORRAR para confirmar:");
