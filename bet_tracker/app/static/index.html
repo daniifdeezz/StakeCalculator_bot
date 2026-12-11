@@ -20,7 +20,7 @@
   --border: #dcddd9; --ink: #16181a; --ink-2: #3d4247; --muted: #6b7178;
   --grid: #ebebe8; --baseline: #9aa3ad; --line2: #b9bec4; --bar2: #a9b0b7;
   --accent: #16181a; --accent-ink: #ffffff; --accent-soft: #e6ecf3;
-  --pos: #2a6fb0; --pos-soft: rgba(42,111,176,.12); --neg: #c8322b; --neg-soft: rgba(200,50,43,.10);
+  --pos: #2a6fb0; --pos-soft: rgba(42,111,176,.12); --won: #1f8a4c; --won-soft: rgba(31,138,76,.12); --neg: #c8322b; --neg-soft: rgba(200,50,43,.10);
   --amber: #8a5a00; --amber-soft: #fbf1dc; --amber-rule: #efd9a8;
   --warn-bg: #fbf1dc; --warn-ink: #8a5a00;
   --glass: #ffffff; --glass-strong: #ffffff;
@@ -38,7 +38,7 @@
     --border: #34383c; --ink: #e9eaeb; --ink-2: #c4c8cc; --muted: #959ba1;
     --grid: #2a2d30; --baseline: #5c636b; --line2: #5a6067; --bar2: #6b7279;
     --accent: #e9eaeb; --accent-ink: #131415; --accent-soft: rgba(106,166,224,.16);
-    --pos: #6aa6e0; --pos-soft: rgba(106,166,224,.16); --neg: #f0675e; --neg-soft: rgba(240,103,94,.14);
+    --pos: #6aa6e0; --pos-soft: rgba(106,166,224,.16); --won: #5cc48a; --won-soft: rgba(92,196,138,.15); --neg: #f0675e; --neg-soft: rgba(240,103,94,.14);
     --amber: #e0b25a; --amber-soft: rgba(224,178,90,.14); --amber-rule: rgba(224,178,90,.35);
     --warn-bg: rgba(224,178,90,.14); --warn-ink: #e0b25a;
     --glass: #1c1e20; --glass-strong: #1c1e20;
@@ -54,7 +54,7 @@
   --border: #34383c; --ink: #e9eaeb; --ink-2: #c4c8cc; --muted: #959ba1;
   --grid: #2a2d30; --baseline: #5c636b; --line2: #5a6067; --bar2: #6b7279;
   --accent: #e9eaeb; --accent-ink: #131415; --accent-soft: rgba(106,166,224,.16);
-  --pos: #6aa6e0; --pos-soft: rgba(106,166,224,.16); --neg: #f0675e; --neg-soft: rgba(240,103,94,.14);
+  --pos: #6aa6e0; --pos-soft: rgba(106,166,224,.16); --won: #5cc48a; --won-soft: rgba(92,196,138,.15); --neg: #f0675e; --neg-soft: rgba(240,103,94,.14);
   --amber: #e0b25a; --amber-soft: rgba(224,178,90,.14); --amber-rule: rgba(224,178,90,.35);
   --warn-bg: rgba(224,178,90,.14); --warn-ink: #e0b25a;
   --glass: #1c1e20; --glass-strong: #1c1e20;
@@ -238,7 +238,7 @@ td .w-ev:focus { background: var(--surface); }
 td input.w-book { font: 12px var(--mono); color: var(--ink-2); padding: 1px 8px; min-width: 0; width: 10em; }
 td select { padding: 5px 26px 5px 11px; font-size: 13.5px; max-width: 136px; text-overflow: ellipsis; border-color: transparent; background-color: var(--fill); }
 select.st { font-weight: 500; font-size: 13.5px; padding: 8px 30px 8px 14px; max-width: none; min-width: 112px; }
-select.st-won, select.st-half_won { background-color: var(--pos-soft); color: var(--pos); }
+select.st-won, select.st-half_won { background-color: var(--won-soft); color: var(--won); }
 select.st-lost, select.st-half_lost { background-color: var(--neg-soft); color: var(--neg); }
 select.st-pending { background-color: var(--amber-soft); color: var(--amber); }
 select.st-cashout { background-color: var(--accent-soft); color: var(--accent); }
@@ -246,7 +246,7 @@ select.st option { color: var(--ink); background: var(--surface); }
 .pos { color: var(--pos); } .neg { color: var(--neg); }
 .warn { display: inline-block; margin-top: 3px; background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 1px 8px; font-size: 12px; white-space: normal; }
 span.st { display: inline-block; font-weight: 650; font-size: 14px; padding: 6px 14px; border-radius: 10px; background: var(--surface-2, #eee); }
-span.st-won { background: var(--pos-soft); color: var(--pos); }
+span.st-won, span.st-half_won { background: var(--won-soft); color: var(--won); }
 span.st-lost { background: var(--neg-soft); color: var(--neg); }
 span.st-pending { background: var(--amber-soft); color: var(--amber); }
 #bets tr.grow .gsel { font-weight: 650; }
@@ -344,7 +344,9 @@ td.betcell { white-space: normal; min-width: 240px; }
 .grph .n { font: 500 12px/18px var(--mono); background: var(--fill); border-radius: 5px; padding: 0 6px; }
 .grph .muted { font-size: 13px; }
 .grph .btn { padding: 5px 12px; font-size: 13px; }
-.tp { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; max-width: 470px; }
+.tp { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; max-width: 580px; }
+#drafts td select.tipsel { font-size: 13px; padding: 6px 24px 6px 10px; width: auto; max-width: 10em; background-position: right 8px center; }
+#drafts .tp select.tipsel { width: 6.6em; }
 .qtip.big { font-size: 15px; font-weight: 600; padding: 6px 13px; background: var(--ink); border-color: var(--ink); color: var(--accent-ink); white-space: nowrap; }
 .qtip.big:hover { background: color-mix(in srgb, var(--ink) 86%, var(--page)); }
 .qtip.big.out { background: var(--surface); color: var(--ink); border: 1.5px solid var(--ink); padding: 5px 12px; }
@@ -552,15 +554,15 @@ td.betcell { white-space: normal; min-width: 240px; }
   #drafts td .w-ev:hover, #bets td .w-ev:hover { background: transparent; }
   #drafts td .w-ev:focus, #bets td .w-ev:focus { border-color: var(--accent); background: var(--surface); }
   #drafts td.tipcell { margin-top: 14px; }
-  #drafts .qtips select { width: auto; min-width: 0; max-width: 8em; }
+  #drafts .qtips select { width: auto; min-width: 0; max-width: 10em; }
+  #drafts .tp { grid-template-columns: auto auto minmax(0, 1fr) auto; max-width: none; }
+  #drafts .tp .pk { grid-column: 1 / -1; grid-row: 2; white-space: normal; }
   td.betcell { min-width: 0; }
   .qtip { padding: 8px 14px; }
   #toast { top: auto; bottom: calc(84px + env(safe-area-inset-bottom)); left: 12px; right: 12px; max-width: none; border-radius: 16px;
     transform: translateY(16px) scale(.98); justify-content: space-between; }
   #toast.show { transform: none; }
   /* the dock appears once something is marked */
-  #draft-dock.none { display: none; }
-  .dock.none .dock-chips, .dock.none .sep, .dock.none #draft-clear, .dock.none #draft-discard { display: none !important; }
   .dock { bottom: 10px; }
   .dock .sep { display: none; }
   .dock-in { border-radius: 20px; padding: 10px 12px; }
@@ -690,13 +692,6 @@ td.betcell { white-space: normal; min-width: 240px; }
     <div id="suggestions"></div>
     <div id="pickbar"></div>
     <div class="tablewrap"><table id="drafts" class="cards"></table></div>
-    <div class="dock" id="draft-dock" hidden><div class="dock-in">
-      <label><input type="checkbox" id="draft-all"> <span id="dock-count">Marcar todas</span></label>
-      <span class="sep"></span>
-      <div class="dock-chips" id="assign-chips"></div>
-      <span class="sep"></span>
-      <button class="btn" id="draft-clear" disabled title="Quita las marcas; no borra nada (Esc)">Quitar marcas</button>
-    </div></div>
   </section>
 
   <!-- PICKS -->
@@ -1527,41 +1522,17 @@ $("#tf-new").addEventListener("click", async () => {
   renderTipFilters();
   $("#tip-filters tbody tr:last-child .tf-tip")?.focus();
 });
-/* ── marking bets and the dock that assigns them ── */
-let viewTip = 0, lastPick = null, dockOrder = [];
+/* ── marking bets: the marked ones can be deleted together ── */
+let viewTip = 0, lastPick = null;
 function draftRows() { return $$("#drafts tbody tr[data-id]"); }
 const visibleDrafts = () => draftRows().filter(tr => !tr.hidden);
 const pickedDrafts = () => visibleDrafts().filter(tr => $(".pick", tr).checked);
 function setPick(tr, on) { $(".pick", tr).checked = on; tr.classList.toggle("selected", on); }
 function renderDock() {
-  const dock = $("#draft-dock");
-  if (!dock) return;
-  dock.hidden = !drafts.length;
-  const vis = visibleDrafts().length, n = pickedDrafts().length;
-  const all = $("#draft-all");
-  all.checked = n > 0 && n === vis; all.indeterminate = n > 0 && n < vis;
-  $("#dock-count").textContent = n ? `${n} marcada${n === 1 ? "" : "s"}` : "Marcar todas";
-  dock.classList.toggle("none", !n);
-  $("#draft-clear").disabled = !n;
+  const n = pickedDrafts().length;
   $("#draft-discard").hidden = !n;
   $("#draft-discard").textContent = n === 1 ? "Eliminar la marcada" : `Eliminar las ${n} marcadas`;
-  const order = [...tipsters].sort((a, b) => (b.id === viewTip) - (a.id === viewTip));
-  dockOrder = order.map(t => t.id);
-  $("#assign-chips").innerHTML = (n ? `<span class="dock-label">Guardar como</span>` : "") +
-    order.map((t, i) => `<button class="chipbtn${n && t.id === viewTip ? " primary" : ""}" data-tip="${t.id}" ${n ? "" : "disabled"}>${i < 9 ? `<kbd>${i + 1}</kbd>` : ""}${esc(t.name)}</button>`).join("") +
-    `<button class="chipbtn add" data-tip="new" title="Nuevo tipster" aria-label="Nuevo tipster">＋</button>`;
 }
-function assignPicked(tid) {
-  const items = pickedDrafts().map(tr => ({id: +tr.dataset.id, tipster_id: tid}));
-  if (items.length && tid) saveItems(items);
-}
-$("#assign-chips").addEventListener("click", async e => {
-  const btn = e.target.closest("[data-tip]");
-  if (!btn || btn.disabled) return;
-  if (btn.dataset.tip === "new") { const nid = await newTipster(); if (nid) assignPicked(nid); return; }
-  assignPicked(+btn.dataset.tip);
-});
-$("#draft-all").addEventListener("change", e => { visibleDrafts().forEach(tr => setPick(tr, e.target.checked)); renderDock(); });
 $("#drafts").addEventListener("click", e => {
   const tr = e.target.closest("tr[data-id]");
   if (!tr) return;
@@ -1581,13 +1552,10 @@ document.addEventListener("keydown", e => {
   if ($("#tab-import").hidden || $("#app").hidden || e.metaKey || e.ctrlKey || e.altKey) return;
   const el = document.activeElement;
   if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && el.type !== "checkbox") return;
-  if (e.key === "Escape") { draftRows().forEach(tr => setPick(tr, false)); renderDock(); return; }
-  const i = "123456789".indexOf(e.key);
-  if (i >= 0 && dockOrder[i] && pickedDrafts().length) { e.preventDefault(); assignPicked(dockOrder[i]); }
+  if (e.key === "Escape") { draftRows().forEach(tr => setPick(tr, false)); renderDock(); }
 });
 /* a bet a pick explains: its tipster big, the pick in one line, the rest behind (i).
    «Es de otro tipster» (in the (i)) opens the full list of tipsters for that row. */
-const expanded = new Set();
 const oddsText = v => v == null ? "" : (+v).toFixed(2);
 function pickMarket(p) { return p.market ? p.market + (p.odds ? " @ " + oddsText(p.odds) : "") : p.what || ""; }
 /* how long before the bet the pick was posted: «1 h antes», or «después» if it came later */
@@ -1621,47 +1589,55 @@ $("#pop").addEventListener("click", e => {
   if (!s && !o) return;
   $("#pop").hidden = true;
   if (s) { const [id, tid] = s.dataset.popSave.split(":").map(Number); saveItems([{id, tipster_id: tid}]); return; }
-  const id = +o.dataset.popOther, tr = $(`#drafts tr[data-id="${id}"]`), b = drafts.find(x => x.id === id);
-  expanded.add(id);
-  if (tr && b) renderTipCell(tr, b, fitsOf(b));
+  const sel = $(`#drafts tr[data-id="${+o.dataset.popOther}"] .tipcell select`);
+  if (sel) { sel.focus(); try { sel.showPicker(); } catch (_) {} }
 });
-function renderTipCell(tr, b, fitted) {
-  // the tipster(s) of the pick it comes from first, then those of its filters
-  const fromPick = (b.pick?.tipsters || []).filter(id => tipName(id));
-  const sure = !!b.pick?.sure && fromPick.length > 0;
-  const cell = $(".tipcell", tr), id = +tr.dataset.id;
-  if (fromPick.length === 1 && !expanded.has(id)) {
-    // one tipster's pick: that tipster, big; the pick in a line; the details behind (i)
-    const tid = fromPick[0], off = !sure && b.pick.other_market;
-    cell.innerHTML = `<div class="tp"><button class="qtip big${sure ? "" : " out"}" data-tip="${tid}" title="Guardar como ${esc(tipName(tid))}">${sure ? "" : "¿De "}${esc(tipName(tid))}${sure ? "" : "?"}</button>` +
-      `<div class="pk" title="${esc(b.pick.what)}"><b>Pick:</b> ${off ? `<span class="neg">${esc(b.pick.market || b.pick.what)}</span>${b.pick.market && b.pick.odds ? " @ " + oddsText(b.pick.odds) : ""}` : esc(pickMarket(b.pick))}</div>` +
-      infoBtn(pickInfo(b, tid, sure), false, true) + `</div>`;
-    $(".qtip", cell).addEventListener("click", () => saveItems([{id, tipster_id: tid}]));
-    return;
-  }
-  let ids = [...new Set([...fromPick, ...fitted.map(f => f.tipster_id).filter(Boolean)])];
-  if (b.tipster_id && !ids.includes(b.tipster_id)) ids.unshift(b.tipster_id);
-  const few = tipsters.length <= 6;                    // all of them as buttons: no menu to open
-  if (few) ids = [...ids, ...tipsters.map(t => t.id).filter(id => !ids.includes(id))];
-  const many = !sure && ids.length > 1 && !few;
-  const why = id => fromPick.includes(id) ? `Viene de un pick de ${tipName(id)}${b.pick.channel ? " (" + b.pick.channel + ")" : ""}` : `Guardar como ${tipName(id)}`;
-  cell.innerHTML = `<div class="qtips${many ? " many" : ""}" ${many ? 'title="Encaja con varios tipsters: elige tú"' : ""}>` +
-    ids.map(id => `<button class="qtip${sure && id === fromPick[0] ? " sug" : ""}" data-tip="${id}" title="${esc(why(id))}">${esc(tipName(id))}</button>`).join("") +
-    (few ? `<button class="qtip add" data-new title="Nuevo tipster" aria-label="Nuevo tipster">+</button>`
-      : `<select aria-label="Otro tipster"><option value="0">${ids.length ? "Otro…" : "Elige tipster…"}</option>` +
-        tipsters.filter(t => !ids.includes(t.id)).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("") +
-        `<option value="new">Nuevo tipster…</option></select>`) +
-    (b.pick && fromPick.length ? infoBtn(fromPick.length === 1 ? pickInfo(b, fromPick[0], sure)
-      : `Encaja con picks de ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige tú.${b.pick.what ? "<br>" + esc(b.pick.what) : ""}`, false, fromPick.length === 1) : "") + `</div>` +
-    (fromPick.length ? `<div class="tipwhy small${sure ? "" : " amber"}">${esc(tipReason(b, fromPick, sure))}</div>` : "");
-  $$(".qtip[data-tip]", cell).forEach(btn => btn.addEventListener("click", () => saveItems([{id, tipster_id: +btn.dataset.tip}])));
-  $("[data-new]", cell)?.addEventListener("click", async () => { const v = await newTipster(); if (+v) saveItems([{id, tipster_id: +v}]); });
-  $("select", cell)?.addEventListener("change", async e => {
+/* the tipster menu of a row: the likely ones first, then the rest, then a new one */
+function tipSelect(first, label) {
+  const rest = tipsters.filter(t => !first.includes(t.id));
+  const opt = id => `<option value="${id}">${esc(tipName(id))}</option>`;
+  return `<select class="tipsel" aria-label="Elegir tipster"><option value="0">${label}</option>` +
+    (first.length && rest.length ? `<optgroup label="Sugeridos">${first.map(opt).join("")}</optgroup><optgroup label="Todos">${rest.map(t => opt(t.id)).join("")}</optgroup>`
+      : [...first, ...rest.map(t => t.id)].map(opt).join("")) +
+    `<option value="new">Nuevo tipster…</option></select>`;
+}
+function wireTipSelect(cell, id) {
+  $("select.tipsel", cell)?.addEventListener("change", async e => {
     let v = e.target.value;
     if (v === "new") v = await newTipster();
     if (+v) saveItems([{id, tipster_id: +v}]);
     else e.target.value = "0";
   });
+}
+function renderTipCell(tr, b, fitted) {
+  // the tipster(s) of the pick it comes from first, then those of its filters
+  const fromPick = (b.pick?.tipsters || []).filter(id => tipName(id));
+  const sure = !!b.pick?.sure && fromPick.length > 0;
+  const cell = $(".tipcell", tr), id = +tr.dataset.id;
+  if (fromPick.length === 1) {
+    // one tipster's pick: that tipster, big; the pick in a line; the details behind (i)
+    const tid = fromPick[0], off = !sure && b.pick.other_market;
+    cell.innerHTML = `<div class="tp"><button class="qtip big${sure ? "" : " out"}" data-tip="${tid}" title="Guardar como ${esc(tipName(tid))}">${sure ? "" : "¿De "}${esc(tipName(tid))}${sure ? "" : "?"}</button>` +
+      `<div class="pk" title="${esc(b.pick.what)}"><b>Pick:</b> ${off ? `<span class="neg">${esc(b.pick.market || b.pick.what)}</span>${b.pick.market && b.pick.odds ? " @ " + oddsText(b.pick.odds) : ""}` : esc(pickMarket(b.pick))}</div>` +
+      infoBtn(pickInfo(b, tid, sure), false, true) + `</div>`;
+    $(".pk", cell).insertAdjacentHTML("beforebegin", tipSelect(fitted.map(f => f.tipster_id).filter(x => x && x !== tid && tipName(x)), "Otro…"));
+    $(".qtip", cell).addEventListener("click", () => saveItems([{id, tipster_id: tid}]));
+    wireTipSelect(cell, id);
+    return;
+  }
+  let ids = [...new Set([...fromPick, ...fitted.map(f => f.tipster_id).filter(Boolean)])].filter(x => tipName(x));
+  if (b.tipster_id && !ids.includes(b.tipster_id) && tipName(b.tipster_id)) ids.unshift(b.tipster_id);
+  ids = ids.slice(0, 3);                               // a few likely ones as buttons; everyone is in the menu
+  const many = !sure && ids.length > 1;
+  const why = id => fromPick.includes(id) ? `Viene de un pick de ${tipName(id)}${b.pick.channel ? " (" + b.pick.channel + ")" : ""}` : `Guardar como ${tipName(id)}`;
+  cell.innerHTML = `<div class="qtips${many ? " many" : ""}" ${many ? 'title="Encaja con varios tipsters: elige tú"' : ""}>` +
+    ids.map(id => `<button class="qtip${sure && id === fromPick[0] ? " sug" : ""}" data-tip="${id}" title="${esc(why(id))}">${esc(tipName(id))}</button>`).join("") +
+    tipSelect(ids, ids.length ? "Otro…" : "Elige tipster…") +
+    (b.pick && fromPick.length ? infoBtn(fromPick.length === 1 ? pickInfo(b, fromPick[0], sure)
+      : `Encaja con picks de ${fromPick.map(id => esc(tipName(id))).join(" y ")}: elige tú.${b.pick.what ? "<br>" + esc(b.pick.what) : ""}`, false, fromPick.length === 1) : "") + `</div>` +
+    (fromPick.length ? `<div class="tipwhy small${sure ? "" : " amber"}">${esc(tipReason(b, fromPick, sure))}</div>` : "");
+  $$(".qtip[data-tip]", cell).forEach(btn => btn.addEventListener("click", () => saveItems([{id, tipster_id: +btn.dataset.tip}])));
+  wireTipSelect(cell, id);
 }
 function tipReason(b, fromPick, sure) {
   const who = fromPick.map(tipName).join(" o ");
@@ -1701,7 +1677,6 @@ $("#draft-oddshub").addEventListener("click", async e => {
   finally { btn.disabled = false; }
 });
 $("#draft-discard").addEventListener("click", () => removeBets(pickedDrafts().map(tr => +tr.dataset.id), loadDrafts));
-$("#draft-clear").addEventListener("click", () => { draftRows().forEach(tr => setPick(tr, false)); renderDock(); });
 $("#trash-btn").addEventListener("click", () => { $("#trash").hidden = !$("#trash").hidden; refreshTrash(); });
 $("#trash-close").addEventListener("click", () => { $("#trash").hidden = true; });
 $("#trash").addEventListener("click", e => { const b = e.target.closest("[data-restore]"); if (b) restoreBets([+b.dataset.restore]); });
