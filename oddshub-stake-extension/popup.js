@@ -37,7 +37,7 @@ async function activeTab() {
 // The frame that holds the bets: Luckia shows its history inside a frame of
 // its own (the page around it has none), so the copier and the page saver go
 // in there. Elsewhere, the page itself (frame 0).
-const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin]';
+const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"]';
 async function betFrame(tabId) {
   try {
     const res = await chrome.scripting.executeScript({
@@ -77,16 +77,22 @@ const CASAS = [
     how: 'Mis apuestas → Finalizadas. Copia cada página y pasa a la siguiente.' },
   { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages',
     how: 'Mis apuestas → Resueltas. Abre las apuestas de la página una a una (solo se abre una a la vez), las copia y pasa a la página siguiente.' },
+  { re: /versus\./, name: 'Versus', show: ['secFlat', 'secNew', 'secHtml'], newOnly: 'flat',
+    how: 'Mis apuestas (o «Historial de apuestas completo» para las antiguas). Cada tarjeta ya enseña todo, no hay que abrir nada: «Copiar la lista» copia las que salen (y baja si cargan más); «Copiar apuestas nuevas», solo las que no copiaste.' },
   { re: /luckia\./, name: 'Luckia', show: ['secPage', 'secNew', 'secOpen', 'secHtml'], newOnly: 'run',
     how: 'Mis apuestas → Cerradas. «Copiar esta página» abre cada tarjeta (una a una), copia su detalle y la cierra. Para la siguiente, pasa tú de página y vuelve a pulsar.' },
 ];
+// Any other casa: how to try it, in order.
 const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run',
-  how: 'Abre antes «Mis apuestas» en la casa. El panel de la página hace el resto: puedes cerrar esto.' };
+  how: 'Abre «Mis apuestas» (las resueltas). Prueba primero «Copiar apuestas nuevas». Si las apuestas salen plegadas, sin cuota, ' +
+    '«Empezar» las abre una a una («Enseñar el botón de desplegar» si es una flecha); si van por páginas, «Pasar páginas y copiar». ' +
+    'Si nada va, «Guardar la página» y pásasela a Claude.' };
+const hostName = (host) => (host.replace(/^www\./, '').split('.').slice(-2, -1)[0] || '').replace(/^./, (c) => c.toUpperCase());
 let casa = OTHER;
 (async () => {
   let host = '';
   try { host = new URL((await activeTab()).url).hostname; } catch (_) {}
-  casa = CASAS.find((c) => c.re.test(host)) || OTHER;
+  casa = CASAS.find((c) => c.re.test(host)) || { ...OTHER, name: hostName(host) };
   $('histCasa').textContent = casa.name ? 'En ' + casa.name + ':' : '';
   $('histHow').textContent = casa.how;
   for (const id of casa.show) $(id).hidden = false;
@@ -102,6 +108,7 @@ $('histRun').addEventListener('click', () => {
   call('run', [{ start: $('histStart').value, count: $('histCount').value }]);
 });
 $('histNumber').addEventListener('click', () => call('number'));
+$('histFlat').addEventListener('click', () => call('flat'));
 $('histPage').addEventListener('click', () => call('page'));
 $('histLearn').addEventListener('click', () => call('learn'));
 $('histPaginate').addEventListener('click', () => {
@@ -117,7 +124,8 @@ $('histLearnNext').addEventListener('click', () => call('learnNext'));
 // on this site (historial.js remembers them when you press Copiar/Descargar),
 // the casa's own way.
 $('histNew').addEventListener('click', () => {
-  if (casa.newOnly === 'pages') call('pages', [{ newOnly: true, pages: $('histPages').value }]);
+  if (casa.newOnly === 'flat') call('flat', [{ newOnly: true }]);
+  else if (casa.newOnly === 'pages') call('pages', [{ newOnly: true, pages: $('histPages').value }]);
   else if (casa.newOnly === 'openPages') call('openPages', [{ newOnly: true, pages: $('histOPages').value }]);
   else call('run', [{ newOnly: true, count: $('histCount').value }]);
 });

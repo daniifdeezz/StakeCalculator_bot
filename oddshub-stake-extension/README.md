@@ -376,7 +376,17 @@ manera**: el icono mira la dirección de la pestaña y enseña solo lo de esa ca
   Su historial va dentro de un marco (iframe) de la página: el copiador, el
   guardado de la página y los clics reales entran en ese marco. Si falla, **💾 Guardar la página (.html)** descarga la página limpia (sin
   scripts, estilos ni lo escrito en los campos) para pasársela a Claude.
-- Cualquier otra casa: todas las herramientas.
+- **Versus**: **📋 Copiar la lista** — cada apuesta es una tarjeta que ya
+  enseña todo (selección, mercado, partido, cuota, importe, ganancias, estado y
+  fecha): no hay que abrir nada, la copia tal cual, con su número de apuesta
+  («ID de la apuesta», que en la página solo está en el código). Si la lista
+  carga más al bajar, baja sola (solo desplaza, no pulsa). Para las antiguas,
+  abre «Historial de apuestas completo» y vuelve a pulsar. **📥 Copiar apuestas
+  nuevas** coge solo las que no copiaste (1.61.0).
+- Cualquier otra casa: todas las herramientas, y en el icono el orden en que
+  probarlas: «Copiar apuestas nuevas»; si salen plegadas, «Empezar» (o
+  «Enseñar el botón de desplegar»); si van por páginas, «Pasar páginas y
+  copiar»; si nada va, «Guardar la página» para Claude.
 
 Las herramientas:
 - **📥 Copiar apuestas nuevas** — copia solo lo que no copiaste antes en esa

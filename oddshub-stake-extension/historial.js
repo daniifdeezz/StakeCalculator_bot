@@ -58,6 +58,19 @@
     key: (card) => "pin:" + card.getAttribute("data-pin"),
     one: true,
   } : null;
+  // Casas whose bet cards already show everything (Versus: "ta-BetView-<id>",
+  // with selection, market, match, odds, stake, payout, status and date):
+  // nothing to open, each card is read as it is. Its number, only in the
+  // page's code, goes in as "ID de la apuesta" (the tracker keeps it as the
+  // ticket, and "Copiar apuestas nuevas" knows it next time).
+  const FLAT_SEL = '[data-testid^="ta-BetView-"]';
+  const flatCards = () => [...document.querySelectorAll(FLAT_SEL)].filter((c) => c.getClientRects().length > 0);
+  function flatText(card) {
+    const id = (card.getAttribute("data-testid") || "").replace(/^ta-BetView-/, "");
+    const lines = (card.innerText || "").split("\n").map((l) => l.trim())
+      .filter((l) => l && !/^(compartir|share|reutilizar.*|repetir apuesta)$/i.test(l));
+    return lines.join("\n") + (/^\d+$/.test(id) ? "\nID de la apuesta: " + id : "");
+  }
   // Debug log of the last run: what was clicked, what opened, what loaded.
   // Copied with "🩺 Copiar informe" so a failure can be fixed in one go.
   let runLog = [], runT0 = Date.now();
@@ -939,7 +952,7 @@
     try { return await trustedClick(el); } catch (_) { return false; }
   }
 
-  function finishPages(texts, stopped, reason, entries, extra = []) {
+  function finishPages(texts, stopped, reason, entries, extra = [], bets = false) {
     const text = withBook(texts.join("\n\n"));
     window.__betTracker.lastText = text;
     if (!texts.length) {
@@ -948,8 +961,10 @@
       buttons([...extra, ["Cerrar", closePanel]]);
       return;
     }
-    msg((stopped ? "Parado. " : "✅ Listo. ") + texts.length + " página" + (texts.length === 1 ? "" : "s")
-        + " copiada" + (texts.length === 1 ? "" : "s") + (entries.length ? " · " + entries.length + " apuesta" + (entries.length === 1 ? "" : "s") : "")
+    msg((stopped ? "Parado. " : "✅ Listo. ") + (bets
+          ? entries.length + " apuesta" + (entries.length === 1 ? "" : "s") + " copiada" + (entries.length === 1 ? "" : "s")
+          : texts.length + " página" + (texts.length === 1 ? "" : "s") + " copiada" + (texts.length === 1 ? "" : "s")
+            + (entries.length ? " · " + entries.length + " apuesta" + (entries.length === 1 ? "" : "s") : ""))
         + (reason ? " (" + reason + ")" : "") + ". "
         + "Pégalo en el bot o en /web, o descárgalo y mándalo al bot.");
     buttons([
@@ -961,7 +976,7 @@
         saveMark(entries);
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-        a.download = "apuestas_" + host.split(".")[0] + "_" + texts.length + "pag.txt";
+        a.download = "apuestas_" + host.split(".")[0] + "_" + (bets ? entries.length + "ap" : texts.length + "pag") + ".txt";
         a.click();
       }],
       ...extra,
@@ -1103,6 +1118,60 @@
       if (opened < done) reason = (reason ? reason + "; " : "") + "⚠️ " + (done - opened) + " sin abrir";
       if (known === null && !reached) reason = (reason ? reason + "; " : "") + "primera copia en esta web: desde ahora me acuerdo de dónde llegué";
       finishPages(texts, state.stop, reason, entries, [reportButton(lastSig)]);
+    },
+
+    // Versus: the cards of the list, read as they are (nothing to open).
+    // Going down: if the list loads more as you scroll, it scrolls to them
+    // (only scrolling, no clicks). New only: from the top until one already
+    // copied, as on the other casas.
+    async flat(opts = {}) {
+      const known = opts.newOnly ? await loadMark() : undefined;
+      state.stop = false;
+      clearBadges();
+      showPanel();
+      buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
+      runLog = []; runT0 = Date.now();
+      if (!flatCards().length) {
+        msg("No encuentro apuestas en esta página. Abre «Mis apuestas» (o «Historial de apuestas completo»), espera a que salgan y vuelve a pulsar.");
+        buttons([reportButton(null), ["Cerrar", closePanel]]);
+        return;
+      }
+      msg(known ? "Buscando las apuestas nuevas desde tu última copia (" + markWhen(known) + ")…" : "Copiando las apuestas de la lista…");
+      const walk = known ? walker(known) : null;
+      const texts = [], entries = [], seen = new Set();
+      let reached = false, skipped = 0;
+      for (let round = 0; round < 40 && !state.stop; round++) {
+        const cards = flatCards();
+        for (const card of cards) {
+          const t = flatText(card), key = cardKey(t), settled = !PENDING_RE.test(t);
+          if (seen.has(key)) continue;                 // the same card again (the list redrawn)
+          seen.add(key);
+          if (walk) {
+            const d = walk(key, settled);
+            if (d === "stop") { reached = true; break; }
+            if (d === "skip") { skipped++; continue; }
+          }
+          texts.push(t);
+          entries.push({ key, settled });
+        }
+        logLine("vuelta " + (round + 1) + ": " + cards.length + " tarjetas, " + texts.length + " copiadas");
+        if (reached) break;
+        // more below? down to the last card, and wait a moment for new ones
+        const n = cards.length;
+        cards[n - 1].scrollIntoView({ block: "end" });
+        let more = false;
+        for (let w = 0; w < 10 && !state.stop; w++) {
+          await sleep(200);
+          if (flatCards().length > n) { more = true; break; }
+        }
+        if (!more) break;
+      }
+      window.scrollTo(0, 0);
+      let reason = known === null ? "primera copia en esta web: desde ahora me acuerdo de dónde llegué"
+        : known && !texts.length ? "no hay apuestas nuevas ni resueltas desde tu última copia (" + markWhen(known) + ")" : "";
+      if (skipped) reason = (reason ? reason + "; " : "") + "me salto " + skipped + " que ya tenías";
+      if (known && texts.length && !reached) reason = (reason ? reason + "; " : "") + "⚠️ no he llegado a las que ya copiaste: si hay más antiguas, ábrelas en «Historial de apuestas completo»";
+      finishPages(texts.length ? [texts.join("\n\n")] : [], state.stop, reason, entries, [reportButton(null)], true);
     },
 
     async pages(opts = {}) {
