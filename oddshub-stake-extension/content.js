@@ -693,6 +693,10 @@
   const LINK_FIXES = [
     { re: /^https?:\/\/(?:www\.)?leovegas\.com\/[^#]*(?:#event\/(\d+))?/i,
       to: (m) => 'https://www.leovegas.es/apuestas-deportivas' + (m[1] ? '#event/' + m[1] : '') },
+    // 888sport.com/sport/basketball/.../a-vs-b-e-8740250/ -> 888sport.es/basketball/.../a-vs-b-e-8740250/
+    // (888sport.es opens the English path of the same event without "/sport").
+    { re: /^https?:\/\/(?:www\.)?888sport\.com\/sport\/([^?#]*-e-\d+\/?)/i,
+      to: (m) => 'https://www.888sport.es/' + m[1] },
   ];
   function fixLink(el) {
     for (const f of LINK_FIXES) {

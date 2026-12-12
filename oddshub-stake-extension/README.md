@@ -244,6 +244,9 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   `www.luckia.es/apuestas/`, que no tiene páginas por partido: al pulsar el
   enlace se copia un trozo del nombre del equipo para pegarlo en el buscador,
   como en Betfair.
+- `888sport.com/sport/basketball/.../a-vs-b-e-8740250/` (888 internacional,
+  1.71.0) se abre en `888sport.es/basketball/.../a-vs-b-e-8740250/`: 888sport.es
+  abre la misma ruta en inglés sin `/sport`.
 - `www.888sport.es` (1.70.1): OddsHub solo enlaza la portada; al pulsar el
   enlace se copia un trozo del nombre del equipo para el buscador (y la
   tarjeta tiene los botones «Buscar»), como en Betfair.
@@ -352,6 +355,9 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
 **Ir** te vuelve a llevar al mercado.
 
 ## Retabet, PokerStars, Betfair, Luckia, Winamax y PAF: cuota real y stake al portapapeles
+- **PAF más rápido (1.71.0):** si el boleto de PAF está vacío al abrir el
+  enlace, lo que añades se lee al momento (antes esperaba hasta 7 s y, si la
+  cuota se había movido más de un 5%, la tomaba por una apuesta que ya estaba).
 - **Justificantes de PAF y Luckia (1.70.0):** PAF (Kambi, «¡Tu apuesta se ha
   realizado!») trae el número del evento: solo cuenta si es el del enlace de
   OddsHub. Luckia («Apuesta realizada con éxito») no lo trae: solo una apuesta

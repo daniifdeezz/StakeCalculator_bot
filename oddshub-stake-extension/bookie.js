@@ -445,6 +445,7 @@
     selections: kambiSelections,
     eventKey: () => null,
     slipWidget: 'input.mod-KambiBC-stake-input, .mod-KambiBC-betslip-outcome__stake-container',
+    slipShell: '.mod-KambiBC-betslip__wrapper, .mod-KambiBC-betslip',
     receipt: kambiReceipt,
     noGeneric: true,
   };
@@ -595,6 +596,19 @@
   // Returns true while still collecting (nothing is copied meanwhile).
   function updateBase(sels) {
     if (base.start == null) {
+      // The slip is on the page and stayed empty on two looks: nothing
+      // was left in it, so what is added from now on is this link's bet
+      // (read at once, not after the 2.5 s look).
+      if (!sels.length && bookie.slipShell && document.querySelector(bookie.slipShell)) {
+        if (!base.emptySince) base.emptySince = Date.now();
+        if (Date.now() - base.emptySince >= 600) {
+          base.start = Date.now() - BASELINE_MS - 1;
+          saveBase();
+          return false;
+        }
+        return true;
+      }
+      base.emptySince = 0;
       if (!sels.length && !document.querySelector(bookie.slipWidget)) {
         // Slip not loaded yet; after a while assume an unknown layout and let
         // the generic search run.
