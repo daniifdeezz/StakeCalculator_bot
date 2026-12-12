@@ -747,9 +747,10 @@
     }
     const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/);
     const info = betInfo(el);
-    // Betfair (links to its home page) and Luckia (its betting page has no
+    // Betfair ES (links to its home page) and Luckia (its betting page has no
     // per-event links): copy a bit of a team's name to paste into the search.
-    const searchTerms = (bookie === 'betfair' || bookie === 'luckia') && info.match ? searchTermsFor(info.match) : null;
+    // Not when the link opens the event ("Betfair Sportsbook": its number).
+    const searchTerms = ((bookie === 'betfair' && !ev) || bookie === 'luckia') && info.match ? searchTermsFor(info.match) : null;
     if (searchTerms && searchTerms.length) {
       try { chrome.runtime.sendMessage({ type: 'copyText', text: searchTerms[0] }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
     }

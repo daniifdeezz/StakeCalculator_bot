@@ -742,7 +742,7 @@
     });
   }
   let sumBox = null, sumHidden = false;
-  const bkKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '');
+  const bkKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
   // Cash shown by the page now (top frame): known element, else a "Saldo" label.
   function currentCash() {
     if (!document.body) return null;
@@ -1365,12 +1365,15 @@
   const RETURN_SITES = new Set(['paf.es', 'leovegas.es', 'speedybet.es']);
   const RETURN_WINDOW = 10 * 60 * 1000;
   // Never here: their OddsHub links do not open the event anyway.
-  const NO_RETURN = new Set(['luckia.es', 'betfair.es']);
+  const NO_RETURN = new Set(['luckia.es']);
   function betUrlFor(p) {
     if (!p || !p.href || NO_RETURN.has(SITE)) return null;
     try {
       const u = new URL(p.href, location.origin);
       if (baseDomain(u.hostname) !== SITE) return null;
+      // Betfair: "Betfair ES" in OddsHub links to the home page; "Betfair
+      // Sportsbook" to the event, with its number in the address.
+      if (SITE === 'betfair.es' && !(p.eventId || /\d{5,}/.test(u.pathname + u.search + u.hash))) return null;
       // Must point at an event: an id, or a path / hash route past the home page.
       const segs = u.pathname.split('/').filter(Boolean);
       const specific = p.eventId || /\d{4,}/.test(u.pathname + u.hash) || segs.length >= 3 || /#\/?(event|match|evento|partido)/i.test(u.hash);

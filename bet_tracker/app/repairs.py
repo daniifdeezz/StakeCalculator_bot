@@ -25,6 +25,7 @@ def _repairs():
         ("oddshub_away_spreads", 1, service.fix_oddshub_away_spreads, "OddsHub away spreads given their own line"),
         ("euro_handicaps", 1, service.fix_handicaps, "Betfair handicaps moved to their Asian line (-1 -> -1.5)"),
         ("ticket_copies", 1, service.drop_ticket_copies, "Copies of bets already stored (same reference) discarded"),
+        ("sportsbook_names", 1, service.fix_sportsbook_names, "Bets of 'Betfair Sportsbook' renamed 'Betfair'"),
     )
 
 

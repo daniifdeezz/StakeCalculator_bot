@@ -996,6 +996,15 @@ def drop_ticket_copies():
     return dropped
 
 
+def fix_sportsbook_names():
+    """OddsHub's 'Betfair Sportsbook' is the same Betfair account as 'Betfair
+    ES': bets imported with that name become 'Betfair', so stats and the
+    bookmaker filter show one casa. Returns how many were renamed."""
+    with db.conn() as c:
+        return c.execute("UPDATE bets SET bookmaker='Betfair' "
+                         "WHERE LOWER(TRIM(bookmaker)) IN ('betfair sportsbook', 'betfair sportsbook es')").rowcount
+
+
 def save_found(user_id, tipster_id, ids):
     """Bets a pick explains (picks.late_link) saved with its tipster: those
     waiting, with their slip mates, and those you saved with another tipster."""

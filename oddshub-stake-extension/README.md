@@ -184,8 +184,8 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   5 € y al menos 10 € por casa, para que sean pocas transferencias. La propuesta
   de reparto de debajo se recalcula como si ya estuviera dentro. "Ya lo he
   ingresado" suma esas cantidades al efectivo de cada casa.
-- **Una fila por casa:** "PAF" y "PAF ES", o "LeoVegas" y "LeoVegas ES", son la
-  misma cuenta y salen juntas (con el nombre ES). Solo cuenta como no activa si
+- **Una fila por casa:** "PAF" y "PAF ES", "LeoVegas" y "LeoVegas ES", o
+  "Betfair ES" y "Betfair Sportsbook" (1.61.1), son la misma cuenta y salen juntas (con el nombre ES). Solo cuenta como no activa si
   las desmarcas todas; al marcar o desmarcar se cambian a la vez.
 - **Valor de la unidad por fechas:** OddsHub solo guarda unidades, así que aquí
   queda apuntado cuánto valía la unidad en cada momento (5 € desde el 10/11/2026,
@@ -226,8 +226,9 @@ No lo hace:
 - mientras haya una casilla de contraseña a la vista ni en páginas de acceso,
   registro, depósito o retirada;
 - en páginas que no son la portada (Mis apuestas, una liga…);
-- nunca en Betfair ni Luckia (sus enlaces de OddsHub no abren el partido), ni
-  tampoco sale allí el botón;
+- nunca en Luckia ni con "Betfair ES" (sus enlaces de OddsHub no abren el
+  partido), ni tampoco sale allí el botón; con "Betfair Sportsbook", que abre
+  el partido, sí (y no copia nombres para el buscador);
 - si el enlace de OddsHub no lleva a un partido;
 - si cerraste la tarjeta, o si después pulsaste **Leer** en Casas y saldos.
 En PAF, LeoVegas y Speedybet (Kambi) te devuelve desde cualquier página a la

@@ -10,8 +10,9 @@
 const $ = (id) => document.getElementById(id);
 const DAY = 24 * 3600 * 1000;
 const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
-// Same bookmaker whatever the suffix OddsHub gives it ("PAF" / "PAF ES").
-const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '');
+// Same bookmaker whatever the suffix OddsHub gives it ("PAF" / "PAF ES",
+// "Betfair ES" / "Betfair Sportsbook": the same account).
+const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
 // Each casa's open-bets page, where the extension shows "En juego · Saldo" and
 // reads both (by bookKey).
 const OPEN_BETS_URL = {
@@ -124,7 +125,7 @@ function allBets() {
   // minute and stake.
   const byBase = new Map();
   for (const [k, v] of Object.entries(m)) {
-    const base = v.book + '|' + v.event + '|' + v.placed;
+    const base = bookKey(v.book) + '|' + v.event + '|' + v.placed;
     if (!byBase.has(base)) byBase.set(base, []);
     byBase.get(base).push(k);
   }
@@ -134,7 +135,7 @@ function allBets() {
   // otherwise), not a bet the CSV lacks.
   const csvLast = Object.values(m).reduce((a, v) => (v.placed > a ? v.placed : a), '');
   for (const [k, v] of Object.entries(st.liveHistory || {})) {
-    const cands = (byBase.get(v.book + '|' + v.event + '|' + v.placed) || []).filter((c) => !used.has(c));
+    const cands = (byBase.get(bookKey(v.book) + '|' + v.event + '|' + v.placed) || []).filter((c) => !used.has(c));
     const hit = cands.find((c) => m[c].units === v.units) || (cands.length === 1 ? cands[0] : null);
     if (hit) {
       used.add(hit);

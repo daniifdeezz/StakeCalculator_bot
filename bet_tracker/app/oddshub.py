@@ -66,8 +66,11 @@ def _sport(s):
 
 
 def _bookmaker(s):
-    """'PokerStars ES' -> 'PokerStars' (the country suffix says nothing here)."""
-    return re.sub(r"\s+[A-Z]{2}$", "", (s or "").strip()) or None
+    """'PokerStars ES' -> 'PokerStars' (the country suffix says nothing here);
+    'Betfair Sportsbook' -> 'Betfair' (OddsHub lists Betfair twice, as 'Betfair
+    ES' and 'Betfair Sportsbook': one account)."""
+    s = re.sub(r"\s+[A-Z]{2}$", "", (s or "").strip())
+    return re.sub(r"\s+sportsbook$", "", s, flags=re.I) or None
 
 
 def _fmt_line(x):
