@@ -349,6 +349,10 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
 **Ir** te vuelve a llevar al mercado.
 
 ## Retabet, PokerStars, Betfair, Luckia, Winamax y PAF: cuota real y stake al portapapeles
+- **Justificante de Retabet (1.68.0):** con «Boleto realizado» a la vista pasan
+  a OddsHub la cuota y el «Importe apostado» con que se hizo la apuesta, como en
+  Betfair. Solo si es una apuesta simple del partido del enlace (el número del
+  evento coincide); el justificante de la apuesta anterior no cuenta.
 - **PAF (1.67.0):** su boleto es de Kambi (el mismo que LeoVegas): lee la
   cuota (`mod-KambiBC-betslip-outcome__odds`) y lo que escribes en el importe
   (`mod-KambiBC-stake-input`); reconoce la apuesta por su cuota.

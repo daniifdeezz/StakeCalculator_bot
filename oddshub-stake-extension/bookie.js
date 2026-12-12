@@ -47,6 +47,39 @@
     return sels;
   }
 
+  // Retabet's receipt once the bet is placed ("Boleto realizado"; real markup):
+  //   .ticket__content--receipt
+  //     .userbets__bet-item  a.jt_rbEvento[href=".../<event id>"][title="Home - Away"]
+  //       li.jop.userbets__option[data-pr="2,1"]      (the odds)
+  //     .userbets__footer-item  .userbets__stake-type "Importe apostado"  .userbets__stake-price "16,00 €"
+  // Only a single bet of the OddsHub link's event: a receipt left from the
+  // bet before (another event) is not this one.
+  function retabetReceipt(p) {
+    const rc = document.querySelector('.ticket__content--receipt');
+    if (!rc || !visible(rc)) return null;
+    const items = rc.querySelectorAll('.userbets__bet-item');
+    if (items.length !== 1) return null;
+    const link = items[0].querySelector('a[href]');
+    const ev = eventIdOf(link && link.getAttribute('href'));
+    const want = p.eventId || eventIdOf(p.href);
+    if (!ev || !want || ev !== String(want)) return null;
+    const opt = items[0].querySelector('[data-pr]');
+    let odds = opt ? parseNum(opt.getAttribute('data-pr')) : NaN;
+    if (!(odds > 1)) {
+      const lab = [...items[0].querySelectorAll('span')].find((x) => /^cuota:?$/i.test(x.textContent.trim()));
+      odds = lab && lab.nextElementSibling ? parseNum(lab.nextElementSibling.textContent.trim()) : NaN;
+    }
+    let euros = NaN;
+    for (const row of rc.querySelectorAll('.userbets__footer-item')) {
+      const t = row.querySelector('.userbets__stake-type');
+      if (t && /importe apostado/i.test(t.textContent)) {
+        const v = row.querySelector('.userbets__stake-price');
+        euros = v ? parseMoney(v.textContent) : NaN;
+      }
+    }
+    return odds > 1 && euros > 0 ? { odds, euros } : null;
+  }
+
   // PokerStars bet slip (real markup):
   //   div.ticket-card-item-theme
   //     a[href="/apuestas-deportivas/eventos-deportivos/<sport>/<league>/<event slug>"]
@@ -283,6 +316,7 @@
       selections: retabetSelections,
       eventKey: (p) => p.eventId || eventIdOf(p.href),
       slipWidget: '.betslip__main, [data-sn="Betslip"], article.ticket',
+      receipt: retabetReceipt,
     },
     pokerstars: {
       host: /(^|\.)pokerstars\.es$/i, name: 'PokerStars', integer: false, decimal: '.',
