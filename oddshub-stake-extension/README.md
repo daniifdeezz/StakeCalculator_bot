@@ -355,9 +355,12 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
 **Ir** te vuelve a llevar al mercado.
 
 ## Retabet, PokerStars, Betfair, Luckia, Winamax y PAF: cuota real y stake al portapapeles
-- **PAF más rápido (1.71.0):** si el boleto de PAF está vacío al abrir el
-  enlace, lo que añades se lee al momento (antes esperaba hasta 7 s y, si la
-  cuota se había movido más de un 5%, la tomaba por una apuesta que ya estaba).
+- **Lectura al momento en todas las casas (1.71.1):** si el boleto está vacío
+  al abrir el enlace (sigue vacío en dos vistazos, o a los 2 s), lo que añades
+  se lee al momento. Antes la extensión pasaba hasta 7 s «mirando qué había» y,
+  si la cuota se había movido más de un 5% respecto a OddsHub, la tomaba por
+  una apuesta que ya estaba y no la leía (PAF, Betfair…). Lo que sí estaba en el
+  boleto al abrir el enlace se sigue tratando como antes.
 - **Justificantes de PAF y Luckia (1.70.0):** PAF (Kambi, «¡Tu apuesta se ha
   realizado!») trae el número del evento: solo cuenta si es el del enlace de
   OddsHub. Luckia («Apuesta realizada con éxito») no lo trae: solo una apuesta
