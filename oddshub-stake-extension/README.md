@@ -20,6 +20,16 @@ el plan leído.
   `fair × (1 + EV)`.
 - Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
   ha cambiado.
+- **Cuánto lleva Pinnacle sin moverse (1.62.0):** al abrir una apuesta (clic en
+  su fila), la extensión lee el último movimiento de Pinnacle del panel
+  («Movements») y, debajo de «updated …», la fila enseña
+  `Pinnacle: hace 1m 37s`, un contador en verde (menos de 1 min), ámbar (menos
+  de 5) o rojo. Si el fair de la fila no es el del último movimiento (la fila
+  se queda atrás del panel), añade en rojo `fair 1.685 → EV +6.8%`: el EV con
+  el fair nuevo. Solo de las apuestas que has abierto; mientras el panel está
+  abierto se va actualizando. Ojo: que Pinnacle no se mueva no siempre es que
+  esté desactualizado, un mercado tranquilo puede pasar minutos igual. Se
+  apaga en Ajustes → General.
 
 ## En la ventana Track bet
 - Con EV > 20 %, el campo **Stake** se ajusta solo con la misma regla cada vez
