@@ -505,6 +505,51 @@
     '[data-osc-movestone=bad]::after{color:#ff4d4d;}';
   (document.head || document.documentElement).appendChild(style);
 
+  // ---------- repeated rows (temporary: OddsHub lists some bets several times) ----------
+  // Same match, bet, casa and price: the first row stays, the others are
+  // hidden with CSS (nothing is removed from the page). Under the kept row's
+  // age, how many are hidden.
+  let hideDups = true, enabledAll = true;
+  // From attributes and textContent only: it must work on hidden rows too.
+  function dupKey(tr) {
+    const track = trackOf(tr);
+    if (!track) return null;
+    const cell = [...tr.cells].find((td) => /\S\s+v\s+\S/.test(td.textContent));
+    return track + '|' + (cell ? cell.textContent.replace(/\s+/g, ' ').trim() : '') + '|' + (rowOdds(tr) || '');
+  }
+  function dedupe() {
+    const seen = new Map();
+    for (const tr of document.querySelectorAll('tr')) {
+      const k = dupKey(tr);
+      if (!k) continue;
+      const first = seen.get(k);
+      const dup = hideDups && enabledAll && !!first;
+      if (dup) first.n++;
+      else seen.set(k, { tr, n: 0 });
+      if (dup !== tr.hasAttribute('data-osc-dup')) {
+        if (dup) tr.setAttribute('data-osc-dup', '1');
+        else tr.removeAttribute('data-osc-dup');
+      }
+    }
+    for (const { tr, n } of seen.values()) {
+      const v = n ? String(n) : null;
+      if (tr.getAttribute('data-osc-dupn') !== v) {
+        if (v) tr.setAttribute('data-osc-dupn', v);
+        else tr.removeAttribute('data-osc-dupn');
+      }
+    }
+  }
+  let dupQueued = false;
+  new MutationObserver(() => {
+    if (dupQueued) return;
+    dupQueued = true;
+    setTimeout(() => { dupQueued = false; dedupe(); }, 200);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  const dupStyle = document.createElement('style');
+  dupStyle.textContent = 'tr[data-osc-dup]{display:none !important;}' +
+    'tr[data-osc-dupn] td:first-child::after{content:"+" attr(data-osc-dupn) " rep.";display:block;font-size:10px;color:#8a93a3;white-space:nowrap;}';
+  (document.head || document.documentElement).appendChild(dupStyle);
+
   // The panel updates live while open; the timers tick every second.
   let queued = false;
   new MutationObserver(() => {
@@ -514,11 +559,18 @@
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   setInterval(() => { if (!document.hidden) paint(); }, 1000);
 
+  const apply = (o) => {
+    enabledAll = o.enabled !== false;
+    enabled = enabledAll && o.pinnFresh !== false;
+    hideDups = o.hideDupRows !== false;
+    paint();
+    dedupe();
+  };
   try {
-    chrome.storage.sync.get({ enabled: true, pinnFresh: true }, (o) => { enabled = o.enabled !== false && o.pinnFresh !== false; paint(); });
+    chrome.storage.sync.get({ enabled: true, pinnFresh: true, hideDupRows: true }, apply);
     chrome.storage.onChanged.addListener((ch, area) => {
-      if (area !== 'sync' || !(ch.enabled || ch.pinnFresh)) return;
-      chrome.storage.sync.get({ enabled: true, pinnFresh: true }, (o) => { enabled = o.enabled !== false && o.pinnFresh !== false; paint(); });
+      if (area !== 'sync' || !(ch.enabled || ch.pinnFresh || ch.hideDupRows)) return;
+      chrome.storage.sync.get({ enabled: true, pinnFresh: true, hideDupRows: true }, apply);
     });
   } catch (e) { /* extension reloaded */ }
 })();

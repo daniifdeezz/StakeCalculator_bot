@@ -20,6 +20,11 @@ el plan leído.
   `fair × (1 + EV)`.
 - Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
   ha cambiado.
+- **Filas repetidas ocultas (1.72.0, temporal):** si OddsHub enseña la misma
+  apuesta varias veces (mismo partido, apuesta, casa y cuota), se queda la
+  primera y las demás se ocultan (solo con CSS, no se borra nada); debajo de su
+  edad pone cuántas («+3 rep.»). Se quita en Ajustes → General → «Ocultar filas
+  repetidas del terminal».
 - **Hacia dónde se ha movido Pinnacle (1.64.2):** debajo de la columna de
   apertura de OddsHub («2.00 → 1.56 · sharp -22%») sale «Pinnacle ↑5.9% ↓4.7%
   ↑0.4% = ↑1.3%»: los tres últimos cambios del fair sin margen de esa apuesta,
