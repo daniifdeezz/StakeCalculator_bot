@@ -349,6 +349,11 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
 **Ir** te vuelve a llevar al mercado.
 
 ## Retabet, PokerStars, Betfair, Luckia, Winamax y PAF: cuota real y stake al portapapeles
+- **Justificantes de PAF y Luckia (1.70.0):** PAF (Kambi, «¡Tu apuesta se ha
+  realizado!») trae el número del evento: solo cuenta si es el del enlace de
+  OddsHub. Luckia («Apuesta realizada con éxito») no lo trae: solo una apuesta
+  simple que aparece después del enlace y a una cuota cerca de la de OddsHub.
+  Con esto todas las casas que usas pasan la cuota e importe reales al apostar.
 - **Justificantes de Winamax y PokerStars (1.69.0):** con «Apuesta realizada»
   (Winamax) o «Tu apuesta se realizó con éxito» (PokerStars) a la vista pasan a
   OddsHub la cuota y el importe con que se hizo. No dicen el partido, así que

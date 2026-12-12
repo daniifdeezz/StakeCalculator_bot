@@ -295,6 +295,53 @@
   //     input#mod-KambiBC-betslip-stake-input-outcome-<outcome id>.mod-KambiBC-stake-input
   //       [aria-label="Apuesta de entrada para <event>"][placeholder="0.00€"]
   // No event key in the slip: the bet is told by its odds.
+  // Kambi's receipt ("¡Tu apuesta se ha realizado!"; real markup):
+  //   .mod-KambiBC-betslip__receipt
+  //     li.mod-KambiBC-receipt__outcome  a[href="#/event/<event id>"]  .mod-KambiBC-receipt-outcome-item__odds "2.02"
+  //     dt "Cuotas totales:" dd "2.02"   span.mod-KambiBC-betslip-receipt__stake "5.00€"
+  // A single bet of the OddsHub link's event (paf.es/apuestas#event/<id>);
+  // a link without the id: one that showed up after it, at odds near OddsHub's.
+  function kambiReceipt(p) {
+    const rc = document.querySelector('.mod-KambiBC-betslip__receipt');
+    if (!rc || !visible(rc)) return null;
+    const outs = rc.querySelectorAll('.mod-KambiBC-receipt__outcome');
+    if (outs.length !== 1) return null;
+    const a = outs[0].querySelector('a[href*="event/"]');
+    const ev = ((a && a.getAttribute('href')) || '').match(/event\/(\d+)/);
+    const want = String(p.href || '').match(/#\/?event\/(\d+)/);
+    const oEl = outs[0].querySelector('.mod-KambiBC-receipt-outcome-item__odds');
+    let odds = oEl ? parseNum(oEl.textContent.trim()) : NaN;
+    if (!(odds > 1)) {
+      const dt = [...rc.querySelectorAll('dt')].find((d) => /cuotas? totales?/i.test(d.textContent));
+      odds = dt && dt.nextElementSibling ? parseNum(dt.nextElementSibling.textContent.trim()) : NaN;
+    }
+    const st = rc.querySelector('.mod-KambiBC-betslip-receipt__stake');
+    const euros = st ? parseMoney(st.textContent.replace(/ /g, ' ')) : NaN;
+    if (!(odds > 1) || !(euros > 0)) return null;
+    if (want && ev) return want[1] === ev[1] ? { odds, euros } : null;
+    if (!seenSince(rc, p.ts)) return null;
+    if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
+    return { odds, euros };
+  }
+  // Luckia's receipt ("Apuesta realizada con éxito"; real markup):
+  //   .lp-betslip__success
+  //     .lp-bs-bets-amount__totalodds .lp-bs-bets-amount__ticket-value-text " 2,18 "
+  //     .lp-bs-bets-amount__ticket (with .lp-bs-bets-amount__pairs-count) ... "1"
+  //     .lp-bs-bets-amount__ticket.total-amount ... "16,00 €"
+  // No event in it: a single bet that showed up after the link, at odds near OddsHub's.
+  function luckiaReceipt(p) {
+    const rc = document.querySelector('.lp-betslip__success');
+    if (!rc || !visible(rc)) return null;
+    const val = (row) => { const v = row && row.querySelector('.lp-bs-bets-amount__ticket-value-text'); return v ? v.textContent.replace(/ /g, ' ').trim() : ''; };
+    const pairs = rc.querySelector('.lp-bs-bets-amount__pairs-count');
+    const n = pairs ? parseInt(val(pairs.closest('.lp-bs-bets-amount__ticket')), 10) : 1;
+    if (n !== 1) return null;
+    const odds = parseNum(val(rc.querySelector('.lp-bs-bets-amount__totalodds')));
+    const euros = parseMoney(val(rc.querySelector('.lp-bs-bets-amount__ticket.total-amount')));
+    if (!(odds > 1) || !(euros > 0) || !seenSince(rc, p.ts)) return null;
+    if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
+    return { odds, euros };
+  }
   function kambiSelections() {
     const sels = [];
     for (const stake of document.querySelectorAll('input.mod-KambiBC-stake-input, input[id^="mod-KambiBC-betslip-stake-input"]')) {
@@ -374,6 +421,7 @@
       selections: luckiaSelections,
       eventKey: (p) => p.eventId || eventIdOf(p.href),
       slipWidget: '.lp-betslip__content, .lp-bs-pics',
+      receipt: luckiaReceipt,
     },
     betfair: {
       host: /(^|\.)betfair\.es$/i, name: 'Betfair', integer: false, decimal: '.',
@@ -397,6 +445,7 @@
     selections: kambiSelections,
     eventKey: () => null,
     slipWidget: 'input.mod-KambiBC-stake-input, .mod-KambiBC-betslip-outcome__stake-container',
+    receipt: kambiReceipt,
     noGeneric: true,
   };
   // OddsHub's staking plan, as read by content.js from its settings panel.
