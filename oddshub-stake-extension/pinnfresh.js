@@ -233,8 +233,11 @@
     return Math.floor(s / 3600) + 'h ' + String(Math.floor(s / 60) % 60).padStart(2, '0') + 'm';
   };
 
-  // Where the label goes: the row's "updated …" text, else its last cell.
+  // Where the label goes: the row's "updated …" text (OddsHub's column
+  // td[data-tour=vb-updated]), else its last cell.
   function anchor(tr) {
+    const own = tr.querySelector('td[data-tour="vb-updated"] [data-updated]') || tr.querySelector('td[data-tour="vb-updated"]');
+    if (own) return own;
     const els = tr.querySelectorAll('span, div, td, p');
     for (const el of els) {
       if (el.children.length === 0 && /^\s*updated\b/i.test(el.textContent)) return el;
@@ -261,24 +264,60 @@
     el.removeAttribute('data-osc-pinn');
     el.removeAttribute('data-osc-pinntone');
     el.removeAttribute('data-osc-pinnfair');
-    el.removeAttribute('title');
+    el.removeAttribute('data-osc-book');
+    if (el.hasAttribute('data-osc-title')) { el.removeAttribute('title'); el.removeAttribute('data-osc-title'); }
+  }
+
+  // OddsHub's "updated 5m ago" only says something changed; its title says
+  // what: "EV or sharp limit last increased 18h ago. PAF ES price last
+  // updated 18h ago. PAF ES last wrote just now." Shown instead: when the
+  // casa's price last changed, in sight.
+  const when = (t) => {
+    const x = String(t || '').trim().toLowerCase();
+    if (/^just now|^now/.test(x)) return 'ahora';
+    const m = x.match(/(\d+)\s*(s|sec|m|min|h|hour|hr|d|day)\w*\s*ago/);
+    return m ? 'hace ' + m[1] + (m[2][0] === 's' ? 's' : m[2][0] === 'm' ? 'm' : m[2][0] === 'h' ? 'h' : 'd') : x;
+  };
+  function bookLine(el) {
+    const td = el.closest('td');
+    const title = (td && td.getAttribute('title')) || '';
+    const m = title.match(/([^.]*?)\s+price last updated\s+([^.]+)\./i);
+    if (!m) return null;
+    return m[1].trim().replace(/\s+ES$/i, '') + ': ' + when(m[2]);
+  }
+  // OddsHub's explanation, in Spanish, for the tooltip
+  function bookTitle(el) {
+    const td = el.closest('td');
+    const t = (td && td.getAttribute('title')) || '';
+    return t.replace(/EV or sharp limit last increased ([^.]+)\./i, (_, w) => 'EV o límite de Pinnacle subió por última vez: ' + when(w) + '.')
+      .replace(/([^.]*?) price last updated ([^.]+)\./i, (_, b, w) => ' ' + b.trim() + ': cuota cambiada por última vez ' + when(w) + '.')
+      .replace(/([^.]*?) last wrote ([^.]+)\./i, (_, b, w) => ' ' + b.trim() + ': última lectura ' + when(w) + '.').replace(/\s+/g, ' ').trim();
   }
 
   function paint() {
     if (!enabled) {
-      document.querySelectorAll('[data-osc-pinn]').forEach(clear);
+      document.querySelectorAll('[data-osc-pinn], [data-osc-book]').forEach(clear);
       return;
     }
     const now = Date.now();
     const done = new Set();
     for (const tr of document.querySelectorAll('tr')) {
-      if (!fresh.size) break;
       const key = rowKey(tr);
-      const rec = key && fresh.get(key);
-      if (!rec) continue;
+      if (!key) continue;
+      const rec = fresh.get(key);
       const el = anchor(tr);
       if (!el) continue;
+      const bl = bookLine(el);
+      if (!rec && !bl) continue;
       done.add(el);
+      if (bl) { if (el.getAttribute('data-osc-book') !== bl) el.setAttribute('data-osc-book', bl); }
+      else el.removeAttribute('data-osc-book');
+      if (!rec) {
+        ['data-osc-pinn', 'data-osc-pinntone', 'data-osc-pinnfair'].forEach((a) => el.removeAttribute(a));
+        const t = bookTitle(el);
+        if (t && el.getAttribute('title') !== t) { el.setAttribute('title', t); el.setAttribute('data-osc-title', '1'); }
+        continue;
+      }
       const age = now - rec.t;
       const tone = age < 60 * 1000 ? 'ok' : age < 5 * 60 * 1000 ? 'mid' : 'old';
       const text = 'Pinnacle: hace ' + ago(age);
@@ -299,10 +338,11 @@
         (rec.price ? ' · cuota ' + rec.price : '') + (rec.fair ? ' · fair (sin margen) ' + rec.fair.toFixed(3) : '') +
         (rec.how === 'api' ? '. Comprobado hace ' + ago(now - rec.seen) + ' (se vuelve a mirar cada 30 s).'
           : '. Leído en el panel de la apuesta (' + new Date(rec.seen).toLocaleTimeString() + ').') +
-        ' Que Pinnacle no se mueva no siempre es que esté desactualizado: un mercado tranquilo puede pasar minutos igual.';
-      if (el.getAttribute('title') !== title) el.setAttribute('title', title);
+        ' Que Pinnacle no se mueva no siempre es que esté desactualizado: un mercado tranquilo puede pasar minutos igual.' +
+        (bookTitle(el) ? '\n' + bookTitle(el) : '');
+      if (el.getAttribute('title') !== title) { el.setAttribute('title', title); el.setAttribute('data-osc-title', '1'); }
     }
-    document.querySelectorAll('[data-osc-pinn]').forEach((el) => { if (!done.has(el)) clear(el); });
+    document.querySelectorAll('[data-osc-pinn], [data-osc-book]').forEach((el) => { if (!done.has(el)) clear(el); });
   }
 
   const style = document.createElement('style');
@@ -312,7 +352,11 @@
     '[data-osc-pinntone=ok]::after{color:#2ecc71;}' +
     '[data-osc-pinntone=mid]::after{color:#f5a623;}' +
     '[data-osc-pinntone=old]::after{color:#ff4d4d;}' +
-    '[data-osc-pinnfair]::after{color:#ff4d4d !important;}';
+    '[data-osc-pinnfair]::after{color:#ff4d4d !important;}' +
+    // OddsHub's "updated …" text hidden, the casa's line in its place
+    '[data-osc-book]{display:block !important;font-size:0 !important;line-height:0 !important;}' +
+    '[data-osc-book]::before{content:attr(data-osc-book);display:block;font-size:12px;line-height:1.35;white-space:nowrap;}' +
+    '[data-osc-book]::after{line-height:1.35;}';
   (document.head || document.documentElement).appendChild(style);
 
   // The panel updates live while open; the timers tick every second.
@@ -322,7 +366,7 @@
     queued = true;
     setTimeout(() => { queued = false; readPanel(); }, 250);
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  setInterval(() => { if (!document.hidden && fresh.size) paint(); }, 1000);
+  setInterval(() => { if (!document.hidden) paint(); }, 1000);
 
   try {
     chrome.storage.sync.get({ enabled: true, pinnFresh: true }, (o) => { enabled = o.enabled !== false && o.pinnFresh !== false; paint(); });
