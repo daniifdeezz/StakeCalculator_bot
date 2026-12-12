@@ -750,7 +750,8 @@
     // Betfair ES (links to its home page) and Luckia (its betting page has no
     // per-event links): copy a bit of a team's name to paste into the search.
     // Not when the link opens the event ("Betfair Sportsbook": its number).
-    const searchTerms = ((bookie === 'betfair' && !ev) || bookie === 'luckia') && info.match ? searchTermsFor(info.match) : null;
+    // 888Sport ES too: OddsHub links its home page only.
+    const searchTerms = ((bookie === 'betfair' && !ev) || bookie === 'luckia' || (/(^|\.)888sport\.es$/i.test(el.host) && !ev)) && info.match ? searchTermsFor(info.match) : null;
     if (searchTerms && searchTerms.length) {
       try { chrome.runtime.sendMessage({ type: 'copyText', text: searchTerms[0] }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
     }

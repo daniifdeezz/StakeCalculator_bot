@@ -244,6 +244,9 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   `www.luckia.es/apuestas/`, que no tiene páginas por partido: al pulsar el
   enlace se copia un trozo del nombre del equipo para pegarlo en el buscador,
   como en Betfair.
+- `www.888sport.es` (1.70.1): OddsHub solo enlaza la portada; al pulsar el
+  enlace se copia un trozo del nombre del equipo para el buscador (y la
+  tarjeta tiene los botones «Buscar»), como en Betfair.
 - `leovegas.com/<país>/...#event/<id>` (LeoVegas sin sufijo, la internacional)
   se abre en `www.leovegas.es/apuestas-deportivas#event/<id>`: mismo partido
   en la web española. Se cambia al pulsar el enlace en OddsHub.
