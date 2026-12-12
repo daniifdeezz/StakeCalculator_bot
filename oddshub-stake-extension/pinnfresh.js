@@ -353,11 +353,22 @@
   // ↓ = Pinnacle shortened this bet (the market goes its way: good),
   // ↑ = it drifted (against). Oldest first, the newest on the right.
   const pct = (m) => (m.to / m.from - 1) * 100;
+  // Under 1% is noise. The colour: the last real move (>= 1%) and the net
+  // of the three. Green: both in favour; red: both against; amber: mixed.
+  const NOISE = 1;
+  const arrow = (x) => (x < 0 ? '↓' : '↑') + Math.abs(x).toFixed(1) + '%';
+  function movesSummary(moves) {
+    const net = (moves[moves.length - 1].to / moves[0].from - 1) * 100;
+    const sig = [...moves].reverse().find((m) => Math.abs(pct(m)) >= NOISE) || moves[moves.length - 1];
+    const lastUp = pct(sig) > 0, netUp = net > 0;
+    const tone = Math.abs(net) < NOISE && Math.abs(pct(sig)) < NOISE ? 'mix'
+      : !lastUp && !netUp ? 'good' : lastUp && netUp ? 'bad' : 'mix';
+    return { net, sig, tone };
+  }
   function movesText(moves) {
     if (!moves || !moves.length) return null;
-    const txt = 'Pinnacle ' + moves.map((m) => (pct(m) < 0 ? '↓' : '↑') + Math.abs(pct(m)).toFixed(1) + '%').join(' ');
-    const last = moves[moves.length - 1];
-    const tone = pct(last) > 0 ? 'bad' : moves.every((m) => pct(m) < 0) ? 'good' : 'mix';
+    const { net, tone } = movesSummary(moves);
+    const txt = 'Pinnacle ' + moves.map((m) => arrow(pct(m))).join(' ') + (moves.length > 1 ? ' = ' + arrow(net) : '');
     return { txt, tone };
   }
   function movesTitle(moves) {
@@ -365,7 +376,9 @@
     return 'Últimos movimientos de Pinnacle para esta apuesta (fair sin margen, del más antiguo al más reciente):\n' +
       moves.map((m) => new Date(m.t).toLocaleTimeString() + '  ' + m.from.toFixed(3) + ' → ' + m.to.toFixed(3) + '  ' +
         (pct(m) < 0 ? '↓' : '↑') + Math.abs(pct(m)).toFixed(1) + '% ' + (pct(m) < 0 ? '(a favor: Pinnacle la baja)' : '(en contra: Pinnacle la sube)')).join('\n') +
-      '\nVerde: todos a favor. Ámbar: el último a favor pero alguno en contra. Rojo: el último en contra.';
+      '\nTotal de los tres: ' + arrow(movesSummary(moves).net) + '.' +
+      '\nVerde: el último movimiento de verdad (1% o más; lo menor es ruido) y el total van a favor. ' +
+      'Rojo: los dos en contra. Ámbar: uno a favor y otro en contra.';
   }
   function clearMoves(el) {
     el.removeAttribute('data-osc-moves');
