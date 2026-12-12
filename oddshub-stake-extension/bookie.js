@@ -177,6 +177,41 @@
     return sels;
   }
 
+  // Winamax basket (real markup, styled-components: only data-testid is stable):
+  //   div
+  //     div  div "20"  div "€"
+  //     input[data-testid="basket-stake-input"][placeholder="Importe"]
+  //   div  div  div "1,98"   (the odds, next to the stake)
+  // No event key: the bet is told by its odds (like Betfair).
+  const ODDS_LEAF = /^\d{1,3}[.,]\d{2,3}$/;
+  function oddsNear(stake) {
+    let box = stake.parentElement;
+    for (let i = 0; box && box !== document.body && i < 5; i++, box = box.parentElement) {
+      const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = w.nextNode())) {
+        const t = n.nodeValue.trim();
+        if (ODDS_LEAF.test(t) && n.parentElement && visible(n.parentElement)) return { odds: parseNum(t), box };
+      }
+    }
+    return null;
+  }
+  function winamaxSelections() {
+    const sels = [];
+    for (const stake of document.querySelectorAll('input[data-testid="basket-stake-input"]')) {
+      if (!visible(stake)) continue;
+      const near = oddsNear(stake);
+      if (!near || !(near.odds > 1)) continue;
+      // the selection's card: up from the odds while the text stays short
+      let card = near.box;
+      while (card.parentElement && card.parentElement !== document.body && (card.parentElement.textContent || '').length < 400 &&
+        card.parentElement.querySelectorAll('input[data-testid="basket-stake-input"]').length === 1) card = card.parentElement;
+      const event = (card.textContent || '').replace(/\s+/g, ' ').replace(/\d+(?:[.,]\d+)?\s*€/g, '').trim().slice(0, 120);
+      sels.push({ id: 'wmx|' + event.replace(/\d{1,3}[.,]\d{2,3}/g, '').trim(), odds: near.odds, eventKey: null, event, active: !stake.disabled });
+    }
+    return sels;
+  }
+
   // sels: slip selections; old: ids that were already in the slip when the
   // OddsHub link was opened (leftovers, never copied).
   function pickSelection(p, sels, old) {
@@ -227,7 +262,7 @@
       host: /(^|\.)pokerstars\.es$/i, name: 'PokerStars', integer: false, decimal: '.',
       selections: pokerstarsSelections,
       eventKey: (p) => slugOf(p.href),
-      slipWidget: '[data-qa="biglietto_singola"], .ticket-card-item-theme',
+      slipWidget: '[data-qa="biglietto_singola"], .ticket-card-item-theme, input[data-qa="biglietto_puntata"]',
     },
     luckia: {
       host: /(^|\.)luckia\.es$/i, name: 'Luckia', integer: false, decimal: ',',
@@ -243,6 +278,13 @@
       receipt: betfairReceipt,
       noGeneric: true, // the page gives nothing to tell the right figure apart
     },
+  };
+  BOOKIES.winamax = {
+    host: /(^|\.)winamax\.es$/i, name: 'Winamax', integer: false, decimal: ',',
+    selections: winamaxSelections,
+    eventKey: () => null,
+    slipWidget: 'input[data-testid="basket-stake-input"]',
+    noGeneric: true,
   };
   // OddsHub's staking plan, as read by content.js from its settings panel.
   const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
@@ -1134,7 +1176,7 @@
       for (let i = 0; box && box !== document.body && i < 14; i++, box = box.parentElement) {
         if ((box.textContent || '').length > 8000) break;
         if (ok(box)) best = box;
-        if (best && i > 2) break;
+        if (best && (box.textContent || '').length > 2500) break;
       }
       return best;
     };
