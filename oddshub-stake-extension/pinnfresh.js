@@ -8,6 +8,12 @@
 // the EV with the newest one: the row can lag the panel (fair 1.63 in the row,
 // 1.685 in Movements a minute later: +10.2 % was really +6.8 %).
 //
+// Without opening anything: pinnhook.js (in the page) passes the terminal's
+// own data (/api/terminal/value-bets: each row's eventId, market, side, hdp)
+// and fetches, one at a time, each visible row's /api/realtime/detail, the
+// same answer the panel shows (its `history`, `timestamp`, `noVig`). Each
+// row is checked again every 30 s or so; the panel, when open, as well.
+//
 // A movement is a change of Pinnacle's price: a quiet market can go minutes
 // without one and still be up to date. A long time with no movement while
 // the soft's price moves is what to distrust.
@@ -21,9 +27,150 @@
   const num = (s) => parseFloat(String(s).replace(',', '.'));
   let enabled = true;
 
-  // bet key -> { t: ms of the newest movement, fair, price, seen: ms read }
+  // bet key -> { t: ms of the newest movement, fair, price, seen: ms read, how }
   const fresh = new Map();
   let selected = null;              // the row last clicked: { key, home }
+
+  // ---------- OddsHub's own data (pinnhook.js) ----------
+  const items = new Map();          // "eventId|market|side|hdp" -> { eventId, market, side, hdp, home, away }
+  const rowTuple = new Map();       // row key -> tuple key (or '' when no item fits)
+  const checked = new Map();        // tuple key -> ms of our last ask
+  let books = '';                   // the page's own "books" for a detail
+  let asking = null;                // { id, tuple, ts }
+  let hookSeen = false;
+  const norm = (x) => String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const tupleOf = (o) => [o.eventId, o.market, o.side, o.hdp == null || o.hdp === '' ? '' : +o.hdp].join('|');
+  const teamsOf = (o) => {
+    if (o.home && o.away) return [o.home, o.away];
+    const ev = o.event || o.match || o.name || o.fixture || '';
+    const p = String(ev).split(/\s+(?:v|vs\.?|-)\s+/i);
+    return p.length === 2 ? p : [null, null];
+  };
+  // Any object of the answer that names a bet (eventId, market, side).
+  function collect(data, depth = 0) {
+    if (!data || typeof data !== 'object' || depth > 6) return;
+    if (Array.isArray(data)) { for (const x of data) collect(x, depth + 1); return; }
+    if (data.eventId != null && data.market && data.side) {
+      const [home, away] = teamsOf(data);
+      if (home && away) {
+        const it = { eventId: String(data.eventId), market: String(data.market), side: String(data.side),
+          hdp: data.hdp == null || data.hdp === '' ? null : +data.hdp, home: String(home), away: String(away) };
+        const k = tupleOf(it);
+        items.delete(k);
+        items.set(k, it);
+        if (items.size > 3000) items.delete(items.keys().next().value);
+      }
+    }
+    for (const v of Object.values(data)) if (v && typeof v === 'object') collect(v, depth + 1);
+  }
+  // A detail answer: its newest movement.
+  function fromDetail(d) {
+    if (!d || typeof d !== 'object') return null;
+    const hist = Array.isArray(d.history) ? d.history : [];
+    const last = hist.length ? hist[hist.length - 1] : null;
+    const t = Math.max(+d.timestamp || 0, last ? +last.timestamp || 0 : 0);
+    if (!t) return null;
+    const fair = +d.noVig || (last && +last.noVig) || null;
+    const price = +d.currentOdds || (last && +last.odds) || null;
+    return { t, fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'api' };
+  }
+  function putTuple(tuple, rec) {
+    if (!rec) return;
+    for (const [key, tp] of rowTuple) {
+      if (tp !== tuple) continue;
+      const old = fresh.get(key);
+      if (!old || old.seen <= rec.seen) fresh.set(key, rec);
+    }
+  }
+  function detailTuple(url) {
+    try {
+      const q = new URL(url, location.href).searchParams;
+      if (q.get('books')) books = q.get('books');
+      return tupleOf({ eventId: q.get('eventId'), market: q.get('market'), side: q.get('side'), hdp: q.get('hdp') });
+    } catch (e) { return null; }
+  }
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (e.source !== window || !m || m.__oscPinn !== 1) return;
+    if (m.type === 'data') {
+      hookSeen = true;
+      if (m.kind === 'rows') {
+        collect(m.data);
+        try {
+          const b = new URL(m.url).searchParams.get('bookmakers');
+          if (b && !books) books = b;
+        } catch (err) { /* no url */ }
+      } else if (m.kind === 'detail') {
+        const tp = detailTuple(m.url);
+        if (tp) { checked.set(tp, Date.now()); putTuple(tp, fromDetail(m.data)); }
+      }
+      paint();
+    } else if (m.type === 'answer' && asking && m.id === asking.id) {
+      const tp = asking.tuple;
+      asking = null;
+      if (!m.error) putTuple(tp, fromDetail(m.data));
+      paint();
+    }
+  });
+  window.postMessage({ __oscPinn: 1, type: 'hello' }, location.origin);
+
+  // The item of a row: same teams, then market, side and line.
+  function itemFor(tr) {
+    const [h, a] = eventOf(tr).split(/\s+v\s+/).map(norm);
+    if (!h || !a) return null;
+    const cands = [...items.values()].filter((it) => norm(it.home) === h && norm(it.away) === a);
+    if (cands.length <= 1) return cands[0] || null;
+    const track = trackOf(tr) || '';
+    const at = track.toLowerCase().lastIndexOf(' at ');
+    const sel = norm(at > 0 ? track.slice(0, at) : track);
+    const text = norm(tr.innerText);
+    const nums = (sel.match(/\d+(?:[.,]\d+)?/g) || []).map((x) => Math.abs(num(x)));
+    const score = (it) => {
+      let sc = 0;
+      const mk = norm(it.market);
+      if (mk && text.includes(mk)) sc += 2 + mk.length / 100;
+      const side = norm(it.side);
+      if ((side === 'over' || side === 'under') && new RegExp('\\b' + side + '\\b').test(sel)) sc += 3;
+      if (side === 'home' && sel.includes(h)) sc += 3;
+      if (side === 'away' && sel.includes(a)) sc += 3;
+      if (side === 'draw' && /\b(draw|empate|x)\b/.test(sel)) sc += 3;
+      if (it.hdp != null && nums.some((n) => Math.abs(n - Math.abs(it.hdp)) < 1e-6)) sc += 2;
+      if (it.hdp == null && !nums.length) sc += 1;
+      return sc;
+    };
+    const ranked = cands.map((it) => [score(it), it]).sort((x, y) => y[0] - x[0]);
+    return ranked[0][0] > ranked[1][0] ? ranked[0][1] : null;
+  }
+  // One row at a time, every 1.5 s: never asked first, then the oldest
+  // (each again after 30 s). Only while the tab is in view.
+  setInterval(() => {
+    if (!enabled || document.hidden || !hookSeen || !items.size) return;
+    if (asking && Date.now() - asking.ts < 10000) return;
+    asking = null;
+    let best = null, bestAt = Infinity;
+    const now = Date.now();
+    for (const tr of document.querySelectorAll('tr')) {
+      const key = rowKey(tr);
+      if (!key || !tr.getClientRects().length) continue;
+      let tp = rowTuple.get(key);
+      if (tp === undefined || (tp === '' && items.size)) {
+        const it = itemFor(tr);
+        tp = it ? tupleOf(it) : '';
+        rowTuple.set(key, tp);
+      }
+      if (!tp) continue;
+      const at = checked.get(tp) || 0;
+      if (now - at > 30000 && at < bestAt) { best = tp; bestAt = at; }
+    }
+    if (!best) return;
+    const [eventId, market, side, hdp] = best.split('|');
+    const q = new URLSearchParams({ eventId, market, side });
+    if (hdp !== '') q.set('hdp', hdp);
+    if (books) q.set('books', books);
+    asking = { id: Math.random().toString(36).slice(2), tuple: best, ts: now };
+    checked.set(best, now);
+    window.postMessage({ __oscPinn: 1, type: 'ask', id: asking.id, url: '/api/realtime/detail?' + q.toString() }, location.origin);
+  }, 1500);
 
   const trackOf = (tr) => {
     const l = [...tr.querySelectorAll('[aria-label]')].map((b) => b.getAttribute('aria-label')).find((x) => /^track:/i.test(x));
@@ -72,7 +219,7 @@
     const m = td[0].textContent.match(TIME_RE);
     const fair = num(td[1].textContent);
     const price = num((td[2].textContent.match(/\d+[.,]\d+/) || [])[0]);
-    const rec = { t: timeToday(m[1], m[2], m[3]), fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now() };
+    const rec = { t: timeToday(m[1], m[2], m[3]), fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'panel' };
     const old = fresh.get(selected.key);
     if (!old || old.t !== rec.t || old.fair !== rec.fair) fresh.set(selected.key, rec);
     else old.seen = rec.seen;
@@ -148,9 +295,10 @@
         if (extra) el.setAttribute('data-osc-pinnfair', extra);
         else el.removeAttribute('data-osc-pinnfair');
       }
-      const title = 'Último movimiento de Pinnacle en el panel de la apuesta: ' + new Date(rec.t).toLocaleTimeString() +
-        (rec.price ? ' · cuota ' + rec.price : '') + (rec.fair ? ' · fair (sin margen) ' + rec.fair : '') +
-        '. Leído al abrir la apuesta (' + new Date(rec.seen).toLocaleTimeString() + '): ábrela otra vez para refrescarlo.' +
+      const title = 'Último movimiento de Pinnacle: ' + new Date(rec.t).toLocaleTimeString() +
+        (rec.price ? ' · cuota ' + rec.price : '') + (rec.fair ? ' · fair (sin margen) ' + rec.fair.toFixed(3) : '') +
+        (rec.how === 'api' ? '. Comprobado hace ' + ago(now - rec.seen) + ' (se vuelve a mirar cada 30 s).'
+          : '. Leído en el panel de la apuesta (' + new Date(rec.seen).toLocaleTimeString() + ').') +
         ' Que Pinnacle no se mueva no siempre es que esté desactualizado: un mercado tranquilo puede pasar minutos igual.';
       if (el.getAttribute('title') !== title) el.setAttribute('title', title);
     }
