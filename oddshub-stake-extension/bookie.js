@@ -1037,6 +1037,8 @@
     .copy { all: unset; cursor: pointer; text-align: center; padding: 6px; border-radius: 6px;
       background: #2563eb; color: #fff; font-weight: 600; font-size: 12px; }
     .copy[disabled] { opacity: .4; cursor: default; }
+    .snap { all: unset; cursor: pointer; display: block; text-align: center; margin-top: 6px; font-size: 11px; color: #8a93a3; text-decoration: underline; }
+    .snap:hover { color: #c8cdd6; }
     .pill { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; cursor: pointer; user-select: none; touch-action: none;
       background: #15171c; color: #e8e8e8; border: 1px solid #2c313a; border-radius: 999px;
       padding: 6px 12px; font: 12px system-ui, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
@@ -1050,12 +1052,12 @@
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
       <div class="bd"><div class="bet"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div><div class="rule"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
-      <div class="src"></div><div class="res"></div><div class="cp"></div><div class="own"></div><div class="hint"></div><button class="copy">Copiar importe</button></div></div>
+      <div class="src"></div><div class="res"></div><div class="cp"></div><div class="own"></div><div class="hint"></div><button class="copy">Copiar importe</button><button class="snap" title="Copia cómo es el boleto de esta casa (sin saldo, usuario ni datos personales) para mandárselo a Claude y que lo lea bien">Copiar boleto (diagnóstico)</button></div></div>
       <div class="pill"></div>`;
     const q = (s) => root.querySelector(s);
     const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'), rule: q('.rule'),
       input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find'), go: q('.go'), cards: q('.cards'),
-      cp: q('.cp'), own: q('.own') };
+      cp: q('.cp'), own: q('.own'), snap: q('.snap') };
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
     el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
     q('.min').addEventListener('click', (e) => { e.stopPropagation(); setMin(true); });
@@ -1079,8 +1081,92 @@
         setTimeout(() => { el.copy.textContent = 'Copiar importe'; }, 1500);
       });
     });
+    el.snap.addEventListener('click', () => {
+      const text = slipSnapshot();
+      chrome.runtime.sendMessage({ type: 'copyText', text }, () => {
+        void chrome.runtime.lastError;
+        el.snap.textContent = 'Copiado (' + Math.round(text.length / 1000) + ' KB): pégaselo a Claude';
+        setTimeout(() => { el.snap.textContent = 'Copiar boleto (diagnóstico)'; }, 2500);
+      });
+    });
     (document.body || document.documentElement).appendChild(host);
     return o;
+  }
+
+  // ---------- slip snapshot (diagnostics) ----------
+  // The slip's structure (tags, classes, data-/aria- attributes, short texts,
+  // inputs and their values) around the stake fields and any "bet placed"
+  // receipt, so a reader for this casa can be written. Never balances,
+  // user names, e-mails, phone or document numbers.
+  const PRIVATE = /saldo|balance|usuario|user ?name|mi cuenta|my account|hola,|bienvenid|e-?mail|correo|tel[eé]fono|dni|nie|iban|direcci[oó]n/i;
+  const RECEIPT = /apuesta (realizada|aceptada|confirmada|colocada|efectuada)|apuesta[s]? hecha|bet placed|bet accepted|tu apuesta se ha|ticket (aceptado|confirmado)|recibo|referencia|n[ºo°]\.? de (apuesta|ticket)/i;
+  function scrub(t) {
+    return String(t).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').replace(/\b\d{9,}\b/g, (d) => d.slice(0, 3) + '…');
+  }
+  function snapNode(el, depth, out) {
+    if (out.length > 600 || depth > 40) return;
+    const tag = el.tagName.toLowerCase();
+    if (/^(script|style|svg|path|noscript|iframe|canvas|video|picture|source|link|meta)$/.test(tag)) return;
+    if (!visible(el) && tag !== 'input') return;
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue.trim()).filter(Boolean).join(' ');
+    if (PRIVATE.test(own) || PRIVATE.test(el.getAttribute('aria-label') || '')) { out.push('  '.repeat(depth) + '<' + tag + '> [oculto]'); return; }
+    const attrs = [];
+    if (el.id) attrs.push('#' + el.id);
+    const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 6) : [];
+    if (cls.length) attrs.push('.' + cls.join('.'));
+    for (const a of el.attributes) {
+      if (/^(data-|aria-label|aria-disabled|role|name|type|placeholder|title|disabled|readonly)/.test(a.name) && !/^data-(reactid|v-|testid-hash)/.test(a.name)) {
+        attrs.push(a.name + '="' + scrub(a.value).slice(0, 60) + '"');
+      }
+    }
+    if (tag === 'a' && el.getAttribute('href')) attrs.push('href="' + scrub(el.getAttribute('href').split('?')[0]).slice(0, 120) + '"');
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') attrs.push('value="' + scrub(el.value).slice(0, 30) + '"');
+    out.push('  '.repeat(depth) + '<' + tag + (attrs.length ? ' ' + attrs.join(' ') : '') + '>' + (own ? ' ' + scrub(own).slice(0, 100) : ''));
+    for (const c of el.children) snapNode(c, depth + 1, out);
+    if (el.shadowRoot) for (const c of el.shadowRoot.children) snapNode(c, depth + 1, out);
+  }
+  // The smallest box that still holds odds and the stake field (or the
+  // receipt's words), kept under ~8000 characters of text.
+  function slipRoots() {
+    const roots = new Set();
+    const grow = (start, ok) => {
+      let box = start, best = null;
+      for (let i = 0; box && box !== document.body && i < 14; i++, box = box.parentElement) {
+        if ((box.textContent || '').length > 8000) break;
+        if (ok(box)) best = box;
+        if (best && i > 2) break;
+      }
+      return best;
+    };
+    const hasOdds = (b) => /(^|[^\d.,])\d{1,3}[.,]\d{2,3}(?!\d)/.test(b.textContent || '');
+    if (bookie.slipWidget) document.querySelectorAll(bookie.slipWidget).forEach((b) => roots.add(b.matches('input') ? grow(b, hasOdds) || b : b));
+    for (const i of document.querySelectorAll('input')) {
+      if (!/^(text|number|tel|)$/i.test(i.type) || !visible(i) || SKIP_INPUT.test(tagOf(i))) continue;
+      const b = grow(i, hasOdds);
+      if (b) roots.add(b);
+    }
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      if (n.nodeValue.length < 200 && RECEIPT.test(n.nodeValue) && n.parentElement && visible(n.parentElement)) {
+        const b = grow(n.parentElement, hasOdds);
+        if (b) roots.add(b);
+      }
+    }
+    roots.delete(null);
+    // drop boxes inside another one
+    return [...roots].filter((r) => ![...roots].some((o) => o !== r && o.contains(r)));
+  }
+  function slipSnapshot() {
+    const p = pending || {};
+    const head = ['Boleto de ' + location.hostname + location.pathname.split('?')[0].slice(0, 80) + ' · ' + new Date().toLocaleString(),
+      'Extensión ' + chrome.runtime.getManifest().version + ' · lector: ' + (bookieKey || 'genérico') + ' · estado: ' + JSON.stringify(lastState),
+      'OddsHub: ' + [p.bet, p.match, p.price && '@ ' + p.price].filter(Boolean).join(' · '), ''];
+    const roots = slipRoots();
+    if (!roots.length) return head.join('\n') + 'No encuentro ningún boleto en la página (¿está abierto?).';
+    const out = [];
+    roots.slice(0, 4).forEach((r, k) => { out.push('--- caja ' + (k + 1) + ' ---'); snapNode(r, 0, out); });
+    return head.join('\n') + out.join('\n');
   }
 
   // Keep the card on screen whatever the window size.

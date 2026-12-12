@@ -78,6 +78,11 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
   página en las demás casas (compruébala). Si no puede, usa la de OddsHub y
   dice por qué (boleto vacío, la selección ya estaba, otra apuesta…). Puedes
   escribir la que ves.
+- **Copiar boleto (diagnóstico)** (1.65.0), al pie de la tarjeta: copia cómo
+  es el boleto de esa casa (etiquetas, clases, textos cortos, la cuota y el
+  importe escrito) y, si ya está, el justificante de la apuesta hecha. No
+  copia saldo, usuario, correo ni números largos. Sirve para pegárselo a
+  Claude y que escriba el lector de esa casa.
 - **EV mínimo (5 %):** por debajo dice **No apuestes** y no deja copiar. Muestra
   la cuota mínima para apostar (fair × 1,05). También se aplica al importe que
   se copia solo y al aviso `NO` del icono.
