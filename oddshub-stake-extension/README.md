@@ -349,6 +349,11 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
 **Ir** te vuelve a llevar al mercado.
 
 ## Retabet, PokerStars, Betfair, Luckia, Winamax y PAF: cuota real y stake al portapapeles
+- **Justificantes de Winamax y PokerStars (1.69.0):** con «Apuesta realizada»
+  (Winamax) o «Tu apuesta se realizó con éxito» (PokerStars) a la vista pasan a
+  OddsHub la cuota y el importe con que se hizo. No dicen el partido, así que
+  solo cuentan si aparecen después de abrir el enlace de OddsHub y con una
+  cuota cerca de la suya (±15%).
 - **Justificante de Retabet (1.68.0):** con «Boleto realizado» a la vista pasan
   a OddsHub la cuota y el «Importe apostado» con que se hizo la apuesta, como en
   Betfair. Solo si es una apuesta simple del partido del enlace (el número del

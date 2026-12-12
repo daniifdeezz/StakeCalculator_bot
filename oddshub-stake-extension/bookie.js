@@ -229,6 +229,50 @@
     }
     return null;
   }
+  // A receipt is only this link's when it showed up after the link was opened
+  // (a pop-up left from the bet before is not).
+  const firstSeen = new WeakMap();
+  function seenSince(el, ts) {
+    if (!firstSeen.has(el)) firstSeen.set(el, Date.now());
+    return firstSeen.get(el) >= ts;
+  }
+  // Winamax's receipt pop-up (real markup, only its words are stable):
+  //   div "Apuesta realizada"
+  //   span "Importe"  div > div "16,00 €"
+  //   span "Cuota"    div > div "1,98"
+  // No event in it: told by its odds (near OddsHub's) and by appearing after
+  // the link was opened.
+  function winamaxReceipt(p) {
+    const x = document.evaluate("//*[normalize-space(text())='Apuesta realizada']", document.body, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
+    const head = x.singleNodeValue;
+    if (!head || !visible(head)) return null;
+    let box = head.parentElement;
+    const lab = (b, re) => [...b.querySelectorAll('span, div')].find((e) => !e.childElementCount && re.test(e.textContent.trim()));
+    for (let i = 0; box && i < 5 && !(lab(box, /^importe$/i) && lab(box, /^cuota$/i)); i++) box = box.parentElement;
+    if (!box) return null;
+    const val = (re) => {
+      const l = lab(box, re);
+      const v = l && l.nextElementSibling;
+      return v ? v.textContent.replace(/ /g, ' ').trim() : '';
+    };
+    const odds = parseNum(val(/^cuota$/i)), euros = parseMoney(val(/^importe$/i));
+    if (!(odds > 1) || !(euros > 0) || !seenSince(box, p.ts)) return null;
+    if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
+    return { odds, euros };
+  }
+  // PokerStars' receipt ("¡Enhorabuena! Tu apuesta se realizó con éxito"):
+  //   [data-qa="ticket-sell-success-total-odd"] "2.30"
+  //   [data-qa="ticket-sell-success-stake"] b "13,00€"
+  // No event in it: told by its odds and by appearing after the link.
+  function pokerstarsReceipt(p) {
+    const o = document.querySelector('[data-qa="ticket-sell-success-total-odd"]');
+    const st = document.querySelector('[data-qa="ticket-sell-success-stake"]');
+    if (!o || !st || !visible(o)) return null;
+    const odds = parseNum(o.textContent.trim()), euros = parseMoney(st.textContent.replace(/ /g, ' '));
+    if (!(odds > 1) || !(euros > 0) || !seenSince(o, p.ts)) return null;
+    if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
+    return { odds, euros };
+  }
   function winamaxSelections() {
     const sels = [];
     for (const stake of document.querySelectorAll('input[data-testid="basket-stake-input"]')) {
@@ -323,6 +367,7 @@
       selections: pokerstarsSelections,
       eventKey: (p) => slugOf(p.href),
       slipWidget: '[data-qa="biglietto_singola"], .ticket-card-item-theme, input[data-qa="biglietto_puntata"]',
+      receipt: pokerstarsReceipt,
     },
     luckia: {
       host: /(^|\.)luckia\.es$/i, name: 'Luckia', integer: false, decimal: ',',
@@ -344,6 +389,7 @@
     selections: winamaxSelections,
     eventKey: () => null,
     slipWidget: 'input[data-testid="basket-stake-input"]',
+    receipt: winamaxReceipt,
     noGeneric: true,
   };
   BOOKIES.kambi = {
