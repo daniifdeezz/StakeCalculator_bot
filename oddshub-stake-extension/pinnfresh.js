@@ -72,6 +72,18 @@
     }
     for (const v of Object.values(data)) if (v && typeof v === 'object') collect(v, depth + 1);
   }
+  // The last 3 changes of Pinnacle's fair (no vig) for this side, oldest
+  // first: points ascending [{ t, v }] -> [{ t, from, to }].
+  function movesOf(points) {
+    const out = [];
+    let prev = null;
+    for (const p of points) {
+      if (!(p.v > 1)) continue;
+      if (prev && Math.abs(p.v - prev.v) > 1e-9) out.push({ t: p.t, from: prev.v, to: p.v });
+      prev = p;
+    }
+    return out.slice(-3);
+  }
   // A detail answer: its newest movement.
   function fromDetail(d) {
     if (!d || typeof d !== 'object') return null;
@@ -81,7 +93,8 @@
     if (!t) return null;
     const fair = +d.noVig || (last && +last.noVig) || null;
     const price = +d.currentOdds || (last && +last.odds) || null;
-    return { t, fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'api' };
+    const pts = hist.map((h) => ({ t: +h.timestamp || 0, v: +h.noVig || +h.odds || 0 }));
+    return { t, fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'api', moves: movesOf(pts) };
   }
   function putTuple(tuple, rec) {
     if (!rec) return;
@@ -245,18 +258,26 @@
     const panel = section.parentElement || section;
     const ptext = panel.textContent || '';
     if (selected.home && /\sv\s/.test(ptext) && !ptext.includes(selected.home)) return;
-    const row = [...section.querySelectorAll('tbody tr')].find((r) => {
+    const rows = [...section.querySelectorAll('tbody tr')].filter((r) => {
       const td = r.querySelectorAll('td');
       return td.length >= 3 && TIME_RE.test(td[0].textContent);
     });
+    const row = rows[0];
     if (!row) return;
+    const pts = rows.slice(0, 12).map((r) => {
+      const c = r.querySelectorAll('td');
+      const mm = c[0].textContent.match(TIME_RE);
+      return { t: timeToday(mm[1], mm[2], mm[3]), v: num(c[1].textContent) };
+    }).reverse();
     const td = row.querySelectorAll('td');
     const m = td[0].textContent.match(TIME_RE);
     const fair = num(td[1].textContent);
     const price = num((td[2].textContent.match(/\d+[.,]\d+/) || [])[0]);
-    const rec = { t: timeToday(m[1], m[2], m[3]), fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'panel' };
+    const rec = { t: timeToday(m[1], m[2], m[3]), fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'panel', moves: movesOf(pts) };
     const old = fresh.get(selected.key);
-    if (!old || old.t !== rec.t || old.fair !== rec.fair) fresh.set(selected.key, rec);
+    // the API's history is longer than the panel's visible rows
+    if (old && old.how === 'api' && old.t === rec.t && old.moves && old.moves.length >= rec.moves.length) rec.moves = old.moves;
+    if (!old || old.t !== rec.t || old.fair !== rec.fair || (old.moves || []).length !== rec.moves.length) fresh.set(selected.key, rec);
     else old.seen = rec.seen;
     paint();
   }
@@ -329,17 +350,56 @@
       .replace(/([^.]*?) last wrote ([^.]+)\./i, (_, b, w) => ' ' + b.trim() + ': última lectura ' + when(w) + '.').replace(/\s+/g, ' ').trim();
   }
 
+  // ↓ = Pinnacle shortened this bet (the market goes its way: good),
+  // ↑ = it drifted (against). Oldest first, the newest on the right.
+  const pct = (m) => (m.to / m.from - 1) * 100;
+  function movesText(moves) {
+    if (!moves || !moves.length) return null;
+    const txt = 'Pinnacle ' + moves.map((m) => (pct(m) < 0 ? '↓' : '↑') + Math.abs(pct(m)).toFixed(1) + '%').join(' ');
+    const last = moves[moves.length - 1];
+    const tone = pct(last) > 0 ? 'bad' : moves.every((m) => pct(m) < 0) ? 'good' : 'mix';
+    return { txt, tone };
+  }
+  function movesTitle(moves) {
+    if (!moves || !moves.length) return '';
+    return 'Últimos movimientos de Pinnacle para esta apuesta (fair sin margen, del más antiguo al más reciente):\n' +
+      moves.map((m) => new Date(m.t).toLocaleTimeString() + '  ' + m.from.toFixed(3) + ' → ' + m.to.toFixed(3) + '  ' +
+        (pct(m) < 0 ? '↓' : '↑') + Math.abs(pct(m)).toFixed(1) + '% ' + (pct(m) < 0 ? '(a favor: Pinnacle la baja)' : '(en contra: Pinnacle la sube)')).join('\n') +
+      '\nVerde: todos a favor. Ámbar: el último a favor pero alguno en contra. Rojo: el último en contra.';
+  }
+  function clearMoves(el) {
+    el.removeAttribute('data-osc-moves');
+    el.removeAttribute('data-osc-movestone');
+    if (el.hasAttribute('data-osc-mtitle')) { el.setAttribute('title', el.getAttribute('data-osc-mtitle')); el.removeAttribute('data-osc-mtitle'); }
+  }
+  function paintMoves(tr, rec, doneMoves) {
+    const el = tr.querySelector('[data-since-open]') || tr.querySelector('td[data-tour="vb-open"]');
+    if (!el) return;
+    const mt = movesText(rec && rec.moves);
+    if (!mt) return;
+    doneMoves.add(el);
+    if (el.getAttribute('data-osc-moves') !== mt.txt) el.setAttribute('data-osc-moves', mt.txt);
+    if (el.getAttribute('data-osc-movestone') !== mt.tone) el.setAttribute('data-osc-movestone', mt.tone);
+    if (!el.hasAttribute('data-osc-mtitle')) el.setAttribute('data-osc-mtitle', el.getAttribute('title') || '');
+    const own = el.getAttribute('data-osc-mtitle');
+    const t = (own ? own.replace(/^Sharp price opened ([\d.]+), now ([\d.]+)$/i, 'Pinnacle abrió a $1, ahora $2.') + '\n' : '') + movesTitle(rec.moves);
+    if (el.getAttribute('title') !== t) el.setAttribute('title', t);
+  }
+
   function paint() {
     if (!enabled) {
       document.querySelectorAll('[data-osc-pinn], [data-osc-book]').forEach(clear);
+      document.querySelectorAll('[data-osc-moves]').forEach(clearMoves);
       return;
     }
+    const doneMoves = new Set();
     const now = Date.now();
     const done = new Set();
     for (const tr of document.querySelectorAll('tr')) {
       const key = rowKey(tr);
       if (!key) continue;
       const rec = fresh.get(key);
+      paintMoves(tr, rec, doneMoves);
       const el = anchor(tr);
       if (!el) continue;
       const bl = bookLine(el);
@@ -378,6 +438,7 @@
       if (el.getAttribute('title') !== title) { el.setAttribute('title', title); el.setAttribute('data-osc-title', '1'); }
     }
     document.querySelectorAll('[data-osc-pinn], [data-osc-book]').forEach((el) => { if (!done.has(el)) clear(el); });
+    document.querySelectorAll('[data-osc-moves]').forEach((el) => { if (!doneMoves.has(el)) clearMoves(el); });
   }
 
   const style = document.createElement('style');
@@ -391,7 +452,11 @@
     // OddsHub's "updated …" text hidden, the casa's line in its place
     '[data-osc-book]{display:block !important;font-size:0 !important;line-height:0 !important;}' +
     '[data-osc-book]::before{content:attr(data-osc-book);display:block;font-size:12px;line-height:1.35;white-space:nowrap;}' +
-    '[data-osc-book]::after{line-height:1.35;}';
+    '[data-osc-book]::after{line-height:1.35;}' +
+    '[data-osc-moves]::after{content:attr(data-osc-moves);display:block;font-size:11px;font-weight:700;white-space:nowrap;margin-top:2px;}' +
+    '[data-osc-movestone=good]::after{color:#2ecc71;}' +
+    '[data-osc-movestone=mix]::after{color:#f5a623;}' +
+    '[data-osc-movestone=bad]::after{color:#ff4d4d;}';
   (document.head || document.documentElement).appendChild(style);
 
   // The panel updates live while open; the timers tick every second.
