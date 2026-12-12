@@ -20,12 +20,14 @@ el plan leído.
   `fair × (1 + EV)`.
 - Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
   ha cambiado.
-- **Cuánto lleva Pinnacle sin moverse (1.63.1):** sin abrir nada, la extensión
+- **Cuánto lleva Pinnacle sin moverse (1.63.2):** sin abrir nada, la extensión
   pide a OddsHub el detalle de cada fila visible, el mismo que enseña el panel
   al abrirla (`/api/realtime/detail`, con su historial de Pinnacle), de una en
   una cada 1,5 s y cada fila otra vez a los 30 s; solo con la pestaña a la
   vista. Saca de qué partido, mercado y línea es cada fila de los propios
-  datos del terminal (`/api/terminal/value-bets`). Si alguna fila no la
+  datos del terminal (`/api/terminal/value-bets`: `eventId`, `market.name`,
+  `market.hdp`, `betSide`, casa y cuota; en Totals home = over y away =
+  under; si al abrir una fila OddsHub lo nombra distinto, lo aprende). Si alguna fila no la
   reconoce, abrirla (clic) también vale: lee el panel. La columna «updated …»
   de OddsHub (que solo dice que algo cambió; el qué, al pasar el ratón) pasa a
   enseñar a la vista `Luckia: hace 5m`, cuándo cambió por última vez la cuota

@@ -32,34 +32,43 @@
   let selected = null;              // the row last clicked: { key, home }
 
   // ---------- OddsHub's own data (pinnhook.js) ----------
-  const items = new Map();          // "eventId|market|side|hdp" -> { eventId, market, side, hdp, home, away }
+  const items = new Map();          // item id -> { eventId, market, betSide, hdp, home, away, book, price }
   const rowTuple = new Map();       // row key -> tuple key (or '' when no item fits)
+  const rowItem = new Map();        // row key -> its item
+  const rowTried = new Map();       // row key -> ms of the last match try
   const checked = new Map();        // tuple key -> ms of our last ask
   let books = '';                   // the page's own "books" for a detail
   let asking = null;                // { id, tuple, ts }
   let hookSeen = false;
-  const norm = (x) => String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-  const tupleOf = (o) => [o.eventId, o.market, o.side, o.hdp == null || o.hdp === '' ? '' : +o.hdp].join('|');
-  const teamsOf = (o) => {
-    if (o.home && o.away) return [o.home, o.away];
-    const ev = o.event || o.match || o.name || o.fixture || '';
-    const p = String(ev).split(/\s+(?:v|vs\.?|-)\s+/i);
-    return p.length === 2 ? p : [null, null];
+  // What the page itself asks for a clicked row (market/side/line naming).
+  const learnMk = new Map(), learnSide = new Map(), learnFlip = new Map();
+  const norm = (x) => String(x == null ? '' : x).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const hdpKey = (h) => (h == null || h === '' || isNaN(+h) ? '' : String(+h));
+  const sideFor = (it) => learnSide.get(it.market + '|' + it.betSide) ||
+    (/total/i.test(it.market) ? ({ home: 'over', away: 'under' }[it.betSide] || it.betSide) : it.betSide);
+  const tupleOf = (it) => {
+    const flip = learnFlip.get(it.market + '|' + it.betSide);
+    const h = it.hdp == null ? null : (flip ? -it.hdp : it.hdp);
+    return [it.eventId, learnMk.get(it.market) || it.market, sideFor(it), hdpKey(h)].join('|');
   };
-  // Any object of the answer that names a bet (eventId, market, side).
+  const urlTuple = (q) => [q.get('eventId'), q.get('market'), q.get('side'), hdpKey(q.get('hdp'))].join('|');
+  // The terminal's rows: { id, eventId, betSide, market:{name,hdp}, bookmaker,
+  // bookmakerOdds:{home,away,draw}, event:{home,away} } (deltas also carry
+  // [index, count] pairs, which are skipped).
   function collect(data, depth = 0) {
     if (!data || typeof data !== 'object' || depth > 6) return;
     if (Array.isArray(data)) { for (const x of data) collect(x, depth + 1); return; }
-    if (data.eventId != null && data.market && data.side) {
-      const [home, away] = teamsOf(data);
-      if (home && away) {
-        const it = { eventId: String(data.eventId), market: String(data.market), side: String(data.side),
-          hdp: data.hdp == null || data.hdp === '' ? null : +data.hdp, home: String(home), away: String(away) };
-        const k = tupleOf(it);
-        items.delete(k);
-        items.set(k, it);
-        if (items.size > 3000) items.delete(items.keys().next().value);
-      }
+    const mk = data.market, ev = data.event;
+    if (data.eventId != null && data.betSide && mk && typeof mk === 'object' && mk.name && ev && ev.home && ev.away) {
+      const odds = data.bookmakerOdds || {};
+      const it = { eventId: String(data.eventId), market: String(mk.name), betSide: String(data.betSide),
+        hdp: mk.hdp == null || mk.hdp === '' ? null : +mk.hdp, home: String(ev.home), away: String(ev.away),
+        book: String(data.bookmaker || ''), price: num(odds[data.betSide]) || null };
+      const k = String(data.id || [tupleOf(it), it.book].join('|'));
+      items.delete(k);
+      items.set(k, it);
+      if (items.size > 4000) items.delete(items.keys().next().value);
+      return;
     }
     for (const v of Object.values(data)) if (v && typeof v === 'object') collect(v, depth + 1);
   }
@@ -86,8 +95,24 @@
     try {
       const q = new URL(url, location.href).searchParams;
       if (q.get('books')) books = q.get('books');
-      return tupleOf({ eventId: q.get('eventId'), market: q.get('market'), side: q.get('side'), hdp: q.get('hdp') });
+      const tp = urlTuple(q);
+      learnFrom(q, tp);
+      return tp;
     } catch (e) { return null; }
+  }
+  // The page opened a row's detail: learn its naming from the clicked row.
+  function learnFrom(q, tp) {
+    if (!selected || Date.now() - selected.at > 6000) return;
+    const it = rowItem.get(selected.key);
+    if (!it || q.get('eventId') !== it.eventId) return;
+    rowTuple.set(selected.key, tp);
+    const sk = it.market + '|' + it.betSide;
+    let changed = false;
+    if (q.get('market') && q.get('market') !== it.market && learnMk.get(it.market) !== q.get('market')) { learnMk.set(it.market, q.get('market')); changed = true; }
+    if (q.get('side') && q.get('side') !== sideFor(it)) { learnSide.set(sk, q.get('side')); changed = true; }
+    const h = q.get('hdp');
+    if (it.hdp != null && it.hdp !== 0 && h !== null && +h === -it.hdp && !learnFlip.get(sk)) { learnFlip.set(sk, true); changed = true; }
+    if (changed) for (const [key, t] of rowTuple) if (key !== selected.key && t) rowTuple.delete(key);
   }
   window.addEventListener('message', (e) => {
     const m = e.data;
@@ -114,7 +139,7 @@
   });
   window.postMessage({ __oscPinn: 1, type: 'hello' }, location.origin);
 
-  // The item of a row: same teams, then market, side and line.
+  // The item of a row: same teams, then bookmaker, side, line, price, market.
   function itemFor(tr) {
     const [h, a] = eventOf(tr).split(/\s+v\s+/).map(norm);
     if (!h || !a) return null;
@@ -123,23 +148,30 @@
     const track = trackOf(tr) || '';
     const at = track.toLowerCase().lastIndexOf(' at ');
     const sel = norm(at > 0 ? track.slice(0, at) : track);
+    const casa = norm(at > 0 ? track.slice(at + 4) : '');
     const text = norm(tr.innerText);
+    const half = /\b(ht|1st half|first half|1h|half)\b/.test(sel + ' ' + text);
     const nums = (sel.match(/\d+(?:[.,]\d+)?/g) || []).map((x) => Math.abs(num(x)));
+    const price = rowOdds(tr);
     const score = (it) => {
       let sc = 0;
-      const mk = norm(it.market);
-      if (mk && text.includes(mk)) sc += 2 + mk.length / 100;
-      const side = norm(it.side);
+      if (casa && norm(it.book) === casa) sc += 4;
+      const side = sideFor(it);
       if ((side === 'over' || side === 'under') && new RegExp('\\b' + side + '\\b').test(sel)) sc += 3;
       if (side === 'home' && sel.includes(h)) sc += 3;
       if (side === 'away' && sel.includes(a)) sc += 3;
       if (side === 'draw' && /\b(draw|empate|x)\b/.test(sel)) sc += 3;
       if (it.hdp != null && nums.some((n) => Math.abs(n - Math.abs(it.hdp)) < 1e-6)) sc += 2;
       if (it.hdp == null && !nums.length) sc += 1;
+      if (price && it.price && Math.abs(price - it.price) < 0.006) sc += 2;
+      const mk = norm(it.market);
+      if (mk && (sel.includes(mk) || text.includes(mk))) sc += 1 + mk.length / 10;
+      if (/\bht\b/.test(mk)) sc += half ? 1 : -1;
       return sc;
     };
     const ranked = cands.map((it) => [score(it), it]).sort((x, y) => y[0] - x[0]);
-    return ranked[0][0] > ranked[1][0] ? ranked[0][1] : null;
+    if (ranked[0][0] > ranked[1][0] || tupleOf(ranked[0][1]) === tupleOf(ranked[1][1])) return ranked[0][1];
+    return null;
   }
   // One row at a time, every 1.5 s: never asked first, then the oldest
   // (each again after 30 s). Only while the tab is in view.
@@ -153,8 +185,10 @@
       const key = rowKey(tr);
       if (!key || !tr.getClientRects().length) continue;
       let tp = rowTuple.get(key);
-      if (tp === undefined || (tp === '' && items.size)) {
+      if (tp === undefined || (tp === '' && now - (rowTried.get(key) || 0) > 5000)) {
         const it = itemFor(tr);
+        rowTried.set(key, now);
+        if (it) rowItem.set(key, it);
         tp = it ? tupleOf(it) : '';
         rowTuple.set(key, tp);
       }
@@ -188,7 +222,8 @@
     if (!tr) return;
     const key = rowKey(tr);
     if (!key) return;
-    selected = { key, home: (eventOf(tr).split(/\s+v\s+/)[0] || '').trim() };
+    selected = { key, at: Date.now(), home: (eventOf(tr).split(/\s+v\s+/)[0] || '').trim() };
+    if (!rowItem.get(key)) { const it = itemFor(tr); if (it) rowItem.set(key, it); }
     setTimeout(readPanel, 300);
   }, true);
 
