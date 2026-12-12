@@ -20,14 +20,15 @@ el plan leído.
   `fair × (1 + EV)`.
 - Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
   ha cambiado.
-- **Hacia dónde se ha movido Pinnacle (1.64.1):** debajo de la columna de
+- **Hacia dónde se ha movido Pinnacle (1.64.2):** debajo de la columna de
   apertura de OddsHub («2.00 → 1.56 · sharp -22%») sale «Pinnacle ↑5.9% ↓4.7%
   ↑0.4% = ↑1.3%»: los tres últimos cambios del fair sin margen de esa apuesta,
   del más antiguo al más reciente, y su total. ↓ = Pinnacle la baja (a favor,
   confirma el valor); ↑ = la sube (en contra). Menos de un 1% es ruido. Verde
   si el último movimiento de verdad (1% o más) y el total van a favor, rojo si
-  los dos van en contra, ámbar si no coinciden. Al pasar el ratón, la hora y
-  las cuotas de cada cambio.
+  los dos van en contra, ámbar si no coinciden. Si después del último cambio
+  Pinnacle solo ha movido el límite (sin tocar la cuota), se añade
+  «· lím ↑€500». Al pasar el ratón, la hora y las cuotas de cada cambio.
 - **Cuánto lleva Pinnacle sin moverse (1.63.2):** sin abrir nada, la extensión
   pide a OddsHub el detalle de cada fila visible, el mismo que enseña el panel
   al abrirla (`/api/realtime/detail`, con su historial de Pinnacle), de una en

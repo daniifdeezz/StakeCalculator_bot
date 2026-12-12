@@ -84,6 +84,21 @@
     }
     return out.slice(-3);
   }
+  // A change of Pinnacle's limit after the last price move (no price change):
+  // points ascending [{ t, l }] -> { t, from, to } or null.
+  function limitAfter(points, moves) {
+    const since = moves.length ? moves[moves.length - 1].t : 0;
+    const pts = points.filter((x) => x.l > 0);
+    if (!pts.length) return null;
+    let base = pts[0].l, at = 0, last = null;
+    for (const x of pts) {
+      if (x.t <= since) { base = x.l; continue; }
+      if (last != null && x.l !== last) at = x.t;
+      else if (last == null && x.l !== base) at = x.t;
+      last = x.l;
+    }
+    return last != null && last !== base && at ? { t: at, from: base, to: last } : null;
+  }
   // A detail answer: its newest movement.
   function fromDetail(d) {
     if (!d || typeof d !== 'object') return null;
@@ -93,8 +108,9 @@
     if (!t) return null;
     const fair = +d.noVig || (last && +last.noVig) || null;
     const price = +d.currentOdds || (last && +last.odds) || null;
-    const pts = hist.map((h) => ({ t: +h.timestamp || 0, v: +h.noVig || +h.odds || 0 }));
-    return { t, fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'api', moves: movesOf(pts) };
+    const pts = hist.map((h) => ({ t: +h.timestamp || 0, v: +h.noVig || +h.odds || 0, l: +h.pinnacleMaxBet || +h.maxBet || 0 }));
+    const moves = movesOf(pts);
+    return { t, fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'api', moves, limit: limitAfter(pts, moves) };
   }
   function putTuple(tuple, rec) {
     if (!rec) return;
@@ -248,6 +264,13 @@
     return d.getTime();
   }
 
+  // "€500", "€1,500", "€1.5K" -> 500, 1500, 1500
+  function money(t) {
+    const x = String(t || '').replace(/\s/g, '');
+    const k = x.match(/(\d+(?:[.,]\d+)?)k/i);
+    if (k) return num(k[1]) * 1000;
+    return +(x.replace(/[^\d]/g, '')) || 0;
+  }
   // The open panel's Movements table: its newest row.
   function readPanel() {
     if (!enabled || !selected) return;
@@ -267,17 +290,18 @@
     const pts = rows.slice(0, 12).map((r) => {
       const c = r.querySelectorAll('td');
       const mm = c[0].textContent.match(TIME_RE);
-      return { t: timeToday(mm[1], mm[2], mm[3]), v: num(c[1].textContent) };
+      return { t: timeToday(mm[1], mm[2], mm[3]), v: num(c[1].textContent), l: c[3] ? money(c[3].textContent) : 0 };
     }).reverse();
     const td = row.querySelectorAll('td');
     const m = td[0].textContent.match(TIME_RE);
     const fair = num(td[1].textContent);
     const price = num((td[2].textContent.match(/\d+[.,]\d+/) || [])[0]);
     const rec = { t: timeToday(m[1], m[2], m[3]), fair: fair > 1 ? fair : null, price: price > 1 ? price : null, seen: Date.now(), how: 'panel', moves: movesOf(pts) };
+    rec.limit = limitAfter(pts, rec.moves);
     const old = fresh.get(selected.key);
     // the API's history is longer than the panel's visible rows
-    if (old && old.how === 'api' && old.t === rec.t && old.moves && old.moves.length >= rec.moves.length) rec.moves = old.moves;
-    if (!old || old.t !== rec.t || old.fair !== rec.fair || (old.moves || []).length !== rec.moves.length) fresh.set(selected.key, rec);
+    if (old && old.how === 'api' && old.t === rec.t && old.moves && old.moves.length >= rec.moves.length) { rec.moves = old.moves; rec.limit = old.limit || rec.limit; }
+    if (!old || old.t !== rec.t || old.fair !== rec.fair || (old.moves || []).length !== rec.moves.length || !old.limit !== !rec.limit) fresh.set(selected.key, rec);
     else old.seen = rec.seen;
     paint();
   }
@@ -365,17 +389,26 @@
       : !lastUp && !netUp ? 'good' : lastUp && netUp ? 'bad' : 'mix';
     return { net, sig, tone };
   }
-  function movesText(moves) {
+  const eur = (x) => '€' + Math.round(x);
+  function movesText(moves, limit) {
     if (!moves || !moves.length) return null;
     const { net, tone } = movesSummary(moves);
-    const txt = 'Pinnacle ' + moves.map((m) => arrow(pct(m))).join(' ') + (moves.length > 1 ? ' = ' + arrow(net) : '');
+    const txt = 'Pinnacle ' + moves.map((m) => arrow(pct(m))).join(' ') + (moves.length > 1 ? ' = ' + arrow(net) : '') +
+      (limit ? ' · lím ' + (limit.to > limit.from ? '↑' : '↓') + eur(limit.to) : '');
     return { txt, tone };
   }
-  function movesTitle(moves) {
+  function limitTitle(limit) {
+    if (!limit) return '';
+    return '\nDespués, a las ' + new Date(limit.t).toLocaleTimeString() + ' Pinnacle ' + (limit.to > limit.from ? 'subió' : 'bajó') +
+      ' el límite de ' + eur(limit.from) + ' a ' + eur(limit.to) + ' sin tocar la cuota' +
+      (limit.to > limit.from ? ' (acepta más dinero a ese precio: más confianza en él).' : ' (acepta menos dinero a ese precio).');
+  }
+  function movesTitle(moves, limit) {
     if (!moves || !moves.length) return '';
     return 'Últimos movimientos de Pinnacle para esta apuesta (fair sin margen, del más antiguo al más reciente):\n' +
       moves.map((m) => new Date(m.t).toLocaleTimeString() + '  ' + m.from.toFixed(3) + ' → ' + m.to.toFixed(3) + '  ' +
         (pct(m) < 0 ? '↓' : '↑') + Math.abs(pct(m)).toFixed(1) + '% ' + (pct(m) < 0 ? '(a favor: Pinnacle la baja)' : '(en contra: Pinnacle la sube)')).join('\n') +
+      limitTitle(limit) +
       '\nTotal de los tres: ' + arrow(movesSummary(moves).net) + '.' +
       '\nVerde: el último movimiento de verdad (1% o más; lo menor es ruido) y el total van a favor. ' +
       'Rojo: los dos en contra. Ámbar: uno a favor y otro en contra.';
@@ -388,14 +421,14 @@
   function paintMoves(tr, rec, doneMoves) {
     const el = tr.querySelector('[data-since-open]') || tr.querySelector('td[data-tour="vb-open"]');
     if (!el) return;
-    const mt = movesText(rec && rec.moves);
+    const mt = movesText(rec && rec.moves, rec && rec.limit);
     if (!mt) return;
     doneMoves.add(el);
     if (el.getAttribute('data-osc-moves') !== mt.txt) el.setAttribute('data-osc-moves', mt.txt);
     if (el.getAttribute('data-osc-movestone') !== mt.tone) el.setAttribute('data-osc-movestone', mt.tone);
     if (!el.hasAttribute('data-osc-mtitle')) el.setAttribute('data-osc-mtitle', el.getAttribute('title') || '');
     const own = el.getAttribute('data-osc-mtitle');
-    const t = (own ? own.replace(/^Sharp price opened ([\d.]+), now ([\d.]+)$/i, 'Pinnacle abrió a $1, ahora $2.') + '\n' : '') + movesTitle(rec.moves);
+    const t = (own ? own.replace(/^Sharp price opened ([\d.]+), now ([\d.]+)$/i, 'Pinnacle abrió a $1, ahora $2.') + '\n' : '') + movesTitle(rec.moves, rec.limit);
     if (el.getAttribute('title') !== t) el.setAttribute('title', t);
   }
 
