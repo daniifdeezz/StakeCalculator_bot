@@ -212,6 +212,32 @@
     return sels;
   }
 
+  // Kambi bet slip (PAF, LeoVegas; real markup):
+  //   section.mod-KambiBC-betslip-outcome__stake-container
+  //     span.mod-KambiBC-betslip-outcome__odds "1.95"
+  //     input#mod-KambiBC-betslip-stake-input-outcome-<outcome id>.mod-KambiBC-stake-input
+  //       [aria-label="Apuesta de entrada para <event>"][placeholder="0.00€"]
+  // No event key in the slip: the bet is told by its odds.
+  function kambiSelections() {
+    const sels = [];
+    for (const stake of document.querySelectorAll('input.mod-KambiBC-stake-input, input[id^="mod-KambiBC-betslip-stake-input"]')) {
+      if (!visible(stake)) continue;
+      const box = stake.closest('.mod-KambiBC-betslip-outcome__stake-container') || stake.parentElement;
+      let card = box;
+      for (let i = 0; card && i < 6 && !card.querySelector('.mod-KambiBC-betslip-outcome__odds'); i++) card = card.parentElement;
+      const oddsEl = card && card.querySelector('.mod-KambiBC-betslip-outcome__odds');
+      const odds = oddsEl ? parseNum(oddsEl.textContent.trim()) : NaN;
+      if (!(odds > 1)) continue;
+      // the outcome's whole card (name, market, event), if Kambi wraps it
+      const outer = stake.closest('[class*="mod-KambiBC-betslip-outcome "], [class$="mod-KambiBC-betslip-outcome"], li, article') || card;
+      const event = String(stake.getAttribute('aria-label') || '').replace(/^apuesta de entrada para\s*/i, '').trim() ||
+        (outer.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const susp = /suspend|closed|cerrad|no disponible|unavailable/i.test(String(outer.className) + ' ' + (outer.textContent || '').slice(0, 300));
+      sels.push({ id: stake.id || 'kambi|' + event, odds, eventKey: null, event, active: !stake.disabled && !susp });
+    }
+    return sels;
+  }
+
   // sels: slip selections; old: ids that were already in the slip when the
   // OddsHub link was opened (leftovers, never copied).
   function pickSelection(p, sels, old) {
@@ -284,6 +310,13 @@
     selections: winamaxSelections,
     eventKey: () => null,
     slipWidget: 'input[data-testid="basket-stake-input"]',
+    noGeneric: true,
+  };
+  BOOKIES.kambi = {
+    host: /(^|\.)(paf|leovegas)\.es$/i, name: /leovegas/i.test(location.hostname) ? 'LeoVegas' : 'PAF', integer: false, decimal: '.',
+    selections: kambiSelections,
+    eventKey: () => null,
+    slipWidget: 'input.mod-KambiBC-stake-input, .mod-KambiBC-betslip-outcome__stake-container',
     noGeneric: true,
   };
   // OddsHub's staking plan, as read by content.js from its settings panel.

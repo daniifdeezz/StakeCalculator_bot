@@ -74,7 +74,7 @@ lo resume en naranja: `4 a 6€/u · 2 a 7€/u`.
 Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página
 de la casa aparece una tarjeta con la apuesta (selección, mercado y partido),
 la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
-- Lee la cuota: del boleto en Retabet, PokerStars, Betfair, Luckia y Winamax, y de la
+- Lee la cuota: del boleto en Retabet, PokerStars, Betfair, Luckia, Winamax y PAF, y de la
   página en las demás casas (compruébala). Si no puede, usa la de OddsHub y
   dice por qué (boleto vacío, la selección ya estaba, otra apuesta…). Puedes
   escribir la que ves.
@@ -348,7 +348,10 @@ sola hasta el boleto, donde se pone el importe (si no encuentra el boleto, sube
 arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botón
 **Ir** te vuelve a llevar al mercado.
 
-## Retabet, PokerStars, Betfair, Luckia y Winamax: cuota real y stake al portapapeles
+## Retabet, PokerStars, Betfair, Luckia, Winamax y PAF: cuota real y stake al portapapeles
+- **PAF (1.67.0):** su boleto es de Kambi (el mismo que LeoVegas): lee la
+  cuota (`mod-KambiBC-betslip-outcome__odds`) y lo que escribes en el importe
+  (`mod-KambiBC-stake-input`); reconoce la apuesta por su cuota.
 - **Winamax (1.66.0):** lee la cuota junto a la casilla de importe del boleto
   (`basket-stake-input`) y lo que escribes en ella; como Betfair, reconoce la
   apuesta por su cuota (cerca de la de OddsHub).
