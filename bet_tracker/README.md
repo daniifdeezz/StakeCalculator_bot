@@ -91,7 +91,9 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
     `over 3.5 @1.6`, `-7.5 @1.85`, `u 160 1.9` o solo `@1.9` (la línea de la
     alerta). También vale como comentario del reenvío o respondiendo a la
     tarjeta del pick. El bot toma la línea de Pinnacle como justa (50/50) y
-    calcula probabilidad, cuota justa y EV: Poisson para goles (fútbol,
+    calcula probabilidad, cuota justa y EV. Si añades la cuota sin margen
+    de Pinnacle para el lado de la alerta (`o3.5 @1.6 pin 1.92`), la usa en
+    vez del 50/50: Poisson para goles (fútbol,
     hockey), normal para puntos (baloncesto…). En directo usa el marcador
     (y el reloj para spreads). Es una estimación, no un precio. Una línea
     suelta solo cuenta para la última alerta, si es de hace menos de 30 min.

@@ -76,9 +76,9 @@ def test_live_basket_uses_the_score():
 
 def test_taken_lines():
     a = edge.alert(FOOT)
-    assert edge.taken("o4.5 1.85", a) == ("over", 4.5, 1.85)
-    assert edge.taken("más de 3,5 a 1,70", a) == ("over", 3.5, 1.7)
-    assert edge.taken("u 5.5 @2", a) == ("under", 5.5, 2.0)
+    assert edge.taken("o4.5 1.85", a) == ("over", 4.5, 1.85, None)
+    assert edge.taken("más de 3,5 a 1,70", a) == ("over", 3.5, 1.7, None)
+    assert edge.taken("u 5.5 @2", a) == ("under", 5.5, 2.0, None)
     assert edge.taken("over 3.5", a) is None              # no odds
     assert edge.taken("home -1 @1.9", a) is None          # a handicap on a total alert
     assert edge.taken("betis over 3.5 @1.6", a, strict=True) is None
@@ -170,3 +170,29 @@ def test_comment_with_the_forward(fresh_db, monkeypatch):
     msg = NS(from_user=NS(id=UID), chat_id=1)
     asyncio.run(bot._save_forward(None, msg, "Divergence LIVE Hard", "2026-12-15 10:00", [], LIVE, "over 155 @1.9"))
     assert "Cogiste" in sent[0] and "Ventaja estimada" in sent[0] and "Over 155 @1.9" in sent[0]
+
+
+def test_pinnacle_odds():
+    """Pinnacle's no-vig odds of the alert's line: over 5.25 at 1.92 (the over a bit likelier than 50/50)."""
+    e = edge.estimate(FOOT, "o3.5 @1.6 pin 1.92")
+    assert e["pin_odds"] == 1.92 and e["win"] == pytest.approx(0.8017, abs=0.002)
+    assert e["ev"] == pytest.approx(0.283, abs=0.005)
+    assert e["ev"] > edge.estimate(FOOT, "o3.5 @1.6")["ev"]
+    check = edge.estimate(FOOT, "over 5.25 @1.92 pinnacle 1,92")         # its own line: no edge
+    assert check["ev"] == pytest.approx(0, abs=0.005)
+    under = edge.estimate(FOOT, "under 5.25 @2.08 pin 1.92")              # the other side: 1/(1-1/1.92)
+    assert under["ev"] == pytest.approx(0, abs=0.005)
+    assert "Over 5.25 a 1.92 (sin margen)" in edge.describe(e)
+    assert edge.taken("o3.5 1.6 pin 1.92", edge.alert(FOOT), strict=True) == ("over", 3.5, 1.6, 1.92)
+    s = edge.estimate(DROP, "+7.5 @1.9 pin 1.95")                         # home -9.5 at 1.95: away +9.5 at 2.05
+    assert edge.estimate(DROP, "away +9.5 @2.053 pin 1.95")["ev"] == pytest.approx(0, abs=0.01)
+    assert s["side"] == "away"
+
+
+def test_pinnacle_odds_in_the_bot(fresh_db, monkeypatch):
+    sent = _bot(monkeypatch)
+    pid = _alert(FOOT)
+    _type("o3.5 @1.6 pin 1.92")
+    assert "Ventaja estimada" in sent[-1] and "a 1.92 (sin margen)" in sent[-1] and "EV +28." in sent[-1]
+    p = db.get_pick(UID, pid)
+    assert p["odds"] == 1.6 and "pin" not in (p["market"] or "")

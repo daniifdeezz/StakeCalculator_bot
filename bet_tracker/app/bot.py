@@ -87,7 +87,8 @@ HELP = (
     "¿Cogiste otro mercado que el del pick? Al reenviarlo, añade un comentario con lo que cogiste: "
     "<code>over local</code>, <code>Real Madrid gana 1.70</code>…\n\n"
     "Alertas de línea de BetAlert: tras reenviarla, manda lo que cogiste (<code>over 3.5 @1.6</code>) "
-    "y te calculo la ventaja estimada frente a la línea de Pinnacle.\n\n"
+    "y te calculo la ventaja estimada frente a la línea de Pinnacle; con su cuota sin margen, más fina: "
+    "<code>over 3.5 @1.6 pin 1.92</code>.\n\n"
     "¿Lo he leído mal? Toca <b>✏️ Corregir</b> en la tarjeta (o respóndele) y escríbelo bien: "
     "lo que escribas sustituye a lo leído.\n\n"
     "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"
@@ -1060,7 +1061,7 @@ async def _name_pick_tipster(context, msg, pick, name):
 
 @tracked
 async def _edit_pick(context, msg, user_id, pick_id, text):
-    p = picks.edit(user_id, pick_id, text)
+    p = picks.edit(user_id, pick_id, edge.without_pin(text))
     if not p:
         await reply(msg, "No lo entiendo. Escribe la línea y la cuota que cogiste, p. ej. <code>Over 229.5 @ 1.85</code>.")
         return
@@ -1128,7 +1129,7 @@ async def _save_forward(context, msg, title, posted, images, text, comment=None)
     picks.stamp(user_id, linked)
     m = pick_message(user_id, db.get_pick(user_id, ids[0]), extra=[db.get_pick(user_id, i) for i in ids[1:]])
     if comment:                                 # what you took, if not the pick's market
-        picks.edit(user_id, ids[0], comment)
+        picks.edit(user_id, ids[0], edge.without_pin(comment))
         m["text"] += "\nCogiste: <b>%s</b>" % esc(comment)
         note = edge_note(db.get_pick(user_id, ids[0]), comment)
         if note:
