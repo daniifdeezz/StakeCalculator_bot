@@ -1,0 +1,172 @@
+"""Rough edge of a line taken on a BetAlert line alert."""
+import asyncio
+from types import SimpleNamespace as NS
+
+import pytest
+
+from app import bot, db, edge, picks
+from tests.test_picks import UID
+
+FOOT = """Divergence Football
+🟢⚽️ Myanmar League Women
+⏰ starts in 32m
+Yangon United FC (W) vs Zwekapin United (W)
+Total Over (4.25) Bet365
+Pinnacle (5.25)
+Δ 1.0 for 0s"""
+
+DROP = """Late prematch basket drops
+🏀 Uruguay Liga
+Goes vs Defensor Sporting
+Home spread from -6.50 to -9.50
+about to start"""
+
+LIVE = """divergence live basket
+🔴🏀 BIH Prvenstvo League
+⏱ 4 - 07:24
+Drina 67:58 Promo
+Total Over (153.5) Bet365
+Pinnacle (159.0)
+Δ 5.5 for 45s"""
+
+
+def test_alerts_are_read():
+    a = edge.alert(FOOT)
+    assert (a["sport"], a["kind"], a["side"], a["pin"], a["soft"], a["live"]) == ("football", "total", "over", 5.25, 4.25, False)
+    a = edge.alert(DROP)
+    assert (a["sport"], a["kind"], a["side"], a["pin"]) == ("basketball", "spread", "home", -9.5)
+    a = edge.alert(LIVE)
+    assert a["live"] and a["score"] == (67, 58) and a["left"] == pytest.approx((7 + 24 / 60) / 40)
+    assert edge.alert("Home win (2.10) Bet365\nPinnacle (1.95)\nΔ 7%") is None      # odds, not a line
+    assert edge.alert("Betis - Sevilla over 2.5") is None
+
+
+def test_pinnacle_line_is_fair():
+    for text, line in ((FOOT, "over 5.25 @2"), (DROP, "-9.5 @2"), (LIVE, "over 159 @2")):
+        e = edge.estimate(text, line)
+        assert e["ev"] == pytest.approx(0, abs=0.01)
+
+
+def test_football_total():
+    e = edge.estimate(FOOT, "over 3.5 @1.6")
+    assert e["side"] == "over" and e["line"] == 3.5 and e["odds"] == 1.6
+    assert 0.7 < e["win"] < 0.88 and e["ev"] > 0.1 and e["push"] == 0
+    q = edge.estimate(FOOT, "@1.9")                   # only the odds: the alert's line (4.25), half pushes
+    assert q["line"] == 4.25 and q["push"] > 0
+    assert edge.estimate(FOOT, "under 5.5 @1.5")["ev"] < 0
+
+
+def test_basket_spread_drop():
+    e = edge.estimate(DROP, "-7.5 @1.85")
+    assert e["side"] == "home" and 0.52 < e["win"] < 0.65 and e["ev"] > 0
+    a = edge.estimate(DROP, "+7.5 @1.9")             # the other side, from the sign
+    assert a["side"] == "away" and a["win"] < 0.5 and a["ev"] < 0
+    w = edge.estimate(DROP, "-10 @1.9")               # a whole line pushes
+    assert w["push"] > 0
+
+
+def test_live_basket_uses_the_score():
+    e = edge.estimate(LIVE, "over 153.5 @1.85")
+    assert "67:58" in e["note"] and e["win"] > 0.7
+    pre = edge.estimate(LIVE.replace("🔴", "").replace("⏱ 4 - 07:24\n", "").replace(" 67:58 ", " vs "),
+                        "over 153.5 @1.85")
+    assert pre["win"] < e["win"]                       # prematch: the whole game still to play
+    assert edge.estimate(LIVE, "over 3.5 @1.6") is None
+
+
+def test_taken_lines():
+    a = edge.alert(FOOT)
+    assert edge.taken("o4.5 1.85", a) == ("over", 4.5, 1.85)
+    assert edge.taken("más de 3,5 a 1,70", a) == ("over", 3.5, 1.7)
+    assert edge.taken("u 5.5 @2", a) == ("under", 5.5, 2.0)
+    assert edge.taken("over 3.5", a) is None              # no odds
+    assert edge.taken("home -1 @1.9", a) is None          # a handicap on a total alert
+    assert edge.taken("betis over 3.5 @1.6", a, strict=True) is None
+    assert edge.taken("over 3.5 @1.6 10€", a, strict=True) is None
+
+
+def test_describe():
+    t = edge.describe(edge.estimate(FOOT, "over 3.5 @1.6"))
+    assert "Ventaja estimada" in t and "Over 3.5 @1.6" in t and "EV +" in t and "Pinnacle 5.25" in t
+
+
+# ── in the bot ──────────────────────────────────────────────────────────
+
+def _bot(monkeypatch):
+    sent = []
+
+    async def fake_read(images=(), text=""):
+        return []
+
+    async def fake_reply(message, text, **kw):
+        sent.append(text)
+
+    async def fake_process(context, chat_id, user_id, **kw):
+        sent.append("<read as bets>")
+    monkeypatch.setattr(bot, "extract_picks", fake_read)
+    monkeypatch.setattr(bot, "reply", fake_reply)
+    monkeypatch.setattr(bot, "_process", fake_process)
+    monkeypatch.setattr(bot, "NOTE_WAIT", 0.01)
+    return sent
+
+
+def _type(line, reply_to=None):
+    tasks = []
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        ctx = NS(chat_data={}, user_data={}, bot=None,
+                 application=NS(create_task=lambda c: tasks.append(loop.create_task(c))))
+        await bot.on_text(NS(message=NS(from_user=NS(id=UID), chat_id=1, text=line, reply_to_message=reply_to)), ctx)
+        while tasks:
+            await tasks.pop(0)
+    asyncio.run(run())
+
+
+def _alert(text, channel="Divergence Football"):
+    tid = picks.tipster_named(UID, "BetAlert")
+    return picks.store(UID, [{"home": "Yangon United FC (W)", "away": "Zwekapin United (W)",
+                              "market": "Total Over", "line": 4.25}], tid, channel, "2026-12-15 10:00", text)[0]
+
+
+def test_line_after_a_betalert_alert(fresh_db, monkeypatch):
+    sent = _bot(monkeypatch)
+    pid = _alert(FOOT)
+    _type("over 3.5 @1.6")
+    assert "Ventaja estimada" in sent[-1] and "Over 3.5 @1.6" in sent[-1]
+    p = db.get_pick(UID, pid)
+    assert p["odds"] == 1.6 and p["line"] == 3.5          # what you took, on the pick
+
+
+def test_line_alone_without_alert_is_as_before(fresh_db, monkeypatch):
+    sent = _bot(monkeypatch)
+    tid = picks.tipster_named(UID, "Gamester")
+    picks.store(UID, [{"home": "Betis", "away": "Sevilla", "market": "Over 2.5", "line": 2.5}], tid, "Gamester",
+                "2026-12-15 10:00", "Betis - Sevilla over 2.5")
+    _type("over 3.5 @1.6")
+    assert not any("Ventaja" in t for t in sent)
+
+
+def test_reply_to_the_alert_card(fresh_db, monkeypatch):
+    sent = _bot(monkeypatch)
+    pid = _alert(DROP, "Late prematch basket drops")
+    card = bot.pick_message(UID, db.get_pick(UID, pid))
+    _type("-7.5 @1.85", reply_to=NS(reply_markup=card["reply_markup"]))
+    assert "Ventaja estimada" in sent[-1] and "Local -7.5" in sent[-1]
+
+
+def test_old_alert_is_not_used(fresh_db, monkeypatch):
+    sent = _bot(monkeypatch)
+    pid = _alert(FOOT)
+    with db.conn() as c:
+        c.execute("UPDATE picks SET created_at='2026-01-01 10:00' WHERE id=?", (pid,))
+    _type("over 3.5 @1.6")
+    assert not any("Ventaja" in t for t in sent)
+
+
+def test_comment_with_the_forward(fresh_db, monkeypatch):
+    sent = _bot(monkeypatch)
+    picks.tipster_named(UID, "BetAlert")
+    msg = NS(from_user=NS(id=UID), chat_id=1)
+    asyncio.run(bot._save_forward(None, msg, "Divergence LIVE Hard", "2026-12-15 10:00", [], LIVE, "over 155 @1.9"))
+    assert "Cogiste" in sent[0] and "Ventaja estimada" in sent[0] and "Over 155 @1.9" in sent[0]

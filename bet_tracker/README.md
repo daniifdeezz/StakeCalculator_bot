@@ -86,6 +86,15 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
     Menos de 29,5». Sabe solo que «GAMESTER» y «Las Reglas Del Juego» son de
     Gamester y que los canales de BetAlert (Divergence, Drops, ARBS, Betfair
     Hard…) son de BetAlert; un canal que no conoce te lo pregunta una vez.
+  - **Ventaja estimada en las alertas de línea de BetAlert** (Divergence,
+    drops de spread/total): tras reenviar la alerta, manda lo que cogiste,
+    `over 3.5 @1.6`, `-7.5 @1.85`, `u 160 1.9` o solo `@1.9` (la línea de la
+    alerta). También vale como comentario del reenvío o respondiendo a la
+    tarjeta del pick. El bot toma la línea de Pinnacle como justa (50/50) y
+    calcula probabilidad, cuota justa y EV: Poisson para goles (fútbol,
+    hockey), normal para puntos (baloncesto…). En directo usa el marcador
+    (y el reloj para spreads). Es una estimación, no un precio. Una línea
+    suelta solo cuenta para la última alerta, si es de hace menos de 30 min.
   - **Betinum y canales que no dejan reenviar:** si tienes la captura de su
     lista, mándala con el pie `pick Betinum` (o `/lista Betinum` y pega el
     texto, o la pestaña Picks de la web). Si no la tienes, no hace falta: al

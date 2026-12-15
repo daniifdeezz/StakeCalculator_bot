@@ -1,0 +1,341 @@
+"""Rough edge of a line taken on a BetAlert line alert.
+
+BetAlert's line alerts give Pinnacle's line: a divergence ("Total Over (4.25)
+Bet365 / Pinnacle (5.25)") or a drop ("Home spread from -6.50 to -9.50", the
+new line). Pinnacle's line is taken as the fair one (50/50), a distribution of
+the total (or the margin) is fitted to it, and the line you took ("over 3.5
+@1.6") is priced on it:
+
+- goals (football, hockey): Poisson for totals, two Poissons (Skellam) for
+  handicaps;
+- points (basketball and anything with big lines): normal, sd ~ 1.2·√total for
+  totals and ~0.85·√total for spreads. Live, only what is still to be scored
+  counts: the score is read from the alert (and the clock, for spreads).
+
+Asian lines are settled as such: whole lines push, quarter lines are half on
+each neighbour. It is an estimate ("más o menos"), not a price."""
+import math
+import re
+
+NUM = r"[-+]?\d+(?:[.,]\d+)?"
+
+
+def _f(s):
+    return float(s.replace(",", "."))
+
+
+def _fmt(x):
+    return ("%+.2f" % x).rstrip("0").rstrip(".") if x else "0"
+
+
+def _line(x):
+    return ("%.2f" % x).rstrip("0").rstrip(".")
+
+
+# ── the alert ────────────────────────────────────────────────────────────
+
+GOALS = ("football", "hockey")
+
+
+def _sport(text, line):
+    t = text.lower()
+    if "⚽" in text or re.search(r"\bfootball|soccer|f[uú]tbol", t):
+        return "football"
+    if "🏒" in text or "hockey" in t:
+        return "hockey"
+    if "🎾" in text or "tennis" in t:
+        return "tennis"
+    if "🤾" in text or "handball" in t:
+        return "handball"
+    if "🏀" in text or "basket" in t or re.search(r"\bnba\b|\bwnba\b|\bncaa", t):
+        return "basketball"
+    return "basketball" if abs(line) >= 40 else "football"
+
+
+def _side_of(label):
+    t = label.lower()
+    if re.search(r"\bover\b|\bm[aá]s\b", t):
+        side = "over"
+    elif re.search(r"\bunder\b|\bmenos\b", t):
+        side = "under"
+    elif re.search(r"\baway\b|visitante|\bvisit", t):
+        side = "away"
+    elif re.search(r"\bhome\b|local", t):
+        side = "home"
+    else:
+        side = None
+    kind = "total" if side in ("over", "under") or "total" in t else ("spread" if side or re.search(
+        r"spread|h[aá]ndicap|\bhdp\b|\bah\b", t) else None)
+    team = None
+    if kind == "total" and re.search(r"team\s*total|total\s+(?:home|away)|(?:home|away)\s+total", t):
+        team = "away" if re.search(r"\baway\b", t) else "home"
+    return kind, side, team
+
+
+def _score(text):
+    """(home, away) of a live alert ("Drina 67:58 Promo"); None if none."""
+    for row in text.splitlines():
+        if re.search(r"[⏰⏱🕐]|start|\bvs\b", row, re.I):
+            continue
+        m = re.search(r"[^\W\d_)]\)?\s+(\d{1,3})\s*[:\-–]\s*(\d{1,3})\s+\(?[^\W\d_]", row)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def _clock(text, sport):
+    """Share of the game still to play, from "⏱ 4 - 07:24" (basketball: quarter
+    and time left) or "⏱ 67'" (football: minute). None if not live or unread."""
+    m = re.search(r"⏱\s*(?:Q|P)?(\d)\s*[-–·]\s*(\d{1,2}):(\d{2})", text)
+    if m and sport not in GOALS:
+        q, left = int(m.group(1)), int(m.group(2)) + int(m.group(3)) / 60
+        qlen = 12 if re.search(r"\bNBA\b", text) else 10
+        if q > 4:                                    # overtime
+            return max(left, 0.5) / (4 * qlen)
+        return max((4 - q) * qlen + left, 0.5) / (4 * qlen)
+    m = re.search(r"⏱\s*(\d{1,3})\s*['’]", text)
+    if m and sport in GOALS:
+        full = 60 if sport == "hockey" else 90
+        return max(full - int(m.group(1)), 1) / full
+    return None
+
+
+def alert(text):
+    """What a BetAlert line alert says about Pinnacle's line, or None:
+    {sport, kind: total|spread, side, team, pin (the line in `side`'s terms),
+    soft (the other book's line), live, score, left}."""
+    from .picks import _line_alerts
+    text = text or ""
+    found = _line_alerts(text)
+    if found:
+        label, soft, pin = found[0]
+    else:
+        m = re.search(r"((?:team\s+total\s+)?(?:home|away|total)?\s*(?:total|spread|h[aá]ndicap|line)"
+                      r"(?:\s+(?:home|away|over|under))?)\s+from\s+(" + NUM + r")\s+to\s+(" + NUM + r")", text, re.I)
+        if not m:
+            return None
+        label, soft, pin = m.group(1), _f(m.group(2)), _f(m.group(3))
+    kind, side, team = _side_of(label)
+    if not kind:
+        return None
+    if kind == "total" and not side:
+        side = "over"
+    if kind == "spread" and not side:
+        side = "home"
+    sport = _sport(text, pin)
+    live = bool(re.search(r"🔴|⏱|\blive\b", text, re.I))
+    return {"sport": sport, "kind": kind, "nba": bool(re.search(r"\bNBA\b", text)), "side": side, "team": team, "pin": pin, "soft": soft,
+            "live": live, "score": _score(text) if live else None,
+            "left": _clock(text, sport) if live else None}
+
+
+# ── what you took ────────────────────────────────────────────────────────
+
+WORDS = {"over", "under", "mas", "más", "menos", "de", "o", "u", "home", "away", "local", "visitante", "visit",
+         "total", "spread", "handicap", "hándicap", "hdp", "ah", "linea", "línea", "a", "cuota", "@", "x",
+         "con", "cogi", "cogí", "pillo", "pille", "pillé", "tengo", "he", "cogido", "pillado", "para", "el", "la",
+         "al", "ese", "esa", "este", "esta", "y", "1", "2", "puntos", "goles", "pts"}
+
+
+def taken(text, a, strict=False):
+    """(side, line, odds) of what you took, written your way, on alert `a`:
+    "over 3.5 @1.6", "-7.5 @1.85", "u 156 1.9", "@1.80" (the alert's line).
+    None if it has no odds, or (strict) says more than a line and odds."""
+    t = " ".join((text or "").lower().replace(",", ".").split())
+    odds = None
+    m = re.search(r"(?:@|\bcuota:?|\ba\b|\bx)\s*(\d+(?:\.\d+)?)", t)
+    if m:
+        odds = float(m.group(1))
+        t = (t[:m.start()] + " " + t[m.end():]).strip()
+    t = re.sub(r"\b([ou])(?=\s*\d)", lambda x: " over " if x.group(1) == "o" else " under ", t)
+    t = re.sub(r"\+\s*de\b|\bm[aá]s\s+de\b", " over ", t)
+    t = re.sub(r"-\s*de\b|\bmenos\s+de\b", " under ", t)
+    nums = re.findall(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?![\w.])", t)
+    if odds is None and len(nums) >= 2:
+        odds = float(nums[-1])
+        cut = t.rfind(nums[-1])
+        t = t[:cut] + t[cut + len(nums[-1]):]
+        nums = nums[:-1]
+    if odds is None or not 1.01 <= odds <= 50:
+        return None
+    if strict:
+        left = [w for w in re.findall(r"[^\s\d.+\-@]+", t) if w not in WORDS]
+        if left or len(nums) > 1:
+            return None
+    side = None
+    for w, s in (("over", "over"), ("más", "over"), ("mas", "over"), ("under", "under"), ("menos", "under"),
+                 ("home", "home"), ("local", "home"), ("away", "away"), ("visitante", "away"), ("visit", "away")):
+        if re.search(r"\b%s\b" % w, t):
+            side = s
+            break
+    line = float(nums[0]) if nums else None
+    if side is None and line is not None and a["kind"] == "spread" and a["pin"] and line and (line > 0) != (a["pin"] > 0):
+        side = "away" if a["side"] == "home" else "home"     # "+7.5" on a home -9.5 alert: the other side
+    side = side or a["side"]
+    if (side in ("over", "under")) != (a["kind"] == "total"):
+        return None                                  # a total on a spread alert, or the other way round
+    if line is None:
+        line = a["soft"] if side == a["side"] else -a["soft"] if a["kind"] == "spread" else a["soft"]
+    if a["kind"] == "total":
+        line = abs(line)
+        if a["pin"] > 2 and not a["pin"] / 2 <= line <= a["pin"] * 2:
+            return None                              # not a line of this alert ("over 3.5" on a 159)
+    elif abs(line - (a["pin"] if side == a["side"] else -a["pin"])) > max(10, abs(a["pin"])):
+        return None
+    return side, line, odds
+
+
+# ── distributions ────────────────────────────────────────────────────────
+
+def _poisson(lam, top):
+    p = [math.exp(-lam)]
+    for k in range(1, top + 1):
+        p.append(p[-1] * lam / k)
+    return p
+
+
+def _norm_cdf(x):
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def _normal(mu, sd):
+    lo, hi = int(math.floor(mu - 7 * sd)) - 1, int(math.ceil(mu + 7 * sd)) + 1
+    return {n: _norm_cdf((n + 0.5 - mu) / sd) - _norm_cdf((n - 0.5 - mu) / sd) for n in range(lo, hi + 1)}
+
+
+def _bet(side, line):
+    """(sign, offset): the bet wins when sign·X + offset > 0 (X the total, or
+    the home margin)."""
+    return {"over": (1, -line), "under": (-1, line), "home": (1, line), "away": (-1, line)}[side]
+
+
+def _halves(off):
+    q = round(off * 4) / 4
+    return (q - 0.25, q + 0.25) if abs(q * 2 - round(q * 2)) > 1e-9 else (q,)
+
+
+def settle(pmf, side, line):
+    """(win, push, lose) shares of the stake, Asian settlement."""
+    sign, off = _bet(side, line)
+    parts = _halves(off)
+    w = p = l = 0.0
+    for o in parts:
+        for x, pr in pmf.items():
+            v = sign * x + o
+            if v > 1e-9:
+                w += pr
+            elif v < -1e-9:
+                l += pr
+            else:
+                p += pr
+    n = len(parts)
+    return w / n, p / n, l / n
+
+
+def _fit(make, side, line, lo, hi):
+    """make(c) -> pmf, with c the parameter that pushes `side` up: the c that
+    makes `side` at `line` an even bet (Pinnacle's line taken as fair)."""
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        w, _p, l = settle(make(mid), side, line)
+        lo, hi = (lo, mid) if w > l else (mid, hi)
+    return make((lo + hi) / 2)
+
+
+GOAL_TOTAL = {"football": 2.6, "hockey": 5.8}
+POINTS_K = {"tennis": 1.0, "handball": 0.9}
+
+
+def model(a):
+    """The distribution of X (the total, or the home margin) fitted to
+    Pinnacle's line, and a short note on how."""
+    sport, kind, pin, side = a["sport"], a["kind"], a["pin"], a["side"]
+    score, left = a.get("score"), a.get("left")
+    done = 0
+    if score and kind == "total":
+        done = score[0] if a.get("team") == "home" else score[1] if a.get("team") == "away" else sum(score)
+    margin0 = score[0] - score[1] if score else 0
+    if sport in GOALS:
+        if kind == "total":
+            def make(lam):
+                return {done + k: pr for k, pr in enumerate(_poisson(lam, 30))}
+            pmf = _fit(make, "over", pin, 0.01, 25)
+            return pmf, "Poisson de goles" + (" (con el marcador %d-%d)" % score if score else "")
+        total = GOAL_TOTAL[sport] * (left if left is not None and score else 1)
+        top = 20
+
+        def make(d):
+            d = max(min(d, total - 0.02), -(total - 0.02))
+            ph, pa = _poisson((total + d) / 2, top), _poisson((total - d) / 2, top)
+            out = {}
+            for i, x in enumerate(ph):
+                for j, y in enumerate(pa):
+                    out[margin0 + i - j] = out.get(margin0 + i - j, 0) + x * y
+            return out
+        pmf = _fit(make, side, pin, -total, total) if side == "home" else _fit(
+            lambda d: make(-d), side, pin, -total, total)
+        return pmf, "Poisson de goles (%.1f goles%s)" % (total, " por jugar" if score else "")
+    k = POINTS_K.get(sport, 1.2)
+    if kind == "total":
+        rest = max(pin - done, 1)
+        sd = k * math.sqrt(rest)
+        pmf = _fit(lambda mu: _normal(mu, sd), "over", pin, done, pin * 2 + 10)
+        note = "normal, ±%.0f pts" % sd
+        if score:
+            note += " (marcador %d:%d: quedan ~%.0f pts según Pinnacle)" % (score[0], score[1], rest)
+        return pmf, note
+    total = 225 if a.get("nba") else 160
+    if score and left is not None:
+        played = sum(score)
+        total = played / max(1 - left, 0.05) * left
+    elif sport in POINTS_K:
+        total = {"tennis": 22, "handball": 55}[sport]
+    sd = (0.85 if sport not in POINTS_K else 0.7) * math.sqrt(max(total, 1))
+    make = lambda mu: _normal(mu, sd)
+    pmf = _fit(make, side, pin, -200, 200) if side == "home" else _fit(lambda mu: make(-mu), side, pin, -200, 200)
+    note = "normal, margen ±%.0f pts" % sd
+    if score and left is not None:
+        note += " (marcador %d:%d, quedan ~%.0f pts)" % (score[0], score[1], total)
+    elif a.get("live"):
+        note += " (no leo el marcador o el reloj: como si fuera previa)"
+    return pmf, note
+
+
+# ── the answer ───────────────────────────────────────────────────────────
+
+def estimate(alert_text, line_text, strict=False):
+    """{side, line, odds, win, push, lose, fair, ev, pin, note} for what you
+    took on this alert, or None if the alert or the line are not read."""
+    a = alert(alert_text)
+    if not a:
+        return None
+    t = taken(line_text, a, strict)
+    if not t:
+        return None
+    side, line, odds = t
+    pin = a["pin"] if side == a["side"] or a["kind"] == "total" else -a["pin"]
+    a = dict(a, side=side, pin=pin)
+    pmf, note = model(a)
+    w, p, l = settle(pmf, side, line)
+    return {"side": side, "line": line, "odds": odds, "win": w, "push": p, "lose": l,
+            "fair": 1 + l / w if w > 1e-9 else None, "ev": w * (odds - 1) - l, "pin": pin,
+            "kind": a["kind"], "note": note}
+
+
+NAMES = {"over": "Over", "under": "Under", "home": "Local", "away": "Visitante"}
+
+
+def describe(e):
+    """The estimate for the bot (HTML)."""
+    what = "%s %s" % (NAMES[e["side"]], _line(e["line"]) if e["kind"] == "total" else _fmt(e["line"]))
+    pin = _line(e["pin"]) if e["kind"] == "total" else _fmt(e["pin"])
+    prob = "%.0f%%" % (100 * e["win"])
+    if e["push"] > 0.005:
+        prob += " (nulo/medio %.0f%%)" % (100 * e["push"])
+    fair = "%.2f" % e["fair"] if e["fair"] and e["fair"] < 100 else "—"
+    ev = 100 * e["ev"]
+    verdict = "✅" if ev >= 2 else "⚠️" if ev > -1 else "❌"
+    return ("📐 <b>Ventaja estimada</b>: %s @%s\n"
+            "Prob. %s · cuota justa %s · <b>EV %+.1f%%</b> %s\n"
+            "<i>Aprox.: línea de Pinnacle %s tomada como justa (50/50); %s.</i>"
+            % (what, ("%.2f" % e["odds"]).rstrip("0").rstrip("."), prob, fair, ev, verdict, pin, e["note"]))

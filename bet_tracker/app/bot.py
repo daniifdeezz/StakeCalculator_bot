@@ -11,7 +11,7 @@ import tempfile
 import time
 import unicodedata
 import difflib
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -20,7 +20,7 @@ from telegram.ext import (
     ContextTypes, MessageHandler, TypeHandler, filters,
 )
 
-from . import browse, db, picks, service, stats_view, undo, web
+from . import browse, db, edge, picks, service, stats_view, undo, web
 from .betlogic import BOOK_IN_TEXT, BOOK_ALIASES, STATUS_ES, dedup_key, parse_date, split_reasons
 from .config import ALLOWED_USERS, LOCAL_TZ, PUBLIC_URL, now_local
 from .db import DB_PATH
@@ -86,6 +86,8 @@ HELP = (
     "<code>Betis over 2.5 a 1.90 10€ b365</code>.\n\n"
     "¿Cogiste otro mercado que el del pick? Al reenviarlo, añade un comentario con lo que cogiste: "
     "<code>over local</code>, <code>Real Madrid gana 1.70</code>…\n\n"
+    "Alertas de línea de BetAlert: tras reenviarla, manda lo que cogiste (<code>over 3.5 @1.6</code>) "
+    "y te calculo la ventaja estimada frente a la línea de Pinnacle.\n\n"
     "¿Lo he leído mal? Toca <b>✏️ Corregir</b> en la tarjeta (o respóndele) y escríbelo bien: "
     "lo que escribas sustituye a lo leído.\n\n"
     "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"
@@ -740,6 +742,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _fix_pick(context, msg, user_id, rp["id"], msg.text or "")
         return
     if rp:                                              # with money: the bet you placed on it
+        note = edge_note(rp, msg.text or "")
+        if note:
+            await reply(msg, note)
         await _process(context, msg.chat_id, user_id, text=msg.text, source=service.TYPED,
                        note="Es una apuesta sobre %s." % (picks.describe(rp) or rp.get("text") or ""))
         return
@@ -776,6 +781,11 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if note["used"]:
                 return
             note["used"] = True                            # too late now to be a forward's comment
+            # "over 3.5 @1.6" just after a BetAlert line alert: what you took on it
+            last = None if written else recent_betalert(user_id)
+            if last and edge_note(last, note["text"], strict=True):
+                await _edit_pick(context, msg, user_id, last["id"], note["text"])
+                return
             # one line on its own ("asia lions -2.5 sus tg"): a pick you write
             # yourself when the tipster's message can't be forwarded
             if written:
@@ -966,6 +976,36 @@ async def _offer_waiting(context, chat_id, user_id, pick_ids, explain=False):
         InlineKeyboardButton("Guardar con %s" % name[:30], callback_data=data + ",".join(map(str, ids)))]]))
 
 
+EDGE_RECENT = 30 * 60        # a line sent alone counts for the last BetAlert alert this long
+
+
+def edge_note(pick, text, strict=False):
+    """BetAlert line alerts: the rough edge of the line you took ("over 3.5
+    @1.6") against Pinnacle's line. None for anything else."""
+    if not pick or not picks._is_betalert(pick.get("tipster_id"), pick.get("channel")):
+        return None
+    try:
+        e = edge.estimate(pick.get("text") or "", text, strict)
+    except Exception as ex:                     # an estimate: never in the way of the pick
+        log.warning("edge not estimated: %s", ex)
+        return None
+    return edge.describe(e) if e else None
+
+
+def recent_betalert(user_id):
+    """Your last pick, if it is a BetAlert line alert saved a moment ago."""
+    last = (db.recent_picks(user_id, 1) or [None])[0]
+    if not last or not edge.alert(last.get("text") or ""):
+        return None
+    try:
+        made = datetime.strptime(last["created_at"], "%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        return None
+    if (now_local() - made).total_seconds() > EDGE_RECENT:
+        return None
+    return last if picks._is_betalert(last.get("tipster_id"), last.get("channel")) else None
+
+
 def pick_message(user_id, pick, extra=()):
     what = picks.describe(pick) or "<i>no veo el partido: lo buscaré por el texto</i>"
     what = esc(what) if picks.describe(pick) else what
@@ -1025,6 +1065,9 @@ async def _edit_pick(context, msg, user_id, pick_id, text):
         await reply(msg, "No lo entiendo. Escribe la línea y la cuota que cogiste, p. ej. <code>Over 229.5 @ 1.85</code>.")
         return
     m = pick_message(user_id, p)
+    note = edge_note(p, text)
+    if note:
+        m["text"] += "\n\n" + note
     await reply(msg, **m)
     await _offer_waiting(context, msg.chat_id, user_id, [pick_id], explain=True)
 
@@ -1087,6 +1130,9 @@ async def _save_forward(context, msg, title, posted, images, text, comment=None)
     if comment:                                 # what you took, if not the pick's market
         picks.edit(user_id, ids[0], comment)
         m["text"] += "\nCogiste: <b>%s</b>" % esc(comment)
+        note = edge_note(db.get_pick(user_id, ids[0]), comment)
+        if note:
+            m["text"] += "\n\n" + note
     await reply(msg, **m)
     await _offer_waiting(context, msg.chat_id, user_id, ids)
     if comment and MONEY.search(comment):       # "over 2.5 a 1.85 10€ b365": the bet itself, too
