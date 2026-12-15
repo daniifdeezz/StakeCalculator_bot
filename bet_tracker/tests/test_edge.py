@@ -74,20 +74,28 @@ def test_live_basket_uses_the_score():
     assert edge.estimate(LIVE, "over 3.5 @1.6") is None
 
 
+def _taken4(text, a, strict=False):
+    t = edge.taken(text, a, strict)
+    return t and t[:4]
+
+
+edge.taken4 = _taken4
+
+
 def test_taken_lines():
     a = edge.alert(FOOT)
-    assert edge.taken("o4.5 1.85", a) == ("over", 4.5, 1.85, None)
-    assert edge.taken("más de 3,5 a 1,70", a) == ("over", 3.5, 1.7, None)
-    assert edge.taken("u 5.5 @2", a) == ("under", 5.5, 2.0, None)
-    assert edge.taken("over 3.5", a) is None              # no odds
-    assert edge.taken("home -1 @1.9", a) is None          # a handicap on a total alert
-    assert edge.taken("betis over 3.5 @1.6", a, strict=True) is None
-    assert edge.taken("over 3.5 @1.6 10€", a, strict=True) is None
+    assert edge.taken4("o4.5 1.85", a) == ("over", 4.5, 1.85, None)
+    assert edge.taken4("más de 3,5 a 1,70", a) == ("over", 3.5, 1.7, None)
+    assert edge.taken4("u 5.5 @2", a) == ("under", 5.5, 2.0, None)
+    assert edge.taken4("over 3.5", a) is None              # no odds
+    assert edge.taken4("home -1 @1.9", a) is None          # a handicap on a total alert
+    assert edge.taken4("betis over 3.5 @1.6", a, strict=True) is None
+    assert edge.taken4("over 3.5 @1.6 10€", a, strict=True) is None
 
 
 def test_describe():
     t = edge.describe(edge.estimate(FOOT, "over 3.5 @1.6"))
-    assert "Ventaja estimada" in t and "Over 3.5 @1.6" in t and "EV +" in t and "Pinnacle 5.25" in t
+    assert "Ventaja estimada" in t and "Over 3.5 @1.6" in t and "EV +" in t and "Pinnacle Over 5.25 tomada como justa" in t
 
 
 # ── in the bot ──────────────────────────────────────────────────────────
@@ -183,7 +191,7 @@ def test_pinnacle_odds():
     under = edge.estimate(FOOT, "under 5.25 @2.08 pin 1.92")              # the other side: 1/(1-1/1.92)
     assert under["ev"] == pytest.approx(0, abs=0.005)
     assert "Over 5.25 a 1.92 (sin margen)" in edge.describe(e)
-    assert edge.taken("o3.5 1.6 pin 1.92", edge.alert(FOOT), strict=True) == ("over", 3.5, 1.6, 1.92)
+    assert edge.taken4("o3.5 1.6 pin 1.92", edge.alert(FOOT), strict=True) == ("over", 3.5, 1.6, 1.92)
     s = edge.estimate(DROP, "+7.5 @1.9 pin 1.95")                         # home -9.5 at 1.95: away +9.5 at 2.05
     assert edge.estimate(DROP, "away +9.5 @2.053 pin 1.95")["ev"] == pytest.approx(0, abs=0.01)
     assert s["side"] == "away"
@@ -196,3 +204,27 @@ def test_pinnacle_odds_in_the_bot(fresh_db, monkeypatch):
     assert "Ventaja estimada" in sent[-1] and "a 1.92 (sin margen)" in sent[-1] and "EV +28." in sent[-1]
     p = db.get_pick(UID, pid)
     assert p["odds"] == 1.6 and "pin" not in (p["market"] or "")
+
+
+def test_pinnacle_line_and_odds():
+    """Pinnacle's price on another line than the alert's: "pin o5.5 1.85"."""
+    a = edge.alert(FOOT)
+    for text in ("o3.5 @1.6 pin o5.5 1.85", "o3.5 @1.6 pin 5.5 1.85", "o3.5 @1.6 pin over 5.5 a 1,85",
+                 "pin o5.5 @1.85 o3.5 @1.6"):
+        t = edge.taken(text, a, strict=True)
+        assert t[:3] == ("over", 3.5, 1.6) and t[4]["pin"] == 5.5 and t[3] == 1.85, text
+    u = edge.estimate(FOOT, "o3.5 @1.6 pin u5.5 2.18")          # the under's price: the over at 1/(1-1/2.18)
+    o = edge.estimate(FOOT, "o3.5 @1.6 pin o5.5 %.4f" % (1 / (1 - 1 / 2.18)))
+    assert u["ev"] == pytest.approx(o["ev"], abs=1e-4)
+    assert "Under 5.5 a 2.18 (sin margen)" in edge.describe(u)
+    assert edge.estimate(FOOT, "over 5.5 @1.85 pin o5.5 1.85")["ev"] == pytest.approx(0, abs=0.005)
+    only = edge.estimate(FOOT, "o3.5 @1.6 pin o5.5")                # a line only: 50/50 there
+    assert only["pin_odds"] is None and "Over 5.5 tomada como justa" in edge.describe(only)
+    assert only["ev"] > edge.estimate(FOOT, "o3.5 @1.6")["ev"]      # 50/50 at 5.5: more goals than at 5.25
+    # spreads: Pinnacle on the other side, by its sign
+    s1 = edge.estimate(DROP, "-7.5 @1.85 pin +8.5 2.0")
+    s2 = edge.estimate(DROP, "-7.5 @1.85 pin -8.5 2.0")
+    assert s1["ev"] == pytest.approx(s2["ev"], abs=0.003)
+    assert edge.estimate(DROP, "-8.5 @2 pin -8.5 2.0")["ev"] == pytest.approx(0, abs=0.005)
+    assert edge.estimate(FOOT, "o3.5 @1.6 pin -1.5 1.9") is None    # a spread's price on a total alert
+    assert edge.without_pin("o3.5 @1.6 pin o5,25 1,92") == "o3.5 @1.6"

@@ -88,7 +88,7 @@ HELP = (
     "<code>over local</code>, <code>Real Madrid gana 1.70</code>…\n\n"
     "Alertas de línea de BetAlert: tras reenviarla, manda lo que cogiste (<code>over 3.5 @1.6</code>) "
     "y te calculo la ventaja estimada frente a la línea de Pinnacle; con su cuota sin margen, más fina: "
-    "<code>over 3.5 @1.6 pin 1.92</code>.\n\n"
+    "<code>over 3.5 @1.6 pin 1.92</code>, o la de otra línea: <code>over 3.5 @1.6 pin o5.5 1.85</code>.\n\n"
     "¿Lo he leído mal? Toca <b>✏️ Corregir</b> en la tarjeta (o respóndele) y escríbelo bien: "
     "lo que escribas sustituye a lo leído.\n\n"
     "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"

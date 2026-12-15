@@ -137,28 +137,75 @@ WORDS = {"over", "under", "mas", "más", "menos", "de", "o", "u", "home", "away"
          "al", "ese", "esa", "este", "esta", "y", "1", "2", "puntos", "goles", "pts"}
 
 
-PIN = re.compile(r"\b(?:pin(?:nacle|ny)?|fair|justa)\s*[:@=]?\s*(\d+(?:[.,]\d+)?)", re.I)
+# Pinnacle's price, written after "pin": "pin 1.92" (the alert's line),
+# "pin o5.5 1.85", "pin 5.5 @1.85", "pin u5.5 a 2.05", "pin -8.5 1.95",
+# "pin away +8.5 1.95", or only a line ("pin o5.5", "pin -8.5": 50/50 there)
+PIN = re.compile(r"\b(?:pin(?:nacle|ny)?|fair|justa)\s*[:=]?\s*"
+                 r"(?P<side>over|under|home|away|local|visitante|m[aá]s(?:\s+de)?|menos(?:\s+de)?|[ou](?=\s*\d))?\s*"
+                 r"(?:(?P<line>[-+]?\d+(?:[.,]\d+)?)\s*(?:@|\ba\b|\bx\b|\bcuota\b)?\s*)?"
+                 r"(?:@\s*)?(?P<odds>\d+(?:[.,]\d+)?)?(?![\w.,])", re.I)
+SIDES = {"over": "over", "o": "over", "más": "over", "mas": "over", "under": "under", "u": "under",
+         "menos": "under", "home": "home", "local": "home", "away": "away", "visitante": "away"}
+
+
+def _pin_spec(m):
+    """(side, line, odds) written after "pin" (any of them None), or None."""
+    side = SIDES.get((m.group("side") or "").split(" ")[0].lower()) if m.group("side") else None
+    line = _f(m.group("line")) if m.group("line") else None
+    odds = _f(m.group("odds")) if m.group("odds") else None
+    if line is not None and odds is None and side is None and not (
+            m.group("line")[0] in "+-" or abs(line) > 4 or round(line * 4) % 2):
+        line, odds = None, line                      # "pin 1.92": odds; "pin 5.25", "pin -8.5": a line
+    if line is None and odds is None:
+        return None
+    if odds is not None and not 1.01 <= odds <= 50:
+        return None
+    return side, line, odds
 
 
 def without_pin(text):
-    """What you took, without Pinnacle's odds ("o3.5 @1.6 pin 1.92" -> "o3.5 @1.6")."""
+    """What you took, without Pinnacle's price ("o3.5 @1.6 pin o5.25 1.92" -> "o3.5 @1.6")."""
     return " ".join(PIN.sub(" ", text or "").split())
 
 
+def _pinned(a, spec):
+    """The alert with Pinnacle's line and odds you wrote, in the alert's side's
+    terms: "pin u5.5 2.05" on a Total Over alert is over 5.5 at 1/(1-1/2.05)."""
+    side, line, odds = spec
+    if side and (side in ("over", "under")) != (a["kind"] == "total"):
+        return None
+    if line is not None and side is None and a["kind"] == "spread" and line and a["pin"] and (line > 0) != (a["pin"] > 0):
+        side = "away" if a["side"] == "home" else "home"
+    side = side or a["side"]
+    if line is None:
+        line = a["pin"] if side == a["side"] or a["kind"] == "total" else -a["pin"]
+    if a["kind"] == "total" and (line < 0 or a["pin"] > 2 and not a["pin"] / 2 <= line <= a["pin"] * 2):
+        return None                                  # not a total of this match ("pin -1.5" on a 5.25)
+    if a["kind"] == "spread" and abs((line if side == a["side"] else -line) - a["pin"]) > max(10, abs(a["pin"])):
+        return None
+    shown = (side, abs(line) if a["kind"] == "total" else line, odds)
+    if side != a["side"]:
+        line = line if a["kind"] == "total" else -line
+        odds = _other(odds) if odds else None
+    return dict(a, pin=abs(line) if a["kind"] == "total" else line, pin_odds=odds, pin_shown=shown)
+
+
 def taken(text, a, strict=False):
-    """(side, line, odds, pin_odds) of what you took, written your way, on
-    alert `a`: "over 3.5 @1.6", "-7.5 @1.85", "u 156 1.9", "@1.80" (the
-    alert's line). "pin 1.92" adds Pinnacle's no-vig odds for the alert's
-    side at its line (else None: 50/50). None if it has no odds, or (strict)
-    says more than a line and odds."""
+    """(side, line, odds, pin_odds, alert) of what you took, written your
+    way, on alert `a`: "over 3.5 @1.6", "-7.5 @1.85", "u 156 1.9", "@1.80"
+    (the alert's line). "pin 1.92" adds Pinnacle's no-vig odds for the
+    alert's side at its line (else None: 50/50); "pin o5.5 1.85" another
+    line of Pinnacle's (the alert returned carries it). None if it has no
+    odds, or (strict) says more than a line and odds."""
     t = " ".join((text or "").lower().replace(",", ".").split())
-    pin_odds = None
     m = PIN.search(t)
     if m:
-        pin_odds = float(m.group(1))
-        if not 1.01 <= pin_odds <= 50:
+        spec = _pin_spec(m)
+        a = spec and _pinned(a, spec)
+        if not a:
             return None
         t = (t[:m.start()] + " " + t[m.end():]).strip()
+    pin_odds = a.get("pin_odds")
     odds = None
     m = re.search(r"(?:@|\bcuota:?|\ba\b|\bx)\s*(\d+(?:\.\d+)?)", t)
     if m:
@@ -199,7 +246,7 @@ def taken(text, a, strict=False):
             return None                              # not a line of this alert ("over 3.5" on a 159)
     elif abs(line - (a["pin"] if side == a["side"] else -a["pin"])) > max(10, abs(a["pin"])):
         return None
-    return side, line, odds, pin_odds
+    return side, line, odds, pin_odds, a
 
 
 # ── distributions ────────────────────────────────────────────────────────
@@ -335,7 +382,7 @@ def estimate(alert_text, line_text, strict=False):
     t = taken(line_text, a, strict)
     if not t:
         return None
-    side, line, odds, pin_odds = t
+    side, line, odds, pin_odds, a = t
     pin = a["pin"] if side == a["side"] or a["kind"] == "total" else -a["pin"]
     # the fit is on "over" (totals) or on your side (spreads): Pinnacle's odds,
     # given for the alert's side, turned to that side
@@ -345,8 +392,8 @@ def estimate(alert_text, line_text, strict=False):
     w, p, l = settle(pmf, side, line)
     return {"side": side, "line": line, "odds": odds, "win": w, "push": p, "lose": l,
             "fair": 1 + l / w if w > 1e-9 else None, "ev": w * (odds - 1) - l, "pin": pin,
-            "kind": a["kind"], "note": note, "pin_odds": pin_odds, "pin_side": a["side"],
-            "pin_line": a["pin"]}
+            "kind": a["kind"], "note": note, "pin_odds": pin_odds,
+            "pin_shown": a.get("pin_shown") or (a["side"], a["pin"], pin_odds)}
 
 
 NAMES = {"over": "Over", "under": "Under", "home": "Local", "away": "Visitante"}
@@ -355,12 +402,9 @@ NAMES = {"over": "Over", "under": "Under", "home": "Local", "away": "Visitante"}
 def describe(e):
     """The estimate for the bot (HTML)."""
     what = "%s %s" % (NAMES[e["side"]], _line(e["line"]) if e["kind"] == "total" else _fmt(e["line"]))
-    if e.get("pin_odds"):
-        side = e["pin_side"]
-        pin = "%s %s a %s (sin margen)" % (NAMES[side], _line(e["pin_line"]) if e["kind"] == "total"
-                                           else _fmt(e["pin_line"]), ("%.3f" % e["pin_odds"]).rstrip("0").rstrip("."))
-    else:
-        pin = (_line(e["pin"]) if e["kind"] == "total" else _fmt(e["pin"])) + " tomada como justa (50/50)"
+    side, pline, podds = e["pin_shown"]
+    pin = "%s %s" % (NAMES[side], _line(pline) if e["kind"] == "total" else _fmt(pline))
+    pin += " a %s (sin margen)" % ("%.3f" % podds).rstrip("0").rstrip(".") if podds else " tomada como justa (50/50)"
     prob = "%.0f%%" % (100 * e["win"])
     if e["push"] > 0.005:
         prob += " (nulo/medio %.0f%%)" % (100 * e["push"])
