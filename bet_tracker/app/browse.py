@@ -60,6 +60,37 @@ def filtered(user_id, st):
     return bets
 
 
+def outside(user_id, st, limit=50):
+    """OddsHub's bets (kept in OddsHub, only remembered here: db.OUTSIDE) that
+    a search finds: they are not in the list, but you look for them there.
+    Only with a search; the other filters as for the list."""
+    if not st.get("q"):
+        return []
+    import json
+    words = norm_text(st["q"]).split()
+    out = []
+    for b in db.bets_where(user_id, "state=?", (db.OUTSIDE,)):
+        if not _matches(b, words):
+            continue
+        try:
+            oh = json.loads(b.get("oh") or "{}")
+        except ValueError:
+            oh = {}
+        status = oh.get("status") or b.get("status") or "pending"
+        if (st["sec"] == "p") != (status == "pending") and st["sec"] != "a":
+            continue
+        when = oh.get("date") or bet_date(b)
+        if st["month"] and not when.startswith(st["month"]):
+            continue
+        if st.get("sport") and b.get("sport") != st["sport"]:
+            continue
+        out.append({"id": b["id"], "date": when, "event": b.get("event") or "", "selection": b.get("selection") or "",
+                    "odds": oh.get("odds") or b.get("odds"), "units": oh.get("stake"), "status": status,
+                    "profit": oh.get("profit"), "book": b.get("bookmaker") or "", "ticket": b.get("ticket_id") or ""})
+    out.sort(key=lambda x: (x["date"], x["id"]), reverse=True)
+    return out[:limit]
+
+
 def _matches(b, words):
     hay = norm_text(" ".join(str(b.get(k) or "") for k in (
         "event", "selection", "market_raw", "competition", "sport")))

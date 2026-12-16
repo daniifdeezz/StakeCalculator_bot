@@ -635,7 +635,7 @@ def batch_message(user_id, res):
             "#%d %s → %s" % (i, STATUS_ES[o], STATUS_ES[n]) for i, o, n in res["updated"]))
     dups = res["dups"] - len([i for i in waiting if i not in {u[0] for u in res["updated"]}])
     if dups > 0:
-        parts.append("%d ya estaba%s registrada%s." % (dups, "" if dups == 1 else "n", "" if dups == 1 else "s"))
+        parts.append(dups_note(dups, res.get("oh_dups") or 0))
     if res["failed"]:
         parts.append("⚠️ %d parte%s no se pudo leer: vuelve a mandarla." % (
             res["failed"], "" if res["failed"] == 1 else "s"))
@@ -1050,6 +1050,20 @@ def recent_betalert(user_id):
     if (now_local() - made).total_seconds() > EDGE_RECENT:
         return None
     return last if picks._is_betalert(last.get("tipster_id"), last.get("channel")) else None
+
+
+def dups_note(dups, oh=0):
+    """"3 ya estaban registradas", and which of them are OddsHub's: those are
+    not in the list (kept in OddsHub), so it says where they are."""
+    one = dups == 1
+    text = "%d ya estaba%s registrada%s." % (dups, "" if one else "n", "" if one else "s")
+    oh = min(oh, dups)
+    if oh:
+        who = ("Está" if one else "Están") if oh == dups else ("%d está" % oh if oh == 1 else "%d están" % oh)
+        n = "" if oh == 1 else "n"
+        text += (" %s en OddsHub: no sale%s en la lista porque se lleva%s en OddsHub, y cuenta%s en Estadísticas "
+                 "como OddsHub. En la web, búscala%s en Apuestas." % (who, n, n, n, "" if oh == 1 else "s"))
+    return text
 
 
 def pick_message(user_id, pick, extra=()):

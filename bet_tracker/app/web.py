@@ -246,7 +246,13 @@ async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = 
         else:
             j = group_json(b, groups[b[0]["group_id"]], tips, uid, cache)
         out.append(j)
-    return {"bets": out, "months": months, "sports": sports, "counts": counts}
+    # OddsHub's own bets are not listed (they are kept in OddsHub), but a search finds them
+    return {"bets": out, "months": months, "sports": sports, "counts": counts,
+            "oddshub": browse.outside(uid, st) if not st["tip"] or _is_oddshub(uid, st["tip"]) else []}
+
+
+def _is_oddshub(uid, tid):
+    return ((db.tipster(tid, uid) or {}).get("name") or "").lower() == db.OUTSIDE
 
 
 def _entries(bets, every, sec):
@@ -545,7 +551,8 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
         raise HTTPException(502, "No he podido leerlo: %s" % e)
     out["ask_hcap"] = sorted(res.get("ask_hcap") or {})
     out.update({"new": len(res["new"]), "updated": len(res["updated"]),
-                "dups": res["dups"], "failed": res["failed"], "batch_id": res["batch_id"]})
+                "dups": res["dups"], "oh_dups": res.get("oh_dups", 0), "failed": res["failed"],
+                "batch_id": res["batch_id"]})
     return out
 
 

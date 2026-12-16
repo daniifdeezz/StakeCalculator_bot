@@ -207,6 +207,9 @@ th[data-sort].on { color: var(--ink); text-decoration: underline; text-underline
 .fb.mid, .fpill.mid { --fc: var(--amber); }
 .fb.old, .fpill.old { --fc: var(--neg); }
 .fb.none, .fpill.none { --fc: var(--muted); }
+.ohfound { margin-top: 12px; font-size: 13.5px; }
+.ohfound .ohrow { padding: 4px 0; border-top: 1px solid var(--grid); overflow-wrap: anywhere; }
+.ohfound .mono { font-family: var(--mono); color: var(--muted); }
 .freshstrip { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .fpill { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 3px 9px;
   border-radius: var(--r-btn); background: var(--surface-2); }
@@ -805,6 +808,7 @@ td.betcell { white-space: normal; min-width: 240px; }
     <div id="bets-msg"></div>
     <div class="tablewrap"><table id="bets" class="cards"></table></div>
     <div class="pager" id="pager"></div>
+    <div class="card ohfound" id="bets-oh" hidden></div>
     <div class="dock idle" id="bets-dock"><div class="dock-in">
       <b id="bets-count"></b>
       <span class="sep"></span>
@@ -1234,7 +1238,7 @@ $("#read-btn").addEventListener("click", async () => {
     }
     const parts = oh && !r.batch_id ? [] : [`<b>${pl(r.new, "nueva", "nuevas")}</b>`];
     if (r.updated) parts.push(pl(r.updated, "actualizada", "actualizadas"));
-    if (r.dups) parts.push(`${r.dups} ya estaban`);
+    if (r.dups) parts.push(`${r.dups} ya estaban` + (r.oh_dups ? ` (${r.oh_dups === r.dups ? "" : r.oh_dups + " "}en OddsHub: no salen en la lista, búscalas en Apuestas)` : ""));
     if (r.failed) parts.push(`${r.failed} sin leer: vuelve a subirlas`);
     if ((r.ask_hcap || []).length) parts.push(`Falta saber cómo es el hándicap de ${esc(r.ask_hcap.join(", "))}: /handicap en el bot`);
     if (oh) parts.unshift(`OddsHub: ${oh.rows} recordadas`);
@@ -1317,7 +1321,9 @@ function freshAgo(d) { return d == null ? "sin fecha" : d === 0 ? "hoy" : d === 
 function renderFresh(books) {
   $("#fresh-card").hidden = !books.length;
   $("#fresh").innerHTML = books.map(b => {
-    const pend = b.pending ? `${pl(b.pending, "pendiente", "pendientes")}${b.oldest_pending ? " desde el " + esc(shortDate(b.oldest_pending)) : ""}` : "";
+    // bets still open in the tracker: read them again once they settle (the oldest one is how far back)
+    const pend = b.pending ? (b.pending === 1 ? "1 apuesta sin resolver aquí" : `${b.pending} apuestas sin resolver aquí`)
+      + (b.oldest_pending ? ` (${b.pending === 1 ? "hecha" : "la más antigua"} el ${esc(shortDate(b.oldest_pending))}): vuelve a leerla${b.pending === 1 ? "" : "s"} cuando acabe${b.pending === 1 ? "" : "n"}` : "") : "";
     return `<div class="fb ${freshTone(b.days)}" title="${esc(b.event || "")}">
       <b>${esc(b.book)}</b>
       <div class="fd">${b.last ? esc(shortDate(b.last)) : "—"}</div>
@@ -1327,7 +1333,7 @@ function renderFresh(books) {
     </div>`;
   }).join("");
   $("#fresh-strip").innerHTML = books.map(b =>
-    `<button class="fpill ${freshTone(b.days)}" title="${esc(b.book)}: última apuesta ${esc(shortDate(b.last) || "—")} (${esc(freshAgo(b.days))}, por ${FRESH_MODE[b.mode]})${b.pending ? " · " + pl(b.pending, "pendiente", "pendientes") : ""}">${esc(b.book)} <span>${b.last ? esc(shortDate(b.last).split(",")[0]) : "—"}</span></button>`).join("");
+    `<button class="fpill ${freshTone(b.days)}" title="${esc(b.book)}: última apuesta ${esc(shortDate(b.last) || "—")} (${esc(freshAgo(b.days))}, por ${FRESH_MODE[b.mode]})${b.pending ? " · " + pl(b.pending, "apuesta sin resolver", "apuestas sin resolver") + " aquí" : ""}">${esc(b.book)} <span>${b.last ? esc(shortDate(b.last).split(",")[0]) : "—"}</span></button>`).join("");
 }
 async function loadFresh() {
   try { renderFresh((await getJSON("/api/books/fresh")).books); } catch (e) { /* shown on the next visit */ }
@@ -1914,6 +1920,17 @@ async function loadBets() {
   fb.value = [...fb.options].some(o => o.value === curB) ? curB : "";
   fb.hidden = !books.length;
   renderBets();
+  renderOhFound(r.oddshub || []);
+}
+/* OddsHub's bets are kept in OddsHub (not in the list): a search still finds them */
+function renderOhFound(list) {
+  const box = $("#bets-oh");
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const st = s => ({pending: "Pendiente", won: "Ganada", lost: "Perdida", void: "Nula", half_won: "½ Ganada", half_lost: "½ Perdida"}[s] || s);
+  box.innerHTML = `<b>También en OddsHub (${list.length})</b>
+    <p class="muted small" style="margin:2px 0 8px">Las de OddsHub se llevan en OddsHub: no salen en la lista ni se exportan, y cuentan en Estadísticas como el tipster OddsHub. Por eso al subirlas te dice que ya estaban.</p>
+    ${list.map(x => `<div class="ohrow"><span class="mono">${esc(shortDate(x.date))}</span> <b>${esc(x.event)}</b> · ${esc(x.selection)}${x.odds ? " @" + esc(String(x.odds)) : ""}${x.units != null ? " · " + esc(String(x.units)) + "u" : ""}${x.book ? " · " + esc(x.book) : ""} · <span class="${x.status === "won" ? "pos" : x.status === "lost" ? "neg" : ""}">${esc(st(x.status))}</span></div>`).join("")}`;
 }
 $("#f-book").addEventListener("change", () => { page = 0; renderBets(); });
 /* order: the menu, or a click on a column (again: the other way) */

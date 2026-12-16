@@ -367,6 +367,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     matched, inserted_from, unreadable = set(), {}, 0
     waiting, known = [], {}                            # drafts read again; tipsters of the bets already saved
     seen_tickets = []                                  # references already handled in this upload
+    oh_dups = 0                                        # of the dups, OddsHub's (kept there, not listed here)
     for i in order:
         b = cleaned[i]
         # A reference is unique: the same one twice in one upload is the same
@@ -393,6 +394,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
                 matched.add(twin["id"])
                 known[twin["tipster_id"]] = known.get(twin["tipster_id"], 0) + 1
                 dups += 1
+                oh_dups += 1
                 continue
         if old:
             matched.add(old["id"])
@@ -408,6 +410,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
                 updated.append((old["id"], old["status"], b["status"]))
             else:
                 dups += 1
+                oh_dups += old["state"] == db.OUTSIDE
             continue
         if since and not (b["placed_at"] or b["event"] or b["ticket_id"]):
             # still collapsed on the page: nothing to tell when or what it was,
@@ -425,7 +428,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     names = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
-            "dups": dups, "failed": failed,
+            "dups": dups, "oh_dups": oh_dups, "failed": failed,
             "history": bool(text and text.strip()) and not images and source != TYPED,
             "since": since, "older": older, "unreadable": unreadable, "waiting": sorted(waiting),
             "ask_hcap": ask_hcap,

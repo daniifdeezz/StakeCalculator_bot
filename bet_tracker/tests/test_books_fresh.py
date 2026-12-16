@@ -50,3 +50,32 @@ def test_web(client):
     r = client.post("/api/books/order", json={"book": "Luckia", "mode": "settled"}, headers=H).json()
     assert r["books"][0]["mode"] == "settled"
     assert client.post("/api/books/order", json={"book": "", "mode": "settled"}, headers=H).status_code == 400
+
+
+def _oh_bet(event, placed, status="lost"):
+    import json
+    i = _bet("Betfair ES", placed, status=status, event=event)
+    db.update_bet(UID, i, state=db.OUTSIDE, selection="Stockport County (W)",
+                  oh=json.dumps({"date": placed, "odds": 2.6, "stake": 2.0, "status": status, "profit": -2.0}))
+    return i
+
+
+def test_search_finds_oddshub_bets(client):
+    """An OddsHub bet is not listed (kept in OddsHub): searching for it said nothing at all."""
+    _oh_bet("Stockport County Lfc vs Loughborough Lightning Women", "2026-12-12 16:18")
+    _bet("Betfair", "2026-12-12 10:00", event="Stockport County vs Other")
+    r = client.get("/api/bets?q=stock").json()
+    assert len(r["bets"]) == 1 and len(r["oddshub"]) == 1
+    x = r["oddshub"][0]
+    assert x["event"].startswith("Stockport") and x["odds"] == 2.6 and x["units"] == 2.0 and x["status"] == "lost"
+    assert client.get("/api/bets").json()["oddshub"] == []                      # only when searching
+    assert client.get("/api/bets?q=stock&sec=p").json()["oddshub"] == []        # pending only: it is settled
+    assert client.get("/api/bets?q=stock&month=2026-11").json()["oddshub"] == []
+
+
+def test_dups_say_oddshub():
+    from app import bot
+    assert bot.dups_note(2) == "2 ya estaban registradas."
+    assert bot.dups_note(1, 1) == ("1 ya estaba registrada. Está en OddsHub: no sale en la lista porque se lleva en "
+                                   "OddsHub, y cuenta en Estadísticas como OddsHub. En la web, búscala en Apuestas.")
+    assert bot.dups_note(3, 2).startswith("3 ya estaban registradas. 2 están en OddsHub: no salen")
