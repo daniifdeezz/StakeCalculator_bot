@@ -248,7 +248,8 @@ async def list_bets(sec: str = "a", month: str = "", tipster: int = 0, q: str = 
         out.append(j)
     # OddsHub's own bets are not listed (they are kept in OddsHub), but a search finds them
     return {"bets": out, "months": months, "sports": sports, "counts": counts,
-            "oddshub": browse.outside(uid, st) if not st["tip"] or _is_oddshub(uid, st["tip"]) else []}
+            "oddshub": browse.outside(uid, st) if not st["tip"] or _is_oddshub(uid, st["tip"]) else [],
+            "oh_unit": bool(stats.oddshub_steps(uid))}
 
 
 def _is_oddshub(uid, tid):

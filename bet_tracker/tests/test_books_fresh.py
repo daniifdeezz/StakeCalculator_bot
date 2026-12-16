@@ -68,7 +68,8 @@ def test_search_finds_oddshub_bets(client):
     assert len(r["bets"]) == 1 and len(r["oddshub"]) == 1
     x = r["oddshub"][0]
     assert x["event"].startswith("Stockport") and x["odds"] == 2.6 and x["units"] == 2.0 and x["status"] == "lost"
-    assert client.get("/api/bets").json()["oddshub"] == []                      # only when searching
+    assert x["profit_u"] == -2.0 and x["stake"] is None                         # no unit value pasted: units only
+    assert len(client.get("/api/bets").json()["oddshub"]) == 1                  # also without a search
     assert client.get("/api/bets?q=stock&sec=p").json()["oddshub"] == []        # pending only: it is settled
     assert client.get("/api/bets?q=stock&month=2026-11").json()["oddshub"] == []
 
@@ -79,3 +80,13 @@ def test_dups_say_oddshub():
     assert bot.dups_note(1, 1) == ("1 ya estaba registrada. Está en OddsHub: no sale en la lista porque se lleva en "
                                    "OddsHub, y cuenta en Estadísticas como OddsHub. En la web, búscala en Apuestas.")
     assert bot.dups_note(3, 2).startswith("3 ya estaban registradas. 2 están en OddsHub: no salen")
+
+
+def test_oddshub_bets_in_euros(client, monkeypatch):
+    from app import stats
+    monkeypatch.setattr(stats, "oddshub_steps", lambda uid: [("2026-01-01", 6.0)])
+    _oh_bet("Stockport County Lfc vs Loughborough Lightning Women", "2026-12-12 16:18")
+    r = client.get("/api/bets").json()
+    assert r["oh_unit"] and r["oddshub"][0]["stake"] == 12.0 and r["oddshub"][0]["profit"] == -12.0
+    other = db.add_tipster(UID, "Gamester")
+    assert client.get("/api/bets?tipster=%d" % other).json()["oddshub"] == []   # another tipster: none of OddsHub's

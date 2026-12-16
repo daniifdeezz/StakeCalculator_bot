@@ -208,8 +208,26 @@ th[data-sort].on { color: var(--ink); text-decoration: underline; text-underline
 .fb.old, .fpill.old { --fc: var(--neg); }
 .fb.none, .fpill.none { --fc: var(--muted); }
 .ohfound { margin-top: 12px; font-size: 13.5px; }
-.ohfound .ohrow { padding: 4px 0; border-top: 1px solid var(--grid); overflow-wrap: anywhere; }
-.ohfound .mono { font-family: var(--mono); color: var(--muted); }
+.ohtable { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.ohtable th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.ohtable td { padding: 7px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+.ohtable .num { text-align: right; white-space: nowrap; }
+.ohtable .mono { font-family: var(--mono); }
+.ohtable td.mono:first-child { color: var(--muted); white-space: nowrap; }
+@media (max-width: 640px) {
+  .ohtable thead { display: none; }
+  .ohtable, .ohtable tbody { display: block; width: 100%; }
+  .ohtable tr { padding-left: 10px !important; padding-right: 10px !important; }
+  .ohtable tr:last-child { border-bottom: 0; }
+  .ohtable tr { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-areas: "date date state" "bet bet bet" "odds stake profit";
+    gap: 3px 8px; padding: 9px 0; border-bottom: 1px solid var(--grid); }
+  .ohtable td { border: 0; padding: 0; }
+  .ohtable td:nth-child(1) { grid-area: date; } .ohtable td:nth-child(2) { grid-area: bet; overflow-wrap: anywhere; min-width: 0; }
+  .ohtable td:nth-child(2) * { white-space: normal; }
+  .ohtable td:nth-child(3) { display: none; } .ohtable td:nth-child(4) { grid-area: odds; text-align: left; }
+  .ohtable td:nth-child(5) { grid-area: stake; text-align: center; } .ohtable td:nth-child(6) { grid-area: state; text-align: right; }
+  .ohtable td:nth-child(7) { grid-area: profit; }
+}
 .freshstrip { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .fpill { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 3px 9px;
   border-radius: var(--r-btn); background: var(--surface-2); }
@@ -808,7 +826,12 @@ td.betcell { white-space: normal; min-width: 240px; }
     <div id="bets-msg"></div>
     <div class="tablewrap"><table id="bets" class="cards"></table></div>
     <div class="pager" id="pager"></div>
-    <div class="card ohfound" id="bets-oh" hidden></div>
+    <details class="card fold ohfound" id="bets-oh" hidden>
+      <summary id="bets-oh-sum">Apuestas de OddsHub</summary>
+      <p class="muted small" style="margin:4px 0 8px">Se llevan en OddsHub: aquí no se editan, unen ni exportan, y cuentan en Estadísticas como el tipster OddsHub. Por eso al subirlas te dice que ya estaban. Siguen los filtros de arriba.</p>
+      <div class="tablewrap"><table class="ohtable" id="bets-oh-table"></table></div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="bets-oh-more" hidden>Ver más</button></div>
+    </details>
     <div class="dock idle" id="bets-dock"><div class="dock-in">
       <b id="bets-count"></b>
       <span class="sep"></span>
@@ -1914,25 +1937,51 @@ async function loadBets() {
   fm.innerHTML = `<option value="">Todos los meses</option>` + r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
   fm.value = cur;
   const fb = $("#f-book"), curB = fb.value;
-  const books = [...new Set(bets.map(b => b.bookmaker).filter(Boolean))].sort();
+  const books = [...new Set([...bets.map(b => b.bookmaker), ...(r.oddshub || []).map(x => x.book)].filter(Boolean))].sort();
   fb.innerHTML = `<option value="">Todas las casas</option>` + books.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("")
     + (books.length && bets.some(b => !b.bookmaker) ? `<option value="-">Sin casa</option>` : "");
   fb.value = [...fb.options].some(o => o.value === curB) ? curB : "";
   fb.hidden = !books.length;
   renderBets();
-  renderOhFound(r.oddshub || []);
+  renderOh2(r.oddshub || [], r.oh_unit);
 }
-/* OddsHub's bets are kept in OddsHub (not in the list): a search still finds them */
-function renderOhFound(list) {
+/* OddsHub's bets are kept in OddsHub (not in the list): shown apart, with the same filters */
+let ohRaw = [], ohList = [], ohShown = 0, ohUnit = false;
+const OH_PAGE = 30;
+function renderOh2(list, unit) {
+  ohRaw = list;
+  ohList = $("#f-book").value ? list.filter(x => ($("#f-book").value === "-" ? !x.book : x.book === $("#f-book").value)) : list;
+  ohUnit = unit; ohShown = 0;
   const box = $("#bets-oh");
-  box.hidden = !list.length;
-  if (!list.length) return;
-  const st = s => ({pending: "Pendiente", won: "Ganada", lost: "Perdida", void: "Nula", half_won: "½ Ganada", half_lost: "½ Perdida"}[s] || s);
-  box.innerHTML = `<b>También en OddsHub (${list.length})</b>
-    <p class="muted small" style="margin:2px 0 8px">Las de OddsHub se llevan en OddsHub: no salen en la lista ni se exportan, y cuentan en Estadísticas como el tipster OddsHub. Por eso al subirlas te dice que ya estaban.</p>
-    ${list.map(x => `<div class="ohrow"><span class="mono">${esc(shortDate(x.date))}</span> <b>${esc(x.event)}</b> · ${esc(x.selection)}${x.odds ? " @" + esc(String(x.odds)) : ""}${x.units != null ? " · " + esc(String(x.units)) + "u" : ""}${x.book ? " · " + esc(x.book) : ""} · <span class="${x.status === "won" ? "pos" : x.status === "lost" ? "neg" : ""}">${esc(st(x.status))}</span></div>`).join("")}`;
+  box.hidden = !ohList.length;
+  if (!ohList.length) return;
+  const settled = ohList.filter(x => x.status !== "pending");
+  const tot = settled.reduce((a, x) => a + ((unit ? x.profit : x.profit_u) || 0), 0);
+  $("#bets-oh-sum").innerHTML = `Apuestas de OddsHub <span class="muted">(${ohList.length})</span>`
+    + (settled.length ? ` · <span class="${cls(tot)}">${unit ? signed(tot) : (tot > 0 ? "+" : "") + nf.format(tot) + "u"}</span>` : "");
+  if ($("#f-q").value.trim() || $("#f-tip").selectedOptions[0]?.textContent.toLowerCase() === "oddshub") box.open = true;
+  $("#bets-oh-table").innerHTML = `<thead><tr><th>Fecha</th><th>Apuesta</th><th>Casa</th><th class="num">Cuota</th><th class="num">Stake</th><th>Estado</th><th class="num">Beneficio</th></tr></thead><tbody></tbody>`;
+  moreOh();
 }
-$("#f-book").addEventListener("change", () => { page = 0; renderBets(); });
+function moreOh() {
+  const st = s => ({pending: "Pendiente", won: "Ganada", lost: "Perdida", void: "Nula", half_won: "½ Ganada", half_lost: "½ Perdida"}[s] || s);
+  const part = ohList.slice(ohShown, ohShown + OH_PAGE);
+  ohShown += part.length;
+  $("#bets-oh-table tbody").insertAdjacentHTML("beforeend", part.map(x => {
+    const stake = ohUnit && x.stake != null ? money(x.stake) : x.units != null ? nf.format(x.units) + "u" : "";
+    const pr = x.status === "pending" ? "" : ohUnit ? (x.profit != null ? signed(x.profit) : "") : (x.profit_u != null ? (x.profit_u > 0 ? "+" : "") + nf.format(x.profit_u) + "u" : "");
+    const v = ohUnit ? x.profit : x.profit_u;
+    return `<tr><td class="mono">${esc(shortDate(x.date))}</td>
+      <td><b>${esc(x.event)}</b><div class="muted small">${esc(x.selection)}${x.ev != null ? " · EV " + esc(String(x.ev)) + "%" : ""}</div></td>
+      <td>${esc(x.book)}</td><td class="num mono">${x.odds ? esc(String(x.odds)) : ""}</td><td class="num mono">${esc(stake)}</td>
+      <td class="${x.status === "won" ? "pos" : x.status === "lost" ? "neg" : ""}">${esc(st(x.status))}</td>
+      <td class="num mono ${cls(v || 0)}">${esc(pr)}</td></tr>`;
+  }).join(""));
+  $("#bets-oh-more").hidden = ohShown >= ohList.length;
+  $("#bets-oh-more").textContent = `Ver más (${ohList.length - ohShown})`;
+}
+$("#bets-oh-more").addEventListener("click", moreOh);
+$("#f-book").addEventListener("change", () => { page = 0; renderBets(); renderOh2(ohRaw, ohUnit); });
 /* order: the menu, or a click on a column (again: the other way) */
 try { const o = localStorage.getItem("bt-sort"); if (o && [...$("#f-sort").options].some(x => x.value === o)) $("#f-sort").value = o; } catch (_) {}
 $("#f-sort").addEventListener("change", () => {

@@ -265,6 +265,10 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
   lado, línea, casa, cuota (±5 %) y hora (±12 h), no por el importe. Da igual
   si mandas antes el CSV o el historial. Las que ya
   estaban guardadas como OddsHub pasan solas a este estado.
+  En la web, la pestaña **Apuestas** las enseña aparte, debajo de la lista, en
+  «Apuestas de OddsHub (N) · total»: solo lectura, siguen los filtros (mes,
+  sección, deporte, casa, búsqueda) y salen en euros si has pegado el historial
+  de unidades. Se abre sola al buscar o al filtrar por el tipster OddsHub.
 - **Nombres de equipos distintos** («Spar Uni Girona (F)» en Winamax, «Uni
   Girona Cb» en OddsHub). Una marca de femenino que solo pone uno de los dos
   no cuenta como otro equipo (los filiales, «B», «Jong», sí). Si aun así todo

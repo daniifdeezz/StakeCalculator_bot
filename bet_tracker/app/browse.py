@@ -60,17 +60,20 @@ def filtered(user_id, st):
     return bets
 
 
-def outside(user_id, st, limit=50):
-    """OddsHub's bets (kept in OddsHub, only remembered here: db.OUTSIDE) that
-    a search finds: they are not in the list, but you look for them there.
-    Only with a search; the other filters as for the list."""
-    if not st.get("q"):
-        return []
+def outside(user_id, st):
+    """OddsHub's bets (kept in OddsHub, only remembered here: db.OUTSIDE), with
+    the list's filters (state, month, sport, search), newest first. Not in the
+    list itself (they are not edited, exported or grouped here): shown apart.
+    Stake and profit in units (the export's) and, with the unit's history
+    pasted from the extension, in euros."""
     import json
-    words = norm_text(st["q"]).split()
+    from .stats import oddshub_steps
+    from .unit_table import unit_at
+    words = norm_text(st["q"]).split() if st.get("q") else []
+    steps = oddshub_steps(user_id)
     out = []
     for b in db.bets_where(user_id, "state=?", (db.OUTSIDE,)):
-        if not _matches(b, words):
+        if words and not _matches(b, words):
             continue
         try:
             oh = json.loads(b.get("oh") or "{}")
@@ -84,11 +87,16 @@ def outside(user_id, st, limit=50):
             continue
         if st.get("sport") and b.get("sport") != st["sport"]:
             continue
+        k = unit_at(steps, when) if steps else None
+        units, profit = oh.get("stake"), oh.get("profit")
         out.append({"id": b["id"], "date": when, "event": b.get("event") or "", "selection": b.get("selection") or "",
-                    "odds": oh.get("odds") or b.get("odds"), "units": oh.get("stake"), "status": status,
-                    "profit": oh.get("profit"), "book": b.get("bookmaker") or "", "ticket": b.get("ticket_id") or ""})
+                    "sport": b.get("sport") or "", "odds": oh.get("odds") or b.get("odds"), "units": units,
+                    "status": status, "profit_u": profit, "book": b.get("bookmaker") or "",
+                    "ev": oh.get("ev"), "clv": b.get("clv"),
+                    "stake": round(units * k, 2) if k and units is not None else None,
+                    "profit": round(profit * k, 2) if k and profit is not None else None})
     out.sort(key=lambda x: (x["date"], x["id"]), reverse=True)
-    return out[:limit]
+    return out
 
 
 def _matches(b, words):
