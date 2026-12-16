@@ -643,6 +643,18 @@
     const list = (splitPlaced[splitKey(p)] || []).filter((x) => x.book !== bookie.name && Date.now() - x.ts < 6 * 3600 * 1000);
     return { units: list.reduce((a, x) => a + x.units, 0), books: list.map((x) => x.book) };
   }
+  // «No la metí»: what was noted at the other casas for this bet is forgotten.
+  function forgetSplit(p) {
+    const key = splitKey(p);
+    try {
+      chrome.storage.local.get('splitPlaced', (o) => {
+        const all = o.splitPlaced || {};
+        const list = (all[key] || []).filter((x) => x.book === bookie.name);
+        if (list.length) all[key] = list; else delete all[key];
+        chrome.storage.local.set({ splitPlaced: all });   // the storage listener redraws the card
+      });
+    } catch (e) { /* orphaned */ }
+  }
   // "12" for whole euros, else "12,3" / "12.3" (the casa's decimal separator).
   const eurosText = (e) => Number.isInteger(e) ? String(e) : e.toFixed(1).replace('.', bookie.decimal || ',');
   function computeStake(odds) {
@@ -653,8 +665,13 @@
     // Below the minimum EV there is no bet (0 units: nothing is copied).
     let units = ev > 0 && ev >= evMin - 1e-9 ? (kellyUnits * Math.min(ev, evCap)) / (odds - 1) : 0;
     units = Math.min(units, plan.maxUnits);
+    // What was put on it at another casa comes off; never all of it: the
+    // card never stops you (it may not have gone in), it only says so.
     const done = pending.bet ? placedElsewhere(pending) : { units: 0, books: [] };
-    if (done.units > 0) units = Math.max(0, units - done.units);
+    const full = parseFloat(units.toFixed(2));
+    const rest = Math.max(0, units - done.units);
+    const covered = done.units > 0 && full > 0 && rest < 0.005;
+    if (done.units > 0 && !covered) units = rest;
     units = parseFloat(units.toFixed(2));
     // Unit value: OddsHub's "1 unit is worth", else the popup's (fallback).
     const uv = plan.unitValue > 0 ? plan.unitValue : cfg.unitValue;
@@ -670,7 +687,7 @@
     }
     // Text to paste in the stake field.
     const copyText = euros == null ? null : eurosText(euros);
-    return { ev, units, euros, copyText, belowMin: ev > 0 && ev < evMin - 1e-9, done };
+    return { ev, units, euros, copyText, belowMin: ev > 0 && ev < evMin - 1e-9, done, covered, full };
   }
 
   // ---------- cash balance shown by the bookmaker ----------
@@ -1233,6 +1250,8 @@
     .res { font-size: 13px; }
     .res b { font-size: 15px; color: #3ec5e0; }
     .res.no b { color: #ff6b6b; }
+    .res .split { font-size: 11px; color: #f0b840; margin-top: 3px; }
+    .res .split .forget { all: unset; cursor: pointer; text-decoration: underline; color: #3ec5e0; }
     .hint { font-size: 11px; color: #7d8691; }
     .src { font-size: 11px; color: #9aa3ad; margin-top: -2px; }
     .src.ok { color: #3ecf8e; }
@@ -1470,12 +1489,6 @@
       return;
     }
     const s = computeStake(odds);
-    if (!(s.units > 0) && s.done && s.done.units > 0 && s.ev > 0) {
-      o.el.res.classList.add('no');
-      o.el.res.textContent = 'Ya tienes ' + fmtN(s.done.units) + 'u en ' + s.done.books.join(' y ') + ': no hace falta más';
-      o.el.copy.setAttribute('disabled', '');
-      return;
-    }
     if (!(s.units > 0)) {
       o.el.res.classList.add('no');
       o.el.res.innerHTML = s.belowMin
@@ -1486,8 +1499,23 @@
     }
     o.el.res.innerHTML = '→ <b></b> <span></span>';
     o.el.res.querySelector('b').textContent = fmtN(s.units) + 'u' + moneyText(s);
-    o.el.res.querySelector('span').textContent = '(EV ' + (s.ev >= 0 ? '+' : '') + fmtN(s.ev * 100, 1) + '%)' +
-      (s.done && s.done.units > 0 ? ' · ya tienes ' + fmtN(s.done.units) + 'u en ' + s.done.books.join(' y ') + ': esto es lo que falta' : '');
+    o.el.res.querySelector('span').textContent = '(EV ' + (s.ev >= 0 ? '+' : '') + fmtN(s.ev * 100, 1) + '%)';
+    if (s.done && s.done.units > 0) {
+      // only a note, never a block: what you have elsewhere, and a way to forget it
+      const where = fmtN(s.done.units) + 'u en ' + s.done.books.join(' y ');
+      const n = document.createElement('div');
+      n.className = 'split';
+      n.textContent = s.covered
+        ? 'Tienes ' + where + ' (ya cubre el stake). Si no llegaste a meterla, este es el stake entero. '
+        : 'Tienes ' + where + ': esto es lo que falta. ';
+      const forget = document.createElement('button');
+      forget.className = 'forget';
+      forget.textContent = 'No la metí';
+      forget.title = 'Olvida lo apuntado en ' + s.done.books.join(' y ') + ' para esta apuesta: vuelve el stake entero';
+      forget.addEventListener('click', () => forgetSplit(pending));
+      n.appendChild(forget);
+      o.el.res.appendChild(n);
+    }
     o.copyText = s.copyText;
     if (o.copyText) o.el.copy.removeAttribute('disabled'); else o.el.copy.setAttribute('disabled', '');
     copyLine(odds, s);

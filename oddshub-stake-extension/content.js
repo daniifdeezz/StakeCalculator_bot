@@ -885,7 +885,11 @@
     if (bet != null || r.units > 0) {
       const units = bet != null && unitValue() > 0 ? bet / unitValue() : r.units;
       const v = unitsText(units);
-      rememberSplit(r, units);
+      // Filling Track is not betting: what goes on this bet at this casa
+      // counts for the next casa only once placed (its receipt was read) or
+      // Track is saved. Else (odds dropped, not placed) nothing is noted.
+      if (r.placed) rememberSplit(r, units);
+      else trackSplit = { r, ts: Date.now() };
       const sr = stakeRec(input);
       sr.user = v; // the amount really bet: never resized
       sr.ours = null;
@@ -900,6 +904,26 @@
   // Units for a money amount: 4 decimals, so 10 € at 6 €/u is 1.6667u and
   // OddsHub shows 10,00 € (with 2 decimals, 1.67u, it showed 10,02 €).
   function unitsText(units) { return String(parseFloat(units.toFixed(4))); }
+
+  // Track filled from a casa's slip, waiting to be saved: saving it is what
+  // says the bet went in at that casa (with the stake Track has then).
+  let trackSplit = null;
+  function trackSaved(target) {
+    if (!trackSplit || Date.now() - trackSplit.ts > 30 * 60 * 1000) return;
+    const stake = document.getElementById('track-stake');
+    const box = stake && (stake.closest('[role=dialog]') || stake.closest('form'));
+    if (!box || !box.contains(target)) return;
+    const units = parseNum(stake.value);
+    if (units > 0) rememberSplit(trackSplit.r, units);
+    trackSplit = null;
+  }
+  document.addEventListener('submit', (e) => trackSaved(e.target), true);
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('button');
+    if (!b || b.disabled) return;
+    const label = ((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).trim();
+    if (b.form && b.type === 'submit' ? !/cancel|close|cerrar/i.test(label) : /^(track|save|add|confirm|guardar|añadir)\b/i.test(label)) trackSaved(b);
+  }, true);
 
   // A bet split between casas: what was put at each casa on this bet (match
   // and selection), so the next casa's card asks only for the rest.

@@ -112,10 +112,13 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
   realizada con éxito»): la cuota y la cantidad apostada que salen ahí son las
   que pasan a OddsHub («✓ Apuesta hecha: 14 € a 2.3»), aunque escribieras el
   importe y apostaras tan rápido que la tarjeta no llegara a leerlo.
-- **Una apuesta repartida entre casas:** lo que ya pusiste en una casa (lo que
-  se rellenó en su Track en las últimas 6 horas) se resta en la siguiente: la
-  tarjeta dice «ya tienes 0,5u en Retabet: esto es lo que falta» y copia solo
-  el resto. Cada parte queda en OddsHub como un Track de su casa, con su cuota.
+- **Una apuesta repartida entre casas:** lo que ya pusiste en una casa (con su
+  justificante leído o su Track guardado, en las últimas 6 horas; rellenar el
+  Track sin guardarlo no cuenta) se resta en la siguiente: la tarjeta dice
+  «tienes 0,5u en Retabet: esto es lo que falta» y copia solo el resto. Nunca
+  bloquea: si lo de la otra casa ya cubre el stake, te da el stake entero
+  igualmente, y «No la metí» olvida lo apuntado. Cada parte queda en OddsHub
+  como un Track de su casa, con su cuota.
 
 Funciona en las casas españolas habituales (Winamax, PAF, Betsson, Codere,
 888, LeoVegas, DAZN Bet, Speedybet…). La tarjeta va en un contenedor aislado y
