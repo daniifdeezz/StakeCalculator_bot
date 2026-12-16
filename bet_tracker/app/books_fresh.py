@@ -24,7 +24,7 @@ from .betlogic import bet_book, canonical_book
 from .config import now_local
 
 # How each casa's history is ordered (the user can switch it in the web).
-SETTLED_FIRST = {"betfair"}
+SETTLED_FIRST = {"betfair", "888sport"}   # 888: its «Asentadas» page
 SETTING = "book_order"
 
 
