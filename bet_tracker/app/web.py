@@ -5,6 +5,7 @@ a signed session cookie for 30 days. No passwords, nothing to configure: the
 signing key is derived from BOT_TOKEN unless WEB_SECRET is set."""
 
 import base64
+import json
 import hashlib
 import hmac
 import io
@@ -12,6 +13,8 @@ import os
 import secrets
 import time
 import zipfile
+
+from datetime import timedelta
 
 from urllib.parse import quote
 
@@ -779,6 +782,49 @@ async def get_stats(tipster: int = 0, month: str = "", sport: str = "", uid: int
     rep = stats.report(uid, tipster or None, month or None, sport or None)
     rep["months"] = [dict(month=m, **s) for m, s in rep["months"].items()]
     return rep
+
+
+# ── widget del iPhone: solo totales, sin login ──────────────────────────
+# Público a propósito (el widget no puede iniciar sesión). No devuelve
+# apuestas, tipsters ni casas: solo beneficio, yield y la curva resumida.
+
+def _widget_user():
+    env = os.environ.get("WIDGET_USER", "").strip()
+    if env.isdigit():
+        return int(env)
+    return next(iter(ALLOWED_USERS)) if len(ALLOWED_USERS) == 1 else None
+
+
+@router.get("/api/widget")
+async def widget_summary():
+    uid = _widget_user()
+    if uid is None:
+        raise HTTPException(404, "Define WIDGET_USER en Railway.")
+    settled, pending = stats.units(uid)
+    now = now_local()
+    today, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
+    since = (now - timedelta(days=30)).strftime("%Y-%m-%d")
+
+    def short(us):
+        s = stats.summarize(us)
+        return {"profit": s["profit"], "yield": s["yield"], "n": s["n"], "staked": s["staked"]}
+
+    pts = [p for _, p in stats.curve(settled)]
+    step = max(1, -(-len(pts) // 60))           # 60 puntos como mucho
+    curve = pts[::step] + ([pts[-1]] if pts and (len(pts) - 1) % step else [])
+    months = [{"month": m, "profit": s["profit"], "n": s["n"]}
+              for m, s in list(stats.monthly(settled).items())[-6:]]
+    return Response(content=json.dumps({
+        "at": now.isoformat(timespec="seconds"),
+        "total": short(settled),
+        "last30": short([u for u in settled if u["date"] >= since]),
+        "month": short([u for u in settled if u["date"].startswith(month)]),
+        "today": short([u for u in settled if u["date"].startswith(today)]),
+        "pending": len(pending),
+        "at_risk": round(sum(u["stake"] for u in pending), 2),
+        "curve": curve,
+        "months": months,
+    }), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/export/status")

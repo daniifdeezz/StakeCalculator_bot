@@ -274,3 +274,20 @@ def test_unit_table_pasted_in_the_web(client):
     assert unit_table.load(UID) == [("2026-11-10 00:00", 5.0)]
     r = client.post("/api/import", data={"text": "BETTRACKER_UNIDAD\nmal\n", "note": ""}, headers=H)
     assert r.status_code == 400 and "no he guardado nada" in r.json()["detail"]
+
+
+def test_widget_summary_is_public_and_small(fresh_db, monkeypatch):
+    monkeypatch.setattr(web, "ALLOWED_USERS", {UID})
+    settled = [{"tipster_id": 1, "date": "2026-01-0%d 10:00" % (i % 9 + 1), "odds": 2.0, "stake": 10.0,
+                "profit": 10.0 if i % 2 else -10.0, "label": "x"} for i in range(150)]
+    monkeypatch.setattr(stats, "units", lambda uid: (settled, [{"stake": 5.0}]))
+    app = FastAPI()
+    app.include_router(web.router)
+    r = TestClient(app).get("/api/widget")                 # no cookie at all
+    assert r.status_code == 200
+    d = r.json()
+    assert set(d) == {"at", "total", "last30", "month", "today", "pending", "at_risk", "curve", "months"}
+    assert d["total"]["n"] == 150 and d["pending"] == 1 and d["at_risk"] == 5.0
+    assert len(d["curve"]) <= 61 and d["curve"][-1] == 0.0
+    monkeypatch.setattr(web, "ALLOWED_USERS", {1, 2})
+    assert TestClient(app).get("/api/widget").status_code == 404
