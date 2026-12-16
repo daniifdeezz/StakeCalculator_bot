@@ -12,6 +12,7 @@ from telegram.ext import ContextTypes
 
 from . import db, service
 from .betlogic import MONEY_EPS, norm_text, realized_profit
+from .books_fresh import book_name
 from .ui import RESULT_CODES, esc, fmt_bet, fmt_cluster, money
 
 PAGE_SIZE = 8
@@ -92,6 +93,7 @@ def outside(user_id, st):
         out.append({"id": b["id"], "date": when, "event": b.get("event") or "", "selection": b.get("selection") or "",
                     "sport": b.get("sport") or "", "odds": oh.get("odds") or b.get("odds"), "units": units,
                     "status": status, "profit_u": profit, "book": b.get("bookmaker") or "",
+                    "casa": book_name(b.get("bookmaker")) or "",
                     "ev": oh.get("ev"), "clv": b.get("clv"),
                     "stake": round(units * k, 2) if k and units is not None else None,
                     "profit": round(profit * k, 2) if k and profit is not None else None})

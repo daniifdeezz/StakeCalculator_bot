@@ -90,3 +90,14 @@ def test_oddshub_bets_in_euros(client, monkeypatch):
     assert r["oh_unit"] and r["oddshub"][0]["stake"] == 12.0 and r["oddshub"][0]["profit"] == -12.0
     other = db.add_tipster(UID, "Gamester")
     assert client.get("/api/bets?tipster=%d" % other).json()["oddshub"] == []   # another tipster: none of OddsHub's
+
+
+def test_casa_filter_groups_spellings(client):
+    """The casa filter showed «Versus» and missed the bet saved as «Versus ES»."""
+    _bet("Versus ES", "2026-12-16 11:34", event="Life FC SihanoukVille vs Kirivong Soksen Chey")
+    _bet("versus", "2026-12-15 11:34", event="Life FC vs Other")
+    _bet("Winamax", "2026-12-06 11:51", event="FC Svay Rieng vs Life FC")
+    _oh_bet("Life FC vs Third", "2026-12-10 10:00")
+    r = client.get("/api/bets?q=life").json()
+    assert sorted(b["casa"] for b in r["bets"]) == ["Versus", "Versus", "Winamax"]
+    assert r["oddshub"][0]["casa"] == "Betfair"

@@ -198,6 +198,8 @@ def bet_json(b, tips, groups):
         "event": b.get("event") or "", "selection": b.get("selection") or "",
         "market_raw": b.get("market_raw") or "", "competition": b.get("competition") or "",
         "sport": b.get("sport") or "Football", "bookmaker": b.get("bookmaker") or "",
+        # the casa for the filter: "Versus ES", "versus" -> "Versus"
+        "casa": browse.book_name(b.get("bookmaker")) or "",
         "closing_odds": b.get("closing_odds"), "clv": b.get("clv"),
         "odds": b.get("odds"), "stake": b.get("stake"), "status": b["status"],
         "payout": b.get("payout"), "profit": realized_profit(b),
@@ -298,6 +300,7 @@ def group_json(legs, g, tips, uid, cache):
         "kind": "group", "id": first["id"], "group": first["group"], "legs": rows,
         "date": min(r["date"] for r in rows), "event": first["event"], "selection": g["label"],
         "sport": first["sport"], "bookmaker": books[0] if len(books) == 1 else " + ".join(books),
+        "casa": " + ".join(dict.fromkeys(r["casa"] for r in rows if r["casa"])),
         "odds": g["odds"], "stake": round(sum(r["stake"] or 0 for r in rows), 2),
         "status": status, "profit": profit,
         "is_freebet": all(r["is_freebet"] for r in rows),

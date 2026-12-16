@@ -1937,9 +1937,14 @@ async function loadBets() {
   fm.innerHTML = `<option value="">Todos los meses</option>` + r.months.map(m => `<option value="${m}">${monthName(m)}</option>`).join("");
   fm.value = cur;
   const fb = $("#f-book"), curB = fb.value;
-  const books = [...new Set([...bets.map(b => b.bookmaker), ...(r.oddshub || []).map(x => x.book)].filter(Boolean))].sort();
+  // one entry per casa: "Versus", "Versus ES" and "versus" are the same one
+  // and a joined bet ("Betfair + Versus") is under each of its casas
+  const seen = new Map();
+  [...bets.map(b => b.casa), ...(r.oddshub || []).map(x => x.casa)].filter(Boolean)
+    .flatMap(c => c.split(" + ")).forEach(c => { if (!seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c); });
+  const books = [...seen.values()].sort((a, b) => a.localeCompare(b, "es"));
   fb.innerHTML = `<option value="">Todas las casas</option>` + books.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("")
-    + (books.length && bets.some(b => !b.bookmaker) ? `<option value="-">Sin casa</option>` : "");
+    + (books.length && bets.some(b => !b.casa) ? `<option value="-">Sin casa</option>` : "");
   fb.value = [...fb.options].some(o => o.value === curB) ? curB : "";
   fb.hidden = !books.length;
   renderBets();
@@ -1950,7 +1955,7 @@ let ohRaw = [], ohList = [], ohShown = 0, ohUnit = false;
 const OH_PAGE = 30;
 function renderOh2(list, unit) {
   ohRaw = list;
-  ohList = $("#f-book").value ? list.filter(x => ($("#f-book").value === "-" ? !x.book : x.book === $("#f-book").value)) : list;
+  ohList = $("#f-book").value ? list.filter(x => inCasa(x, $("#f-book").value)) : list;
   ohUnit = unit; ohShown = 0;
   const box = $("#bets-oh");
   box.hidden = !ohList.length;
@@ -2020,9 +2025,14 @@ function whyLine(b) {
   if (w.kind === "pick" && w.channel) h += `<br><span class="muted">${esc(w.channel)}</span>`;
   return infoBtn(h, w.kind === "other" || !!w.worse_odds);
 }
+/* the casa filter: "-" = without casa; a joined bet counts in each of its casas */
+function inCasa(b, book) {
+  if (book === "-") return !b.casa;
+  return (b.casa || "").toLowerCase().split(" + ").includes(book.toLowerCase());
+}
 function renderBets() {
   const book = $("#f-book").value, whyF = $("#f-why").value;
-  const byBook = !book ? bets : bets.filter(b => book === "-" ? !b.bookmaker : b.bookmaker === book);
+  const byBook = !book ? bets : bets.filter(b => inCasa(b, book));
   const list = sortBets(!whyF ? byBook : byBook.filter(b => whyF === "warn" ? needsLook(b) : whyF === "pick" ? b.why?.kind === "pick" : b.why?.kind === "manual"));
   const nPick = byBook.filter(b => b.why?.kind === "pick").length, nHand = byBook.filter(b => b.why?.kind === "manual").length, nWarn = byBook.filter(needsLook).length;
   const settled = list.filter(b => b.status !== "pending");

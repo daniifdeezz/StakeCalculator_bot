@@ -26,12 +26,15 @@ from .config import now_local
 # How each casa's history is ordered (the user can switch it in the web).
 SETTLED_FIRST = {"betfair", "888sport"}   # 888: its «Asentadas» page
 SETTING = "book_order"
+# How a casa is written where it is listed ("Paf" is how the bot names it).
+SHOWN = {"paf": "PAF"}
 
 
 def book_name(name):
     """'PokerStars ES' -> 'PokerStars', 'Betfair Sportsbook' -> 'Betfair'."""
     n = re.sub(r"\s+es$", "", " ".join((name or "").split()), flags=re.I)
-    return canonical_book(n) if n else None
+    n = canonical_book(n) if n else None
+    return SHOWN.get(n.lower(), n) if n else None
 
 
 def orders(user_id):
