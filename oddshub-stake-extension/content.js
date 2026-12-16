@@ -666,7 +666,7 @@
   // ---------- bookmaker link → odds read on the bookmaker → Track bet ----------
 
   // Bookmakers whose bet slip the extension reads (bookie.js).
-  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas)\.(es|com)$/i };
+  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i };
   const READING_MAX_AGE = 30 * 60 * 1000;
   let lastReading = null;   // { bookie, odds, fair, units, euros, ts }
   let appliedReading = '';  // a reading fills Track bet only once (re-sends included)
@@ -749,7 +749,8 @@
       const r = rowContext(el);
       price = r ? r.odds : NaN;
     }
-    const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/);
+    // ".../12345678/" or 888's ".../avila-contra-real-madrid-e-8762105/"
+    const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/) || (el.getAttribute('href') || '').match(/-e-(\d{5,})\/?(?:[?#]|$)/);
     const info = betInfo(el);
     // Betfair ES (links to its home page) and Luckia (its betting page has no
     // per-event links): copy a bit of a team's name to paste into the search.

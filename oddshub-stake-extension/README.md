@@ -79,7 +79,7 @@ lo resume en naranja: `4 a 6€/u · 2 a 7€/u`.
 Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página
 de la casa aparece una tarjeta con la apuesta (selección, mercado y partido),
 la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
-- Lee la cuota: del boleto en Retabet, PokerStars, Betfair, Luckia, Winamax y PAF, y de la
+- Lee la cuota: del boleto en Retabet, PokerStars, Betfair, Luckia, Winamax, PAF y 888sport, y de la
   página en las demás casas (compruébala). Si no puede, usa la de OddsHub y
   dice por qué (boleto vacío, la selección ya estaba, otra apuesta…). Puedes
   escribir la que ves.
@@ -363,6 +363,16 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
 **Ir** te vuelve a llevar al mercado.
 
 ## Retabet, PokerStars, Betfair, Luckia, Winamax y PAF: cuota real y stake al portapapeles
+- **888sport (1.73.0):** lee la cuota de la selección marcada en la página
+  del partido (el botón que 888 deja resaltado mientras está en el boleto),
+  con el número del evento del enlace (`…-e-8762105/`) para no confundirla con
+  otra. Los enlaces de OddsHub que abren el partido ya no copian los nombres
+  de los equipos. Aún no lee el importe escrito ni el justificante: falta ver
+  el boleto de 888 con «Copiar boleto (diagnóstico)».
+- **Diagnóstico más útil (1.73.0):** cada caja tiene su propio límite de
+  líneas, el boleto sale primero y las listas largas de mercados se resumen en
+  una línea (dejando la selección marcada). Antes la página de mercados de 888
+  se comía todo y el boleto no llegaba a copiarse.
 - **Lectura al momento en todas las casas (1.71.1):** si el boleto está vacío
   al abrir el enlace (sigue vacío en dos vistazos, o a los 2 s), lo que añades
   se lee al momento. Antes la extensión pasaba hasta 7 s «mirando qué había» y,

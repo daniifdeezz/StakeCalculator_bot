@@ -1,4 +1,4 @@
-// Runs on the bookmakers (Retabet, PokerStars, Betfair, Luckia). Only READS the page: when you arrive from
+// Runs on the bookmakers (Retabet, PokerStars, Betfair, Luckia, Winamax, PAF, 888sport). Only READS the page: when you arrive from
 // an OddsHub link, it finds the odds in the bet slip, works out the stake and
 // hands it to the extension, which copies the amount to the clipboard and
 // fills OddsHub's Track bet. It never types, clicks or changes anything here.
@@ -362,6 +362,40 @@
     return sels;
   }
 
+  // 888sport (Spectate; real markup of the event page):
+  //   div#PreplayEvent[data-event-id="8762105"]
+  //     div.PreplayMarkets[data-market-id][data-event-id]
+  //       .PreplayMarkets__heading > span "Ganador del partido"
+  //       li > span.selection_name "Avila"
+  //            div.bet-button-new.bet-button-new--selected[data-test-id="selection;selected"] "29.00"
+  //   span[data-test-id="breadcrumb;L5"] "Avila contra Real Madrid"
+  // The pressed button is the pick in the slip (888 marks it while it is
+  // there), with the live price. The slip itself was not seen yet.
+  const SEL888 = '.bet-button-new--selected, [data-test-id="selection;selected"]';
+  function sport888Selections() {
+    const sels = [];
+    const crumb = document.querySelector('[data-test-id="breadcrumb;L5"]');
+    const teams = [...document.querySelectorAll('.PreplayScoreboard__team-name-text, [class*="Scoreboard__team-name-text"]')]
+      .map((t) => t.textContent.trim()).filter(Boolean);
+    const match = (crumb ? crumb.textContent.trim().replace(/\s+contra\s+/i, ' - ') : '') || teams.slice(0, 2).join(' - ');
+    for (const btn of document.querySelectorAll(SEL888)) {
+      if (!visible(btn)) continue;
+      const m = (btn.textContent || '').match(/\d{1,4}[.,]\d{1,3}/);
+      const odds = m ? parseNum(m[0]) : NaN;
+      if (!(odds > 1)) continue;
+      const market = btn.closest('[data-market-id], [data-test-id="market-collapse-container"]');
+      const head = market && market.querySelector('[class*="Markets__heading"] > span');
+      const li = btn.closest('li');
+      const nameEl = li && li.querySelector('.selection_name');
+      const name = ((nameEl || li || btn).textContent || '').replace(/\s+/g, ' ').replace(/\d{1,4}[.,]\d{2,3}\s*$/, '').trim();
+      const evEl = btn.closest('[data-event-id]');
+      const event = [match, [head && head.textContent.trim(), name].filter(Boolean).join(': ')].filter(Boolean).join(' · ').slice(0, 140);
+      const off = /disabled|suspend|locked|closed/i.test(String(btn.className)) || btn.getAttribute('aria-disabled') === 'true';
+      sels.push({ id: '888|' + (btn.getAttribute('data-selection-id') || event), odds, eventKey: evEl ? evEl.getAttribute('data-event-id') : null, event, active: !off });
+    }
+    return sels;
+  }
+
   // sels: slip selections; old: ids that were already in the slip when the
   // OddsHub link was opened (leftovers, never copied).
   function pickSelection(p, sels, old) {
@@ -448,6 +482,12 @@
     slipShell: '.mod-KambiBC-betslip__wrapper, .mod-KambiBC-betslip',
     receipt: kambiReceipt,
     noGeneric: true,
+  };
+  BOOKIES.sport888 = {
+    host: /(^|\.)888sport\.es$/i, name: '888sport', integer: false, decimal: ',',
+    selections: sport888Selections,
+    // ".../avila-contra-real-madrid-e-8762105/"
+    eventKey: (p) => ((p.href || '').match(/-e-(\d{5,})/) || [])[1] || p.eventId || null,
   };
   // OddsHub's staking plan, as read by content.js from its settings panel.
   const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
@@ -1339,8 +1379,11 @@
   function scrub(t) {
     return String(t).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').replace(/\b\d{9,}\b/g, (d) => d.slice(0, 3) + '…');
   }
+  const SNAP_LINES = 260;
+  const hasStakeField = (el) => [...el.querySelectorAll('input')].some((i) =>
+    /^(text|number|tel|)$/i.test(i.type) && visible(i) && !SKIP_INPUT.test(tagOf(i)));
   function snapNode(el, depth, out) {
-    if (out.length > 600 || depth > 40) return;
+    if (out.length > SNAP_LINES || depth > 40) return;
     const tag = el.tagName.toLowerCase();
     if (/^(script|style|svg|path|noscript|iframe|canvas|video|picture|source|link|meta)$/.test(tag)) return;
     if (!visible(el) && tag !== 'input') return;
@@ -1358,7 +1401,18 @@
     if (tag === 'a' && el.getAttribute('href')) attrs.push('href="' + scrub(el.getAttribute('href').split('?')[0]).slice(0, 120) + '"');
     if (tag === 'input' || tag === 'textarea' || tag === 'select') attrs.push('value="' + scrub(el.value).slice(0, 30) + '"');
     out.push('  '.repeat(depth) + '<' + tag + (attrs.length ? ' ' + attrs.join(' ') : '') + '>' + (own ? ' ' + scrub(own).slice(0, 100) : ''));
-    for (const c of el.children) snapNode(c, depth + 1, out);
+    for (const c of el.children) {
+      // a market list or menu: one line (the selected pick, if any, kept)
+      const text = c.textContent || '';
+      if (depth > 0 && text.length > 1500 && !hasStakeField(c) && !RECEIPT.test(text)) {
+        const sel = c.querySelector('[class*="selected" i], [aria-pressed="true"], [data-test-id*="selected"]');
+        const cl = typeof c.className === 'string' ? c.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).join('.') : '';
+        out.push('  '.repeat(depth + 1) + '<' + c.tagName.toLowerCase() + (c.id ? ' #' + c.id : '') + (cl ? ' .' + cl : '') + '> […' + text.length + ' letras sin campo de importe]');
+        if (sel && visible(sel)) snapNode(sel.closest('li') || sel, depth + 2, out);
+        continue;
+      }
+      snapNode(c, depth + 1, out);
+    }
     if (el.shadowRoot) for (const c of el.shadowRoot.children) snapNode(c, depth + 1, out);
   }
   // The smallest box that still holds odds and the stake field (or the
@@ -1400,8 +1454,15 @@
       'OddsHub: ' + [p.bet, p.match, p.price && '@ ' + p.price].filter(Boolean).join(' · '), ''];
     const roots = slipRoots();
     if (!roots.length) return head.join('\n') + 'No encuentro ningún boleto en la página (¿está abierto?).';
+    // the slip (a stake field) first, each box with its own line budget
+    roots.sort((a, b) => hasStakeField(b) - hasStakeField(a));
     const out = [];
-    roots.slice(0, 4).forEach((r, k) => { out.push('--- caja ' + (k + 1) + ' ---'); snapNode(r, 0, out); });
+    roots.slice(0, 4).forEach((r, k) => {
+      const part = [];
+      snapNode(r, 0, part);
+      if (part.length > SNAP_LINES) part.push('… (cortado)');
+      out.push('--- caja ' + (k + 1) + ' ---', ...part);
+    });
     return head.join('\n') + out.join('\n');
   }
 
