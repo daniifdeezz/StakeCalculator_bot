@@ -860,6 +860,7 @@ async def widget_summary():
     now = now_local()
     today, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
     since = (now - timedelta(days=30)).strftime("%Y-%m-%d")
+    monday = (now - timedelta(days=now.weekday())).strftime("%Y-%m-%d")   # this week, from Monday
 
     def short(us):
         s = stats.summarize(us)
@@ -875,6 +876,7 @@ async def widget_summary():
         "total": short(settled),
         "last30": short([u for u in settled if u["date"] >= since]),
         "month": short([u for u in settled if u["date"].startswith(month)]),
+        "week": short([u for u in settled if u["date"] >= monday]),
         "today": short([u for u in settled if u["date"].startswith(today)]),
         "pending": len(pending),
         "at_risk": round(sum(u["stake"] for u in pending), 2),

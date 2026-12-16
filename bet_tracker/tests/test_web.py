@@ -298,3 +298,15 @@ def test_stats_and_widget_count_oddshub(client, monkeypatch):
     w = client.get("/api/widget").json()
     assert w["total"]["n"] == 1 and w["total"]["profit"] == pytest.approx(6.5)
     assert w["pending"] == 1 and w["at_risk"] == pytest.approx(5.0)
+
+
+def test_widget_week_from_monday(client, monkeypatch):
+    """The widget shows this week (from Monday) under the month."""
+    from datetime import datetime
+    from app import web
+    _fake_oddshub(monkeypatch)                                   # a win on Sunday 13 Dec
+    monkeypatch.setattr(web, "now_local", lambda: datetime(2026, 12, 13, 22, 0))
+    assert client.get("/api/widget").json()["week"]["n"] == 1   # Sunday: still its week
+    monkeypatch.setattr(web, "now_local", lambda: datetime(2026, 12, 16, 9, 0))
+    w = client.get("/api/widget").json()
+    assert w["week"]["n"] == 0 and w["month"]["n"] == 1         # Wednesday: a new week
