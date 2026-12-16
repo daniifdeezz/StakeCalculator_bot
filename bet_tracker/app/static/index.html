@@ -195,6 +195,23 @@ th[data-sort].on { color: var(--ink); text-decoration: underline; text-underline
 .drop input { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { background: var(--fill); border-radius: var(--r-btn); padding: 3px 10px; font-size: 13px; }
+/* how far each casa has been read */
+.fresh { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.fresh .fb { border-radius: var(--r-md); padding: 9px 11px; background: var(--surface-2); border-left: 4px solid var(--fc); min-width: 0; }
+.fresh .fb b { display: block; font-size: 14px; }
+.fresh .fd { font-family: var(--mono); font-size: 15px; font-weight: 600; color: var(--fc); margin-top: 2px; }
+.fresh .fx { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fresh .fm { all: unset; cursor: pointer; font-size: 12px; color: var(--pos); text-decoration: underline; text-underline-offset: 2px; }
+.fresh .fp { font-size: 12px; color: var(--amber); margin-top: 2px; }
+.fb.ok, .fpill.ok { --fc: var(--won); }
+.fb.mid, .fpill.mid { --fc: var(--amber); }
+.fb.old, .fpill.old { --fc: var(--neg); }
+.fb.none, .fpill.none { --fc: var(--muted); }
+.freshstrip { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.fpill { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 3px 9px;
+  border-radius: var(--r-btn); background: var(--surface-2); }
+.fpill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--fc); flex: none; }
+.fpill span { font-family: var(--mono); color: var(--fc); font-weight: 600; }
 .msg { margin: 12px 0; padding: 12px 16px; border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .card .msg { background: var(--surface-2); box-shadow: none; }
 .msg.error { color: var(--neg); background: var(--neg-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--neg) 30%, transparent); }
@@ -645,6 +662,11 @@ td.betcell { white-space: normal; min-width: 240px; }
   <!-- SUBIR -->
   <section id="tab-upload" hidden>
     <h2>Subir apuestas</h2>
+    <div class="card" id="fresh-card" style="margin-bottom:16px" hidden>
+      <div class="row" style="margin-bottom:4px"><b>Hasta dónde has leído cada casa</b></div>
+      <p class="muted small" style="margin:0 0 10px">La última apuesta que tienes de cada casa, en el orden de su historial: lee desde ahí hacia delante. Toca «realización / finalización» si la casa las ordena de la otra forma.</p>
+      <div class="fresh" id="fresh"></div>
+    </div>
     <div class="card" id="oh-card" style="margin-bottom:16px">
       <div class="row" style="margin-bottom:6px"><b>CSV de OddsHub</b><span class="grow"></span><span id="oh-state" class="ohstate" hidden></span></div>
       <p class="muted small" id="oh-info" style="margin:0 0 10px"></p>
@@ -693,6 +715,7 @@ td.betcell { white-space: normal; min-width: 240px; }
   <!-- POR GUARDAR -->
   <section id="tab-import">
     <h2>Por guardar <span class="muted" id="draft-count"></span></h2>
+    <div class="freshstrip" id="fresh-strip" aria-label="Última apuesta leída de cada casa"></div>
     <div class="views" id="draft-views" role="group" aria-label="Vistas"></div>
     <div class="row" style="margin-bottom:8px">
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
@@ -1285,7 +1308,37 @@ $("#oh-file").addEventListener("change", e => uploadOh(e.target.files));
   ["dragleave", "drop"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.remove("over"); }));
   d.addEventListener("drop", e => uploadOh(e.dataTransfer.files));
 }
-loaders.upload = async () => renderOh(await getJSON("/api/oddshub"));
+loaders.upload = async () => { loadFresh(); renderOh(await getJSON("/api/oddshub")); };
+
+/* how far each casa has been read: its last bet, in the order of its history */
+const FRESH_MODE = {placed: "realización", settled: "finalización"};
+function freshTone(d) { return d == null ? "none" : d <= 1 ? "ok" : d <= 3 ? "mid" : "old"; }
+function freshAgo(d) { return d == null ? "sin fecha" : d === 0 ? "hoy" : d === 1 ? "ayer" : `hace ${d} días`; }
+function renderFresh(books) {
+  $("#fresh-card").hidden = !books.length;
+  $("#fresh").innerHTML = books.map(b => {
+    const pend = b.pending ? `${pl(b.pending, "pendiente", "pendientes")}${b.oldest_pending ? " desde el " + esc(shortDate(b.oldest_pending)) : ""}` : "";
+    return `<div class="fb ${freshTone(b.days)}" title="${esc(b.event || "")}">
+      <b>${esc(b.book)}</b>
+      <div class="fd">${b.last ? esc(shortDate(b.last)) : "—"}</div>
+      <div class="fx">${esc(freshAgo(b.days))} · por <button class="fm" data-book="${esc(b.book)}" data-mode="${b.mode === "placed" ? "settled" : "placed"}" title="Cambiar a ${b.mode === "placed" ? "finalización" : "realización"}">${FRESH_MODE[b.mode]}</button></div>
+      ${b.event ? `<div class="fx">${esc(b.event)}</div>` : ""}
+      ${pend ? `<div class="fp">${pend}</div>` : ""}
+    </div>`;
+  }).join("");
+  $("#fresh-strip").innerHTML = books.map(b =>
+    `<button class="fpill ${freshTone(b.days)}" title="${esc(b.book)}: última apuesta ${esc(shortDate(b.last) || "—")} (${esc(freshAgo(b.days))}, por ${FRESH_MODE[b.mode]})${b.pending ? " · " + pl(b.pending, "pendiente", "pendientes") : ""}">${esc(b.book)} <span>${b.last ? esc(shortDate(b.last).split(",")[0]) : "—"}</span></button>`).join("");
+}
+async function loadFresh() {
+  try { renderFresh((await getJSON("/api/books/fresh")).books); } catch (e) { /* shown on the next visit */ }
+}
+$("#fresh").addEventListener("click", async e => {
+  const b = e.target.closest(".fm");
+  if (!b) return;
+  try { renderFresh((await getJSON("/api/books/order", {method: "POST", json: {book: b.dataset.book, mode: b.dataset.mode}})).books); }
+  catch (err) { if (err.message !== "401") toast(esc(err.message)); }
+});
+$("#fresh-strip").addEventListener("click", e => { if (e.target.closest(".fpill")) showTab("upload"); });
 
 /* Saving takes a bet off the list at once: the page doesn't wait for the
    server. `savingIds`: bets on their way, kept off any list that arrives
@@ -2565,7 +2618,7 @@ async function loadExport() {
 $("#ba-all").addEventListener("click", () => download({mode: "new"}, $("#export-msg")));
 
 /* ── boot ─────────────────────────────────────────────── */
-loaders.import = loadDrafts;
+loaders.import = () => { loadFresh(); return loadDrafts(); };
 loaders.bets = loadBets;
 loaders.stats = loadStats;
 loaders.tipsters = loadTipsters;
@@ -2606,6 +2659,7 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", {m
     try { tab = localStorage.getItem("bt-tab"); } catch (_) {}
     await loadDrafts().catch(() => {});
     loadExport();
+    loadFresh();
     if (!tab || !loaders[tab] && tab !== "upload" || (tab === "import" && !drafts.length)) tab = drafts.length ? "import" : "bets";
     showTab(tab);
     document.fonts?.ready.then(() => $$(".seg").forEach(moveThumb));

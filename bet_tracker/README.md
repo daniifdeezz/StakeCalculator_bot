@@ -78,6 +78,14 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
   es un botón que abre su ficha (resultado, tipster, borrar). Filtros
   Pendientes / Resueltas / Todas, por mes, por tipster y por texto.
   `/pendientes` abre directamente las pendientes; `/buscar madrid` busca.
+- **Hasta dónde has leído cada casa:** en «Subir» (y en pequeño arriba de «Por
+  guardar») sale la fecha de la última apuesta de cada casa, en verde (hoy o
+  ayer), ámbar (2–3 días) o rojo (más). Se toma en el orden del historial de
+  la casa: por realización (Retabet, PokerStars, PAF, Winamax, Luckia…) o por
+  finalización (Betfair; como la hora de liquidación no está en el boleto, se
+  usa la del partido). Si una casa las ordena al revés, toca
+  «realización / finalización» para cambiarlo. También dice cuántas pendientes
+  tiene y desde cuándo, para volver a leerlas cuando se resuelvan.
 - **Picks de tipsters (saber de quién es cada apuesta sin acordarte):**
   - **Gamester, BetAlert y cualquier canal que deje reenviar:** cuando apuestes
     un pick o una alerta, **reenvíaselo al bot** (mantener pulsado → Reenviar).

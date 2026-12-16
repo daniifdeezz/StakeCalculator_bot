@@ -56,7 +56,7 @@ _KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_
 SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check", "/api/oddshub"}
 # (Exporting is tracked: marking the bets as exported can be undone if the
 # file never got to Bet-Analytix.)
-UNTRACKED = {"/api/logout", "/api/undo", "/api/readtest", "/api/readtest/report"}
+UNTRACKED = {"/api/logout", "/api/undo", "/api/readtest", "/api/readtest/report", "/api/books/order"}
 
 
 class TrackedRoute(APIRoute):
@@ -801,6 +801,22 @@ async def make_group(body: dict, uid: int = Depends(current_user)):
 @router.delete("/api/groups/{group_id}")
 async def delete_group(group_id: int, uid: int = Depends(current_user)):
     return {"ungrouped": db.ungroup(uid, group_id)}
+
+
+@router.get("/api/books/fresh")
+async def books_fresh(uid: int = Depends(current_user)):
+    """The date of each casa's last bet read: which casas are behind."""
+    from . import books_fresh
+    return {"books": books_fresh.freshness(uid)}
+
+
+@router.post("/api/books/order")
+async def books_order(body: dict, uid: int = Depends(current_user)):
+    """How a casa's history is ordered: by placed (realización) or settled (finalización)."""
+    from . import books_fresh
+    if not books_fresh.set_order(uid, str(body.get("book") or ""), body.get("mode")):
+        raise HTTPException(400, "Casa o modo no válidos.")
+    return {"books": books_fresh.freshness(uid)}
 
 
 @router.get("/api/stats")
