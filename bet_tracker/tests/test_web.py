@@ -274,3 +274,27 @@ def test_unit_table_pasted_in_the_web(client):
     assert unit_table.load(UID) == [("2026-11-10 00:00", 5.0)]
     r = client.post("/api/import", data={"text": "BETTRACKER_UNIDAD\nmal\n", "note": ""}, headers=H)
     assert r.status_code == 400 and "no he guardado nada" in r.json()["detail"]
+
+
+def _fake_oddshub(monkeypatch):
+    """OddsHub's bets (kept in OddsHub, read from its export) as its tipster's."""
+    from app import db as _db
+    tid = _db.add_tipster(UID, "OddsHub")
+    done = {"tipster_id": tid, "book": "PAF", "sport": "Football", "channel": "", "date": "2026-12-13 20:30",
+            "event": "Real Potosi vs Always Ready", "label": "Más de 3.5", "odds": 1.65, "stake": 10.0,
+            "profit": 6.5, "clv": 11.29, "status": "won"}
+    waiting = dict(done, date="2026-12-14 10:00", stake=5.0)
+    for k in ("odds", "profit", "clv", "status"):
+        waiting.pop(k)
+    monkeypatch.setattr(stats, "oddshub_as_tipster",
+                        lambda uid: ([done], [waiting], {"tipster_id": tid, "rows": 2, "unit": True}))
+
+
+def test_stats_and_widget_count_oddshub(client, monkeypatch):
+    """A web.py uploaded by hand dropped with_oddshub: OddsHub's bets left the stats."""
+    _fake_oddshub(monkeypatch)
+    rep = client.get("/api/stats").json()
+    assert rep["total"]["n"] == 1 and rep["total"]["profit"] == pytest.approx(6.5)
+    w = client.get("/api/widget").json()
+    assert w["total"]["n"] == 1 and w["total"]["profit"] == pytest.approx(6.5)
+    assert w["pending"] == 1 and w["at_risk"] == pytest.approx(5.0)
