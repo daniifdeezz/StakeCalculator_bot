@@ -363,12 +363,13 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
 **Ir** te vuelve a llevar al mercado.
 
 ## Retabet, PokerStars, Betfair, Luckia, Winamax y PAF: cuota real y stake al portapapeles
-- **888sport (1.73.0):** lee la cuota de la selección marcada en la página
-  del partido (el botón que 888 deja resaltado mientras está en el boleto),
-  con el número del evento del enlace (`…-e-8762105/`) para no confundirla con
-  otra. Los enlaces de OddsHub que abren el partido ya no copian los nombres
-  de los equipos. Aún no lee el importe escrito ni el justificante: falta ver
-  el boleto de 888 con «Copiar boleto (diagnóstico)».
+- **888sport (1.73.0, boleto en 1.73.1):** lee la cuota del «Talón de
+  apuestas» (con el número del evento, para no confundirla con otra apuesta
+  del boleto) y el importe que escribes. Con el boleto oculto (ventana
+  estrecha), la de la selección marcada en la página del partido. El número
+  del evento sale del enlace de OddsHub (`…-e-8762105/`). Los enlaces que abren
+  el partido ya no copian los nombres de los equipos. Aún no lee el
+  justificante: falta un «Copiar boleto» con la apuesta ya hecha a la vista.
 - **Diagnóstico más útil (1.73.0):** cada caja tiene su propio límite de
   líneas, el boleto sale primero y las listas largas de mercados se resumen en
   una línea (dejando la selección marcada). Antes la página de mercados de 888

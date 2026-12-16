@@ -369,10 +369,37 @@
   //       li > span.selection_name "Avila"
   //            div.bet-button-new.bet-button-new--selected[data-test-id="selection;selected"] "29.00"
   //   span[data-test-id="breadcrumb;L5"] "Avila contra Real Madrid"
-  // The pressed button is the pick in the slip (888 marks it while it is
-  // there), with the live price. The slip itself was not seen yet.
+  // Its slip ("Talón de apuestas", aside.l__sidebar; real markup):
+  //   div.fullslip__selection[data-selection-id]
+  //     .fullslip__event-name[data-event-id="8762105"] "Avila contra Real Madrid"
+  //     .fullslip__selection-name "Avila"   .fullslip__market-name "Ganador del partido"
+  //     .fullslip__selection-price "34.00"
+  //     input.fullslip__stake-value[placeholder="0,00"]
+  // The slip first; with it hidden (a narrow window), the pressed button of
+  // the event page, which 888 keeps marked while the pick is in the slip.
   const SEL888 = '.bet-button-new--selected, [data-test-id="selection;selected"]';
+  const txt888 = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  function sport888Slip() {
+    const sels = [];
+    for (const card of document.querySelectorAll('.fullslip__selection, [data-test-id^="betslip;selection-"]')) {
+      if (!card.matches('[data-selection-id], .fullslip__selection') || !visible(card)) continue;
+      const priceEl = card.querySelector('.fullslip__selection-price, [data-test-id="betslip;selection-price"]');
+      const m = txt888(priceEl).match(/\d{1,4}[.,]\d{1,3}/);
+      const odds = m ? parseNum(m[0]) : NaN;
+      if (!(odds > 1)) continue;
+      const evEl = card.querySelector('[data-event-id]');
+      const event = [txt888(evEl).replace(/\s+contra\s+/i, ' - '),
+        [txt888(card.querySelector('.fullslip__market-name')), txt888(card.querySelector('.fullslip__selection-name'))].filter(Boolean).join(': ')]
+        .filter(Boolean).join(' · ').slice(0, 140);
+      const off = /suspend|disabled|locked|closed|unavailable/i.test(String(card.className) + ' ' + String(priceEl && priceEl.className)) ||
+        /suspendid|no disponible|cerrad/i.test(card.textContent || '');
+      sels.push({ id: '888|' + (card.getAttribute('data-selection-id') || event), odds, eventKey: evEl ? evEl.getAttribute('data-event-id') : null, event, active: !off });
+    }
+    return sels;
+  }
   function sport888Selections() {
+    const slip = sport888Slip();
+    if (slip.length) return slip;
     const sels = [];
     const crumb = document.querySelector('[data-test-id="breadcrumb;L5"]');
     const teams = [...document.querySelectorAll('.PreplayScoreboard__team-name-text, [class*="Scoreboard__team-name-text"]')]
@@ -486,6 +513,8 @@
   BOOKIES.sport888 = {
     host: /(^|\.)888sport\.es$/i, name: '888sport', integer: false, decimal: ',',
     selections: sport888Selections,
+    slipWidget: '.fullslip__selection, input.fullslip__stake-value',
+    slipShell: '.betslip .fullslip, .fullslip',
     // ".../avila-contra-real-madrid-e-8762105/"
     eventKey: (p) => ((p.href || '').match(/-e-(\d{5,})/) || [])[1] || p.eventId || null,
   };
