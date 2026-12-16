@@ -228,3 +228,62 @@ def test_pinnacle_line_and_odds():
     assert edge.estimate(DROP, "-8.5 @2 pin -8.5 2.0")["ev"] == pytest.approx(0, abs=0.005)
     assert edge.estimate(FOOT, "o3.5 @1.6 pin -1.5 1.9") is None    # a spread's price on a total alert
     assert edge.without_pin("o3.5 @1.6 pin o5,25 1,92") == "o3.5 @1.6"
+
+
+# ── Pinnacle's line moved: sent again ───────────────────────────────────
+
+def test_pin_update_parsing():
+    assert edge.pin_update("pin -10.5 1.95") == ((None, -10.5, 1.95), "")
+    assert edge.pin_update("Pinnacle (-10.5) @1,95") == ((None, -10.5, 1.95), "")
+    assert edge.pin_update("pinny se ha movido a -10.5") == ((None, -10.5, None), "")
+    assert edge.pin_update("-7.5 @1.85 pin -10.5 1.95") == ((None, -10.5, 1.95), "-7.5 @1.85")
+    assert edge.pin_update("pinnacle")[0] is None
+    a = edge.alert(DROP)
+    row = edge.pin_row(a, (None, -10.5, 1.95))
+    text = edge.with_pin_row(DROP, row)
+    moved = edge.alert(text)
+    assert moved["pin"] == -10.5 and moved["pin_odds"] == 1.95 and moved["soft"] == -6.5
+    again = edge.alert(edge.with_pin_row(text, edge.pin_row(a, (None, -11.5, None))))
+    assert again["pin"] == -11.5 and again["pin_odds"] is None          # only the last one counts
+    assert edge.pin_row(edge.alert(FOOT), (None, -1.5, None)) is None   # not a line of this alert
+
+
+def _drop_pick():
+    tid = picks.tipster_named(UID, "BetAlert")
+    return picks.store(UID, [{"home": "Goes", "away": "Defensor Sporting", "market": "Home spread", "line": -9.5,
+                              "sport": "Basketball"}], tid, "Late prematch basket drops", "2026-12-16 10:00", DROP)[0]
+
+
+def test_corregir_with_pinnacle_only_keeps_the_pick(fresh_db, monkeypatch):
+    """«✏️ Corregir» → "pin -10.5 1.95": Pinnacle moved; the pick was rewritten with it."""
+    sent = _bot(monkeypatch)
+    pid = _drop_pick()
+    before = db.get_pick(UID, pid)
+    asyncio.run(bot._fix_pick(None, NS(from_user=NS(id=UID), chat_id=1), UID, pid, "pin -10.5 1.95"))
+    p = db.get_pick(UID, pid)
+    assert (p["market"], p["line"], p["odds"], p["home"]) == (before["market"], before["line"], before["odds"], "Goes")
+    assert "Pinnacle ahora" in sent[-1] and "Local -10.5 a 1.95" in sent[-1] and "cogiste" in sent[-1]
+    assert edge.alert(p["text"])["pin"] == -10.5
+    # then what you took: the edge against the new line
+    asyncio.run(bot._fix_pick(None, NS(from_user=NS(id=UID), chat_id=1), UID, pid, "-7.5 @1.85"))
+    assert "Ventaja estimada" in sent[-1] and "Local -10.5 a 1.95" in sent[-1]
+    # Pinnacle moves again: the edge of what you took, worked out again
+    asyncio.run(bot._fix_pick(None, NS(from_user=NS(id=UID), chat_id=1), UID, pid, "pinnacle -11.5"))
+    assert "Local -11.5 (50/50)" in sent[-1] and "Ventaja estimada" in sent[-1] and "Local -7.5 @1.85" in sent[-1]
+    assert db.get_pick(UID, pid)["odds"] == 1.85
+
+
+def test_pinnacle_line_sent_alone_after_the_alert(fresh_db, monkeypatch):
+    sent = _bot(monkeypatch)
+    pid = _drop_pick()
+    _type("pin -10.5 1.95")
+    assert "Pinnacle ahora" in sent[-1]
+    assert edge.alert(db.get_pick(UID, pid)["text"])["pin"] == -10.5
+    assert len(db.recent_picks(UID)) == 1                                # no new pick
+
+
+def test_bad_pinnacle_line(fresh_db, monkeypatch):
+    sent = _bot(monkeypatch)
+    pid = _drop_pick()
+    asyncio.run(bot._fix_pick(None, NS(from_user=NS(id=UID), chat_id=1), UID, pid, "pinnacle"))
+    assert "No leo la línea de Pinnacle" in sent[-1] and db.get_pick(UID, pid)["text"] == DROP

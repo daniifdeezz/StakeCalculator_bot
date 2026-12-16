@@ -95,7 +95,10 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
     de Pinnacle para el lado de la alerta (`o3.5 @1.6 pin 1.92`), la usa en
     vez del 50/50. Si es de otra línea, escríbela delante de la cuota:
     `o3.5 @1.6 pin o5.5 1.85`, `pin u5.5 2.18`, `-7.5 @1.85 pin -8.5 1.95`
-    (o solo la línea, `pin o5.5`, para tomarla como 50/50): Poisson para goles (fútbol,
+    (o solo la línea, `pin o5.5`, para tomarla como 50/50). Si Pinnacle se
+    mueve después, manda solo su línea (`pin -10.5 1.95`, suelto tras la
+    alerta, respondiendo a la tarjeta o en «✏️ Corregir»): se guarda en el
+    pick sin tocarlo y la ventaja de lo que cogiste se recalcula con ella: Poisson para goles (fútbol,
     hockey), normal para puntos (baloncesto…). En directo usa el marcador
     (y el reloj para spreads). Es una estimación, no un precio. Una línea
     suelta solo cuenta para la última alerta, si es de hace menos de 30 min.

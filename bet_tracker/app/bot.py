@@ -784,6 +784,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             note["used"] = True                            # too late now to be a forward's comment
             # "over 3.5 @1.6" just after a BetAlert line alert: what you took on it
             last = None if written else recent_betalert(user_id)
+            if last and pin_pick(last, note["text"]) and not MONEY.search(note["text"]):
+                await _pin_pick(context, msg, user_id, last, note["text"])
+                return
             if last and edge_note(last, note["text"], strict=True):
                 await _edit_pick(context, msg, user_id, last["id"], note["text"])
                 return
@@ -991,6 +994,48 @@ def edge_note(pick, text, strict=False):
         log.warning("edge not estimated: %s", ex)
         return None
     return edge.describe(e) if e else None
+
+
+def _taken_of(pick):
+    """What you took on a pick, written as a line ("-7.5 @1.85"), or None."""
+    if not pick.get("odds"):
+        return None
+    what = pick.get("market") or ""
+    if pick.get("line") is not None:             # the line with its sign ("7.5" is kept as market of -7.5)
+        what = "%s %s" % (re.sub(r"[-+]?\s*\d+(?:[.,]\d+)?", " ", what).strip(), "%g" % pick["line"])
+    return "%s @%s" % (what.strip(), pick["odds"])
+
+
+def pin_pick(pick, text):
+    """A message about Pinnacle's line on a BetAlert line alert ("pin -10.5
+    1.95"): what to do with it, or None if it is not one."""
+    if not pick or not edge.mentions_pin(text) or not picks._is_betalert(pick.get("tipster_id"), pick.get("channel")):
+        return None
+    return edge.alert(pick.get("text") or "")
+
+
+@tracked
+async def _pin_pick(context, msg, user_id, pick, text):
+    """Pinnacle's line moved: saved on the pick (only that, the pick stays),
+    and the edge of what you took worked out again. What you took may come
+    with it ("-7.5 @1.85 pin -10.5 1.95")."""
+    a = edge.alert(pick.get("text") or "")
+    spec, rest = edge.pin_update(text)
+    row = spec and edge.pin_row(a, spec)
+    if not row:
+        await reply(msg, "No leo la línea de Pinnacle. Escríbela así: <code>pin -10.5 1.95</code> "
+                         "(línea y su cuota sin margen), <code>pin -10.5</code> o <code>pin o5.5 1.85</code>.")
+        return
+    if rest and edge.taken(rest, a):              # what you took, too
+        picks.edit(user_id, pick["id"], rest)
+    db.update_pick(user_id, pick["id"], text=edge.with_pin_row(pick.get("text"), row))
+    pick = db.get_pick(user_id, pick["id"])
+    out = "📌 Pinnacle ahora: <b>%s</b>. El pick no cambia." % esc(edge.pin_said(a, spec))
+    taken = _taken_of(pick)
+    note = edge_note(pick, taken) if taken else None
+    out += "\n\n" + note if note else (
+        "\nCuando me digas lo que cogiste (<code>-7.5 @1.85</code>) te calculo la ventaja con esta línea.")
+    await reply(msg, out)
 
 
 def recent_betalert(user_id):
@@ -1409,6 +1454,9 @@ async def _fix_pick(context, msg, user_id, pick_id, text):
         await reply(msg, "Ese pick ya no existe.")
         return
     text = (text or "").strip()
+    if pin_pick(old, text) and not MONEY.search(text):  # Pinnacle's line moved: only that
+        await _pin_pick(context, msg, user_id, old, text)
+        return
     if MONEY.search(text) or RESULT.search(text):
         async with undo.action(user_id, "bot"):
             for i in db.sibling_picks(user_id, old) if not old.get("channel") else [pick_id]:
@@ -1879,6 +1927,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "<b>✏️ Escribe el pick bien</b>: partido, mercado y cuota (y el tipster si no es ese), p. ej. "
             "<code>Asia Lions - Tokyo -2.5 @1.90 sus tg</code>. Lo que escribas sustituye a lo leído.\n"
             "Si solo cambia lo que cogiste, basta la línea y la cuota: <code>Over 229.5 @ 1.85</code>.\n"
+            "Si lo que se ha movido es Pinnacle (alertas de BetAlert): <code>pin -10.5 1.95</code>.\n"
             "Si no era un pick sino tu apuesta, escríbela con el importe: <code>… 10€ b365</code>.\n"
             "<i>Más rápido: desliza la tarjeta para responderle y escríbelo ahí.</i>", parse_mode=ParseMode.HTML)
     elif op == "bfx":                    # ✏️ the bet read (alone in its read) written again

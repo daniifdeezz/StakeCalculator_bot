@@ -124,9 +124,85 @@ def alert(text):
         side = "home"
     sport = _sport(text, pin)
     live = bool(re.search(r"🔴|⏱|\blive\b", text, re.I))
-    return {"sport": sport, "kind": kind, "nba": bool(re.search(r"\bNBA\b", text)), "side": side, "team": team, "pin": pin, "soft": soft,
-            "live": live, "score": _score(text) if live else None,
-            "left": _clock(text, sport) if live else None}
+    a = {"sport": sport, "kind": kind, "nba": bool(re.search(r"\bNBA\b", text)), "side": side, "team": team, "pin": pin,
+         "soft": soft, "live": live, "score": _score(text) if live else None,
+         "left": _clock(text, sport) if live else None}
+    spec = stored_pin(text)                          # Pinnacle moved since: the line you sent last
+    return (_pinned(a, spec) if spec else None) or a
+
+
+# ── Pinnacle's line, sent again when it moves ───────────────────────────
+
+PIN_WORD = re.compile(r"\bpin(?:nacle|ny)?\b", re.I)
+STORED = "📌 Pinnacle:"
+
+
+def mentions_pin(text):
+    return bool(PIN_WORD.search(text or ""))
+
+
+def pin_update(text):
+    """(spec, rest) of a message with Pinnacle's line: "pin -10.5 1.95",
+    "pinnacle -10.5", "Pinnacle (-10.5) @1.95", "pinny se ha movido a -10.5";
+    spec = (side, line, odds), rest = the message without it (maybe what you
+    took). (None, text) if no line or odds are read after the word."""
+    text = text or ""
+    m = PIN.search(text.replace(",", ".")) if text else None
+    spec = _pin_spec(m) if m and (m.group("line") or m.group("odds")) else None
+    if spec:
+        return spec, " ".join((text[:m.start()] + " " + text[m.end():]).split())
+    w = PIN_WORD.search(text)
+    if not w:
+        return None, text
+    seg = text[w.end():].replace(",", ".").lower()
+    side = next((SIDES[x] for x in re.findall(r"[a-zá]+", seg) if x in SIDES and x not in ("o", "u", "a")), None)
+    so = re.search(r"\b([ou])\s*(\d)", seg)
+    side = side or (("over" if so.group(1) == "o" else "under") if so else None)
+    nums = re.findall(r"(?<![\d.])[-+]?\d+(?:\.\d+)?", seg)
+    if not nums:
+        return None, text
+    if len(nums) >= 2:
+        line, odds = _f(nums[0]), _f(nums[1])
+    else:
+        x = nums[0]
+        plain = x[0] not in "+-" and abs(_f(x)) <= 4 and not round(_f(x) * 4) % 2 and not side
+        line, odds = (None, _f(x)) if plain else (_f(x), None)
+    if odds is not None and not 1.01 <= odds <= 50:
+        return None, text
+    return (side, line, odds), " ".join(text[:w.start()].split())
+
+
+def stored_pin(text):
+    """The last Pinnacle line saved on a pick (STORED), as a spec, or None."""
+    rows = [r for r in (text or "").splitlines() if r.startswith(STORED)]
+    if not rows:
+        return None
+    m = PIN.search(rows[-1][len(STORED) - len("Pinnacle:"):].replace(",", "."))
+    return _pin_spec(m) if m else None
+
+
+def pin_row(a, spec):
+    """The line saved on the pick for `spec`, or None if it doesn't fit the
+    alert ("pin -1.5" on a total of 159)."""
+    b = _pinned(a, spec)
+    if not b:
+        return None
+    side, line, odds = b["pin_shown"]
+    return "%s %s %s%s" % (STORED, side, _line(line) if a["kind"] == "total" else _fmt(line),
+                           " @%s" % ("%.3f" % odds).rstrip("0").rstrip(".") if odds else "")
+
+
+def pin_said(a, spec):
+    """Pinnacle's line as the bot says it: "Local -10.5 a 1.95"."""
+    side, line, odds = _pinned(a, spec)["pin_shown"]
+    return "%s %s%s" % (NAMES[side], _line(line) if a["kind"] == "total" else _fmt(line),
+                        " a %s" % ("%.3f" % odds).rstrip("0").rstrip(".") if odds else " (50/50)")
+
+
+def with_pin_row(text, row):
+    """The pick's text with `row` as its only saved Pinnacle line."""
+    keep = "\n".join(r for r in (text or "").splitlines() if not r.startswith(STORED))
+    return (keep[:2000 - len(row) - 1] + "\n" + row).strip()
 
 
 # ── what you took ────────────────────────────────────────────────────────
