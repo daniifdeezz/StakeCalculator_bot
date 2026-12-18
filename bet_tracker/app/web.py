@@ -53,7 +53,8 @@ _KEY = hashlib.sha256(("bettracker-web:" + (os.environ.get("WEB_SECRET") or BOT_
 
 # Routes that read with the AI first: they record their own change once the
 # reading is done (so a slow read doesn't hold back the rest).
-SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check", "/api/oddshub"}
+SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/check", "/api/oddshub",
+                "/api/casa/moves"}
 # (Exporting is tracked: marking the bets as exported can be undone if the
 # file never got to Bet-Analytix.)
 UNTRACKED = {"/api/logout", "/api/undo", "/api/readtest", "/api/readtest/report", "/api/books/order"}
@@ -828,6 +829,76 @@ async def books_order(body: dict, uid: int = Depends(current_user)):
     if not books_fresh.set_order(uid, str(body.get("book") or ""), body.get("mode")):
         raise HTTPException(400, "Casa o modo no válidos.")
     return {"books": books_fresh.freshness(uid)}
+
+
+# ── casas: one page each ────────────────────────────────────────────────
+
+@router.get("/api/casas")
+async def casas_list(uid: int = Depends(current_user)):
+    from . import casas
+    return casas.overview(uid)
+
+
+@router.get("/api/casa")
+async def casa_page(name: str = "", uid: int = Depends(current_user)):
+    from . import casas
+    r = casas.detail(uid, name)
+    if r is None:
+        raise HTTPException(404, "Esa casa no existe.")
+    return r
+
+
+@router.post("/api/casa/moves")
+async def casa_moves(body: dict, uid: int = Depends(current_user)):
+    """Deposits and withdrawals of a casa: pasted from its history (`text`,
+    read by the AI) or one typed by hand (kind, amount, date)."""
+    from . import casas
+    name = str(body.get("name") or "")
+    if not casas.key(name):
+        raise HTTPException(400, "Falta la casa.")
+    text = str(body.get("text") or "").strip()
+    if text:
+        try:
+            items = await casas.read_moves(text)
+        except ExtractError as e:
+            raise HTTPException(502, "No he podido leerlo: %s" % e)
+    else:
+        items = [{k: body.get(k) for k in ("kind", "amount", "date", "method", "note")}]
+    async with undo.action(uid, "web"):
+        added, dup, bad = casas.add_moves(uid, name, items)
+        if added:
+            undo.label("%s: %d movimiento%s de dinero" % (casas.book_name(name), len(added), "" if len(added) == 1 else "s"))
+    if not text and bad:
+        raise HTTPException(400, "Pon el tipo, un importe y una fecha válida.")
+    return {"added": len(added), "repeated": dup, "skipped": bad, "read": len(items),
+            "casa": casas.detail(uid, name)}
+
+
+@router.delete("/api/casa/moves/{move_id}")
+async def casa_move_delete(move_id: int, name: str = "", uid: int = Depends(current_user)):
+    from . import casas
+    if not casas.delete_move(uid, move_id):
+        raise HTTPException(404, "Ese movimiento ya no está.")
+    return {"casa": casas.detail(uid, name) if name else None}
+
+
+@router.post("/api/casa/balance")
+async def casa_balance(body: dict, uid: int = Depends(current_user)):
+    """The balance the casa shows now (null: forget it)."""
+    from . import casas
+    name = str(body.get("name") or "")
+    amount = body.get("amount")
+    try:
+        amount = None if amount in (None, "") else float(str(amount).replace(",", "."))
+    except ValueError:
+        raise HTTPException(400, "Saldo no válido.")
+    if amount is not None and amount < 0:
+        raise HTTPException(400, "Saldo no válido.")
+    try:
+        casas.set_balance(uid, name, amount)
+    except ValueError:
+        raise HTTPException(400, "Falta la casa.")
+    return {"casa": casas.detail(uid, name)}
 
 
 @router.get("/api/stats")

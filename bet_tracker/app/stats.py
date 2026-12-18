@@ -28,7 +28,8 @@ def units(user_id):
             groups.setdefault(b["group_id"], []).append(b)
         elif b["status"] == "pending":
             pending.append({"tipster_id": b["tipster_id"], "stake": b["stake"] or 0.0, "date": _date(b),
-                            "sport": b.get("sport") or "",
+                            "sport": b.get("sport") or "", "event": b.get("event") or "",
+                            "label": b.get("selection") or "", "odds": b.get("odds") or 0.0,
                             "book": b.get("bookmaker") or "", "channel": b.get("channel") or ""})
         else:
             settled.append({
@@ -37,7 +38,7 @@ def units(user_id):
                 "date": _date(b), "odds": b["odds"] or 0.0,
                 "stake": 0.0 if b.get("is_freebet") else (b["stake"] or 0.0),
                 "profit": realized_profit(b), "label": b.get("selection") or "",
-                "clv": b.get("clv"),
+                "clv": b.get("clv"), "event": b.get("event") or "", "status": b["status"],
             })
     for gid, legs in groups.items():
         g = db.get_group(user_id, gid)
@@ -50,10 +51,13 @@ def units(user_id):
             by_book.setdefault(l.get("bookmaker") or "", []).append(l)
         if any(l["status"] == "pending" for l in legs):
             pending.append({"tipster_id": legs[0]["tipster_id"], "stake": g["stake"],
+                            "event": legs[0].get("event") or "", "label": g["label"], "odds": g["odds"],
                             "date": min(_date(l) for l in legs), "sport": legs[0].get("sport") or "",
                             "book": legs[0].get("bookmaker") or "",
                             "channel": next((l["channel"] for l in legs if l.get("channel")), ""),
-                            "parts": [{"book": k, "stake": sum(l["stake"] or 0.0 for l in v)}
+                            "parts": [{"book": k, "stake": sum(l["stake"] or 0.0 for l in v),
+                                       "date": min(_date(l) for l in legs), "tipster_id": legs[0]["tipster_id"],
+                                       "event": legs[0].get("event") or "", "label": g["label"], "odds": g["odds"]}
                                       for k, v in by_book.items()]})
             continue
         date = min(_date(l) for l in legs)
@@ -63,7 +67,9 @@ def units(user_id):
             "date": date,
             "odds": g["odds"], "stake": g["stake"],
             "profit": sum(realized_profit(l) for l in legs), "label": g["label"],
+            "event": legs[0].get("event") or "",
             "parts": [{"book": k, "date": date, "tipster_id": legs[0]["tipster_id"], "label": g["label"],
+                       "event": legs[0].get("event") or "",
                        "stake": sum(l["stake"] or 0.0 for l in v),
                        "odds": (sum((l["stake"] or 0.0) * (l["odds"] or 0.0) for l in v)
                                 / (sum(l["stake"] or 0.0 for l in v) or 1.0)),

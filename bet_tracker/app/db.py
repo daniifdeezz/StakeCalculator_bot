@@ -138,6 +138,18 @@ CREATE TABLE IF NOT EXISTS doubt_no (            -- "no es esa" answered in the 
     other_id INTEGER NOT NULL,
     PRIMARY KEY (user_id, bet_id, kind, other_id)
 );
+CREATE TABLE IF NOT EXISTS cash_moves (          -- money in and out of a casa (app/casas.py)
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    book TEXT NOT NULL,                          -- as shown ("PAF", "Retabet")
+    kind TEXT NOT NULL,                          -- deposit | withdrawal
+    amount REAL NOT NULL,                        -- euros, > 0
+    at TEXT NOT NULL,                            -- "YYYY-MM-DD HH:MM" or "YYYY-MM-DD"
+    ref TEXT, method TEXT, note TEXT,
+    pending INTEGER NOT NULL DEFAULT 0,          -- a withdrawal not paid out yet
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cash_moves_user ON cash_moves (user_id, book);
 CREATE TABLE IF NOT EXISTS settings (            -- one value per user and key ("oddshub_unit": euros per unit)
     user_id INTEGER NOT NULL,
     key TEXT NOT NULL,

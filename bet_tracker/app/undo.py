@@ -18,7 +18,7 @@ from . import db
 from .config import now_str
 
 # the user's data: every row of these tables has a user_id
-TABLES = ("tipsters", "filters", "channels", "book_rules", "batches", "picks", "groups", "bets")
+TABLES = ("tipsters", "filters", "channels", "book_rules", "batches", "picks", "groups", "bets", "cash_moves")
 KEEP = 60                                   # actions remembered per user
 
 _LOCKS = {}                                 # user -> asyncio.Lock: one change at a time
@@ -232,6 +232,17 @@ def describe(d):
             parts.append(_n(made, "unión", "uniones"))
         if undone:
             parts.append(_n(undone, "unión deshecha", "uniones deshechas"))
+    m = d.get("cash_moves")
+    if m:
+        b, a = m.get("before", {}), m.get("after", {})
+        new = sum(1 for r in a if r not in b)
+        gone = sum(1 for r in b if r not in a)
+        if new:
+            parts.append(_n(new, "movimiento de dinero", "movimientos de dinero"))
+        if gone:
+            parts.append(_n(gone, "movimiento borrado", "movimientos borrados"))
+        if not new and not gone:
+            parts.append("movimientos editados")
     if any(k in d for k in ("filters", "channels", "book_rules")):
         parts.append("ajustes")
     if not parts:

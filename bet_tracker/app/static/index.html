@@ -499,6 +499,28 @@ td.betcell { white-space: normal; min-width: 240px; }
 .ohnote { background: var(--warn-bg); color: var(--warn-ink); box-shadow: 0 0 0 1px var(--amber-rule); border-radius: var(--r-lg);
   padding: 10px 14px; font-size: 13.5px; line-height: 1.5; margin: 0 0 12px; }
 .ohnote b { font-weight: 600; }
+/* Casas: a card each, a page each with its money */
+#tab-casas .tcard .tc-h .off { margin-left: auto; font: 500 11.5px/17px var(--sans); color: var(--muted); }
+#tab-casas .tcard.closed { opacity: .62; }
+.cs-win { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.cs-win b { display: block; font: 500 13.5px/1.3 var(--mono); color: var(--ink); }
+.cs-win b.pos { color: var(--pos); } .cs-win b.neg { color: var(--neg); }
+.cs-bal { display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+.cs-bal input { width: 110px; font: 500 18px/1.2 var(--mono); padding: 4px 8px; }
+.cs-form { padding: 10px 16px 14px; display: grid; gap: 10px; }
+.cs-form textarea { min-height: 110px; width: 100%; box-sizing: border-box; }
+.cs-form .row input, .cs-form .row select { width: auto; }
+.cs-form input.amt { width: 110px; } .cs-form input.dt { width: 150px; }
+input[type=date] { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); color: inherit; font: inherit; padding: 7px 10px; }
+.cs-note { padding: 0 16px 14px; font-size: 13px; color: var(--muted); line-height: 1.5; margin: 0; }
+.cs-note .mono { font-family: var(--mono); }
+#cs-moves td .del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 4px; }
+#cs-moves td .del:hover { color: var(--neg); }
+#cs-moves .kin { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--fill); }
+#cs-last td .ev, #cs-moves td .ev { display: block; color: var(--muted); font-size: 12px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+#cs-last td .se { display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+#cs-last span.st { font-size: 12px; padding: 2px 8px; border-radius: 6px; }
+@media (max-width: 760px) { #cs-last td .se, #cs-last td .ev { max-width: 190px; } .cs-form input.dt { width: 140px; } }
 .sm-only { display: none; }
 @media (max-width: 760px) { .sm-only { display: inline; } #tp-last td .se, #tp-last td .ev { max-width: 190px; } }
 .more { padding: 0; }
@@ -653,6 +675,7 @@ td.betcell { white-space: normal; min-width: 240px; }
       <button role="tab" data-tab="bets">Apuestas</button>
       <button role="tab" data-tab="stats"><span class="long">Estadísticas</span><span class="short">Stats</span></button>
       <button role="tab" data-tab="tipsters"><span class="long">Tipsters</span><span class="short">Tips</span></button>
+      <button role="tab" data-tab="casas">Casas</button>
       <button role="tab" data-tab="doubts" hidden>Dudas<span class="tabn" id="tab-doubt-n"></span></button>
       <button role="tab" data-tab="picks">Picks</button>
       <button role="tab" data-tab="export">Exportar<span class="tabn" id="tab-export-n"></span></button>
@@ -907,6 +930,59 @@ td.betcell { white-space: normal; min-width: 240px; }
     </div>
   </section>
 
+  <!-- CASAS -->
+  <section id="tab-casas" hidden>
+    <div id="cs-list">
+      <div class="shead">
+        <h2>Casas</h2><span class="sub" id="cs-sub"></span>
+      </div>
+      <div id="cs-ohnote"></div>
+      <div class="tgrid" id="cs-grid"></div>
+    </div>
+    <div id="cs-detail" hidden>
+      <button class="link tp-back" id="cs-back">‹ Todas las casas</button>
+      <div class="shead">
+        <h2 id="cs-name"></h2><span class="sub" id="cs-dsub"></span>
+        <div class="filters"><select id="cs-pick" aria-label="Casa"></select></div>
+      </div>
+      <div id="cs-dnote"></div>
+      <dl class="ledger solo" id="cs-ledger"></dl>
+      <section class="panel" id="cs-money-card">
+        <div class="panel-h"><h2>Dinero en la casa</h2><p>lo que has metido, lo que has sacado y lo que hay</p></div>
+        <dl class="ledger solo" id="cs-money" style="box-shadow:none;border-radius:0;border-bottom:1px solid var(--grid)"></dl>
+        <p class="cs-note" id="cs-money-note"></p>
+      </section>
+      <section class="panel" id="cs-chart-card">
+        <div class="panel-h"><h2 id="cs-ctitle"></h2><p><span class="kt">beneficio de las apuestas, acumulado</span></p></div>
+        <div class="chart" id="cs-chart"></div>
+      </section>
+      <section class="panel" id="cs-bars-card">
+        <div class="panel-h"><h2 id="cs-btitle"></h2><p><span class="kt">beneficio de cada mes</span></p></div>
+        <div class="chart" id="cs-bars"></div>
+      </section>
+      <div class="cols">
+        <section class="panel"><div class="panel-h"><h2>Por mes</h2></div><div class="tscroll"><table id="cs-months"></table></div></section>
+        <section class="panel"><div class="panel-h"><h2>Depósitos y retiradas</h2></div>
+          <div class="cs-form">
+            <textarea id="cs-paste" placeholder="Pega aquí el historial de transacciones de la casa (depósitos y retiradas): leo los importes y las fechas. Solo se guarda importe, fecha, referencia y método, nunca números de tarjeta o cuenta."></textarea>
+            <div class="row"><button class="btn primary" id="cs-read">Leer movimientos</button><span class="muted small" id="cs-read-msg"></span></div>
+            <div class="row">
+              <select id="cs-kind" aria-label="Tipo"><option value="deposit">Depósito</option><option value="withdrawal">Retirada</option></select>
+              <input type="text" inputmode="decimal" class="amt" id="cs-amt" placeholder="Importe €" aria-label="Importe">
+              <input type="date" class="dt" id="cs-date" aria-label="Fecha">
+              <button class="btn" id="cs-add">Añadir</button>
+            </div>
+          </div>
+          <div class="tscroll"><table id="cs-moves"></table></div>
+        </section>
+      </div>
+      <div class="cols">
+        <section class="panel"><div class="panel-h"><h2>Últimas apuestas</h2><p>también las de OddsHub</p></div><div class="tscroll"><table id="cs-last"></table></div><p style="padding:6px 16px 14px;margin:0"><button class="link" id="cs-last-more" hidden></button></p></section>
+        <section class="panel" id="cs-tips-card"><div class="panel-h"><h2>Por tipster</h2></div><div class="tscroll"><table id="cs-tips"></table></div></section>
+      </div>
+    </div>
+  </section>
+
   <!-- EXPORTAR -->
   <section id="tab-export" hidden>
     <h2>Exportar a Bet-Analytix</h2>
@@ -1141,6 +1217,7 @@ function showTab(name) {
   $$("main > section").forEach(s => { s.hidden = s.id !== "tab-" + name; s.classList.toggle("enter", !s.hidden); });
   moveThumb($("#tabs"));
   try { localStorage.setItem("bt-tab", name); } catch (_) {}
+  if (name !== "casas" && location.hash.startsWith("#casa=")) casaHash("");
   loaders[name] && loaders[name]();
 }
 
@@ -2473,6 +2550,153 @@ async function showTipster(tid) {
     list.map(t => `<tr><td>${esc(nm(t.name))}</td><td class="num">${t.n}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${t.n ? pct(t.yield) : "—"}</td><td class="num hide-sm">${t.pending || ""}</td></tr>`).join("") + "</tbody></table></div></section>" : "";
   $("#tp-more").innerHTML = table("Por deporte", r.per_sport || [], sportName) + table("Por casa", r.books || [], x => x) + table("Por canal", r.channels || [], x => x);
 }
+/* ── casas: one page each ─────────────────────────────── */
+let csSel = "", csList = null, csAllBets = false, csData = null;
+const csWin = (label, w) => `<div>${label}<b class="${w && w.n ? cls(w.profit) : ""}">${w && w.n ? signed(w.profit) : "—"}</b></div>`;
+function casaHash(name) {
+  try { history.replaceState(null, "", name ? "#casa=" + encodeURIComponent(name) : location.pathname + location.search); } catch (_) {}
+}
+loaders.casas = async () => {
+  if (csSel) return showCasa(csSel);
+  $("#cs-list").hidden = false; $("#cs-detail").hidden = true;
+  casaHash("");
+  const r = await getJSON("/api/casas");
+  csList = r.casas;
+  $("#cs-ohnote").innerHTML = ohNotice(r);
+  const n = r.casas.length;
+  $("#cs-sub").textContent = n ? `${n} casa${n === 1 ? "" : "s"} · toca una para ver su página` : "";
+  $("#cs-grid").innerHTML = n ? r.casas.map(c => {
+    const t = c.total, m = c.money, empty = !t.n;
+    return `<button class="tcard${empty ? " empty" : ""}${c.closed ? " closed" : ""}" data-casa="${esc(c.name)}">
+      <div class="tc-h"><b>${esc(c.name)}</b>${c.closed ? `<span class="off">cerrada</span>` : c.pending ? `<span class="pend">${c.pending} pendiente${c.pending === 1 ? "" : "s"}</span>` : ""}</div>
+      <div class="tc-v ${cls(t.profit)}">${empty ? "—" : signed(t.profit)}</div>
+      <div class="tc-s">${empty ? "sin apuestas resueltas" : `yield <span class="mono ${cls(t.yield)}">${pct(t.yield)}</span> · ${t.n} apuesta${t.n === 1 ? "" : "s"}`}</div>
+      <div class="cs-win">${csWin("Hoy", c.today)}${csWin("Semana", c.week)}${csWin("Mes", c.month)}</div>
+      ${sparkline(c.curve)}
+      <div class="tc-f">${m.n_deposits || m.n_withdrawals ? `<span>metido <span class="mono">${money(m.deposits)}</span></span><span>sacado <span class="mono">${money(m.withdrawals)}</span></span>` +
+        (m.real != null ? `<span>real <span class="mono ${cls(m.real)}">${signed(m.real)}</span></span>` : "") : "<span>sin depósitos ni retiradas</span>"}</div>
+    </button>`;
+  }).join("") : `<p class="muted">Aún no hay apuestas con casa. La casa la pone la extensión o el historial que subes.</p>`;
+};
+$("#cs-grid").addEventListener("click", e => { const c = e.target.closest("[data-casa]"); if (c) { csSel = c.dataset.casa; showCasa(csSel); scrollTo({top: 0}); } });
+$("#cs-back").addEventListener("click", () => { csSel = ""; loaders.casas(); });
+$("#cs-pick").addEventListener("change", e => { csSel = e.target.value; showCasa(csSel); });
+async function showCasa(name, data = null) {
+  $("#cs-list").hidden = true; $("#cs-detail").hidden = false;
+  casaHash(name);
+  const r = data || await getJSON("/api/casa?" + new URLSearchParams({name}));
+  if (csSel !== name) return;
+  if (csData?.name !== r.name) { csAllBets = false; $("#cs-date").value = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10); }
+  csData = r;
+  if (!csList) csList = (await getJSON("/api/casas")).casas;
+  const names = csList.map(c => c.name);
+  if (!names.some(n => n.toLowerCase() === r.name.toLowerCase())) names.push(r.name);
+  $("#cs-pick").innerHTML = names.map(n => `<option ${n.toLowerCase() === r.name.toLowerCase() ? "selected" : ""}>${esc(n)}</option>`).join("");
+  $("#cs-name").textContent = r.name;
+  const s = r.total, mono = (v, c = "") => `<span class="mono ${c}">${v}</span>`;
+  const first = r.curve.length ? r.curve[0][0] : null;
+  $("#cs-dsub").textContent = [r.closed ? "cuenta cerrada" : "", `${nf0.format(s.n)} apuesta${s.n === 1 ? "" : "s"} resuelta${s.n === 1 ? "" : "s"}`,
+    first ? "desde el " + shortDate(first).split(",")[0] : ""].filter(Boolean).join(" · ");
+  $("#cs-dnote").innerHTML = ohNotice(r);
+  const win = (k, w, sub) => [k, `<dd class="${cls(w.profit)}">${w.n ? signed(w.profit) : "—"}</dd>`,
+    w.n ? `${mono(w.n)} apuesta${w.n === 1 ? "" : "s"} · ${mono(pct(w.yield), cls(w.yield))}` : sub || "sin apuestas"];
+  const cells = [
+    ["Total", `<dd class="${cls(s.profit)}">${s.n ? signed(s.profit) : "—"}</dd>`, s.n ? `sobre ${mono(money(s.staked))} · yield ${mono(pct(s.yield), cls(s.yield))}` : "nada resuelto", "big"],
+    win("Hoy", r.today), win("Esta semana", r.week, "desde el lunes"), win("Este mes", r.month), win("30 días", r.last30),
+    ["En juego", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} pendiente${r.pending === 1 ? "" : "s"}` : "nada pendiente"],
+  ];
+  $("#cs-ledger").innerHTML = cells.map(([k, dd, sub, kind]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}</div>`).join("");
+  renderCasaMoney(r);
+  // the line and the months
+  $("#cs-chart-card").hidden = r.curve.length < 2;
+  if (r.curve.length >= 2) {
+    $("#cs-ctitle").textContent = `Beneficio de las apuestas: ${signed(s.profit)}`;
+    drawMonthChart($("#cs-chart"), [{name: r.name, kind: "total", pts: r.curve}], "");
+  }
+  const months = r.months.filter(m => m.n);
+  $("#cs-bars-card").hidden = months.length < 2;
+  if (months.length >= 2) {
+    const up = months.filter(m => m.profit > 0).length;
+    $("#cs-btitle").textContent = up === months.length ? `En positivo los ${months.length} meses` : `En positivo ${up} de ${months.length} meses`;
+    drawBars($("#cs-bars"), months.slice(-12), null, null, null);
+  }
+  const years = new Set(r.months.map(m => m.month.slice(0, 4))).size > 1;
+  const tot = r.months.reduce((a, m) => ({n: a.n + m.n, st: a.st + m.staked, p: a.p + m.profit, d: a.d + m.deposits, w: a.w + m.withdrawals}), {n: 0, st: 0, p: 0, d: 0, w: 0});
+  $("#cs-months").innerHTML = `<thead><tr><th>Mes</th><th class="num hide-sm">Apuestas</th><th class="num">Beneficio</th><th class="num hide-sm">Yield</th><th class="num">Metido</th><th class="num">Sacado</th></tr></thead><tbody>` +
+    (r.months.length ? r.months.slice().reverse().map(m => `<tr><td>${monthLong(m.month, years)}</td><td class="num hide-sm">${m.n || ""}</td><td class="num ${cls(m.profit)}">${m.n ? signed(m.profit) : ""}</td><td class="num hide-sm ${cls(m.yield)}">${m.n ? pct(m.yield) : ""}</td><td class="num">${m.deposits ? money(m.deposits) : ""}</td><td class="num">${m.withdrawals ? money(m.withdrawals) : ""}</td></tr>`).join("")
+      : `<tr><td colspan="6" class="muted">Nada todavía.</td></tr>`) + "</tbody>" +
+    (r.months.length > 1 ? `<tfoot><tr><td>Total</td><td class="num hide-sm">${tot.n}</td><td class="num ${cls(tot.p)}">${signed(tot.p)}</td><td class="num hide-sm ${cls(tot.p)}">${tot.st ? pct(tot.p / tot.st * 100) : "—"}</td><td class="num">${money(tot.d)}</td><td class="num">${money(tot.w)}</td></tr></tfoot>` : "");
+  const many = r.recent.length > 12 && !csAllBets;
+  $("#cs-last-more").hidden = !many;
+  $("#cs-last-more").textContent = `Ver las ${r.recent.length} últimas`;
+  $("#cs-last").innerHTML = `<thead><tr><th>Apuesta</th><th class="hide-sm">Estado</th><th class="num hide-sm">Importe</th><th class="num">Beneficio</th></tr></thead><tbody>` +
+    (r.recent.length ? r.recent.slice(0, many ? 12 : 40).map(b => `<tr><td><span class="se">${esc(b.selection || b.event || "—")}</span><span class="ev">${shortDate(b.date).split(",")[0]}${b.odds ? " · @ " + (+b.odds).toFixed(2) : ""}${b.tipster ? " · " + esc(b.tipster) : ""}${b.event && b.selection ? " · " + esc(b.event) : ""}</span></td><td class="hide-sm"><span class="st st-${b.status}">${STATUS[b.status] || b.status}</span></td><td class="num hide-sm">${money(b.stake)}</td><td class="num ${cls(b.profit)}">${b.profit == null ? `<span class="muted">pendiente</span>` : signed(b.profit)}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="muted">Sin apuestas.</td></tr>`) + "</tbody>";
+  $("#cs-tips-card").hidden = r.tipsters.length < 2;
+  $("#cs-tips").innerHTML = `<thead><tr><th>Tipster</th><th class="num">Apuestas</th><th class="num">Beneficio</th><th class="num">Yield</th></tr></thead><tbody>` +
+    r.tipsters.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.n}</td><td class="num ${cls(t.profit)}">${signed(t.profit)}</td><td class="num ${cls(t.yield)}">${pct(t.yield)}</td></tr>`).join("") + "</tbody>";
+}
+function renderCasaMoney(r) {
+  const m = r.money, mono = (v, c = "") => `<span class="mono ${c}">${v}</span>`;
+  const bal = m.balance != null ? String(m.balance).replace(".", ",") : "";
+  const cells = [
+    ["Beneficio real", `<dd class="${m.real != null ? cls(m.real) : ""}">${m.real != null ? signed(m.real) : "—"}</dd>`,
+      m.real != null ? "sacado + saldo + en juego − metido" : !m.n_deposits && !m.n_withdrawals ? "añade depósitos y retiradas" : "pon el saldo de ahora", "big"],
+    ["Metido", `<dd>${m.n_deposits ? money(m.deposits) : "—"}</dd>`, m.n_deposits ? `${mono(m.n_deposits)} depósito${m.n_deposits === 1 ? "" : "s"}` : "sin depósitos"],
+    ["Sacado", `<dd>${m.n_withdrawals ? money(m.withdrawals) : "—"}</dd>`, m.n_withdrawals ? `${mono(m.n_withdrawals)} retirada${m.n_withdrawals === 1 ? "" : "s"}${m.pending_out ? ` · ${mono(money(m.pending_out))} sin cobrar` : ""}` : "sin retiradas"],
+    ["Saldo ahora", `<div class="cs-bal"><input type="text" inputmode="decimal" id="cs-balance" value="${esc(bal)}" placeholder="—" aria-label="Saldo de la casa ahora"></div>`,
+      m.balance_at ? "puesto el " + shortDate(m.balance_at) : "el que te muestra la casa"],
+    ["Diferencia", `<dd class="${m.gap != null ? cls(m.gap) : ""}">${m.gap != null ? signed(m.gap) : "—"}</dd>`, "real − apuestas"],
+    ["Metido − sacado", `<dd>${m.n_deposits || m.n_withdrawals ? signed(m.deposits - m.withdrawals).replace("+", "") : "—"}</dd>`, "lo que tienes aún dentro"],
+  ];
+  $("#cs-money").innerHTML = cells.map(([k, dd, sub, kind]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}</div>`).join("");
+  $("#cs-money-note").innerHTML = m.real == null
+    ? "Para el beneficio real: pega aquí abajo los depósitos y retiradas de la casa (desde el primero) y escribe el saldo que tienes ahora."
+    : `Apuestas registradas: ${mono(signed(r.total.profit), cls(r.total.profit))}. ` + (Math.abs(m.gap) < 1 ? "Cuadra con el dinero de la casa." :
+      `La diferencia (${mono(signed(m.gap), cls(m.gap))}) es lo que no explican las apuestas que tienes aquí: bonos o freebets, apuestas sin subir, ` +
+      `depósitos o retiradas que faltan${m.since ? ` (el primero que tengo es del ${shortDate(m.since).split(",")[0]})` : ""}.`);
+  $("#cs-balance").addEventListener("change", async e => {
+    try {
+      const x = await getJSON("/api/casa/balance", {method: "POST", json: {name: r.name, amount: e.target.value.trim()}});
+      showCasa(csSel, x.casa); toast("Saldo guardado.");
+    } catch (err) { if (err.message !== "401") toast(esc(err.message)); }
+  });
+  $("#cs-moves").innerHTML = m.n_deposits || m.n_withdrawals ? `<thead><tr><th>Fecha</th><th class="hide-sm">Tipo</th><th class="num">Importe</th><th></th></tr></thead><tbody>` +
+    r.moves.map(x => `<tr><td>${shortDate(x.at)}<span class="ev"><span class="sm-only">${x.kind === "deposit" ? "Depósito" : "Retirada"}${x.pending ? " sin cobrar" : ""}${x.method || x.ref ? " · " : ""}</span>${esc([x.method, x.ref].filter(Boolean).join(" · "))}</span></td>
+      <td class="hide-sm"><span class="kin">${x.kind === "deposit" ? "Depósito" : "Retirada"}${x.pending ? " · sin cobrar" : ""}</span></td>
+      <td class="num ${x.kind === "deposit" ? "" : "pos"}">${x.kind === "deposit" ? "−" : "+"}${money(x.amount)}</td>
+      <td class="num"><button class="del" data-move="${x.id}" title="Borrar este movimiento" aria-label="Borrar">×</button></td></tr>`).join("") + "</tbody>" : "";
+}
+$("#cs-last-more").addEventListener("click", () => { csAllBets = true; showCasa(csSel, csData); });
+$("#cs-read").addEventListener("click", async () => {
+  const text = $("#cs-paste").value.trim();
+  if (!text) return $("#cs-paste").focus();
+  const b = $("#cs-read"); b.disabled = true; $("#cs-read-msg").textContent = "Leyendo…";
+  try {
+    const x = await getJSON("/api/casa/moves", {method: "POST", json: {name: csSel, text}});
+    $("#cs-paste").value = "";
+    $("#cs-read-msg").textContent = !x.read ? "No he encontrado depósitos ni retiradas." :
+      [`${x.added} nuevo${x.added === 1 ? "" : "s"}`, x.repeated ? `${x.repeated} ya estaba${x.repeated === 1 ? "" : "n"}` : "", x.skipped ? `${x.skipped} sin importe o fecha` : ""].filter(Boolean).join(" · ");
+    showCasa(csSel, x.casa);
+    if (x.added) toast(`${x.added} movimiento${x.added === 1 ? "" : "s"} guardado${x.added === 1 ? "" : "s"}.`);
+  } catch (err) { $("#cs-read-msg").textContent = err.message === "401" ? "" : err.message; }
+  b.disabled = false;
+});
+$("#cs-add").addEventListener("click", async () => {
+  try {
+    const x = await getJSON("/api/casa/moves", {method: "POST", json: {name: csSel, kind: $("#cs-kind").value, amount: $("#cs-amt").value.trim(), date: $("#cs-date").value}});
+    $("#cs-amt").value = "";
+    showCasa(csSel, x.casa); toast("Movimiento guardado.");
+  } catch (err) { if (err.message !== "401") toast(esc(err.message)); }
+});
+$("#cs-moves").addEventListener("click", async e => {
+  const b = e.target.closest("[data-move]");
+  if (!b) return;
+  try {
+    const x = await getJSON(`/api/casa/moves/${b.dataset.move}?` + new URLSearchParams({name: csSel}), {method: "DELETE"});
+    showCasa(csSel, x.casa); toast("Movimiento borrado.");
+  } catch (err) { if (err.message !== "401") toast(esc(err.message)); }
+});
 /* month by month: two bars a month, the total in ink and OddsHub in grey */
 function drawBars(box, months, oh, sel, onPick = pickMonth) {
   const W = Math.max(300, Math.round(box.clientWidth || 860)), narrow = W < 560;
@@ -2733,6 +2957,8 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", {m
     refreshTrash();
     let tab = null;
     try { tab = localStorage.getItem("bt-tab"); } catch (_) {}
+    const hc = location.hash.match(/^#casa=(.+)$/);
+    if (hc) { try { csSel = decodeURIComponent(hc[1]); tab = "casas"; } catch (_) {} }
     await loadDrafts().catch(() => {});
     loadExport();
     loadFresh();
