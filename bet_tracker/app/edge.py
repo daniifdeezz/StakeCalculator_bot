@@ -246,8 +246,71 @@ def _pin_spec(m):
 
 
 def without_pin(text):
-    """What you took, without Pinnacle's price ("o3.5 @1.6 pin o5.25 1.92" -> "o3.5 @1.6")."""
-    return " ".join(PIN.sub(" ", text or "").split())
+    """What you took, without Pinnacle's price ("o3.5 @1.6 pin o5.25 1.92" -> "o3.5 @1.6")
+    nor the score you sent with it ("14:9 q2 5:00")."""
+    return " ".join(now_state(PIN.sub(" ", text or ""))[0].split())
+
+
+# ── the score when you bet ───────────────────────────────────────────────
+# The alert can be some points behind: "away +30.5 @1.80 14:9" says the score
+# when you took it (home first, as in the alert), "q2 5:00" / "67'" the clock.
+# Pinnacle's line is moved point for point with what was scored since the
+# alert: if it went up 4 because 4 points were scored, the edge is the same.
+
+NOW_CLOCK = re.compile(r"(?:⏱\s*)?(?:\b[qp]\s*(?P<q>\d)|\b(?P<q2>\d)\s*[qp]\b|⏱\s*(?P<q3>\d))\s*[-–·]?\s*"
+                       r"(?P<mm>\d{1,2}):(?P<ss>\d{2})\b|(?:⏱\s*)?(?<![\d.])(?P<min>\d{1,3})\s*['’]|\bmin(?:uto)?\.?\s*(?P<min2>\d{1,3})\b",
+                       re.I)
+NOW_SCORE = re.compile(r"(?:\b(?:marcador|score|resultado|va|van)\b\s*:?\s*)?(?:(?<![\d.@+\-])(?P<h>\d{1,3})\s*:\s*(?P<a>\d{1,3})(?![\d.])"
+                       r"|(?<![\w.@+\-])(?P<h2>\d{1,3})-(?P<a2>\d{1,3})(?![\w.]))", re.I)
+
+
+def now_state(text):
+    """(text without them, (home, away) or None, clock or None) of what you
+    wrote: clock ("q2 5:00" -> ("q", 2, 5.0); "67'" -> ("min", 67)) and score ("14:9", "1-0")."""
+    t = text or ""
+    clock = None
+    m = NOW_CLOCK.search(t)
+    if m:
+        if m.group("mm"):
+            clock = ("q", int(m.group("q") or m.group("q2") or m.group("q3")), int(m.group("mm")) + int(m.group("ss")) / 60)
+        else:
+            clock = ("min", int(m.group("min") or m.group("min2")))
+        t = t[:m.start()] + " " + t[m.end():]
+    score = None
+    m = NOW_SCORE.search(t)
+    if m:
+        score = (int(m.group("h") or m.group("h2")), int(m.group("a") or m.group("a2")))
+        t = t[:m.start()] + " " + t[m.end():]
+    return " ".join(t.split()), score, clock
+
+
+def _left_now(a, clock):
+    if not clock:
+        return None
+    fake = ("⏱ %d - %d:%02d" % (clock[1], int(clock[2]), round(clock[2] % 1 * 60)) if clock[0] == "q"
+            else "⏱ %d'" % clock[1]) + (" NBA" if a.get("nba") else "")
+    return _clock(fake, a["sport"])
+
+
+def _moved(a, score, clock):
+    """The alert at the score you sent: Pinnacle's line moved by what was scored since."""
+    s0 = a.get("score") or (0, 0)
+    if a["kind"] == "total":
+        done = (lambda s: s[0] if a.get("team") == "home" else s[1] if a.get("team") == "away" else s[0] + s[1])
+        delta = done(score) - done(s0)
+        pin = a["pin"] + delta
+    else:
+        delta = (score[0] - score[1]) - (s0[0] - s0[1])           # the home margin's change
+        pin = a["pin"] - delta if a["side"] == "home" else a["pin"] + delta
+    left = _left_now(a, clock)
+    if left is None:
+        left = a.get("left")
+    return dict(a, pin=pin, score=score, left=left, live=True,
+                moved={"from": a.get("score"), "to": score, "delta": delta,
+                       "shown0": a["pin_shown"][1] if a.get("pin_shown") else a["pin"]},
+                pin_shown=(a["pin_shown"][0], a["pin_shown"][1] + (pin - a["pin"]) * (
+                    1 if a["kind"] == "total" or a["pin_shown"][0] == a["side"] else -1), a["pin_shown"][2])
+                if a.get("pin_shown") else None)
 
 
 def _pinned(a, spec):
@@ -461,10 +524,13 @@ def estimate(alert_text, line_text, strict=False):
     a = alert(alert_text)
     if not a:
         return None
+    line_text, now_score, now_clock = now_state(line_text)
     t = taken(line_text, a, strict)
     if not t:
         return None
     side, line, odds, pin_odds, a = t
+    if now_score:
+        a = _moved(a, now_score, now_clock)
     pin = a["pin"] if side == a["side"] or a["kind"] == "total" else -a["pin"]
     # the fit is on "over" (totals) or on your side (spreads): Pinnacle's odds,
     # given for the alert's side, turned to that side
@@ -474,7 +540,7 @@ def estimate(alert_text, line_text, strict=False):
     w, p, l = settle(pmf, side, line)
     return {"side": side, "line": line, "odds": odds, "win": w, "push": p, "lose": l,
             "fair": 1 + l / w if w > 1e-9 else None, "ev": w * (odds - 1) - l, "pin": pin,
-            "kind": a["kind"], "note": note, "pin_odds": pin_odds,
+            "kind": a["kind"], "note": note, "pin_odds": pin_odds, "moved": a.get("moved"),
             "pin_shown": a.get("pin_shown") or (a["side"], a["pin"], pin_odds)}
 
 
@@ -486,6 +552,11 @@ def describe(e):
     what = "%s %s" % (NAMES[e["side"]], _line(e["line"]) if e["kind"] == "total" else _fmt(e["line"]))
     side, pline, podds = e["pin_shown"]
     pin = "%s %s" % (NAMES[side], _line(pline) if e["kind"] == "total" else _fmt(pline))
+    mv = e.get("moved")
+    if mv:                                       # moved with the score you sent
+        was = _line(mv["shown0"]) if e["kind"] == "total" else _fmt(mv["shown0"])
+        pin += " (en la alerta %s%s; movida con tu marcador %d:%d)" % (
+            was, " con %d:%d" % tuple(mv["from"]) if mv["from"] else ", antes del partido", mv["to"][0], mv["to"][1])
     pin += " a %s (sin margen)" % ("%.3f" % podds).rstrip("0").rstrip(".") if podds else " tomada como justa (50/50)"
     prob = "%.0f%%" % (100 * e["win"])
     if e["push"] > 0.005:

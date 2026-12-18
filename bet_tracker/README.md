@@ -108,7 +108,11 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
     alerta, respondiendo a la tarjeta o en «✏️ Corregir»): se guarda en el
     pick sin tocarlo y la ventaja de lo que cogiste se recalcula con ella: Poisson para goles (fútbol,
     hockey), normal para puntos (baloncesto…). En directo usa el marcador
-    (y el reloj para spreads). Es una estimación, no un precio. Una línea
+    (y el reloj para spreads). Si la alerta se queda atrás, añade el marcador
+    de cuando apostaste, local primero, y si quieres el reloj
+    (`away +30.5 @1.80 14:9 q2 5:00`, `over 2.5 @1.9 1-0 70'`): la línea de
+    Pinnacle se mueve punto por punto con lo marcado desde la alerta (si
+    subió 4 porque hubo 4 puntos, la ventaja es la misma). Es una estimación, no un precio. Una línea
     suelta solo cuenta para la última alerta, si es de hace menos de 30 min.
   - **Betinum y canales que no dejan reenviar:** si tienes la captura de su
     lista, mándala con el pie `pick Betinum` (o `/lista Betinum` y pega el

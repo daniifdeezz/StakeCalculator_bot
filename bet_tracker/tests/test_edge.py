@@ -300,3 +300,21 @@ def test_handicap_2_is_away_and_score_beside_the_clock():
     assert e["side"] == "away" and e["line"] == 30.5 and e["ev"] > 0.1
     assert "marcador 10:3" in e["note"]
     assert edge.alert("🔴⚽ Liga\n⏱ 67' Betis 1:0 Getafe\nTotal Over (2.5) Bet365\nPinnacle (1.75)\nΔ 0.75")["score"] == (1, 0)
+
+
+def test_score_sent_with_the_bet_moves_pinnacles_line():
+    """The alert said 10:3 and Pinnacle +26 for the away side; you bet at 14:3
+    (home 4 more points): Pinnacle's +26 then is +30 now, so +30.5 is no edge."""
+    t = ("🔴🏀 Iceland Division 1\n⏱ 1 - 06:00 Skallagrimur 10:3 KV Reykjavik\n"
+         "Handicap 2 (+29.5) Bet365\nPinnacle (+26.0)\nΔ 3.5 for 34s")
+    at_alert = edge.estimate(t, "away +30.5@1.80")
+    later = edge.estimate(t, "away +30.5 @1.80 14:3 q1 4:00", strict=True)
+    assert later["pin"] == 30.0 and later["ev"] < 0 < at_alert["ev"]
+    assert "en la alerta +26 con 10:3; movida con tu marcador 14:3" in edge.describe(later)
+    assert edge.estimate(t, "+30.5 1.8 10-7", strict=True)["pin"] == 22.0      # away scored: more edge
+    assert edge.now_state("away +30.5 @1.80 14:9 q2 5:00") == ("away +30.5 @1.80", (14, 9), ("q", 2, 5.0))
+    assert edge.now_state("over 2.5 @1.9 1-0 70'") == ("over 2.5 @1.9", (1, 0), ("min", 70))
+    assert edge.now_state("home -7.5 @1.85") == ("home -7.5 @1.85", None, None)
+    assert edge.without_pin("o3.5 @1.6 2:1 pin o5.25 1.92") == "o3.5 @1.6"
+    goals = "🔴⚽ Liga\n⏱ 67' Betis 1:0 Getafe\nTotal Over (2.5) Bet365\nPinnacle (1.75)\nΔ 0.75"
+    assert edge.estimate(goals, "over 2.5 @1.9 2:0 70'")["pin"] == 2.75
