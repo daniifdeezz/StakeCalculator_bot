@@ -210,6 +210,10 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   tienes apostado pendiente, de todas tus estrategias (OddsHub, drops…), en €
   o en u, o usa Leer. La tabla no se redibuja mientras escribes. La banca real es la suma. "En juego OddsHub" es solo informativo.
   Puedes añadir casas o cuentas y desmarcar "Activa" en las limitadas.
+  **LeoVegas: cuenta cerrada (baneada, diciembre 2026).** Sale como «cuenta
+  cerrada», no activa: el plan saca lo que quede y «Leer todas» la salta. Sus
+  enlaces de OddsHub se siguen usando solo para sacar el número de partido de
+  Speedybet. Si algún día vuelve, marca «Activa» otra vez.
 - **Aguanta:** días que te dura el efectivo de cada casa a tu ritmo de las últimas
   2 semanas (rojo < 2 días, naranja < 5).
 - **Propuesta de reparto:** reparte lo que hay en cada casa (efectivo + en

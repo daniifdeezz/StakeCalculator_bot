@@ -101,3 +101,12 @@ def test_casa_filter_groups_spellings(client):
     r = client.get("/api/bets?q=life").json()
     assert sorted(b["casa"] for b in r["bets"]) == ["Versus", "Versus", "Winamax"]
     assert r["oddshub"][0]["casa"] == "Betfair"
+
+
+def test_closed_casa_hidden_unless_pending(fresh_db):
+    # LeoVegas closed the account: no reminder to read it...
+    _bet("LeoVegas ES", "2026-12-10 20:00")
+    assert "LeoVegas" not in _by_book()
+    # ...unless a bet there is still waiting for its result
+    _bet("LeoVegas", "2026-12-11 20:00", status="pending")
+    assert _by_book()["LeoVegas"]["pending"] == 1

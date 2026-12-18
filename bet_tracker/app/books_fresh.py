@@ -28,6 +28,9 @@ SETTLED_FIRST = {"betfair", "888sport"}   # 888: its «Asentadas» page
 SETTING = "book_order"
 # How a casa is written where it is listed ("Paf" is how the bot names it).
 SHOWN = {"paf": "PAF"}
+# Accounts closed (banned): no reminder to read their history unless a bet
+# there is still pending.
+CLOSED = {"leovegas"}
 
 
 def book_name(name):
@@ -99,6 +102,8 @@ def freshness(user_id):
             if when and (last is None or when > last):
                 last, event = when, b.get("event") or b.get("selection") or ""
         pend = sorted(p for p in pend if p)
+        if key in CLOSED and not pend:
+            continue
         out.append({"book": g["book"], "mode": mode, "last": last, "event": event,
                     "days": _age(last, now) if last else None, "n": len(g["bets"]),
                     "pending": len([b for b in g["bets"] if b.get("status") == "pending"]),

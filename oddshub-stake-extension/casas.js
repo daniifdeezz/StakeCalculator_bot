@@ -25,6 +25,9 @@ const OPEN_BETS_URL = {
   'leovegas': 'https://www.leovegas.es/apuestas-deportivas#bethistory',
   'speedybet': 'https://www.speedybet.es/',
 };
+// Casas where the account is closed (banned): not active unless ticked again,
+// so the money plan takes everything out and "Leer todas" skips them.
+const CLOSED = { 'leovegas': 'cuenta cerrada' };
 const STALE_MS = 24 * 3600 * 1000; // a balance not read or typed for a day is marked
 const BUFFER_BETS = 5; // minimum balance in an active bookmaker: 5 bets at the max stake
 const MIN_BUFFER_BETS = 2; // when money is short, down to 2
@@ -258,7 +261,10 @@ function bookStats() {
     s.inBets = ti.v; s.inBetsTs = ti.ts;
     s.autoIB = newest(st.autoInBets) || null;
     // Not active only if every name of the row was unticked.
-    s.active = !names.every((n) => (st.bookFlags || {})[n] && st.bookFlags[n].active === false);
+    s.closed = CLOSED[bookKey(s.name)] || '';
+    // A closed casa comes back only if ticked again after it was closed.
+    s.active = s.closed ? names.some((n) => ((st.bookFlags || {})[n] || {}).reopen === true)
+      : !names.every((n) => (st.bookFlags || {})[n] && st.bookFlags[n].active === false);
     // Ticking or unticking writes under the shown name; keep the others in step.
     s.aliasNames = names;
   }
@@ -390,7 +396,7 @@ function render() {
         '<div class="small">' + (b.plEur >= 0 ? '+' : '') + fmtM(b.plEur) + ' · ' + b.nAll + (b.nAll === 1 ? ' apuesta' : ' apuestas') + '</div>' : '<span class="small">—</span>';
       const open = b.open > 0 ? ' · ' + fmtU(b.open) + ' en juego' : '';
       return '<tr class="' + (b.active ? '' : 'off') + '" data-book="' + esc(b.name) + '" data-key="' + esc(bookKey(b.name)) + '">' +
-        '<td><div class="bk">' + esc(b.name) + '</div><div class="small">' + fmtU(b.uAll) + ' en total' + open + '</div></td>' +
+        '<td><div class="bk">' + esc(b.name) + (b.closed ? ' <span class="small muted">(' + esc(b.closed) + ')</span>' : '') + '</div><div class="small">' + fmtU(b.uAll) + ' en total' + open + '</div></td>' +
         '<td><span class="bar" style="width:' + Math.max(2, Math.round(pct * 0.9)) + 'px"></span>' + fmtU(b.u30) + ' <span class="small">· ' + pct.toFixed(0) + ' %</span></td>' +
         '<td>' + res + '</td>' +
         '<td class="keep"><div class="cell"><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + shown(balEur) + '" placeholder="—">' +
@@ -542,7 +548,7 @@ function renderPlan(books) {
   html += '<details class="help"><summary>Objetivo por casa y cómo se calcula</summary>' + explain + '<div class="wrap" style="margin-top:10px"><table><tr><th>Casa</th><th>Efectivo</th><th>En apuestas</th><th>Objetivo</th><th>Diferencia</th></tr>' +
     books.filter((b) => b.balance != null).map((b) => {
       const t = p.target.get(b.name) || 0, h = b.balance + (b.inBets || 0), d = h - t;
-      return '<tr><td>' + esc(b.name) + (b.active ? '' : ' <span class="muted">(no activa)</span>') + '</td><td>' + fmtM(b.balance) +
+      return '<tr><td>' + esc(b.name) + (b.active ? '' : ' <span class="muted">(' + (b.closed || 'no activa') + ')</span>') + '</td><td>' + fmtM(b.balance) +
         '</td><td>' + (b.inBets ? fmtM(b.inBets) : '—') + '</td><td>' + fmtM(t) + '</td><td class="' + (d >= 0 ? 'pos' : 'neg') + '">' + (d >= 0 ? '+' : '') + fmtM(d) + '</td></tr>';
     }).join('') + '</table></div></details>';
   box.innerHTML = html;
@@ -1150,7 +1156,7 @@ function onActive(e) {
   const flags = { ...(st.bookFlags || {}) };
   // Same casa under another name ("PAF" / "PAF ES"): keep both in step.
   const names = new Set([name, ...Object.keys(flags).filter((n) => bookKey(n) === bookKey(name))]);
-  for (const n of names) flags[n] = { ...(flags[n] || {}), active: e.target.checked };
+  for (const n of names) flags[n] = { ...(flags[n] || {}), active: e.target.checked, reopen: e.target.checked };
   chrome.storage.local.set({ bookFlags: flags });
 }
 
