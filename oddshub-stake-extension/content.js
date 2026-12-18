@@ -666,7 +666,7 @@
   // ---------- bookmaker link → odds read on the bookmaker → Track bet ----------
 
   // Bookmakers whose bet slip the extension reads (bookie.js).
-  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i };
+  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i };
   const READING_MAX_AGE = 30 * 60 * 1000;
   let lastReading = null;   // { bookie, odds, fair, units, euros, ts }
   let appliedReading = '';  // a reading fills Track bet only once (re-sends included)
@@ -703,7 +703,34 @@
       const m = el.href.match(f.re);
       if (m) { el.href = f.to(m); return true; }
     }
-    return false;
+    return speedybetLink(el);
+  }
+
+  // Speedybet (Kambi) gets no event link from OddsHub, but the same bet is
+  // offered at PAF / LeoVegas with the same Kambi event number:
+  //   paf.es/apuestas#event/1028339557 -> speedybet.es/betting#event/1028339557
+  // The number is taken from the Kambi links around the clicked one (its row,
+  // then the boxes around it), only while they all name one event.
+  const KAMBI_EVENT = /^https?:\/\/(?:[\w-]+\.)*(?:paf|leovegas|unibet|speedybet)\.[a-z.]+\/[^#]*#event\/(\d{6,})/i;
+  function kambiEventNear(el) {
+    let box = el.parentElement;
+    for (let i = 0; box && box !== document.body && i < 10; i++, box = box.parentElement) {
+      const ids = new Set();
+      for (const a of box.querySelectorAll('a[href*="#event/"]')) {
+        const m = (a.href || '').match(KAMBI_EVENT);
+        if (m) ids.add(m[1]);
+      }
+      if (ids.size === 1) return [...ids][0];
+      if (ids.size > 1) return null; // several events: not sure which one
+    }
+    return null;
+  }
+  function speedybetLink(el) {
+    if (!/(^|\.)speedybet\.es$/i.test(el.host) || /#event\/\d+/.test(el.href)) return false;
+    const id = kambiEventNear(el);
+    if (!id) return false;
+    el.href = 'https://www.speedybet.es/betting#event/' + id;
+    return true;
   }
 
   // Clicking a bookmaker link remembers which bet is being placed.

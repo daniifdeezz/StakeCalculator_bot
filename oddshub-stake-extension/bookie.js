@@ -502,7 +502,7 @@
     noGeneric: true,
   };
   BOOKIES.kambi = {
-    host: /(^|\.)(paf|leovegas)\.es$/i, name: /leovegas/i.test(location.hostname) ? 'LeoVegas' : 'PAF', integer: false, decimal: '.',
+    host: /(^|\.)(paf|leovegas|speedybet)\.es$/i, name: /leovegas/i.test(location.hostname) ? 'LeoVegas' : /speedybet/i.test(location.hostname) ? 'Speedybet' : 'PAF', integer: false, decimal: '.',
     selections: kambiSelections,
     eventKey: () => null,
     slipWidget: 'input.mod-KambiBC-stake-input, .mod-KambiBC-betslip-outcome__stake-container',
