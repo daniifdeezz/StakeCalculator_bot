@@ -287,3 +287,16 @@ def test_bad_pinnacle_line(fresh_db, monkeypatch):
     pid = _drop_pick()
     asyncio.run(bot._fix_pick(None, NS(from_user=NS(id=UID), chat_id=1), UID, pid, "pinnacle"))
     assert "No leo la línea de Pinnacle" in sent[-1] and db.get_pick(UID, pid)["text"] == DROP
+
+
+def test_handicap_2_is_away_and_score_beside_the_clock():
+    """«Handicap 2 (+29.5) Bet365 / Pinnacle (+26.0)» is the away team's line, and
+    the score sits on the clock's row: «away +30.5@1.80» got no EV at all."""
+    t = ("🔴🏀 Iceland Division 1\n⏱ 1 - 06:00 Skallagrimur 10:3 KV Reykjavik\n"
+         "Handicap 2 (+29.5) Bet365\nPinnacle (+26.0)\nΔ 3.5 for 34s")
+    a = edge.alert(t)
+    assert a["side"] == "away" and a["pin"] == 26.0 and a["score"] == (10, 3) and a["left"] == 0.9
+    e = edge.estimate(t, "away +30.5@1.80")
+    assert e["side"] == "away" and e["line"] == 30.5 and e["ev"] > 0.1
+    assert "marcador 10:3" in e["note"]
+    assert edge.alert("🔴⚽ Liga\n⏱ 67' Betis 1:0 Getafe\nTotal Over (2.5) Bet365\nPinnacle (1.75)\nΔ 0.75")["score"] == (1, 0)

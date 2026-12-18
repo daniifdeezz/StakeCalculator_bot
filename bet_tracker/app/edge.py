@@ -62,6 +62,10 @@ def _side_of(label):
         side = "away"
     elif re.search(r"\bhome\b|local", t):
         side = "home"
+    elif re.search(r"h[aá]ndicap\s*2\b|\bah\s*2\b", t):      # "Handicap 2 (+29.5)": the away team's
+        side = "away"
+    elif re.search(r"h[aá]ndicap\s*1\b|\bah\s*1\b", t):
+        side = "home"
     else:
         side = None
     kind = "total" if side in ("over", "under") or "total" in t else ("spread" if side or re.search(
@@ -75,6 +79,8 @@ def _side_of(label):
 def _score(text):
     """(home, away) of a live alert ("Drina 67:58 Promo"); None if none."""
     for row in text.splitlines():
+        # "⏱ 1 - 06:00 Skallagrimur 10:3 KV Reykjavik": the clock first, then the score
+        row = re.sub(r"[⏰⏱🕐]\s*(?:Q|P)?\d{1,3}\s*(?:[-–·]\s*\d{1,2}:\d{2}|['’])?", " ", row)
         if re.search(r"[⏰⏱🕐]|start|\bvs\b", row, re.I):
             continue
         m = re.search(r"[^\W\d_)]\)?\s+(\d{1,3})\s*[:\-–]\s*(\d{1,3})\s+\(?[^\W\d_]", row)
