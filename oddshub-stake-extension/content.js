@@ -709,17 +709,45 @@
   // Speedybet (Kambi) gets no event link from OddsHub, but the same bet is
   // offered at PAF / LeoVegas with the same Kambi event number:
   //   paf.es/apuestas#event/1028339557 -> speedybet.es/betting#event/1028339557
-  // The number is taken from the Kambi links around the clicked one (its row,
-  // then the boxes around it), only while they all name one event.
+  // The PAF bet is another row of the table (same OddsHub match: same
+  // data-event-id), so the number is taken from the Kambi links of the rows of
+  // that match; rows scrolled out of view are remembered (kambiSeen). Outside
+  // a table, from the boxes around the clicked link, while they name one event.
   const KAMBI_EVENT = /^https?:\/\/(?:[\w-]+\.)*(?:paf|leovegas|unibet|speedybet)\.[a-z.]+\/[^#]*#event\/(\d{6,})/i;
+  const kambiSeen = new Map(); // OddsHub match id -> Kambi event id
+  function kambiIds(root) {
+    const ids = new Set();
+    for (const a of root.querySelectorAll('a[href*="#event/"]')) {
+      const m = (a.href || '').match(KAMBI_EVENT);
+      if (m) ids.add(m[1]);
+    }
+    return ids;
+  }
+  function rememberKambi() {
+    const byMatch = new Map();
+    for (const row of document.querySelectorAll('[data-event-id]')) {
+      const ids = kambiIds(row);
+      if (!ids.size) continue;
+      const k = row.getAttribute('data-event-id');
+      const all = byMatch.get(k) || new Set();
+      ids.forEach((x) => all.add(x));
+      byMatch.set(k, all);
+    }
+    for (const [k, ids] of byMatch) if (ids.size === 1) kambiSeen.set(k, [...ids][0]);
+    if (kambiSeen.size > 3000) kambiSeen.delete(kambiSeen.keys().next().value);
+  }
+  setInterval(() => { if (!document.hidden) try { rememberKambi(); } catch (e) { /* next time */ } }, 3000);
   function kambiEventNear(el) {
+    const row = el.closest('[data-event-id]');
+    if (row) {
+      const own = kambiIds(row);
+      if (own.size === 1) return [...own][0];
+      rememberKambi();
+      return kambiSeen.get(row.getAttribute('data-event-id')) || null;
+    }
     let box = el.parentElement;
     for (let i = 0; box && box !== document.body && i < 10; i++, box = box.parentElement) {
-      const ids = new Set();
-      for (const a of box.querySelectorAll('a[href*="#event/"]')) {
-        const m = (a.href || '').match(KAMBI_EVENT);
-        if (m) ids.add(m[1]);
-      }
+      const ids = kambiIds(box);
       if (ids.size === 1) return [...ids][0];
       if (ids.size > 1) return null; // several events: not sure which one
     }

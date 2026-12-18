@@ -371,8 +371,10 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
   es Kambi, como PAF y LeoVegas, con el mismo número de evento. Al pulsar
   Speedybet, la extensión coge el número del enlace de PAF o LeoVegas de esa
   misma apuesta (`paf.es/apuestas#event/1028339557`) y abre
-  `speedybet.es/betting#event/1028339557`. Si cerca hay enlaces de varios
-  partidos, no adivina y deja el enlace como estaba. En Speedybet lee el
+  `speedybet.es/betting#event/1028339557`. En la tabla, la de PAF es otra
+  fila del mismo partido (mismo `data-event-id` de OddsHub); si esa fila ya no
+  está a la vista, usa el número que vio antes (lo mira cada 3 s). Si no hay
+  ninguna de PAF/LeoVegas de ese partido, deja el enlace como estaba (1.74.2). En Speedybet lee el
   boleto como en PAF (Kambi).
 - **888sport (1.73.0, boleto en 1.73.1):** lee la cuota del «Talón de
   apuestas» (con el número del evento, para no confundirla con otra apuesta
