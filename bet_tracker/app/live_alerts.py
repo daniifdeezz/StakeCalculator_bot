@@ -120,14 +120,12 @@ def compose(user_id, pick_id, body):
     already = sum(b["stake"] for b in staking.placed(user_id, pick_id))
     out = []
     if alert_text:
-        out.append("📡 <b>Alerta</b>\n<blockquote>%s</blockquote>" % esc(alert_text[:700]))
+        # 🔴: the channel turned it red (Bet365 lost the difference; your casas may not have)
+        out.append("📡%s <b>Alerta</b>\n<blockquote>%s</blockquote>" % ("🔴" if body.get("gone") else "", esc(alert_text[:700])))
     sc = ev.get("scores") or {}
     state = ("🔴 %s:%s" % (sc.get("home"), sc.get("away")) if live and sc.get("home") is not None else
              "🔴 en directo" if live else "empieza %s" % _local(ev.get("date")) if ev.get("date") else "")
     out.append("<b>%s – %s</b>%s" % (esc(ev.get("home") or "?"), esc(ev.get("away") or "?"), " · " + state if state else ""))
-    if body.get("gone"):
-        out.append("🔴 <b>El canal ya la marca en rojo</b>: en Bet365 ya no está la diferencia. "
-                   "Tus casas, abajo: puede que alguna la siga teniendo.")
     if body.get("notfound"):
         out.append("❓ No encuentro este partido en OddsHub (puede que lo llame distinto): búscalo a mano.")
     elif not rows:

@@ -648,9 +648,8 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
 - **🔴 no es «en directo»**: 🟢 = la diferencia sigue, 🔴 = ya no (en todos
   los canales, también fútbol Divergence Late Prematch). El canal solo
   compara **Bet365** con Pinnacle: tus casas pueden seguir teniendo valor,
-  así que con 🔴 **se sigue siguiendo**; el bot lo pone («El canal ya la marca
-  en rojo: en Bet365 ya no está la diferencia») y las filas de tus casas
-  siguen con su EV. Si te llega ya en rojo, el buscador lo avisa.
+  así que con 🔴 **se sigue siguiendo**; el bot solo pone 🔴 junto a «📡 Alerta»
+  y las filas de tus casas siguen con su EV.
 - Una alerta editada (reloj, marcador, «for 2m», el color) no es una nueva:
   no abre otra pestaña.
 - Fútbol y hockey con otra línea que la de Pinnacle: goles que faltan como

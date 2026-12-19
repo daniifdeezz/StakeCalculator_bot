@@ -146,4 +146,4 @@ def test_alert_gone_red(fresh_db):
     body = {"key": "g|x", "alert": ALERT, "gone": True, "event": {"home": "Vellaznimi", "away": "Rahoveci 029"},
             "rows": [], "live": True}
     asyncio.run(live_alerts.update(bot, UID, body))
-    assert "El canal ya la marca en rojo" in bot.sent[0] and "en Bet365" in bot.sent[0] and "⏹ Parado" not in bot.sent[0]
+    assert bot.sent[0].startswith("📡🔴 <b>Alerta</b>") and "⏹ Parado" not in bot.sent[0]

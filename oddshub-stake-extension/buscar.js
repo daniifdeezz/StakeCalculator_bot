@@ -109,7 +109,7 @@ async function search(text, eventId) {
     document.title = (AUTO ? '📡 ' : '') + r.event.home + ' – ' + r.event.away;
     status('Leído a las ' + new Date(r.at).toLocaleTimeString('es-ES') + ' · ' + r.bookCount + ' casas en OddsHub, ' +
       (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.' +
-      ((following ? following.gone : asked && asked.gone) ? ' 🔴 El canal la marca en rojo: en Bet365 ya no está la diferencia (tus casas, abajo).' : '') +
+      ((following ? following.gone : asked && asked.gone) ? ' 🔴' : '') +
       (following ? ' ' + await toBot() : ''));
   } catch (e) {
     status('❌ ' + (e.message || e), true);
