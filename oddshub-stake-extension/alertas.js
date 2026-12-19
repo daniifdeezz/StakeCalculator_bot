@@ -12,7 +12,8 @@ const PRE_MS = 15000;           // …and one not started
 const WAIT_VALUE = 120e3;       // a line without value: watched this long for it
 const GONE_MS = 5 * 60e3;       // after the channel turns it red
 const MAX_CARDS = 40;
-const BOT_EVERY = 15e3;         // the bot: when something changed, else this often
+const BOT_EVERY = 15e3;
+const VALUE_KEEP = 120e3;       // in the feed this long after its value went         // the bot: when something changed, else this often
 const PARALLEL = 2;
 const SCORE_MS = 20e3;          // a live match's score asked again at most this often (the odds: every read)
 
@@ -95,7 +96,7 @@ async function refresh(c) {
     c.readAt = Date.now();
     c.rows = rowsFor(r);
     c.pick = pickRows(c.rows, c.side.market, c.side.side, SHOW_EV);
-    if (c.pick.best.length) c.hadValue = true;
+    if (c.pick.best.length) { c.hadValue = true; c.valueAt = Date.now(); }
     c.state = !c.pick.hasLine ? 'sinlinea' : c.pick.best.length ? 'valor'
       : c.hadValue ? 'sinvalor-ya' : Date.now() - c.got < WAIT_VALUE ? 'esperando' : 'sinvalor';
     if (c.state === 'sinlinea' || c.state === 'sinvalor') c.done = true;
@@ -220,94 +221,104 @@ function onGo(e) {
     href: a.href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betName(c, r), searchTerms: terms, ts: Date.now() } });
 }
 
-// ---- drawing
+// ---- drawing: big and short — the match, what to bet, and each casa with value as a row to bet
 function head(c) {
   const p = c.parsed, ev = c.r && c.r.event;
   const icon = (c.text.match(/[🏀⚽🎾🏒🏈🤾🏐]/u) || [])[0] || ICON[(ev && ev.sport) || p.sport] || '📡';
   const leagueLine = c.text.split('\n').find((l) => /[🏀⚽🎾🏒🏈🤾🏐]/u.test(l)) || '';
   const league = leagueLine.replace(/[🔴🟢🟡🏀⚽🎾🏒🏈🤾🏐\uFE0F]/gu, '').split(/\s+(?:⏱|⏰)/)[0].trim() || (ev && ev.league) || '';
-  const channel = c.text.split('\n')[0].replace(/[🏀⚽🎾🏒🏈🤾🏐\uFE0F]/gu, '').trim();
-  let match;
+  let when = '', match;
   if (ev) {
     const live = ev.status === 'live';
     const sc = ev.scores && ev.scores.home != null ? ev.scores.home + ':' + ev.scores.away : null;
     const clock = clockOf(ev);
-    match = live ? '⏱ ' + (clock ? esc(clock) + ' · ' : '') + esc(ev.home) + ' <b>' + esc(sc || 'vs') + '</b> ' + esc(ev.away)
-      : '⏰ ' + esc(hhmm(Date.parse(ev.date))) + ' · ' + esc(ev.home) + ' vs ' + esc(ev.away);
-  } else match = esc((p.home || '?') + ' – ' + (p.away || '?'));
+    when = live ? '⏱ ' + esc(clock || 'directo') : '⏰ ' + esc(hhmm(Date.parse(ev.date)));
+    match = esc(ev.home) + ' <span class="sc">' + esc(live && sc ? sc : 'vs') + '</span> ' + esc(ev.away);
+  } else match = esc(p.home || '?') + ' <span class="sc">vs</span> ' + esc(p.away || '?');
   const s = c.side;
   let target = '';
   if (s.market) {
-    const what = s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos')
-      : esc(((ev ? (s.side === 'a' ? ev.home : ev.away) : (s.side === 'a' ? p.home : p.away)) || '') + ' hándicap');
-    target = '🎯 ' + what + (s.pin != null ? ' · Pinnacle <b>' + (s.market === 'Spread' && s.pin > 0 ? '+' : '') + nl(s.pin) + '</b>' : '') +
-      (s.soft != null ? ' · Bet365 ' + (s.market === 'Spread' && s.soft > 0 ? '+' : '') + nl(s.soft) : '');
+    const who = s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos')
+      : esc((ev ? (s.side === 'a' ? ev.home : ev.away) : (s.side === 'a' ? p.home : p.away)) || '');
+    const pin = s.pin != null ? (s.market === 'Spread' && s.pin > 0 ? '+' : '') + nl(s.pin) : '';
+    target = '<div class="target">🎯 ' + who + (pin ? ' <span class="pin">Pinnacle <b>' + pin + '</b></span>' : '') + '</div>';
   }
-  return '<div class="top"><span class="lg">' + (c.gone ? '🔴' : '🟢') + icon + ' ' + esc(league) + '</span>' +
-    '<span class="target hide-sm">' + esc(channel) + '</span>' +
+  const botBad = /❌/.test(c.bot || '');
+  return '<div class="top"><span>' + (c.gone ? '🔴' : '🟢') + icon + ' ' + esc(league) + '</span>' +
+    (when ? '<span class="clock">' + when + '</span>' : '') +
+    (botBad ? '<span class="botbad" title="' + esc(c.bot) + '">🤖❌</span>' : '') +
     '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button></div>' +
-    '<div class="match">' + match + '</div>' + (target ? '<div class="target">' + target + '</div>' : '');
+    '<div class="match">' + match + '</div>' + target;
 }
 
+const lineOf = (r) => (r.kind === 'spread' ? ((r.side === 'a' ? r.hdp : -r.hdp) > 0 ? '+' : '') + nl(r.side === 'a' ? r.hdp : -r.hdp) : nl(r.hdp));
 function body(c) {
-  if (c.state === 'buscando') return '<div class="note">Buscando en OddsHub…</div>';
+  if (c.state === 'buscando') return '<div class="note">' + (c.warn ? '⏳ OddsHub va lento, reintento…' : 'Buscando…') + '</div>';
   if (c.state === 'error') return '<div class="note warn">❌ ' + esc(c.warn) + '</div>';
-  if (c.state === 'notfound') {
-    return '<div class="note warn">❓ No encuentro este partido en OddsHub. <button data-diag="' + c.id + '">🔬 Copiar diagnóstico</button></div>';
-  }
+  if (c.state === 'notfound') return '<div class="note warn">❓ No está en OddsHub <button data-diag="' + c.id + '">🔬 Diagnóstico</button></div>';
   let h = '';
   const pk = c.pick;
   if (pk && pk.best.length) {
     const live = c.r.event.status === 'live';
-    h += '<div class="wrap"><table>' + pk.best.map((r, i) => {
+    h += pk.best.map((r, i) => {
       const st = EVM.stake(r, r.odds, live, unit);
       const l = linkFor(c, r);
-      const line = r.kind === 'spread' ? ((r.side === 'a' ? r.hdp : -r.hdp) > 0 ? '+' : '') + nl(r.side === 'a' ? r.hdp : -r.hdp) : nl(r.hdp);
-      return '<tr><td>🟢</td><td class="bk">' + esc(r.book.replace(/ ES$/, '')) + '</td><td class="n">' + esc(line) + ' @<b>' + n2(r.odds) + '</b></td>' +
-        '<td class="ev">' + (r.how === 'modelo' ? '≈' : '') + pctTxt(r.ev) + '</td>' +
-        '<td class="st">' + (st ? st.eur + ' €' : unit > 0 ? '0 €' : '–') + '</td>' +
-        '<td class="n">' + (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-card="' + c.id + '" data-i="' + i + '" data-deep="' + (l.deep ? 1 : 0) + '">Apostar ↗</a>' : '') + '</td></tr>';
-    }).join('') + '</table></div>';
+      return '<div class="bet"><span class="bk">' + esc(r.book.replace(/ ES$/, '')) + '</span>' +
+        '<span class="ln">' + esc(lineOf(r)) + ' <b>@' + n2(r.odds) + '</b></span>' +
+        '<span class="ev">' + (r.how === 'modelo' ? '≈' : '') + pctTxt(r.ev) + '</span>' +
+        '<span class="st">' + (st ? st.eur + ' €' : unit > 0 ? '0 €' : '–') + '</span>' +
+        (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-card="' + c.id + '" data-i="' + i + '" data-deep="' + (l.deep ? 1 : 0) + '">Apostar</a>' : '<span></span>') +
+        '</div>';
+    }).join('');
   }
-  const note = { sinlinea: '🚫 Ninguna de tus casas tiene esta línea.', esperando: '⏳ Sin valor todavía en tus casas: miro hasta 2 minutos.',
-    sinvalor: '🚫 Sin valor en tus casas en 2 minutos.', 'sinvalor-ya': 'Ya no hay valor en tus casas.' }[c.state];
+  const note = { sinlinea: 'Sin línea en tus casas', esperando: '⏳ Esperando valor…', sinvalor: 'Sin valor', 'sinvalor-ya': 'Ya sin valor' }[c.state];
   if (note) h += '<div class="note">' + note + '</div>';
   if (pk && pk.weak.length && c.state !== 'sinlinea') {
-    h += '<div class="weak">Sin valor: ' + pk.weak.slice(0, 5).map((r) => esc(r.book.replace(/ ES$/, '')) + ' ' + n2(r.odds) + ' (' + pctTxt(r.ev) + ')').join(' · ') + '</div>';
+    h += '<details class="weak" data-card="' + c.id + '"' + (c.weakOpen ? ' open' : '') + '><summary>Sin valor (' + pk.weak.length + ')</summary>' + pk.weak.map((r) =>
+      '<div><b>' + esc(r.book.replace(/ ES$/, '')) + '</b> ' + esc(lineOf(r)) + ' @' + n2(r.odds) + ' <span class="neg">' + pctTxt(r.ev) + '</span></div>').join('') + '</details>';
   }
-  if (c.warn) h += '<div class="note warn">⚠️ ' + esc(c.warn) + '</div>';
+  if (c.warn && c.r) h += '<div class="note warn">⚠️ ' + esc(c.warn) + '</div>';
   return h;
 }
 
-function foot(c) {
-  const bits = [];
-  if (c.took != null) bits.push('encontrada en ' + (c.took / 1000).toFixed(1).replace('.', ',') + ' s');
-  if (c.readAt) bits.push('leída ' + hms(c.readAt));
-  if (c.until && !c.done) bits.push('sigo hasta las ' + hhmm(c.until));
-  if (c.done && c.state !== 'notfound') bits.push('terminada');
-  if (c.bot) bits.push(esc(c.bot));
-  return '<div class="foot">' + bits.map((b) => '<span>' + b + '</span>').join('') + '</div>';
-}
+function foot() { return ''; }
 
+// ---- two parts: the feed (value now, or in the last 2 minutes) and the rest (searching,
+// waiting, not found, no line, no value), one short line each
+const inFeed = (c) => c.state === 'valor' || (c.valueAt && Date.now() - c.valueAt < VALUE_KEEP);
 function cls(c) {
-  return 'card' + (c.state === 'valor' ? ' valor' : '') + (c.gone ? ' gone' : '') + (c.state === 'notfound' ? ' notfound' : '') +
-    ((c.done && c.state !== 'notfound') || ['sinlinea', 'sinvalor'].includes(c.state) ? ' dim' : '') + (c.isNew ? ' new' : '');
+  if (c.where === 'rest') return 'mini' + (c.state === 'notfound' ? ' notfound' : '') + (c.done && c.state !== 'notfound' ? ' dim' : '');
+  return 'card' + (c.state === 'valor' ? ' valor' : ' dim') + (c.gone ? ' gone' : '') + (c.isNew ? ' new' : '');
 }
-const hiddenByFilter = (c) => $('onlyValue').checked && c.state !== 'valor' && c.state !== 'notfound';
+function mini(c) {
+  const p = c.parsed, ev = c.r && c.r.event;
+  const icon = (c.text.match(/[🏀⚽🎾🏒🏈🤾🏐]/u) || [])[0] || '📡';
+  const why = c.state === 'notfound' ? '❓ No está en OddsHub <button data-diag="' + c.id + '">🔬 Diagnóstico</button>'
+    : c.state === 'error' ? '❌ ' + esc(c.warn)
+    : { buscando: c.warn ? '⏳ OddsHub lento' : '⏳ Buscando', esperando: '⏳ Esperando valor', sinlinea: 'Sin línea en tus casas',
+      sinvalor: 'Sin valor', 'sinvalor-ya': 'Ya sin valor' }[c.state] || '';
+  return '<span class="ic">' + (c.gone ? '🔴' : '') + icon + '</span><span class="mm">' + esc(ev ? ev.home : p.home || '?') + ' – ' + esc(ev ? ev.away : p.away || '?') + '</span>' +
+    '<span class="why">' + why + '</span><span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button>';
+}
+const inner = (c) => (c.where === 'rest' ? mini(c) : head(c) + body(c));
 function render(c) {
   const el = document.getElementById('c-' + c.id);
-  if (!el) { renderAll(); return; }
+  if (!el || c.where !== (inFeed(c) ? 'feed' : 'rest')) { renderAll(); return; }
   el.className = cls(c);
-  el.hidden = hiddenByFilter(c);
-  el.innerHTML = head(c) + body(c) + foot(c);
+  el.innerHTML = inner(c);
 }
 function renderAll() {
-  const list = $('list');
-  if (!cards.length) { list.innerHTML = '<p class="empty">Aquí irán saliendo las alertas de la carpeta de Telegram según lleguen.<br>Deja abiertos Telegram Web (con la carpeta seleccionada) y OddsHub.</p>'; return; }
-  list.innerHTML = cards.map((c) => '<article id="c-' + c.id + '" class="' + cls(c) + '"' + (hiddenByFilter(c) ? ' hidden' : '') + '>' +
-    head(c) + body(c) + foot(c) + '</article>').join('');
+  for (const c of cards) c.where = inFeed(c) ? 'feed' : 'rest';
+  const art = (c) => '<article id="c-' + c.id + '" class="' + cls(c) + '">' + inner(c) + '</article>';
+  const feed = cards.filter((c) => c.where === 'feed'), rest = cards.filter((c) => c.where === 'rest');
+  $('feed').innerHTML = feed.length ? feed.map(art).join('')
+    : '<p class="empty">' + (cards.length ? 'Ninguna alerta con valor ahora mismo.' : 'Aquí saldrán las alertas con valor según lleguen.<br>Deja abiertos Telegram Web (con la carpeta seleccionada) y OddsHub.') + '</p>';
+  $('rest').innerHTML = rest.map(art).join('');
+  $('restN').textContent = rest.length;
   for (const c of cards) c.isNew = false;
 }
+// a card whose 2 minutes with value are over goes down
+setInterval(() => { if (cards.some((c) => c.where !== (inFeed(c) ? 'feed' : 'rest'))) renderAll(); }, 1000);
 
 // the not-found diagnostic: what was searched in OddsHub and what came back
 function diagText(c) {
@@ -331,9 +342,17 @@ document.addEventListener('click', (e) => {
   }
   onGo(e);
 });
+// «Sin valor» opened stays open while the card is redrawn
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.matches || !d.matches('details.weak')) return;
+  const c = cards.find((k) => k.id === d.dataset.card);
+  if (c) c.weakOpen = d.open;
+}, true);
 document.addEventListener('auxclick', (e) => { if (e.button === 1) onGo(e); });
-$('onlyValue').addEventListener('change', () => { try { localStorage.setItem('onlyValue', $('onlyValue').checked ? '1' : ''); } catch (e) { /* none */ } renderAll(); });
-try { $('onlyValue').checked = localStorage.getItem('onlyValue') === '1'; } catch (e) { /* none */ }
+// the other part opened or closed: remembered
+$('restBox').addEventListener('toggle', () => { try { localStorage.setItem('restOpen', $('restBox').open ? '1' : ''); } catch (e) { /* none */ } });
+try { $('restBox').open = localStorage.getItem('restOpen') === '1'; } catch (e) { /* none */ }
 $('addBtn').addEventListener('click', () => { $('paste').classList.toggle('on'); $('pasteText').focus(); });
 $('paste').addEventListener('submit', (e) => { e.preventDefault(); add($('pasteText').value, Date.now()); $('pasteText').value = ''; $('paste').classList.remove('on'); });
 $('clear').addEventListener('click', () => { for (let i = cards.length - 1; i >= 0; i--) if (cards[i].done) cards.splice(i, 1); renderAll(); });
@@ -345,10 +364,10 @@ async function state() {
   const { tgState: s } = await chrome.storage.session.get({ tgState: null });
   const oh = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
   const fresh = s && Date.now() - s.at < 50e3;
-  const tg = !tgWatch ? '⚪ Lector de Telegram apagado (popup)' : !fresh ? '⚪ Telegram Web no está abierto' :
-    s.reading ? '🟢 Leyendo <b>«' + esc(s.folder) + '»</b>' : '⚪ Selecciona «' + esc(s.folder) + '» en Telegram';
-  const bg = document.hidden ? ' · ⚠️ esta pestaña está en segundo plano: Chrome la frena, mejor en su propia ventana' : '';
-  $('state').innerHTML = tg + ' · ' + (oh.length ? '🟢 OddsHub abierto' : '⚠️ Abre OddsHub') + (botCode ? ' · bot ✓' : ' · sin código del bot') + bg;
+  const tg = !tgWatch ? '⚪ Telegram (lector apagado)' : !fresh ? '⚪ Telegram cerrado' :
+    s.reading ? '🟢 Telegram' : '⚪ Telegram (elige «' + esc(s.folder) + '»)';
+  const bg = document.hidden ? ' · ⚠️ pestaña en segundo plano: mejor en su propia ventana' : '';
+  $('state').innerHTML = tg + ' · ' + (oh.length ? '🟢 OddsHub' : '⚠️ Abre OddsHub') + ' · ' + (botCode ? '🟢 Bot' : '⚪ Bot sin código') + bg;
 }
 setInterval(state, 3000);
 document.addEventListener('visibilitychange', state);

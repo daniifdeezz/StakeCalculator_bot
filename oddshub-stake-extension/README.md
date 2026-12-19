@@ -757,3 +757,16 @@ Si OddsHub contesta 429 («demasiadas peticiones»), la alerta ya no se da por �
 se espera (10 s, 20 s, 40 s… hasta 2 min) y se vuelve a buscar. Además se le pide menos: una
 lectura a la vez, el marcador de un partido en directo cada 20 s (las cuotas en cada lectura) y,
 con muchas alertas abiertas a la vez, cada una un poco menos a menudo.
+
+### 1.84.0 — «📡 Alertas» como un feed
+
+- **Arriba, el feed:** solo las alertas que tienen valor ahora o lo han tenido en los últimos
+  2 minutos, la más nueva primero. Tarjetas grandes con lo justo: liga y periodo, partido y
+  marcador, qué apostar («🎯 Más · Pinnacle 193,5») y una fila por casa con valor: **casa ·
+  línea @cuota · EV · stake · [Apostar]**.
+- Las casas **sin valor** quedan plegadas bajo «Sin valor (N)» en cada tarjeta.
+- **Abajo, «Sin cuota o sin encontrar»** (plegado; recuerda si lo abres): las que se están
+  buscando, esperan valor, no están en OddsHub (con «🔬 Diagnóstico»), no tienen línea en tus
+  casas o se quedaron sin valor, una línea cada una.
+- Fuera «Solo con valor» y los textos de pie («encontrada en», «leída», «sigo hasta»…). Del bot
+  solo se ve algo si falla (🤖❌).
