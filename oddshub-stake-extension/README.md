@@ -810,3 +810,8 @@ mínima y stake salen de ella. La tarjeta pone «**Línea aquí 183,5** (OddsHub
   «Más de 183,5», «Over 183.5», «Lakers -6,5», «(-0.5)»…
 - Solo para apuestas abiertas desde «📡 Alertas» (desde la página de OddsHub no hay datos de
   Pinnacle para otras líneas).
+
+### 1.86.1 — Saldo de Speedybet
+
+Se lee el saldo de Speedybet del botón de perfil de arriba (`button[data-name="profile-tray-button"]`,
+«5,65 €»), igual que en PAF, que usa la misma página de Kambi.
