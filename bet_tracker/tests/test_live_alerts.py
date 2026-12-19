@@ -194,3 +194,15 @@ def test_nothing_sent_without_line_or_value(fresh_db, monkeypatch):
     clock[0] += 121
     out = asyncio.run(live_alerts.update(bot, UID, _body(key="c", odds=1.70)))
     assert out["stop"] and out["skipped"] == "no value" and len(bot.sent) == 1
+
+
+def test_cut_alert_never_quarters(fresh_db):
+    """An alert cut before its market: only the full game's handicap / total, no quarters or halves."""
+    staking.update(UID, "banca 800")
+    cut = "Divergence LIVE Soft\n🟢🏀 Spain Liga ACB ⏱ 2 - 07:58 Forca Lleida 42:46 Rio Breogan Lugo Lleida…"
+    row = lambda market, odds: {"book": "Winamax ES", "market": market, "kind": "total", "side": "a", "hdp": 45.5,
+                                "odds": odds, "win": 0.6, "lose": 0.4, "push": 0, "how": "exacta"}
+    body = dict(_body(), key="q", alert=cut, rows=[row("Totals Q3", 2.2), row("Totals 1st Half", 2.1), row("Totals", 1.9)])
+    bot = Bot()
+    asyncio.run(live_alerts.update(bot, UID, body))
+    assert "@1,90" in bot.sent[0] and "@2,20" not in bot.sent[0] and "@2,10" not in bot.sent[0]

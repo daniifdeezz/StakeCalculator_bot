@@ -82,10 +82,13 @@ def _side_of_alert(alert_text):
 
 
 def _fits(row, market, side):
+    name = (row.get("market") or "").lower()
     if market is None:
-        return True
-    # full game only ("Spread", "Totals", "Team Total Home"), not the halves
-    return (row.get("market") or "").lower() == market and row.get("side") == side
+        # the alert cut before its market (Telegram's chat list): the full game's
+        # handicap or total, never quarters, halves or team totals
+        return name in ("spread", "totals")
+    # full game only ("Spread", "Totals", "Team Total Home"), not the halves or quarters
+    return name == market and row.get("side") == side
 
 
 def _label(row, ev):

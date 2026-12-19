@@ -716,3 +716,10 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
   Poisson ajustada a los totales de Pinnacle, hándicap como Skellam;
   líneas asiáticas (.25/.75) mitad y mitad (medio ganado / medio devuelto).
   Sale con «~» (modelo).
+
+### 1.82.1 — Nada de cuartos ni mitades
+
+Si Telegram corta la alerta antes de la línea del mercado (nombres largos), antes se
+aceptaba cualquier mercado y podían colarse cuartos, mitades o totales de equipo. Ahora,
+con o sin mercado, solo valen el **hándicap y el total del partido entero**, tanto en el
+bot como en la página «📡 Alertas en directo».

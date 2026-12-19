@@ -146,7 +146,8 @@ function alertSide(text) {
 // (%); the same EV (as shown): its main line there (both sides' odds closest).
 // -> { hasLine, best: rows sorted by EV, weak: the casa's best line without value }
 function pickRows(rows, market, side, minEv) {
-  const fits = (r) => !market || (r.market === market && r.side === side);
+  // the alert cut before its market: the full game's handicap or total, never quarters or halves
+  const fits = (r) => (market ? r.market === market && r.side === side : r.market === 'Spread' || r.market === 'Totals');
   const pair = new Map();
   for (const r of rows) {
     const k = r.book + '|' + r.market + '|' + r.hdp;
