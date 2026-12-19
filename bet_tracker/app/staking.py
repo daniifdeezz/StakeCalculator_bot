@@ -16,7 +16,7 @@ from . import db
 from .config import now_local
 
 KEY = "stake_plan"
-DEFAULT = {"bank": None, "pre": {"kelly": 0.25, "max": 25.0}, "live": {"kelly": 0.15, "max": 16.0}, "min_ev": 2.0}
+DEFAULT = {"bank": None, "pre": {"kelly": 0.25, "max": 25.0}, "live": {"kelly": 0.15, "max": 16.0}, "min_ev": 8.0}
 TOO_GOOD = 25.0          # EV (%) above which the alert is more likely behind than a gift
 
 

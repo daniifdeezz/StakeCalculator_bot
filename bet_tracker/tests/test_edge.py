@@ -343,6 +343,7 @@ def test_stake_under_the_edge(fresh_db, monkeypatch):
     assert "dime tu banca" in sent[-1]                                  # no bankroll, no unit yet
     assert staking.update(UID, "banca 800") is None
     assert staking.update(UID, "prematch 25% 25") is None and staking.update(UID, "live 15% 16") is None
+    assert staking.update(UID, "min 2") is None                         # the default is 8 %
     assert staking.update(UID, "lo que sea")
     _type("-7.5 @1.85", reply_to=NS(reply_markup=card["reply_markup"]))
     e = edge.estimate(DROP, "-7.5 @1.85")
