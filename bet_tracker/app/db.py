@@ -548,7 +548,7 @@ def _book_key(name):
 _FAMILY = {"TOTAL": "total", "ASIAN_TOTAL": "total", "ASIAN_HANDICAP": "hcap", "EURO_HANDICAP": "hcap"}
 
 
-def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None):
+def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None, siblings=True):
     """The bet in `state` that is `b` read from the other side: a bookmaker's
     bet and the same bet in OddsHub's export, whose stakes are in units
     (1.25u = 12.50 €), so the stake can't tell. Same match, market, side,
@@ -573,7 +573,7 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None):
             [r for r in pool if r.get("state") == state and isinstance(r.get("placed_at"), str)
              and span[0] <= r["placed_at"] <= span[1]])
     for row in rows:
-        if row["id"] in exclude or not row.get("odds") or _conflict(b, row, siblings=True):
+        if row["id"] in exclude or not row.get("odds") or _conflict(b, row, siblings=siblings):
             continue
         if b.get("ticket_id") and row.get("ticket_id"):
             continue                                   # both referenced: find_existing decided

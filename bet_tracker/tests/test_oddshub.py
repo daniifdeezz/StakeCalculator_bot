@@ -132,3 +132,45 @@ def test_speedybet_read_as_paf_is_oddshubs_speedybet_bet(fresh_db):
     # another casa is still another bet
     b2 = dict(b, bookmaker="Winamax")
     assert not db.find_unit_twin(UID, b2, db.OUTSIDE)
+
+
+def test_same_pick_at_paf_and_speedybet_oddshubs_is_its_casas(fresh_db):
+    """The same pick placed at Paf (first) and at Speedybet; OddsHub tracked the
+    Speedybet one: that one is OddsHub's, the Paf one keeps waiting."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    service.import_oddshub(UID, NAVA)
+    ids = []
+    for book in ("Paf", "Speedybet"):
+        b = clean_extracted(raw_bet(placed_at="2026-12-17 20:35", sport="Handball", event="BM Nava vs Eon Horneo Alicante",
+                                    home="BM Nava", away="Eon Horneo Alicante", market_raw="Empate no válido",
+                                    market_type="DNB", selection="BM Nava", team_side="home", home_handicap=None,
+                                    odds=2.45, stake=5, status="won", payout=12.25))
+        b["bookmaker"] = book
+        ids.append(db.insert_bet(UID, db.new_batch(UID, "t" + book), b))
+    assert service.recheck_oddshub(UID) == [ids[1]]
+    assert db.get_bet(UID, ids[0])["state"] == "draft" and db.get_bet(UID, ids[0])["bookmaker"] == "Paf"
+
+
+HULL = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+        "2026-12-18T12:32:55.685Z,Football,England - Premier League,Manchester City v Hull City,Bookings Totals Away,"
+        "under,2.5,PokerStars ES,2.4,2,lost,-2.00,1.793,25.65\n")
+
+
+def test_a_teams_cards_read_with_the_team_as_its_side(fresh_db):
+    """PokerStars' "Hull City Menos de 2.5 tarjetas" read with side "away" (or
+    none), under a market saying "Más/Menos": OddsHub's away bookings, under."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    service.import_oddshub(UID, HULL)
+    ids = []
+    for side, raw in (("away", "Hull City - Total de tarjetas Más/Menos"), (None, "Tarjetas Hull City")):
+        b = clean_extracted(raw_bet(placed_at="2026-12-18 13:32", sport="Football", event="Manchester City FC vs Hull City",
+                                    home="Manchester City FC", away="Hull City", market_raw=raw, market_type="TEAM_TOTAL",
+                                    selection="Hull City Menos de 2.5 tarjetas", team_side=side, line=2.5, home_handicap=None,
+                                    odds=2.4, stake=16, status="lost", payout=0))
+        b["bookmaker"] = "PokerStars"
+        d = db.get_bet(UID, db.insert_bet(UID, db.new_batch(UID, "t%s" % side), b))
+        assert db.find_unit_twin(UID, d, db.OUTSIDE), side
+        # más is not menos
+        assert not db.find_unit_twin(UID, dict(d, selection="Hull City Más de 2.5 tarjetas", team_side="over"), db.OUTSIDE)

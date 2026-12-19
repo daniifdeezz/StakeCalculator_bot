@@ -479,7 +479,7 @@ def _side_in(text, b, p):
         sides.add("home")
     if re.search(r"\b(away|visitante|visitantes|visitor)\b", t, re.I):
         sides.add("away")
-    words = _words(t)
+    words = _words(re.sub(r"\b(m[aá]s|menos)\b", " ", t, flags=re.I))    # "Más/Menos" is not "Man(chester)"
     for name, side in _team_sides(b, p):
         if _named_in(name, words):
             sides.add(side)

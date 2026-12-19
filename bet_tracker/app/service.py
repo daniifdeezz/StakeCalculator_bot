@@ -140,12 +140,15 @@ def recheck_oddshub(user_id):
     (the 'Revisar con OddsHub' button): each goes to OddsHub, without sending
     the export again. Returns the ids saved."""
     claimed, used = [], set()
-    for d in db.bets_where(user_id, "state='draft'", order="id"):
-        twin = db.find_unit_twin(user_id, d, db.OUTSIDE, exclude=used)
-        if not twin:
-            continue
-        used.add(twin["id"])
-        claimed += claim_oddshub(user_id, d["id"], twin["id"])
+    # the same casa first: the same pick at Paf and at Speedybet, OddsHub's one is
+    # the one at its casa; the other casa of the pair only for what is left
+    for siblings in (False, True):
+        for d in db.bets_where(user_id, "state='draft'", order="id"):
+            twin = db.find_unit_twin(user_id, d, db.OUTSIDE, exclude=used, siblings=siblings)
+            if not twin:
+                continue
+            used |= {twin["id"], d["id"]}                 # a bet saved as OddsHub's is no one's twin either
+            claimed += claim_oddshub(user_id, d["id"], twin["id"])
     return claimed + claim_split_bets(user_id)
 
 

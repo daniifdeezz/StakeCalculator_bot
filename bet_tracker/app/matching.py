@@ -287,14 +287,25 @@ def _shares_word_free(x, y):
     return bool(a and b and any(len(t) >= 4 and not t.isdigit() and any(_token_match(t, u) for u in b) for t in a))
 
 
+_OVER = re.compile(r"\b(m[aá]s\s+de|over|por\s+encima)\b", re.I)
+_UNDER = re.compile(r"\b(menos\s+de|under|por\s+debajo)\b", re.I)
+
+
 def side_of(bet):
     """home / away / other, also when the reader left the side out but the
     selection names one of the teams: Winamax's 'Broncos' in 'Wipptal Broncos
     Weihenstephan vs EK Die Zeller Eisbären' is the home side."""
     side = bet.get("team_side") or "other"
+    sel = bet.get("selection") or ""
+    if side not in ("over", "under") and (bet.get("market_type") in ("TOTAL", "ASIAN_TOTAL", "TEAM_TOTAL", "OTHER")
+                                          or side == "other"):
+        # "Hull City Menos de 2.5 tarjetas" read with the team as its side: a count's side
+        # is más / menos (whose count it is: db._ou_team)
+        o, u = _OVER.search(sel), _UNDER.search(sel)
+        if (o or u) and not (o and u) and re.search(r"\d", sel):
+            return "over" if o else "under"
     if side in ("home", "away", "over", "under"):
         return side                                # whose count an over/under is: db._ou_team
-    sel = bet.get("selection") or ""
     home, away = teams_of(bet)
     if not (sel and home and away):
         return side
