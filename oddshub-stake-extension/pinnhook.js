@@ -45,6 +45,11 @@
     const p = ofetch.apply(this, arguments);
     try {
       const url = typeof input === 'string' ? input : input && input.url ? input.url : String(input || '');
+      if (/\/api\//.test(url)) {
+        // the page's own API headers, for «Buscar en OddsHub» (ohlookup.js): asks as the page does
+        const h0 = (init && init.headers) || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : null);
+        if (h0) { try { window.__oscApiHdrs = Object.fromEntries(new Headers(h0)); } catch (e) { /* odd headers */ } }
+      }
       if (/\/api\//.test(url) && !API.test(url)) {
         p.then((r) => { const ct = r.headers.get('content-type') || ''; return /json/.test(ct) ? r.clone().json().then((d) => note(url, r.status, d)) : note(url, r.status); })
           .catch(() => {});

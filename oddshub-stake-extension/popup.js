@@ -25,6 +25,7 @@ chrome.storage.local.get(['ohPlan', 'bookieReading'], ({ ohPlan: p, bookieReadin
 const open = (page) => { chrome.tabs.create({ url: chrome.runtime.getURL(page) }); window.close(); };
 $('openCasas').addEventListener('click', () => open('casas.html'));
 $('openAjustes').addEventListener('click', () => open('ajustes.html'));
+$('openBuscar').addEventListener('click', () => open('buscar.html'));
 
 // ---- 🔬 Copiar diagnóstico: diag.js in the open tab (OddsHub or Telegram
 // Web), its text to the clipboard to send to Claude.

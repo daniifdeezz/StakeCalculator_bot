@@ -560,3 +560,28 @@ Botón del icono de la extensión, para preparar el lector de alertas:
   chats ni otros chats.
 
 Se pega a Claude. Solo lee.
+
+## 🔎 Buscar partido en OddsHub (1.76.0)
+
+Botón del popup → página «Buscar en OddsHub». Escribes un equipo (`debreceni`)
+y, con una pestaña de OddsHub abierta y tu sesión iniciada, muestra:
+
+- el partido (en directo con marcador y reloj, o la hora de inicio), y otros
+  parecidos por si no era ese;
+- por cada mercado de líneas (Spread, Totals, los de la primera parte, los de
+  cada equipo): las líneas de **Pinnacle** con su cuota justa (sin margen) y las
+  de **tus casas** con su cuota, el **EV** de cada lado y el **stake**;
+- EV exacto cuando la casa tiene la misma línea que Pinnacle; si no (marcado
+  «~»), por modelo, como el bot: normal alrededor de lo que dicen las líneas de
+  Pinnacle (±1,2·√puntos que faltan en totales, ±0,85·√puntos en el hándicap).
+  En fútbol, solo en las mismas líneas de Pinnacle;
+- stake: Kelly 25 % (prematch) o 15 % (directo) sobre 100 u, con tope por EV
+  (prematch 3/5/10 u, directo 2/3/5 u para EV de 8–15 %, 15–30 % y más de 30 %),
+  solo con EV de 8 % o más. 1 u: la de tu plan de OddsHub;
+- «Actualizar cada 15 s» vuelve a leer las cuotas del partido; «Copiar» da el
+  resultado en texto para pegárselo a Claude si algo sale raro.
+
+Cómo lo lee: inyecta `ohlookup.js` en la pestaña de OddsHub solo al buscar, y
+pide lo mismo que pide la propia web (`/api/events?query=…` y
+`/api/odds/<id>`), con sus cookies y cabeceras. Solo lee; como mucho cuatro
+peticiones por búsqueda y una por actualización. No guarda nada de la sesión.

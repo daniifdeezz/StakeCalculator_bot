@@ -1,0 +1,187 @@
+// «Buscar en OddsHub»: a match's lines and odds at your bookmakers and
+// Pinnacle, read through the OddsHub tab you have open (ohlookup.js runs in
+// it), with the EV of each against Pinnacle (evmath.js) and the stake.
+'use strict';
+const $ = (id) => document.getElementById(id);
+const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
+// your bookmakers (Casas y saldos can switch one off; a closed one stays out)
+const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'betano', 'speedybet'];
+const CLOSED = ['leovegas'];
+const REFRESH_MS = 15000;
+
+let last = null;        // the last answer
+let timer = null;
+let unit = 0;
+let books = MINE.slice();
+
+const fmt = (x, d = 2) => (x == null || isNaN(x) ? '–' : (+x).toFixed(d));
+const pct = (x) => (x > 0 ? '+' : '') + (x * 100).toFixed(1) + ' %';
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sgn = (h) => (h > 0 ? '+' : '') + h;
+const ago = (t) => {
+  const s = Math.round((Date.now() - Date.parse(t)) / 1000);
+  if (!(s >= 0)) return '';
+  return s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h';
+};
+
+function status(text, err) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
+
+async function oddsHubTab() {
+  const tabs = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
+  if (!tabs.length) throw new Error('Abre OddsHub en una pestaña de este navegador (con tu sesión) y vuelve a buscar.');
+  // the one you used last
+  return tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
+}
+
+async function lookup(query, eventId) {
+  const tab = await oddsHubTab();
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['ohlookup.js'], world: 'MAIN' });
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id }, world: 'MAIN',
+    func: (q, b, id) => window.__oscLookup(q, b, id), args: [query || '', books, eventId || null],
+  });
+  const r = res && res.result;
+  if (!r) throw new Error('No he podido leer OddsHub: recarga su pestaña y vuelve a probar.');
+  if (r.error) throw new Error(r.error);
+  return r;
+}
+
+async function search(query, eventId) {
+  status(eventId ? 'Actualizando…' : 'Buscando…');
+  try {
+    const r = await lookup(query, eventId);
+    if (eventId && last) { r.others = last.others; r.searched = last.searched; }
+    last = r;
+    render(r);
+    status('Leído a las ' + new Date(r.at).toLocaleTimeString('es-ES') + ' · ' + r.bookCount + ' casas en OddsHub, ' +
+      (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.');
+  } catch (e) {
+    status('❌ ' + (e.message || e), true);
+  }
+}
+
+function lineMarkets(r) {
+  const names = new Map();     // market name -> { pin: lines, casas: [{book, lines, at}] }
+  for (const [book, markets] of Object.entries(r.books)) {
+    for (const m of markets) {
+      if (!EVM.kindOf(m.name) || !m.lines.some((l) => l.hdp != null)) continue;
+      if (!names.has(m.name)) names.set(m.name, { pin: [], casas: [] });
+      const x = names.get(m.name);
+      if (bookKey(book) === 'pinnacle') { x.pin = m.lines; x.pinAt = m.at; } else x.casas.push({ book, lines: m.lines, at: m.at });
+    }
+  }
+  const order = (n) => (n === 'Spread' ? 0 : n === 'Totals' ? 1 : /HT|1st|half/i.test(n) ? 3 : 2);
+  return [...names.entries()].filter(([, x]) => x.casas.length).sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]));
+}
+
+function render(r) {
+  const ev = r.event;
+  const live = ev.status === 'live';
+  const sc = ev.scores && ev.scores.home != null ? ev.scores.home + ':' + ev.scores.away : '';
+  const clock = ev.clock ? (ev.clock.statusDetail || (ev.clock.period ? 'P' + ev.clock.period : '') +
+    (ev.clock.minute != null ? ' ' + ev.clock.minute + "'" : '')) : '';
+  const when = live ? '<span class="live">● En directo ' + esc(sc) + (clock ? ' · ' + esc(clock) : '') + '</span>'
+    : 'Empieza ' + new Date(ev.date).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  let html = '<section class="ev"><h2>' + esc(ev.home) + ' – ' + esc(ev.away) + '</h2><div class="meta">' + esc(ev.league || '') +
+    ' · ' + when + '</div>';
+  const others = (r.others || []).filter((o) => o.id !== ev.id);
+  if (others.length) {
+    html += '<div class="others">¿No es este? ' + others.map((o) => '<button data-id="' + esc(o.id) + '">' + esc(o.home + ' – ' + o.away) +
+      ' <span class="small">' + esc(o.status === 'live' ? 'directo' : new Date(o.date).toLocaleDateString('es-ES')) + '</span></button>').join('') + '</div>';
+  }
+  html += '</section>';
+
+  const markets = lineMarkets(r);
+  // the total for the margin's spread: Pinnacle's main total
+  const tot = (() => {
+    const t = markets.find(([n]) => n === 'Totals');
+    const lines = t ? t[1].pin : [];
+    const main = lines.filter((l) => l.a > 1 && l.b > 1).sort((x, y) => Math.abs(x.a - x.b) - Math.abs(y.a - y.b))[0];
+    return main ? main.hdp : null;
+  })();
+  const ctx = { sport: ev.sport, live, scores: ev.scores, total: tot };
+  if (!markets.length) html += '<section>Ninguna de tus casas tiene líneas (hándicap o totales) de este partido en OddsHub.</section>';
+  for (const [name, x] of markets) {
+    const kind = EVM.kindOf(name);
+    // a half's margin: half the points
+    const m = EVM.model(kind, x.pin, /HT|1st|half|mitad/i.test(name) && ctx.total ? { ...ctx, total: ctx.total / 2 } : ctx);
+    const how = !x.pin.length ? 'Pinnacle no tiene este mercado: sin EV'
+      : m.mu != null ? 'justa: Pinnacle sin margen; otras líneas por modelo (±' + m.sd.toFixed(0) + ' pts)'
+        : 'justa: Pinnacle sin margen, solo en sus mismas líneas';
+    const [ha, hb] = kind === 'spread' ? ['Local', 'Visitante'] : ['Más', 'Menos'];
+    html += '<section><h3>' + esc(name) + ' <span class="small">· ' + how + '</span></h3><div class="wrap"><table><tr><th>Casa</th><th>Línea</th><th>' +
+      ha + '</th><th>' + hb + '</th><th class="hide-sm">Hace</th></tr>';
+    const label = (h) => (kind === 'spread' ? sgn(h) + ' / ' + sgn(-h) : String(h));
+    for (const l of x.pin.slice().sort((p, q) => p.hdp - q.hdp)) {
+      const p = EVM.noVig(l.a, l.b);
+      html += '<tr class="pin"><td class="bk">Pinnacle</td><td>' + esc(label(l.hdp)) + '</td><td>' + fmt(l.a) +
+        (p ? ' <span class="small">justa ' + fmt(1 / p) + '</span>' : '') + '</td><td>' + fmt(l.b) +
+        (p ? ' <span class="small">justa ' + fmt(1 / (1 - p)) + '</span>' : '') + '</td><td class="hide-sm small">' + esc(ago(x.pinAt)) + '</td></tr>';
+    }
+    const rows = [];
+    for (const c of x.casas) {
+      for (const l of c.lines) {
+        if (l.hdp == null) continue;
+        const cell = (side, odds) => {
+          if (!(odds > 1)) return { html: '–', ev: -9 };
+          const pr = EVM.prob(m, side, l.hdp);
+          if (!pr) return { html: '<span class="o">' + fmt(odds) + '</span>', ev: -9 };
+          const e = EVM.ev(pr, odds);
+          const s = EVM.stake(pr, odds, live, unit);
+          return { ev: e, hit: !!s && s.eur > 0, html: '<span class="o">' + fmt(odds) + '</span> <span class="' + (e > 0 ? 'pos' : 'neg') + '">' + pct(e) + '</span>' +
+            (pr.how === 'modelo' ? '<span class="small"> ~</span>' : '') + (s && s.eur > 0 ? '<span class="st">' + s.eur + ' €' + (s.capped ? ' tope' : '') + '</span>' : '') };
+        };
+        const a = cell('a', l.a), b = cell('b', l.b);
+        rows.push({ best: Math.max(a.ev, b.ev), html: '<tr><td class="bk">' + esc(c.book) + '</td><td>' + esc(label(l.hdp)) + '</td><td' + (a.hit ? ' class="hit"' : '') + '>' + a.html +
+          '</td><td' + (b.hit ? ' class="hit"' : '') + '>' + b.html + '</td><td class="hide-sm small' + (Date.now() - Date.parse(c.at) > 300000 ? ' old' : '') + '">' + esc(ago(c.at)) + '</td></tr>' });
+      }
+    }
+    rows.sort((p, q) => q.best - p.best);
+    html += rows.map((x) => x.html).join('') + '</table></div></section>';
+  }
+  html += '<p class="small">EV con la justa de Pinnacle; «~» = línea distinta de las de Pinnacle (modelo, aproximado). Stake: Kelly ' +
+    (live ? '15 %' : '25 %') + ' sobre 100 u, tope por EV (8–15 %: ' + (live ? '2' : '3') + ' u, 15–30 %: ' + (live ? '3' : '5') + ' u, más de 30 %: ' +
+    (live ? '5' : '10') + ' u)' + (unit > 0 ? ', 1 u = ' + unit + ' €.' : '. <span class="old">Sin valor de unidad: ponlo en Configuración para ver el stake.</span>') + '</p>';
+  $('out').innerHTML = html;
+  $('out').querySelectorAll('.others button').forEach((b) => b.addEventListener('click', () => search('', b.dataset.id)));
+}
+
+// the answer as text, for Claude when something looks wrong (no account data in it)
+function asText(r) {
+  if (!r) return '';
+  const lines = ['Buscar en OddsHub · extensión ' + chrome.runtime.getManifest().version + ' · ' + new Date(r.at).toLocaleString('es-ES'),
+    'Partido: ' + r.event.home + ' – ' + r.event.away + ' (' + r.event.sport + ', ' + r.event.status + ', ' + (r.event.league || '') + ')',
+    'Marcador: ' + JSON.stringify(r.event.scores || null) + ' · reloj: ' + JSON.stringify(r.event.clock || null),
+    'Búsquedas: ' + JSON.stringify(r.searched || []), 'Formas: ' + JSON.stringify(r.shape || {}), ''];
+  for (const [book, markets] of Object.entries(r.books)) {
+    lines.push(book + ':');
+    for (const m of markets) lines.push('  ' + m.name + ' (' + ago(m.at) + '): ' + m.lines.map((l) => (l.hdp != null ? l.hdp + ' ' : '') + fmt(l.a) + '/' + fmt(l.b) + (l.d ? '/' + fmt(l.d) : '')).join(' · '));
+  }
+  return lines.join('\n');
+}
+
+function setAuto(on) {
+  clearInterval(timer);
+  timer = on ? setInterval(() => { if (last && !document.hidden) search('', last.event.id); }, REFRESH_MS) : null;
+}
+
+$('f').addEventListener('submit', (e) => { e.preventDefault(); search($('q').value.trim()); history.replaceState(null, '', '?q=' + encodeURIComponent($('q').value.trim())); });
+$('auto').addEventListener('change', () => setAuto($('auto').checked));
+$('copy').addEventListener('click', async () => {
+  if (!last) return;
+  await navigator.clipboard.writeText(asText(last));
+  status('✓ Copiado: pégaselo a Claude.');
+});
+
+chrome.storage.local.get(['ohPlan', 'bookFlags'], (o) => {
+  chrome.storage.sync.get({ unitValue: 0 }, (cfg) => {
+    const p = o.ohPlan || {};
+    unit = p.unitValue > 0 ? p.unitValue : cfg.unitValue || 0;
+    const flags = o.bookFlags || {};
+    const off = new Set(Object.entries(flags).filter(([, f]) => f && f.active === false).map(([n]) => bookKey(n)));
+    const reopened = new Set(Object.entries(flags).filter(([, f]) => f && f.reopen === true).map(([n]) => bookKey(n)));
+    books = MINE.filter((b) => !off.has(b)).concat(CLOSED.filter((b) => reopened.has(b)));
+    const q = new URLSearchParams(location.search).get('q');
+    if (q) { $('q').value = q; search(q); } else $('q').focus();
+  });
+});
