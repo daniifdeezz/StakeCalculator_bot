@@ -1,5 +1,5 @@
 // «🔬 Copiar diagnóstico»: injected by the popup into the page you are on
-// (world MAIN) when you press the button, and returns a text to send to
+// (OddsHub: world MAIN; Telegram: beside tgwatch.js, the extension's world) when you press the button, and returns a text to send to
 // Claude, so a reader can be written without devtools:
 //
 // - OddsHub: the site's own /api/ answers seen since the page opened

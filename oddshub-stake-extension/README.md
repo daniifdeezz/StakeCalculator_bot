@@ -738,3 +738,9 @@ previa ya trae el mercado, no abre nada.
 - Se apaga en ⚙️ Configuración → Bot → «Abrir el canal para leer la alerta entera».
 - En el diagnóstico de Telegram verás «abro el canal (cortada)», o «⚠️ no pude leerla entera»
   si Telegram no la mostró en 2,5 s (entonces manda la vista previa, como antes).
+
+### 1.83.1 — El diagnóstico de Telegram ya ve el lector
+
+El diagnóstico de Telegram decía «Lector: NO está funcionando» aunque sí funcionara, porque
+miraba desde fuera de la extensión. Ahora mira desde dentro y enseña lo último que ha hecho el
+lector («alerta nueva», «abro el canal (cortada)», «→ …»).

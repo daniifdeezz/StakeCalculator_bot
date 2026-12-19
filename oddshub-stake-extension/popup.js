@@ -58,7 +58,9 @@ $('diagCopy').addEventListener('click', async () => {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !/^https:\/\/([\w-]+\.)*(oddshub\.io|telegram\.org)\//.test(tab.url || '')) throw new Error('Ábrelo en OddsHub o en Telegram Web.');
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['diag.js'], world: 'MAIN' });
+    // Telegram: beside «Leer alertas» (tgwatch.js, the extension's own world), to see what it saw
+    const world = /telegram\.org\//.test(tab.url) ? 'ISOLATED' : 'MAIN';
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['diag.js'], world });
     const text = (res && res.result) || '';
     if (!text) throw new Error('No he podido leer la página.');
     await navigator.clipboard.writeText('Extensión ' + chrome.runtime.getManifest().version + '\n' + text);
