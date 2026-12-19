@@ -184,6 +184,8 @@ function linkFor(c, r) {
     // Retabet: the match's page on madrid.retabet.es (your Retabet), the same path
     m = href.match(/^https?:\/\/(?:apuestas|www)\.retabet\.es\/(.*)$/i);
     if (m) href = 'https://madrid.retabet.es/' + m[1];
+    // OddsHub's Retabet link is often just its sports page ("/apuestas"), not the match's
+    if (/retabet\.es\/?(?:apuestas\/?)?(?:[?#].*)?$/i.test(href)) href = null;
   }
   // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)
   if (k === 'speedybet' && !(href && /#event\/\d+/.test(href))) {

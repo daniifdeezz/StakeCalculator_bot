@@ -776,3 +776,9 @@ con muchas alertas abiertas a la vez, cada una un poco menos a menudo.
 «Apostar» de Retabet: el enlace del partido de OddsHub (`apuestas.retabet.es/…`) se abre en
 `madrid.retabet.es/…`, la misma ruta; sin enlace del partido, la portada `madrid.retabet.es/`
 (antes `/apuestas`) con el nombre del equipo copiado para el buscador.
+
+### 1.84.2 — Retabet sin enlace al partido
+
+OddsHub suele dar de Retabet solo su página de apuestas (`/apuestas`), no la del partido. Ese
+enlace ya no cuenta como «del partido»: «Apostar» abre `madrid.retabet.es/` y copia el nombre del
+equipo para pegarlo (Ctrl+V) en el buscador de Retabet, como en Betfair o Luckia.
