@@ -42,18 +42,21 @@ async function oddsHubTab() {
 // its teams and what moved. Else the words typed.
 const SPORTS = [[/🏀/, 'basketball'], [/⚽/, 'football'], [/🎾/, 'tennis'], [/🏒/, 'ice-hockey'], [/🏈/, 'american-football'], [/🤾/, 'handball'], [/🏐/, 'volleyball']];
 function parseAlert(text) {
-  const out = { sport: null, home: null, away: null, words: [], what: null };
+  const out = { sport: null, home: null, away: null, words: [], what: null, live: null };
   for (const [re, slug] of SPORTS) if (re.test(text)) { out.sport = slug; break; }
   const rows = text.split(/\n/).map((r) => r.trim()).filter(Boolean);
   for (let row of rows) {
     row = row.replace(/[⏰⏱🕐]\s*(?:Q|P)?\d{1,3}\s*(?:[-–·]\s*\d{1,2}:\d{2}|['’])?/g, ' ').replace(/[🔴🟢🏀⚽🎾🏒🏈🤾🏐]/gu, ' ').trim();
     let m = row.match(/^(.+?)\s+(?:vs\.?|v)\s+(.+)$/i);
-    if (!m) m = row.match(/^(\D+?)\s+\d{1,3}\s*[:\-–]\s*\d{1,3}\s+(\D+)$/);
-    if (m && rows.length > 1) { out.home = m[1].trim(); out.away = m[2].trim(); break; }
+    let scored = false;
+    if (!m) { m = row.match(/^(\D+?)\s+\d{1,3}\s*[:\-–]\s*\d{1,3}\s+(\D+)$/); scored = !!m; }
+    if (m && rows.length > 1) { out.home = m[1].trim(); out.away = m[2].trim(); out.live = scored || null; break; }
   }
   const mv = text.match(/((?:home|away|total)\s+(?:spread|total|h[aá]ndicap)?\s*(?:over|under)?)\s*from\s+([-+]?\d+(?:[.,]\d+)?)\s+to\s+([-+]?\d+(?:[.,]\d+)?)/i)
     || text.match(/((?:total\s+)?(?:over|under)|handicap\s*[12]|home|away)[^\n(]*\(([-+]?\d+(?:[.,]\d+)?)\)[^\n]*\n\s*pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)/i);
   if (mv) out.what = mv[1].trim() + ': ' + mv[2] + ' → Pinnacle ' + mv[3];
+  // an alert (teams read): live if it says so (🔴, the clock, a score between the teams)
+  if (out.home) out.live = out.live || /🔴|⏱|\blive\b|directo/i.test(text);
   if (!out.home) out.words = text.replace(/[^\p{L}\p{N}\s.-]/gu, ' ').split(/\s+/).filter((w) => w.length >= 3);
   return out;
 }
@@ -83,7 +86,7 @@ async function search(text, eventId) {
     }
     // a refresh of a live match asks its score again (searching its home team)
     const again = eventId && last && last.event.status === 'live' && String(last.event.id) === String(eventId) ? { q: last.event.home } : null;
-    const r = await lookup(eventId ? again : { words: asked.words, home: asked.home, away: asked.away, sport: asked.sport }, eventId);
+    const r = await lookup(eventId ? again : { words: asked.words, home: asked.home, away: asked.away, sport: asked.sport, live: asked.live }, eventId);
     if (eventId && last) { r.others = last.others; r.searched = last.searched; r.fit = last.fit; }
     last = r;
     render(r);

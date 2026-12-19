@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 5) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 5;
+  if (window.__oscLookupV === 6) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 6;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -41,6 +41,10 @@
     const best = a.map((w) => Math.max(...b.map((t) => dice(w, t))));
     return Math.max(dice(a.join(''), b.join('')), best.reduce((s, x) => s + x, 0) / best.length);
   };
+  // each of the alert's teams shares a clear word with its side of the event
+  // ("Gernika Bizkaia" / "Gernika Kesb"): enough to stop searching
+  const clear = (name, team) => core(name).some((w) => w.length >= 4 && core(team).some((t) => dice(w, t) >= 0.9));
+  const strong = (ev, req) => !!(req.home && req.away && clear(req.home, ev.home) && clear(req.away, ev.away));
   const fit = (ev, req) => {
     if (req.home && req.away) {
       const st = (nameSim(req.home, ev.home) + nameSim(req.away, ev.away)) / 2;
@@ -148,7 +152,8 @@
       const ok = (ev) => ev.status !== 'settled' && (!req.sport || !ev.sport || ev.sport.slug === req.sport);
       const score = (ev) => fit(ev, req) - (Math.abs(Date.parse(ev.date) - now) > 36 * 3600e3 ? 0.15 : 0);
       search: for (const q of qs) {
-        for (const st of ['live', '']) {
+        // a live alert: only live matches; one before kickoff: all of them
+        for (const st of req.live === true ? ['live'] : req.live === false ? [''] : ['live', '']) {
           try {
             const list = await get('/api/events?query=' + encodeURIComponent(q) + (st ? '&status=' + st : ''));
             const arr = Array.isArray(list) ? list : (list && (list.events || list.items)) || [];
@@ -157,7 +162,7 @@
           } catch (e) {
             searched.push({ q, status: st || '(todos)', error: String(e.message || e) });
           }
-          if ([...found.values()].some((ev) => ok(ev) && fit(ev, req) >= 0.85)) break search;
+          if ([...found.values()].some((ev) => ok(ev) && (fit(ev, req) >= 0.85 || strong(ev, req)))) break search;
         }
       }
       const ranked = [...found.values()].filter((ev) => ok(ev) && fit(ev, req) >= 0.45)
