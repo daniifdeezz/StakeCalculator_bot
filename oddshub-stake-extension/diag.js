@@ -152,7 +152,14 @@
     const folderName = window.__oscTgFolder || 'Drops';     // tgwatch.js's (the same isolated world)
     const ft = folderTab(folderName);
     const cl = (el) => (typeof el.className === 'string' ? el.className.trim().replace(/\s+/g, '.') : '') || el.tagName.toLowerCase();
-    const out = ['Carpeta «' + clean(folderName).slice(0, 30) + '»: ' + (!ft ? 'no la encuentro' :
+    const w = window.__oscTgWatch && window.__oscTgWatch.state;
+    const hm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const reader = !w ? 'Lector: NO está funcionando en esta pestaña → recarga la pestaña de Telegram' :
+      'Lector ' + w.v + ': ' + (w.on ? 'encendido' : 'APAGADO (interruptor del popup)') + ' desde ' + hm(w.since) +
+      (w.on ? ' · carpeta ' + (w.inFolder ? 'seleccionada' : 'NO seleccionada') + ' · chats en la lista: ' + (w.items || 0) : '');
+    const log = w && w.log.length ? ['Lo último que ha visto:', ...w.log.map((e) => '  ' + hm(e.at) + ' · ' + e.what +
+      (e.ch ? ' · ' + clean(e.ch) : '') + (e.txt ? ' · ' + clean(e.txt) : ''))] : (w ? ['Lo último que ha visto: nada todavía'] : []);
+    const out = [reader, ...log, 'Carpeta «' + clean(folderName).slice(0, 30) + '»: ' + (!ft ? 'no la encuentro' :
       (ft.active ? 'seleccionada ✓' : 'NO seleccionada') + ' · pestaña ' + cl(ft.tab) + ' · otras: ' + ft.sibs.slice(0, 3).map(cl).join(' | ') +
       ' · marcas: ' + [ft.tab, ...ft.tab.querySelectorAll('*')].filter(marked).map(cl).slice(0, 3).join(' | ')),
       'Chat abierto: ' + (title ? clean(title.textContent.trim()).slice(0, 60) : '?'),

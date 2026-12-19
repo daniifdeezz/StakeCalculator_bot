@@ -15,8 +15,22 @@
 // Nothing else is read, kept or sent. Never clicks or writes in Telegram.
 (() => {
   'use strict';
-  if (window.__oscTgWatch) return;
-  window.__oscTgWatch = true;
+  // a reloaded extension injects this again: the old copy (cut off from the extension) stops
+  try { if (window.__oscTgWatch && window.__oscTgWatch.stop) window.__oscTgWatch.stop(); } catch (e) { /* gone */ }
+  // what it saw and did, for the diagnostic (same isolated world): names and the start of texts only
+  const state = { v: chrome.runtime.getManifest().version, since: Date.now(), log: [] };
+  const note = (what, ch, txt) => {
+    state.log.push({ at: Date.now(), what, ch: String(ch || '').slice(0, 40), txt: String(txt || '').replace(/\s+/g, ' ').slice(0, 70) });
+    if (state.log.length > 14) state.log.shift();
+  };
+  const send = (msg) => {
+    try {
+      chrome.runtime.sendMessage(msg, (r) => {
+        const err = chrome.runtime.lastError;
+        if (msg.type === 'tgAlert') note(err ? '⚠️ ' + err.message : '→ ' + ((r && r.did) || 'enviada'), msg.channel, '');
+      });
+    } catch (e) { note('⚠️ extensión recargada: recarga Telegram', msg.channel, ''); }
+  };
   const ALERT = /pinnacle\s*\(|from\s+[-+]?\d+(?:[.,]\d+)?\s+to\s+[-+]?\d/i;
   // the list shows only the start of a message: "🟢🏀 NCAAB ⏱ 1 - 08:26 Temple 16:16 Wrig…"
   const SPORT = /^[🔴🟢🟡]?\s*[🏀⚽🎾🏒🏈🤾🏐]/u;
@@ -138,10 +152,14 @@
     if (!f) f = lastTab = folderTab(folder);
     const inFolder = !!(f && f.active);
     const back = inFolder && !wasIn;   // back to the folder: what changed meanwhile only if just now
+    if (wasIn && !inFolder) note('carpeta no seleccionada: no leo', '', '');
     wasIn = inFolder;
+    state.inFolder = inFolder;
+    state.items = 0;
     if (!inFolder) return;
     for (const item of document.querySelectorAll(ITEMS)) {
       if (!shown(item)) continue;
+      state.items++;
       if (item.classList.contains('private') || item.classList.contains('chat-item-archive')) continue;
       const a = item.matches('a') ? item : item.querySelector('a[href^="#"]');
       const key = (a && a.getAttribute('href')) || item.getAttribute('data-peer-id') || '';
@@ -157,16 +175,18 @@
       if (old !== undefined && sameAlert(coreOf(old), coreOf(text))) {
         if (/🔴/u.test(text) && !/🔴/u.test(old)) {
           const t = item.querySelector('.fullName, .peer-title');     // as sent with tgAlert: its channel first
-          chrome.runtime.sendMessage({ type: 'tgGone', core: coreOf((t ? textOf(t) + '\n' : '') + text) });
+          note('🔴 cerrada', t ? textOf(t) : '', text);
+          send({ type: 'tgGone', core: coreOf((t ? textOf(t) + '\n' : '') + text) });
         }
         continue;
       }
-      if ((old === undefined || back) && !recent(item)) continue;     // just scrolled into view: an old message
+      if ((old === undefined || back) && !recent(item)) { note('antigua (hora ' + ((item.querySelector('.LastMessageMeta .time, .message-time, .time') || {}).textContent || '?') + ')', '', text); continue; }     // just scrolled into view: an old message
       const titleEl = item.querySelector('.fullName, .peer-title');
       const title = titleEl ? textOf(titleEl) : '';
       const full = fullText(title, text) || text;
-      if (!ALERT.test(full) && !/\bvs\.?\s|\d{1,3}:\d{1,3}/.test(full)) continue;     // a sport emoji but no match in it
-      chrome.runtime.sendMessage({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + full });
+      if (!ALERT.test(full) && !/\bvs\.?\s|\d{1,3}:\d{1,3}/.test(full)) { note('sin partido', title, full); continue; }     // a sport emoji but no match in it
+      note('alerta nueva', title, full);
+      send({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + full });
     }
   }
 
@@ -175,7 +195,7 @@
   const obs = new MutationObserver(later);
   const set = (v) => {
     const was = on;
-    on = !!v;
+    on = state.on = !!v;
     if (on && !was) {
       since = Date.now();
       seen.clear();
@@ -184,6 +204,7 @@
     }
     if (!on && was) obs.disconnect();
   };
+  window.__oscTgWatch = { state, stop: () => { on = false; obs.disconnect(); } };
   chrome.storage.local.get({ tgWatch: false, tgFolder: 'Drops' }, (o) => { folder = window.__oscTgFolder = o.tgFolder || 'Drops'; set(o.tgWatch); });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local') return;

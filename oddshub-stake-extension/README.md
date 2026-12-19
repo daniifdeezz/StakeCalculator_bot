@@ -663,6 +663,10 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
 - (1.80.7) **Betfair**: OddsHub la da dos veces («Betfair ES» y «Betfair
   Sportsbook») y solo se cogía la ES, que a menudo viene sin líneas. Ahora es
   una casa: cada mercado de la que tenga líneas, la más reciente.
+- (1.80.8) Al recargar o actualizar la extensión, el lector se vuelve a meter
+  solo en las pestañas de Telegram abiertas (antes había que recargarlas). El
+  diagnóstico de Telegram dice si el lector funciona y lo último que ha hecho
+  con cada alerta (abierta, repetida, antigua, interruptor apagado…).
 - (1.80.7) Mensaje del bot más claro: partido, marcador y a qué va la alerta
   (🎯) arriba; luego una línea por casa con el stake delante; lo que no tiene
   valor junto en «Sin valor»; la alerta original plegada al final.

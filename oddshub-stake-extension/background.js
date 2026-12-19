@@ -271,7 +271,7 @@ const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return
 const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
     .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
     .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim().replace(/\s*(?:…|\.\.\.)$/, '');
-chrome.runtime.onMessage.addListener((msg, sender) => {
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.type === 'tgGone' && sender.tab && /^https:\/\/web\.telegram\.org\//.test(sender.tab.url || '')) {
     chrome.runtime.sendMessage({ type: 'tgGone', core: String(msg.core || '') }).catch(() => {});   // to the buscar tabs
     return;
@@ -279,20 +279,30 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || msg.type !== 'tgAlert' || !sender.tab || !/^https:\/\/web\.telegram\.org\//.test(sender.tab.url || '')) return;
   (async () => {
     const { tgWatch } = await chrome.storage.local.get({ tgWatch: false });
-    if (!tgWatch || typeof msg.text !== 'string') return;
+    if (!tgWatch || typeof msg.text !== 'string') return 'interruptor apagado';
     const now = Date.now();
     const s = await chrome.storage.session.get({ tgSeen: {}, tgTabs: [] });
     for (const [k, at] of Object.entries(s.tgSeen)) if (now - at > 30 * 60e3) delete s.tgSeen[k];
     const k = coreOf(msg.text).slice(0, 400);   // an edit of the alert (clock, «for 2m») isn't a new one
-    if (Object.keys(s.tgSeen).some((x) => sameAlert(x, k))) return;
+    if (Object.keys(s.tgSeen).some((x) => sameAlert(x, k))) return 'repetida (ya abierta)';
     s.tgSeen[k] = now;
     const alive = [];
     for (const id of s.tgTabs) { try { await chrome.tabs.get(id); alive.push(id); } catch (e) { /* closed */ } }
-    if (alive.length >= MAX_AUTO) { await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive }); return; }
+    if (alive.length >= MAX_AUTO) { await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive }); return 'ya hay ' + MAX_AUTO + ' pestañas de alertas abiertas'; }
     const [oh] = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
     const tab = await chrome.tabs.create({ url: 'buscar.html?auto=1&follow=1&q=' + encodeURIComponent(msg.text.slice(0, 1500)),
       active: false, windowId: oh ? oh.windowId : undefined });
     alive.push(tab.id);
     await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive });
-  })().catch(() => {});
+    return oh ? 'pestaña de búsqueda abierta' : 'pestaña abierta, pero no tienes OddsHub abierto';
+  })().then((did) => reply({ did }), (e) => reply({ did: '⚠️ ' + (e.message || e) }));
+  return true;
+});
+
+// a reloaded / updated extension: Telegram tabs already open get the reader again
+// (Chrome doesn't put content scripts back into open tabs)
+chrome.runtime.onInstalled.addListener(async () => {
+  for (const t of await chrome.tabs.query({ url: 'https://web.telegram.org/*' })) {
+    chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['tgwatch.js'] }).catch(() => {});
+  }
 });
