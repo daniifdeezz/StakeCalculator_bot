@@ -648,8 +648,8 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
 - **🔴 no es «en directo»**: 🟢 = la diferencia sigue, 🔴 = ya no (en todos
   los canales, también fútbol Divergence Late Prematch). El canal solo
   compara **Bet365** con Pinnacle: tus casas pueden seguir teniendo valor,
-  así que con 🔴 **se sigue siguiendo**; el bot solo pone 🔴 junto a «📡 Alerta»
-  y las filas de tus casas siguen con su EV.
+  así que con 🔴 se sigue siguiendo **5 minutos como mucho**; el bot pone 🔴
+  en lugar de 🟢 al principio del mensaje.
 - Una alerta editada (reloj, marcador, «for 2m», el color) no es una nueva:
   no abre otra pestaña.
 - (1.80.3) La lista de chats corta los mensajes (~80 caracteres) y la línea
@@ -667,6 +667,13 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
   solo en las pestañas de Telegram abiertas (antes había que recargarlas). El
   diagnóstico de Telegram dice si el lector funciona y lo último que ha hecho
   con cada alerta (abierta, repetida, antigua, interruptor apagado…).
+- (1.80.9) Indicador: en la esquina de Telegram Web un puntito «🟢 leyendo
+  Drops» (📨 unos segundos cuando manda una alerta; ⚪ si la carpeta no está
+  seleccionada), sin tapar ni bloquear nada; y en el popup, bajo el
+  interruptor, «🟢 En directo: leyendo «Drops»».
+- (1.80.9) Mensaje como el del canal: liga, partido con marcador, línea de
+  Pinnacle; luego solo las casas con valor, de más a menos EV:
+  `Casa · línea @cuota · EV · **stake**`.
 - (1.80.7) Mensaje del bot más claro: partido, marcador y a qué va la alerta
   (🎯) arriba; luego una línea por casa con el stake delante; lo que no tiene
   valor junto en «Sin valor»; la alerta original plegada al final.

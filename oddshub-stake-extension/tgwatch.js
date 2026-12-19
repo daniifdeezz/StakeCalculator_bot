@@ -156,6 +156,7 @@
     wasIn = inFolder;
     state.inFolder = inFolder;
     state.items = 0;
+    tell(false);
     if (!inFolder) return;
     for (const item of document.querySelectorAll(ITEMS)) {
       if (!shown(item)) continue;
@@ -186,6 +187,9 @@
       const full = fullText(title, text) || text;
       if (!ALERT.test(full) && !/\bvs\.?\s|\d{1,3}:\d{1,3}/.test(full)) { note('sin partido', title, full); continue; }     // a sport emoji but no match in it
       note('alerta nueva', title, full);
+      flash = Date.now();
+      shownDot();
+      setTimeout(shownDot, 4100);
       send({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + full });
     }
   }
@@ -203,8 +207,35 @@
       obs.observe(document.body, { subtree: true, childList: true, characterData: true });
     }
     if (!on && was) obs.disconnect();
+    tell(true);
   };
-  window.__oscTgWatch = { state, stop: () => { on = false; obs.disconnect(); } };
+  // ---- a tiny dot in Telegram's corner: reading or not (doesn't cover or catch anything)
+  let dot = null, flash = 0;
+  const shownDot = () => {
+    if (!document.body) return;
+    if (!dot || !dot.isConnected) {
+      dot = document.createElement('div');
+      dot.id = 'osc-tg-dot';
+      dot.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:2147483647;pointer-events:none;' +
+        'font:600 11px/1 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.55);border-radius:9px;padding:3px 7px;';
+      document.body.append(dot);
+    }
+    const reading = on && state.inFolder;
+    dot.hidden = !on;
+    dot.textContent = (Date.now() - flash < 4000 ? '📨' : reading ? '🟢' : '⚪') + ' ' + (reading ? 'leyendo ' + folder : folder + ' no seleccionada');
+    dot.title = reading ? 'OddsHub Stake Cap lee las alertas nuevas de esta carpeta' : '';
+  };
+  // the popup's status line: background keeps it (a beat every 20 s while reading)
+  let told = null;
+  const tell = (force) => {
+    const reading = !!(on && state.inFolder);
+    shownDot();
+    if (!force && told === reading) return;
+    told = reading;
+    try { chrome.runtime.sendMessage({ type: 'tgState', reading, folder }, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ }
+  };
+  const beat = setInterval(() => tell(true), 20e3);
+  window.__oscTgWatch = { state, stop: () => { on = false; obs.disconnect(); clearInterval(beat); if (dot) dot.remove(); } };
   chrome.storage.local.get({ tgWatch: false, tgFolder: 'Drops' }, (o) => { folder = window.__oscTgFolder = o.tgFolder || 'Drops'; set(o.tgWatch); });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local') return;

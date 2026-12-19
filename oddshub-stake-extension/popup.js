@@ -26,12 +26,22 @@ const open = (page) => { chrome.tabs.create({ url: chrome.runtime.getURL(page) }
 $('openCasas').addEventListener('click', () => open('casas.html'));
 $('openAjustes').addEventListener('click', () => open('ajustes.html'));
 $('openBuscar').addEventListener('click', () => open('buscar.html'));
+// is Telegram being read right now? (tgwatch.js beats every 20 s while it reads)
+const tgState = async () => {
+  const { tgWatch } = await chrome.storage.local.get({ tgWatch: false });
+  const { tgState: s } = await chrome.storage.session.get({ tgState: null });
+  const fresh = s && Date.now() - s.at < 50e3;
+  $('tgState').textContent = !tgWatch ? '' : !fresh ? '⚪ Telegram Web no está abierto (o recárgalo)' :
+    s.reading ? '🟢 En directo: leyendo «' + s.folder + '»' : '⚪ Selecciona la carpeta «' + s.folder + '» en Telegram';
+};
+tgState();
 chrome.storage.local.get({ tgWatch: false }, (o) => { $('tgWatch').checked = o.tgWatch; });
 $('tgWatch').addEventListener('change', () => {
   const on = $('tgWatch').checked;
   chrome.storage.local.set({ tgWatch: on }, () => {
     $('status').textContent = on ? '📡 Leyendo alertas: deja abiertos Telegram Web y OddsHub.' : 'Ya no leo alertas.';
     setTimeout(() => ($('status').textContent = ''), 2500);
+    setTimeout(tgState, 600);
   });
 });
 

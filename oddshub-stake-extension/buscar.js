@@ -263,7 +263,8 @@ function asText(r) {
 // ---- 📨 Mandar al bot y seguir: each reading goes to the bot, which posts the
 // alert with where to bet it and edits it as the odds move; until «Parar» in
 // Telegram, the time below, or «Dejar de seguir» here.
-let following = null;   // { id, key, alert, until (ms) }
+let following = null;
+const GONE_MS = 5 * 60e3;   // after the channel turns the alert red, follow 5 min at most
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
 // an alert without what changes while it's edited (red dot, clock, score, «for 2m»): the same alert
 const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
@@ -279,6 +280,7 @@ function follow() {
   const until = live ? Date.now() + 20 * 60e3 : Math.min(Math.max(kick, Date.now() + 5 * 60e3), Date.now() + 90 * 60e3);
   const alert = asked && asked.home ? $('q').value.trim() : null;
   following = { id: last.event.id, key: last.event.id + '|' + hash(alert || 'manual'), alert, until, gone: !!(asked && asked.gone) };
+  if (following.gone) following.until = Math.min(until, Date.now() + GONE_MS);     // already red: 5 min at most
   $('auto').checked = true;
   setAuto(true);
   showFollow();
@@ -349,7 +351,9 @@ if (chrome.runtime.onMessage) chrome.runtime.onMessage.addListener((msg) => {
   // the chat list cuts long messages: one may be the start of the other
   const a = coreOf(following.alert), b = String(msg.core || ''), n = Math.min(a.length, b.length) - 6;
   if (n < 15 || a.slice(0, n) !== b.slice(0, n)) return;
+  if (!following.gone) following.until = Math.min(following.until, Date.now() + GONE_MS);   // red: 5 min more at most
   following.gone = true;
+  showFollow();
   if (last && !busy) search('', last.event.id);
 });
 

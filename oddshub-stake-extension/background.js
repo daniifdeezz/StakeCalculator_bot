@@ -272,6 +272,10 @@ const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\
     .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
     .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim().replace(/\s*(?:…|\.\.\.)$/, '');
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg && msg.type === 'tgState' && sender.tab) {     // for the popup: is Telegram being read?
+    chrome.storage.session.set({ tgState: { reading: !!msg.reading, folder: String(msg.folder || ''), at: Date.now(), tab: sender.tab.id } });
+    return;
+  }
   if (msg && msg.type === 'tgGone' && sender.tab && /^https:\/\/web\.telegram\.org\//.test(sender.tab.url || '')) {
     chrome.runtime.sendMessage({ type: 'tgGone', core: String(msg.core || '') }).catch(() => {});   // to the buscar tabs
     return;
