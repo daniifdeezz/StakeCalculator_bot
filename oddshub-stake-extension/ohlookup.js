@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 10) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 10;
+  if (window.__oscLookupV === 11) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 11;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -106,8 +106,14 @@
     return { hdp: hdp == null || hdp === '' ? null : +hdp, a: a == null ? null : +a, b: b == null ? null : +b,
       d: o.draw == null ? null : +o.draw };
   };
+  // a link to the bet at the casa, wherever OddsHub puts it (its rows have bookmakerOdds.href)
+  const linkIn = (o) => {
+    for (const v of Object.values(o || {})) if (typeof v === 'string' && /^https?:\/\//.test(v) && !/oddshub/i.test(v)) return v;
+    return null;
+  };
   const slim = (markets) => (Array.isArray(markets) ? markets : []).map((m) => ({
-    name: m.name, at: m.updatedAt, lines: (m.odds || []).map(line).filter((l) => l.a > 1 || l.b > 1),
+    name: m.name, at: m.updatedAt, lines: (m.odds || []).map((o) => ({ ...line(o), link: linkIn(o) })).filter((l) => l.a > 1 || l.b > 1),
+    link: linkIn(m),
   }));
 
   // odds of an event: your bookmakers (by bookKey) and Pinnacle
@@ -141,12 +147,16 @@
       if (list.length) books[name] = list;
     }
     const have = new Set(Object.keys(books).map(bookKey));
+    // what OddsHub's answer looks like (keys only), for the diagnostic
+    const one = Object.entries(d.bookmakers || {}).find(([n, ms]) => bookKey(n) !== 'pinnacle' && Array.isArray(ms) && ms[0]);
+    const rawKeys = { top: Object.keys(d).slice(0, 30), market: one ? Object.keys(one[1][0]) : [],
+      odd: one && one[1][0].odds && one[1][0].odds[0] ? Object.keys(one[1][0].odds[0]) : [] };
     const ev = { id: d.id, home: d.home, away: d.away, date: d.date, status: d.status,
       sport: d.sport && d.sport.slug, league: d.league && d.league.name,
       scores: d.scores || (hit && hit.scores) || null, clock: d.clock || (hit && hit.clock) || null };
     return { event: ev, books, shape, bookCount: Object.keys(d.bookmakers || {}).length, at: Date.now(),
       booksFrom: 'OddsHub ' + pref.key + ' + extensión (' + mine.size + ')', prefLists: pref.lists,
-      missing: [...mine].filter((k) => !have.has(k)) };
+      missing: [...mine].filter((k) => !have.has(k)), rawKeys };
   };
 
   // req: { words: [...] } (what you typed) or { home, away } (an alert's
@@ -200,7 +210,13 @@
         .sort((x, y) => score(y) - score(x) || Math.abs(Date.parse(x.date) - now) - Math.abs(Date.parse(y.date) - now));
       const others = ranked.slice(0, 6).map((ev) => ({ id: ev.id, home: ev.home, away: ev.away, date: ev.date,
         status: ev.status, league: ev.league && ev.league.name, sport: ev.sport && ev.sport.slug, fit: Math.round(fit(ev, req) * 100) }));
-      if (!ranked.length) return { error: 'No encuentro ese partido en OddsHub' + (req.sport ? ' (' + req.sport + ')' : '') + '.', searched };
+      if (!ranked.length) {
+        // what it did see, for the diagnostic: every match found, with how well it fits
+        const seen = [...found.values()].map((ev) => ({ home: ev.home, away: ev.away, date: ev.date, status: ev.status,
+          league: ev.league && ev.league.name, sport: ev.sport && ev.sport.slug, fit: Math.round(fit(ev, req) * 100) }))
+          .sort((x, y) => y.fit - x.fit).slice(0, 8);
+        return { error: 'No encuentro ese partido en OddsHub' + (req.sport ? ' (' + req.sport + ')' : '') + '.', searched, seen };
+      }
       const out = await odds(ranked[0].id, want, ranked[0]);
       return { ...out, searched, others, fit: others[0].fit };
     } catch (e) {

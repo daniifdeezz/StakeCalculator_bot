@@ -290,6 +290,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const k = coreOf(msg.text).slice(0, 400);   // an edit of the alert (clock, «for 2m») isn't a new one
     if (Object.keys(s.tgSeen).some((x) => sameAlert(x, k))) return 'repetida (ya abierta)';
     s.tgSeen[k] = now;
+    // «📡 Alertas» open: the alert goes there (no tab of its own)
+    const page = await chrome.runtime.sendMessage({ type: 'tgAlertPage', text: msg.text, at: +msg.at || now }).catch(() => null);
+    if (page && page.ok) { await chrome.storage.session.set({ tgSeen: s.tgSeen }); return 'a la página de alertas'; }
     const alive = (await Promise.all(s.tgTabs.map((id) => chrome.tabs.get(id).then(() => id, () => null)))).filter((id) => id != null);
     if (alive.length >= MAX_AUTO) { await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive }); return 'ya hay ' + MAX_AUTO + ' pestañas de alertas abiertas'; }
     const [oh] = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });

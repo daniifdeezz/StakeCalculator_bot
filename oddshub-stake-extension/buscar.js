@@ -3,12 +3,6 @@
 // it), with the EV of each against Pinnacle (evmath.js) and the stake.
 'use strict';
 const $ = (id) => document.getElementById(id);
-const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
-// your bookmakers (Casas y saldos can switch one off; a closed one stays out)
-const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'speedybet'];
-const CLOSED = ['leovegas'];
-// not yours (yet): left out even when OddsHub's own lists have them
-const NOT_MINE = ['betano', 'codere'];
 const REFRESH_MS = 15000;
 
 let last = null;        // the last answer
@@ -31,54 +25,7 @@ const ago = (t) => {
 
 function status(text, err) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
 
-async function oddsHubTab() {
-  const tabs = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
-  if (!tabs.length) throw new Error('Abre OddsHub en una pestaña de este navegador (con tu sesión) y vuelve a buscar.');
-  // the one you used last
-  return tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
-}
 
-// An alert pasted whole (BetAlert's text): its sport (the channel's emoji),
-// its teams and what moved. Else the words typed.
-const SPORTS = [[/🏀/, 'basketball'], [/⚽/, 'football'], [/🎾/, 'tennis'], [/🏒/, 'ice-hockey'], [/🏈/, 'american-football'], [/🤾/, 'handball'], [/🏐/, 'volleyball']];
-function parseAlert(text) {
-  const out = { sport: null, home: null, away: null, words: [], what: null, live: null };
-  for (const [re, slug] of SPORTS) if (re.test(text)) { out.sport = slug; break; }
-  // the chat list gives it on one line (after the channel's name): split it again where its parts start
-  {
-    text = text.replace(/\s+(?=(?:[🔴🟢]?[🏀⚽🎾🏒🏈🤾🏐]|⏱|⏰|Total\s|Home\s|Away\s|Handicap\s|Team\s+total|Pinnacle\s*\(|Δ|starts\s+in|about\s+to\s+start))/gi, '\n');
-  }
-  const rows = text.split(/\n/).map((r) => r.trim()).filter(Boolean);
-  let score = null;
-  for (let row of rows) {
-    row = row.replace(/[⏰⏱🕐]\s*(?:Q|P)?\d{1,3}\s*(?:[-–·]\s*\d{1,2}:\d{2}|['’])?/g, ' ')
-      // "⏰ starts in 1m  Al Duhail vs Al Markhiya": the teams after it
-      .replace(/^[⏰🕐]?\s*(?:starts\s+in\s+[\dhms\s]+?(?=\s{2}|\s+\S+\s+vs\b)|about\s+to\s+start)/i, ' ')
-      .replace(/[🔴🟢🏀⚽🎾🏒🏈🤾🏐⏰\uFE0F]/gu, ' ').trim();
-    if (/^(?:starts\s+in|about\s+to\s+start)/i.test(row)) continue;
-    let m = row.match(/^(.+?)\s+(?:vs\.?|v)\s+(.+)$/i);
-    let sc = null;
-    // "Vellaznimi 22:8 Rahoveci 029": names may carry numbers, the score is the one in between
-    if (!m) { m = row.match(/^(.*[^\W\d_].*?)\s+(\d{1,3})\s*[:\-–]\s*(\d{1,3})\s+(.*[^\W\d_].*)$/u); if (m) { sc = [+m[2], +m[3]]; m = [m[0], m[1], m[4]]; } }
-    if (m && rows.length > 1) { out.home = m[1].trim(); out.away = m[2].trim(); score = sc; break; }
-  }
-  const mv = text.match(/((?:home|away|total)\s+(?:spread|total|h[aá]ndicap)?\s*(?:over|under)?)\s*from\s+([-+]?\d+(?:[.,]\d+)?)\s+to\s+([-+]?\d+(?:[.,]\d+)?)/i)
-    || text.match(/((?:total\s+)?(?:over|under)|handicap\s*[12]|home|away)[^\n(]*\(([-+]?\d+(?:[.,]\d+)?)\)[^\n]*\n\s*pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)/i);
-  if (mv) out.what = mv[1].trim() + ': ' + mv[2] + ' → ' + (/pinnacle/i.test(mv[0]) ? 'Pinnacle ' : '') + mv[3];
-  else {   // cut by the chat list before «Pinnacle (…)»
-    const c = text.match(/(total\s+(?:over|under)|handicap\s*[12])\s*\(([-+]?\d+(?:[.,]\d+)?)\)/i);
-    if (c) out.what = c[1] + ': ' + c[2];
-  }
-  // live: the clock, or a score that isn't 0:0; "starts in" (with its red dot) or Bet365's "0:0" before kickoff: not
-  if (out.home) {
-    const before = /starts\s+in|about\s+to\s+start|prelive|prematch/i.test(text);
-    out.live = /⏱/.test(text) || (!before && ((score && score[0] + score[1] > 0) || /\blive\b/i.test(text)));
-  }
-  // the channels turn the alert red when the difference is gone
-  out.gone = /🔴/u.test(text);
-  if (!out.home) out.words = text.replace(/[^\p{L}\p{N}\s.-]/gu, ' ').split(/\s+/).filter((w) => w.length >= 3);
-  return out;
-}
 
 async function lookup(query, eventId) {
   const tab = await oddsHubTab();
@@ -122,58 +69,6 @@ async function search(text, eventId) {
   }
 }
 
-function lineMarkets(r) {
-  const names = new Map();     // market name -> { pin: lines, casas: [{book, lines, at}] }
-  for (const [book, markets] of Object.entries(r.books)) {
-    for (const m of markets) {
-      if (!EVM.kindOf(m.name) || !m.lines.some((l) => l.hdp != null)) continue;
-      if (!names.has(m.name)) names.set(m.name, { pin: [], casas: [] });
-      const x = names.get(m.name);
-      if (bookKey(book) === 'pinnacle') { x.pin = m.lines; x.pinAt = m.at; } else x.casas.push({ book, lines: m.lines, at: m.at });
-    }
-  }
-  const order = (n) => (n === 'Spread' ? 0 : n === 'Totals' ? 1 : /HT|1st|half/i.test(n) ? 3 : 2);
-  return [...names.entries()].filter(([, x]) => x.casas.length).sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]));
-}
-
-// What the model needs: the sport, live score and Pinnacle's main total (the
-// margin's spread grows with the points in play).
-function ctxOf(r, markets) {
-  const t = markets.find(([n]) => n === 'Totals');
-  const lines = t ? t[1].pin : [];
-  const main = lines.filter((l) => l.a > 1 && l.b > 1).sort((x, y) => Math.abs(x.a - x.b) - Math.abs(y.a - y.b))[0];
-  const ctx = { sport: r.event.sport, live: r.event.status === 'live', scores: r.event.scores, total: main ? main.hdp : null };
-  // football / hockey: the goals left that Pinnacle's totals say, for the handicaps
-  if (t) ctx.lam = EVM.model('total', lines, ctx).lam || null;
-  return ctx;
-}
-// a half: half the points (goals: 45 % of them); live, its score isn't the match's: same line only
-const modelOf = (name, kind, x, ctx) => {
-  if (!/HT|1st|half|mitad/i.test(name)) return EVM.model(kind, x.pin, ctx);
-  if (ctx.live && /^(?:football|soccer|ice-hockey|hockey)$/.test(ctx.sport || '')) return EVM.model(kind, x.pin, { ...ctx, sport: '' });
-  return EVM.model(kind, x.pin, { ...ctx, total: ctx.total && ctx.total / 2, lam: ctx.lam && ctx.lam * 0.45 });
-};
-
-// Every line of your casas with its chances, for the bot (it works out the stake)
-function rowsFor(r) {
-  const markets = lineMarkets(r);
-  const ctx = ctxOf(r, markets);
-  const rows = [];
-  for (const [name, x] of markets) {
-    const kind = EVM.kindOf(name);
-    const m = modelOf(name, kind, x, ctx);
-    for (const c of x.casas) {
-      for (const l of c.lines) {
-        if (l.hdp == null) continue;
-        for (const [side, odds] of [['a', l.a], ['b', l.b]]) {
-          const pr = odds > 1 ? EVM.prob(m, side, l.hdp) : null;
-          if (pr) rows.push({ book: c.book, market: name, kind, side, hdp: l.hdp, odds, win: pr.win, lose: pr.lose, push: pr.push, how: pr.how, at: c.at });
-        }
-      }
-    }
-  }
-  return rows;
-}
 
 function render(r) {
   const ev = r.event;
@@ -266,11 +161,6 @@ function asText(r) {
 let following = null;
 const GONE_MS = 5 * 60e3;   // after the channel turns the alert red, follow 5 min at most
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-// an alert without what changes while it's edited (red dot, clock, score, «for 2m»): the same alert
-const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
-    .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
-    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim().replace(/\s*(?:…|\.\.\.)$/, '');
-const hash = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
 
 function follow() {
   if (!last) return;

@@ -615,6 +615,31 @@ Necesita una vez el código del bot: `/extension` en el bot y pegarlo en
 para mandarte alertas. La página tiene que seguir abierta (puede estar detrás
 de otras pestañas).
 
+## 📡 Alertas en directo (1.82.0)
+
+Botón «📡 Alertas en directo» en el popup: una página de la extensión donde van
+saliendo las alertas de la carpeta de Telegram según llegan, la más nueva
+arriba, como en el canal. Mientras está abierta, las alertas van ahí (no se
+abre una pestaña por alerta, sin límite de 8) y siguen llegando al bot igual.
+
+- Cada tarjeta: 🟢/🔴 como el canal, liga y canal, partido con reloj y
+  marcador, 🎯 la línea de Pinnacle (y la de Bet365); debajo tus casas con más
+  del 7 % de EV, una línea por casa (la de más EV; a igual EV la principal),
+  con EV, stake y **«Apostar ↗»**.
+- «Apostar ↗» abre la apuesta en la casa con el enlace que da OddsHub (si no
+  da enlace, la casa y te copia el nombre del equipo para buscarlo); la casa
+  recibe la apuesta como si la abrieras desde OddsHub (lee el boleto y copia
+  el stake).
+- Se lee otra vez cada 5 s en directo y cada 15 s antes del partido, hasta 20
+  min (en directo), el inicio (prematch, máx. 90 min) o 5 min tras el 🔴.
+- Sin línea en tus casas: tarjeta apagada. Sin valor: «miro hasta 2 minutos».
+- **No encontrado**: tarjeta en naranja con «🔬 Copiar diagnóstico» (la alerta,
+  cómo se leyó, qué se buscó en OddsHub y qué partidos devolvió con lo que
+  encajan): pégamelo para ver por qué no lo encuentra.
+- «Solo con valor» oculta el resto; «＋ Pegar alerta» para probar una a mano.
+- Mejor en su propia ventana: en una pestaña de fondo Chrome la frena (lo dice
+  arriba).
+
 ## 📡 Leer alertas de Telegram (1.79.0)
 
 Interruptor en el popup (apagado por defecto). Con **Telegram Web**

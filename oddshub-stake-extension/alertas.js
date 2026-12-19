@@ -1,0 +1,369 @@
+// «📡 Alertas»: the alerts read in Telegram (tgwatch.js → background.js) as
+// cards, newest on top, each read in your OddsHub tab (ohlookup.js) and kept
+// up to date: your casas with value (more than 7 % EV), one line each, with
+// EV, stake and a link to the bet. Each one also goes to the bot as before.
+// While this page is open, alerts come here instead of opening tabs.
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SHOW_EV = 7;              // casas shown: more EV than this (%)
+const LIVE_MS = 5000;           // a live match read again every…
+const PRE_MS = 15000;           // …and one not started
+const WAIT_VALUE = 120e3;       // a line without value: watched this long for it
+const GONE_MS = 5 * 60e3;       // after the channel turns it red
+const MAX_CARDS = 40;
+const BOT_EVERY = 15e3;         // the bot: when something changed, else this often
+const PARALLEL = 3;
+
+let unit = 0, books = MINE.slice(), notMine = NOT_MINE.concat(CLOSED), botCode = '';
+const cards = [];               // newest first
+let running = 0;
+
+const n2 = (x) => (+x).toFixed(2).replace('.', ',');
+const nl = (x) => String(x).replace('.', ',');
+const pctTxt = (e) => (e > 0 ? '+' : e < 0 ? '−' : '') + Math.abs(Math.round(e * 100)) + ' %';
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+const hms = (ms) => new Date(ms).toLocaleTimeString('es-ES');
+const ago = (ms) => { const s = Math.max(0, Math.round((Date.now() - ms) / 1000)); return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : Math.round(s / 3600) + ' h'; };
+const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return n >= 15 && a.slice(0, n) === b.slice(0, n); };
+const ICON = { basketball: '🏀', football: '⚽', tennis: '🎾', 'ice-hockey': '🏒', 'american-football': '🏈', handball: '🤾', volleyball: '🏐' };
+
+// ---- a new alert
+function add(text, at) {
+  text = String(text || '').trim();
+  if (!text) return;
+  const core = coreOf(text);
+  const old = cards.find((c) => sameAlert(coreOf(c.text), core));
+  if (old) return;
+  const parsed = parseAlert(text);
+  const c = { id: Math.random().toString(36).slice(2), text, at: at || Date.now(), got: Date.now(), parsed, side: alertSide(text),
+    gone: !!parsed.gone, state: 'buscando', next: 0, r: null, pick: null, bot: '', botAt: 0, botSig: '', done: false, isNew: true };
+  cards.unshift(c);
+  while (cards.length > MAX_CARDS) {
+    const i = cards.map((x) => x.done).lastIndexOf(true);
+    cards.splice(i >= 0 ? i : cards.length - 1, 1);
+  }
+  renderAll();
+  pump();
+}
+
+// ---- reading it in OddsHub, again and again until it's over
+async function refresh(c) {
+  running++;
+  c.busy = true;
+  const now = Date.now();
+  try {
+    let r;
+    if (!c.r) {
+      const p = c.parsed;
+      r = await ohLookup({ words: p.words, home: p.home, away: p.away, sport: p.sport, live: p.live }, null, books, notMine);
+      if (r.error) {
+        c.state = 'notfound'; c.err = r; c.done = true;
+        render(c);
+        postNotFound(c);
+        return;
+      }
+      c.found = { searched: r.searched, others: r.others, fit: r.fit };
+      const kick = Date.parse(r.event.date);
+      c.until = r.event.status === 'live' ? now + 20 * 60e3 : Math.min(Math.max(kick, now + 5 * 60e3), now + 90 * 60e3);
+      if (c.gone) c.until = Math.min(c.until, now + GONE_MS);
+      c.took = now - c.at;
+    } else {
+      const again = c.r.event.status === 'live' ? { q: c.r.event.home } : null;
+      r = await ohLookup(again, c.r.event.id, books, notMine);
+      if (r.error) { c.warn = r.error; render(c); return; }
+      r.searched = c.found.searched; r.others = c.found.others;
+    }
+    c.warn = '';
+    c.r = r;
+    c.readAt = Date.now();
+    c.rows = rowsFor(r);
+    c.pick = pickRows(c.rows, c.side.market, c.side.side, SHOW_EV);
+    if (c.pick.best.length) c.hadValue = true;
+    c.state = !c.pick.hasLine ? 'sinlinea' : c.pick.best.length ? 'valor'
+      : c.hadValue ? 'sinvalor-ya' : Date.now() - c.got < WAIT_VALUE ? 'esperando' : 'sinvalor';
+    if (c.state === 'sinlinea' || c.state === 'sinvalor') c.done = true;
+    if (Date.now() >= c.until) c.done = true;
+    render(c);
+    toBot(c);
+  } catch (e) {
+    c.warn = String(e.message || e);
+    if (!c.r) { c.state = 'error'; c.done = /OddsHub/.test(c.warn) ? false : c.done; }
+    render(c);
+  } finally {
+    c.busy = false;
+    running--;
+    const live = c.r && c.r.event.status === 'live';
+    c.next = Date.now() + (c.r ? (live ? LIVE_MS : PRE_MS) : 5000);
+  }
+}
+
+function pump() {
+  const now = Date.now();
+  for (const c of cards.slice().reverse()) {          // oldest first: no card waits for ever
+    if (running >= PARALLEL) break;
+    if (!c.done && !c.busy && c.next <= now) refresh(c);
+  }
+}
+setInterval(pump, 400);
+
+// ---- the bot (as the background tabs did): it decides whether to send it
+async function toBot(c, extra) {
+  if (!botCode || c.botStopped) return;
+  const final = !!(extra && extra.final) || c.done;
+  const sig = JSON.stringify([c.pick && c.pick.best.map((r) => [r.book, r.hdp, r.odds]), c.gone, c.r && c.r.event.scores]);
+  if (!final && sig === c.botSig && Date.now() - c.botAt < BOT_EVERY) return;
+  c.botSig = sig; c.botAt = Date.now();
+  const [url, token] = botCode.split('#');
+  const ev = c.r.event;
+  try {
+    const res = await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ key: ev.id + '|' + hash(c.text), alert: c.text, event: ev, rows: c.rows, live: ev.status === 'live',
+        until: hhmm(c.until), final, gone: c.gone }),
+    });
+    if (res.status === 401) throw new Error('el bot no acepta el código (/extension)');
+    if (!res.ok) throw new Error('el bot ha respondido ' + res.status);
+    const out = await res.json();
+    if (out.ok === false) throw new Error(out.error || 'no ha podido');
+    c.bot = out.skipped === 'no line' ? 'no mandada: ninguna casa tiene la línea' : out.skipped ? 'no mandada: sin valor en 2 min'
+      : out.waiting ? 'bot: esperando valor' : out.stop ? (final ? '✓ en el bot (terminada)' : '⏹ parada desde Telegram') : '✓ en el bot';
+    if (out.stop) {
+      c.botStopped = true;
+      if (!final && !out.skipped) c.done = true;      // «Parar» in Telegram: this one too
+    }
+  } catch (e) {
+    c.bot = '❌ bot: ' + (e.message || e);
+  }
+  render(c);
+}
+async function postNotFound(c) {
+  if (!botCode) return;
+  const [url, token] = botCode.split('#');
+  const p = c.parsed;
+  try {
+    await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ key: 'nf|' + hash(c.text), alert: c.text, notfound: String(c.err.error || '').slice(0, 200),
+        event: { home: p.home, away: p.away, sport: p.sport }, rows: [], live: !!p.live, final: true }),
+    });
+    c.bot = '❓ avisado en el bot';
+  } catch (e) { c.bot = '❌ bot: ' + (e.message || e); }
+  render(c);
+}
+
+// ---- a bet's link: the casa's own one from OddsHub, fixed like on OddsHub's page
+function linkFor(c, r) {
+  const k = bookKey(r.book);
+  let href = r.link || null;
+  if (href) {
+    let m = href.match(/^https?:\/\/(?:www\.)?leovegas\.com\/[^#]*(?:#event\/(\d+))?/i);
+    if (m) href = 'https://www.leovegas.es/apuestas-deportivas' + (m[1] ? '#event/' + m[1] : '');
+    m = href.match(/^https?:\/\/(?:www\.)?888sport\.com\/sport\/([^?#]*-e-\d+\/?)/i);
+    if (m) href = 'https://www.888sport.es/' + m[1];
+  }
+  // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)
+  if (k === 'speedybet' && !(href && /#event\/\d+/.test(href))) {
+    const kambi = (c.rows || []).map((x) => (x.link || '').match(/(?:paf|leovegas|unibet)\.[a-z.]+\/[^#]*#event\/(\d{6,})/i)).find(Boolean);
+    if (kambi) href = 'https://www.speedybet.es/betting#event/' + kambi[1];
+  }
+  return { href: href || HOME[k] || null, deep: !!href };
+}
+const BOOKIE = [[/retabet/i, 'retabet'], [/pokerstars/i, 'pokerstars'], [/betfair/i, 'betfair'], [/luckia/i, 'luckia'], [/winamax/i, 'winamax'],
+  [/(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, 'kambi'], [/(^|\.)888sport\.(es|com)$/i, 'sport888']];
+const GENERIC = new Set('fc sc cf cd ud sd ac as afc bk fk sk nk hk if bc kk hc cb club united real deportivo sporting athletic atletico women ladies basket basketball de del la los el the'.split(' '));
+const termOf = (team) => {
+  const w = String(team || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/).filter((x) => x.length >= 3 && !GENERIC.has(x.toLowerCase()));
+  const best = w.find((x) => x.length >= 4) || w[0];
+  return best ? (best.length <= 6 ? best : best.slice(0, 5)) : null;
+};
+const betName = (c, r) => {
+  const ev = c.r.event;
+  if (r.kind === 'spread') { const h = r.side === 'a' ? r.hdp : -r.hdp; return (r.side === 'a' ? ev.home : ev.away) + ' ' + (h > 0 ? '+' : '') + h; }
+  return (r.side === 'a' ? 'Over ' : 'Under ') + r.hdp;
+};
+// a click: the casa's stake reader gets the bet (as when you click it in OddsHub)
+function onGo(e) {
+  const a = e.target.closest('a.go');
+  if (!a) return;
+  const c = cards.find((x) => x.id === a.dataset.card);
+  const r = c && c.pick && c.pick.best[+a.dataset.i];
+  if (!r) return;
+  let host = '';
+  try { host = new URL(a.href).host; } catch (err) { /* no link */ }
+  const bookie = (BOOKIE.find(([re]) => re.test(host)) || [])[1] || null;
+  const ev = c.r.event;
+  const fair = r.win > 0 ? (1 - (r.push || 0)) / r.win : null;
+  const evId = (a.href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || a.href.match(/-e-(\d{5,})/) || a.href.match(/#event\/(\d{5,})/) || [])[1] || null;
+  const terms = a.dataset.deep === '1' ? null : [termOf(ev.home), termOf(ev.away)].filter(Boolean);
+  if (terms && terms.length) navigator.clipboard.writeText(terms[0]).catch(() => {});
+  chrome.storage.local.set({ pendingBet: { bookie, fair: fair ? Math.round(fair * 1000) / 1000 : null, price: r.odds, eventId: evId,
+    href: a.href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betName(c, r), searchTerms: terms, ts: Date.now() } });
+}
+
+// ---- drawing
+function head(c) {
+  const p = c.parsed, ev = c.r && c.r.event;
+  const icon = (c.text.match(/[🏀⚽🎾🏒🏈🤾🏐]/u) || [])[0] || ICON[(ev && ev.sport) || p.sport] || '📡';
+  const leagueLine = c.text.split('\n').find((l) => /[🏀⚽🎾🏒🏈🤾🏐]/u.test(l)) || '';
+  const league = leagueLine.replace(/[🔴🟢🟡🏀⚽🎾🏒🏈🤾🏐\uFE0F]/gu, '').split(/\s+(?:⏱|⏰)/)[0].trim() || (ev && ev.league) || '';
+  const channel = c.text.split('\n')[0].replace(/[🏀⚽🎾🏒🏈🤾🏐\uFE0F]/gu, '').trim();
+  let match;
+  if (ev) {
+    const live = ev.status === 'live';
+    const sc = ev.scores && ev.scores.home != null ? ev.scores.home + ':' + ev.scores.away : null;
+    const clock = ev.clock ? (ev.clock.statusDetail || (ev.clock.period ? 'Q' + ev.clock.period : '') + (ev.clock.minute != null ? ' ' + ev.clock.minute + "'" : '')) : '';
+    match = live ? '⏱ ' + (clock ? esc(clock) + ' · ' : '') + esc(ev.home) + ' <b>' + esc(sc || 'vs') + '</b> ' + esc(ev.away)
+      : '⏰ ' + esc(hhmm(Date.parse(ev.date))) + ' · ' + esc(ev.home) + ' vs ' + esc(ev.away);
+  } else match = esc((p.home || '?') + ' – ' + (p.away || '?'));
+  const s = c.side;
+  let target = '';
+  if (s.market) {
+    const what = s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos')
+      : esc(((ev ? (s.side === 'a' ? ev.home : ev.away) : (s.side === 'a' ? p.home : p.away)) || '') + ' hándicap');
+    target = '🎯 ' + what + (s.pin != null ? ' · Pinnacle <b>' + (s.market === 'Spread' && s.pin > 0 ? '+' : '') + nl(s.pin) + '</b>' : '') +
+      (s.soft != null ? ' · Bet365 ' + (s.market === 'Spread' && s.soft > 0 ? '+' : '') + nl(s.soft) : '');
+  }
+  return '<div class="top"><span class="lg">' + (c.gone ? '🔴' : '🟢') + icon + ' ' + esc(league) + '</span>' +
+    '<span class="target hide-sm">' + esc(channel) + '</span>' +
+    '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button></div>' +
+    '<div class="match">' + match + '</div>' + (target ? '<div class="target">' + target + '</div>' : '');
+}
+
+function body(c) {
+  if (c.state === 'buscando') return '<div class="note">Buscando en OddsHub…</div>';
+  if (c.state === 'error') return '<div class="note warn">❌ ' + esc(c.warn) + '</div>';
+  if (c.state === 'notfound') {
+    return '<div class="note warn">❓ No encuentro este partido en OddsHub. <button data-diag="' + c.id + '">🔬 Copiar diagnóstico</button></div>';
+  }
+  let h = '';
+  const pk = c.pick;
+  if (pk && pk.best.length) {
+    const live = c.r.event.status === 'live';
+    h += '<div class="wrap"><table>' + pk.best.map((r, i) => {
+      const st = EVM.stake(r, r.odds, live, unit);
+      const l = linkFor(c, r);
+      const line = r.kind === 'spread' ? ((r.side === 'a' ? r.hdp : -r.hdp) > 0 ? '+' : '') + nl(r.side === 'a' ? r.hdp : -r.hdp) : nl(r.hdp);
+      return '<tr><td>🟢</td><td class="bk">' + esc(r.book.replace(/ ES$/, '')) + '</td><td class="n">' + esc(line) + ' @<b>' + n2(r.odds) + '</b></td>' +
+        '<td class="ev">' + (r.how === 'modelo' ? '≈' : '') + pctTxt(r.ev) + '</td>' +
+        '<td class="st">' + (st ? st.eur + ' €' : unit > 0 ? '0 €' : '–') + '</td>' +
+        '<td class="n">' + (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-card="' + c.id + '" data-i="' + i + '" data-deep="' + (l.deep ? 1 : 0) + '">Apostar ↗</a>' : '') + '</td></tr>';
+    }).join('') + '</table></div>';
+  }
+  const note = { sinlinea: '🚫 Ninguna de tus casas tiene esta línea.', esperando: '⏳ Sin valor todavía en tus casas: miro hasta 2 minutos.',
+    sinvalor: '🚫 Sin valor en tus casas en 2 minutos.', 'sinvalor-ya': 'Ya no hay valor en tus casas.' }[c.state];
+  if (note) h += '<div class="note">' + note + '</div>';
+  if (pk && pk.weak.length && c.state !== 'sinlinea') {
+    h += '<div class="weak">Sin valor: ' + pk.weak.slice(0, 5).map((r) => esc(r.book.replace(/ ES$/, '')) + ' ' + n2(r.odds) + ' (' + pctTxt(r.ev) + ')').join(' · ') + '</div>';
+  }
+  if (c.warn) h += '<div class="note warn">⚠️ ' + esc(c.warn) + '</div>';
+  return h;
+}
+
+function foot(c) {
+  const bits = [];
+  if (c.took != null) bits.push('encontrada en ' + (c.took / 1000).toFixed(1).replace('.', ',') + ' s');
+  if (c.readAt) bits.push('leída ' + hms(c.readAt));
+  if (c.until && !c.done) bits.push('sigo hasta las ' + hhmm(c.until));
+  if (c.done && c.state !== 'notfound') bits.push('terminada');
+  if (c.bot) bits.push(esc(c.bot));
+  return '<div class="foot">' + bits.map((b) => '<span>' + b + '</span>').join('') + '</div>';
+}
+
+function cls(c) {
+  return 'card' + (c.state === 'valor' ? ' valor' : '') + (c.gone ? ' gone' : '') + (c.state === 'notfound' ? ' notfound' : '') +
+    ((c.done && c.state !== 'notfound') || ['sinlinea', 'sinvalor'].includes(c.state) ? ' dim' : '') + (c.isNew ? ' new' : '');
+}
+const hiddenByFilter = (c) => $('onlyValue').checked && c.state !== 'valor' && c.state !== 'notfound';
+function render(c) {
+  const el = document.getElementById('c-' + c.id);
+  if (!el) { renderAll(); return; }
+  el.className = cls(c);
+  el.hidden = hiddenByFilter(c);
+  el.innerHTML = head(c) + body(c) + foot(c);
+}
+function renderAll() {
+  const list = $('list');
+  if (!cards.length) { list.innerHTML = '<p class="empty">Aquí irán saliendo las alertas de la carpeta de Telegram según lleguen.<br>Deja abiertos Telegram Web (con la carpeta seleccionada) y OddsHub.</p>'; return; }
+  list.innerHTML = cards.map((c) => '<article id="c-' + c.id + '" class="' + cls(c) + '"' + (hiddenByFilter(c) ? ' hidden' : '') + '>' +
+    head(c) + body(c) + foot(c) + '</article>').join('');
+  for (const c of cards) c.isNew = false;
+}
+
+// the not-found diagnostic: what was searched in OddsHub and what came back
+function diagText(c) {
+  const p = c.parsed, r = c.err || {};
+  return ['Alerta no encontrada · extensión ' + chrome.runtime.getManifest().version + ' · ' + new Date(c.got).toLocaleString('es-ES'),
+    '--- alerta ---', c.text, '--- leída como ---',
+    JSON.stringify({ sport: p.sport, home: p.home, away: p.away, live: p.live, words: p.words, what: p.what }),
+    '--- búsquedas en OddsHub ---', JSON.stringify(r.searched || []),
+    '--- partidos que devolvió (con lo que encaja, %) ---', ...(r.seen || []).map((e) => JSON.stringify(e)),
+    '--- error ---', String(r.error || '')].join('\n');
+}
+
+document.addEventListener('click', (e) => {
+  const x = e.target.closest('[data-x]');
+  if (x) { const i = cards.findIndex((c) => c.id === x.dataset.x); if (i >= 0) { cards[i].done = true; cards.splice(i, 1); renderAll(); } return; }
+  const d = e.target.closest('[data-diag]');
+  if (d) {
+    const c = cards.find((k) => k.id === d.dataset.diag);
+    navigator.clipboard.writeText(diagText(c)).then(() => { d.textContent = '✓ Copiado: pégaselo a Claude'; }, () => { d.textContent = 'No se pudo copiar'; });
+    return;
+  }
+  onGo(e);
+});
+document.addEventListener('auxclick', (e) => { if (e.button === 1) onGo(e); });
+$('onlyValue').addEventListener('change', () => { try { localStorage.setItem('onlyValue', $('onlyValue').checked ? '1' : ''); } catch (e) { /* none */ } renderAll(); });
+try { $('onlyValue').checked = localStorage.getItem('onlyValue') === '1'; } catch (e) { /* none */ }
+$('addBtn').addEventListener('click', () => { $('paste').classList.toggle('on'); $('pasteText').focus(); });
+$('paste').addEventListener('submit', (e) => { e.preventDefault(); add($('pasteText').value, Date.now()); $('pasteText').value = ''; $('paste').classList.remove('on'); });
+$('clear').addEventListener('click', () => { for (let i = cards.length - 1; i >= 0; i--) if (cards[i].done) cards.splice(i, 1); renderAll(); });
+
+// «hace» counts up; the reader's and OddsHub's state on top
+setInterval(() => { for (const el of document.querySelectorAll('[data-at]')) el.textContent = ago(+el.dataset.at); }, 1000);
+async function state() {
+  const { tgWatch } = await chrome.storage.local.get({ tgWatch: false });
+  const { tgState: s } = await chrome.storage.session.get({ tgState: null });
+  const oh = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
+  const fresh = s && Date.now() - s.at < 50e3;
+  const tg = !tgWatch ? '⚪ Lector de Telegram apagado (popup)' : !fresh ? '⚪ Telegram Web no está abierto' :
+    s.reading ? '🟢 Leyendo <b>«' + esc(s.folder) + '»</b>' : '⚪ Selecciona «' + esc(s.folder) + '» en Telegram';
+  const bg = document.hidden ? ' · ⚠️ esta pestaña está en segundo plano: Chrome la frena, mejor en su propia ventana' : '';
+  $('state').innerHTML = tg + ' · ' + (oh.length ? '🟢 OddsHub abierto' : '⚠️ Abre OddsHub') + (botCode ? ' · bot ✓' : ' · sin código del bot') + bg;
+}
+setInterval(state, 3000);
+document.addEventListener('visibilitychange', state);
+
+// ---- alerts from the reader (background.js), and red dots
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg) return;
+  if (msg.type === 'tgAlertPage') { add(msg.text, msg.at); reply({ ok: true }); return; }
+  if (msg.type === 'tgGone') {
+    const b = String(msg.core || '');
+    for (const c of cards) {
+      if (c.gone || !sameAlert(coreOf(c.text), b)) continue;
+      c.gone = true;
+      if (c.until) c.until = Math.min(c.until, Date.now() + GONE_MS);
+      render(c);
+      if (c.r) { c.botAt = 0; toBot(c); }
+    }
+  }
+  if (msg.type === 'alertasPing') reply({ ok: true });
+});
+
+chrome.storage.local.get(['ohPlan', 'bookFlags', 'botCode'], (o) => {
+  chrome.storage.sync.get({ unitValue: 0 }, (cfg) => {
+    const p = o.ohPlan || {};
+    unit = p.unitValue > 0 ? p.unitValue : cfg.unitValue || 0;
+    const flags = o.bookFlags || {};
+    const off = new Set(Object.entries(flags).filter(([, f]) => f && f.active === false).map(([n]) => bookKey(n)));
+    const reopened = new Set(Object.entries(flags).filter(([, f]) => f && f.reopen === true).map(([n]) => bookKey(n)));
+    books = MINE.filter((b) => !off.has(b)).concat(CLOSED.filter((b) => reopened.has(b)));
+    notMine = NOT_MINE.concat([...off], CLOSED.filter((b) => !reopened.has(b)));
+    botCode = String(o.botCode || '').includes('#') ? o.botCode : '';
+    state();
+    const q = new URLSearchParams(location.search).get('q');      // for a test: ?q=<alert>
+    if (q) add(q, Date.now());
+  });
+});
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.botCode) botCode = String(ch.botCode.newValue || '').includes('#') ? ch.botCode.newValue : ''; });

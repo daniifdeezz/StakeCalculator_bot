@@ -26,6 +26,12 @@ const open = (page) => { chrome.tabs.create({ url: chrome.runtime.getURL(page) }
 $('openCasas').addEventListener('click', () => open('casas.html'));
 $('openAjustes').addEventListener('click', () => open('ajustes.html'));
 $('openBuscar').addEventListener('click', () => open('buscar.html'));
+// «📡 Alertas»: the one already open if there is one
+$('openAlertas').addEventListener('click', async () => {
+  const ok = await chrome.runtime.sendMessage({ type: 'alertasPing' }).catch(() => null);
+  const [t] = ok ? await chrome.tabs.query({ url: chrome.runtime.getURL('alertas.html') + '*' }).catch(() => []) : [];
+  if (t) { chrome.tabs.update(t.id, { active: true }); chrome.windows.update(t.windowId, { focused: true }); window.close(); } else open('alertas.html');
+});
 // is Telegram being read right now? (tgwatch.js beats every 20 s while it reads)
 const tgState = async () => {
   const { tgWatch } = await chrome.storage.local.get({ tgWatch: false });
