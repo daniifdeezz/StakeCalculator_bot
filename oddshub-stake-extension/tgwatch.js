@@ -24,7 +24,8 @@
   const ITEMS = '.ListItem.Chat, .chatlist-chat';
   let on = false;
   let folder = 'Drops';
-  let wasIn = false;              // the folder was selected at the last look
+  let wasIn = false;
+  let lastTab = null;              // the folder was selected at the last look
   let since = 0;
   const seen = new Map();          // chat -> the text last seen under its name
 
@@ -74,12 +75,38 @@
   // them, at a place that moves when a number gets longer: compare up to near the cut
   const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return n >= 15 && a.slice(0, n) === b.slice(0, n); };
 
-  // the folder selected above the chat list (its name without the unread count)
-  const fold = (s) => String(s).toLowerCase().replace(/[\d\s]+$/, '').replace(/\s+/g, ' ').trim();
-  const activeFolder = () => {
-    const tab = document.querySelector('.Tab.Tab--active, .Tab--active, .menu-horizontal-div-item.active');
-    return tab ? fold(textOf(tab)) : null;
-  };
+
+  // The folder tabs above the chat list, found by their text (the class names
+  // change between Telegram versions): -> { tab, active } for that folder, or null.
+  const FOLD = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim().replace(/\s*\d+$/, '').trim();
+  const marked = (el) => el.matches('[aria-selected="true"], [aria-current="true"], [aria-current="page"]') ||
+    /(^|[\s_-])(active|selected|current)($|[\s_-])|--active|_active/i.test(typeof el.className === 'string' ? el.className : '');
+  function folderTab(name, known) {
+    const want = FOLD(name);
+    const left = document.querySelector('#LeftColumn, .LeftColumn, #column-left') || document.body;
+    for (const el of known ? [known] : left.querySelectorAll('div, span, a, button, li')) {
+      if (el.children.length > 4 || el.closest('.ListItem, .chatlist-chat, .chat-list') || FOLD(el.textContent) !== want) continue;
+      // up to the tab: the box whose parent holds the other tabs too
+      let tab = el;
+      for (let k = 0; k < 5 && tab.parentElement; k++) {
+        const sibs = [...tab.parentElement.children].filter((c) => c.textContent.trim());
+        if (sibs.length >= 2 && FOLD(tab.parentElement.textContent) !== want) break;
+        tab = tab.parentElement;
+      }
+      const sibs = [...tab.parentElement.children].filter((c) => c !== tab && c.textContent.trim());
+      if (!sibs.length) continue;
+      const any = (t) => marked(t) || [...t.querySelectorAll('*')].some(marked);
+      let active = any(tab);
+      if (!active && !sibs.some(any)) {
+        // no marker anywhere: the one class only this tab has
+        const cls = (t) => new Set(String(t.className || '').split(/\s+/).filter(Boolean));
+        const mine = [...cls(tab)].filter((c) => sibs.every((s) => !cls(s).has(c)));
+        active = mine.length > 0 && sibs.every((s) => [...cls(s)].every((c) => cls(tab).has(c)));
+      } else if (active && sibs.every(any)) active = false;     // every tab "active": not a marker
+      return { tab, sibs, active };
+    }
+    return null;
+  }
   // shown, not a list left behind by a folder you moved away from
   const shown = (el) => {
     for (let s = el.closest('.Transition_slide'); s; s = s.parentElement && s.parentElement.closest('.Transition_slide')) {
@@ -90,7 +117,10 @@
 
   function scan(first) {
     if (!on) return;
-    const inFolder = activeFolder() === fold(folder);
+    // the tab found last time while it's still there (looking for it walks the whole column)
+    let f = lastTab && lastTab.tab.isConnected && FOLD(lastTab.tab.textContent) === FOLD(folder) ? folderTab(folder, lastTab.tab) : null;
+    if (!f) f = lastTab = folderTab(folder);
+    const inFolder = !!(f && f.active);
     const back = inFolder && !wasIn;   // back to the folder: what changed meanwhile only if just now
     wasIn = inFolder;
     if (!inFolder) return;
@@ -138,10 +168,10 @@
     }
     if (!on && was) obs.disconnect();
   };
-  chrome.storage.local.get({ tgWatch: false, tgFolder: 'Drops' }, (o) => { folder = o.tgFolder || 'Drops'; set(o.tgWatch); });
+  chrome.storage.local.get({ tgWatch: false, tgFolder: 'Drops' }, (o) => { folder = window.__oscTgFolder = o.tgFolder || 'Drops'; set(o.tgWatch); });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local') return;
-    if (ch.tgFolder) { folder = ch.tgFolder.newValue || 'Drops'; wasIn = false; }
+    if (ch.tgFolder) { folder = window.__oscTgFolder = ch.tgFolder.newValue || 'Drops'; wasIn = false; }
     if (ch.tgWatch) set(ch.tgWatch.newValue);
   });
 })();

@@ -100,9 +100,45 @@
     const boxes = [...middle.querySelectorAll('.Message, .message-list-item, .bubble[data-mid], [data-message-id]')]
       .filter((b) => !b.parentElement.closest('.Message, .bubble[data-mid], [data-message-id]'));
     const alerts = boxes.filter((b) => ALERT.test(textOf(b))).slice(-6);
-    // the folder selected (only its name: what «Leer alertas» checks)
-    const tab = document.querySelector('.Tab.Tab--active, .Tab--active, .menu-horizontal-div-item.active');
-    const out = ['Carpeta seleccionada: ' + (tab ? clean(textOf(tab)).replace(/[\d\s]+$/, '').trim().slice(0, 40) : 'no la encuentro'),
+
+    // The folder tabs above the chat list, found by their text (the class names
+    // change between Telegram versions): -> { tab, active } for that folder, or null.
+    const FOLD = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim().replace(/\s*\d+$/, '').trim();
+    const marked = (el) => el.matches('[aria-selected="true"], [aria-current="true"], [aria-current="page"]') ||
+      /(^|[\s_-])(active|selected|current)($|[\s_-])|--active|_active/i.test(typeof el.className === 'string' ? el.className : '');
+    function folderTab(name) {
+      const want = FOLD(name);
+      const left = document.querySelector('#LeftColumn, .LeftColumn, #column-left') || document.body;
+      for (const el of left.querySelectorAll('div, span, a, button, li')) {
+        if (el.children.length > 4 || FOLD(el.textContent) !== want || el.closest('.ListItem, .chatlist-chat, .chat-list')) continue;
+        // up to the tab: the box whose parent holds the other tabs too
+        let tab = el;
+        for (let k = 0; k < 5 && tab.parentElement; k++) {
+          const sibs = [...tab.parentElement.children].filter((c) => c.textContent.trim());
+          if (sibs.length >= 2 && FOLD(tab.parentElement.textContent) !== want) break;
+          tab = tab.parentElement;
+        }
+        const sibs = [...tab.parentElement.children].filter((c) => c !== tab && c.textContent.trim());
+        if (!sibs.length) continue;
+        const any = (t) => marked(t) || [...t.querySelectorAll('*')].some(marked);
+        let active = any(tab);
+        if (!active && !sibs.some(any)) {
+          // no marker anywhere: the one class only this tab has
+          const cls = (t) => new Set(String(t.className || '').split(/\s+/).filter(Boolean));
+          const mine = [...cls(tab)].filter((c) => sibs.every((s) => !cls(s).has(c)));
+          active = mine.length > 0 && sibs.every((s) => [...cls(s)].every((c) => cls(tab).has(c)));
+        } else if (active && sibs.every(any)) active = false;     // every tab "active": not a marker
+        return { tab, sibs, active };
+      }
+      return null;
+    }
+    // the alerts folder as «Leer alertas» sees it (its tab's classes only, no names)
+    const folderName = window.__oscTgFolder || 'Drops';     // tgwatch.js's (the same isolated world)
+    const ft = folderTab(folderName);
+    const cl = (el) => (typeof el.className === 'string' ? el.className.trim().replace(/\s+/g, '.') : '') || el.tagName.toLowerCase();
+    const out = ['Carpeta «' + clean(folderName).slice(0, 30) + '»: ' + (!ft ? 'no la encuentro' :
+      (ft.active ? 'seleccionada ✓' : 'NO seleccionada') + ' · pestaña ' + cl(ft.tab) + ' · otras: ' + ft.sibs.slice(0, 3).map(cl).join(' | ') +
+      ' · marcas: ' + [ft.tab, ...ft.tab.querySelectorAll('*')].filter(marked).map(cl).slice(0, 3).join(' | ')),
       'Chat abierto: ' + (title ? clean(title.textContent.trim()).slice(0, 60) : '?'),
       'Mensajes en pantalla: ' + boxes.length + ' · con forma de alerta: ' + alerts.length, ''];
     alerts.forEach((b, k) => {
