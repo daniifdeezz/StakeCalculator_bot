@@ -88,10 +88,11 @@ async function search(text, eventId) {
     const again = eventId && last && last.event.status === 'live' && String(last.event.id) === String(eventId) ? { q: last.event.home } : null;
     const r = await lookup(eventId ? again : { words: asked.words, home: asked.home, away: asked.away, sport: asked.sport, live: asked.live }, eventId);
     if (eventId && last) { r.others = last.others; r.searched = last.searched; r.fit = last.fit; }
+    if (following && String(following.id) !== String(r.event.id)) following = null;   // another match now
     last = r;
     render(r);
     status('Leído a las ' + new Date(r.at).toLocaleTimeString('es-ES') + ' · ' + r.bookCount + ' casas en OddsHub, ' +
-      (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.');
+      (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.' + (following ? ' ' + await toBot() : ''));
   } catch (e) {
     status('❌ ' + (e.message || e), true);
   } finally {
@@ -111,6 +112,38 @@ function lineMarkets(r) {
   }
   const order = (n) => (n === 'Spread' ? 0 : n === 'Totals' ? 1 : /HT|1st|half/i.test(n) ? 3 : 2);
   return [...names.entries()].filter(([, x]) => x.casas.length).sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]));
+}
+
+// What the model needs: the sport, live score and Pinnacle's main total (the
+// margin's spread grows with the points in play).
+function ctxOf(r, markets) {
+  const t = markets.find(([n]) => n === 'Totals');
+  const lines = t ? t[1].pin : [];
+  const main = lines.filter((l) => l.a > 1 && l.b > 1).sort((x, y) => Math.abs(x.a - x.b) - Math.abs(y.a - y.b))[0];
+  return { sport: r.event.sport, live: r.event.status === 'live', scores: r.event.scores, total: main ? main.hdp : null };
+}
+// a half's margin: half the points
+const modelOf = (name, kind, x, ctx) => EVM.model(kind, x.pin, /HT|1st|half|mitad/i.test(name) && ctx.total ? { ...ctx, total: ctx.total / 2 } : ctx);
+
+// Every line of your casas with its chances, for the bot (it works out the stake)
+function rowsFor(r) {
+  const markets = lineMarkets(r);
+  const ctx = ctxOf(r, markets);
+  const rows = [];
+  for (const [name, x] of markets) {
+    const kind = EVM.kindOf(name);
+    const m = modelOf(name, kind, x, ctx);
+    for (const c of x.casas) {
+      for (const l of c.lines) {
+        if (l.hdp == null) continue;
+        for (const [side, odds] of [['a', l.a], ['b', l.b]]) {
+          const pr = odds > 1 ? EVM.prob(m, side, l.hdp) : null;
+          if (pr) rows.push({ book: c.book, market: name, kind, side, hdp: l.hdp, odds, win: pr.win, lose: pr.lose, push: pr.push, how: pr.how, at: c.at });
+        }
+      }
+    }
+  }
+  return rows;
 }
 
 function render(r) {
@@ -135,19 +168,11 @@ function render(r) {
   html += '</section>';
 
   const markets = lineMarkets(r);
-  // the total for the margin's spread: Pinnacle's main total
-  const tot = (() => {
-    const t = markets.find(([n]) => n === 'Totals');
-    const lines = t ? t[1].pin : [];
-    const main = lines.filter((l) => l.a > 1 && l.b > 1).sort((x, y) => Math.abs(x.a - x.b) - Math.abs(y.a - y.b))[0];
-    return main ? main.hdp : null;
-  })();
-  const ctx = { sport: ev.sport, live, scores: ev.scores, total: tot };
+  const ctx = ctxOf(r, markets);
   if (!markets.length) html += '<section>Ninguna de tus casas tiene líneas (hándicap o totales) de este partido en OddsHub.</section>';
   for (const [name, x] of markets) {
     const kind = EVM.kindOf(name);
-    // a half's margin: half the points
-    const m = EVM.model(kind, x.pin, /HT|1st|half|mitad/i.test(name) && ctx.total ? { ...ctx, total: ctx.total / 2 } : ctx);
+    const m = modelOf(name, kind, x, ctx);
     const how = !x.pin.length ? 'Pinnacle no tiene este mercado: sin EV'
       : m.mu != null ? 'justa: Pinnacle sin margen; otras líneas por modelo (±' + m.sd.toFixed(0) + ' pts)'
         : 'justa: Pinnacle sin margen, solo en sus mismas líneas';
@@ -206,6 +231,61 @@ function asText(r) {
   return lines.join('\n');
 }
 
+// ---- 📨 Mandar al bot y seguir: each reading goes to the bot, which posts the
+// alert with where to bet it and edits it as the odds move; until «Parar» in
+// Telegram, the time below, or «Dejar de seguir» here.
+let following = null;   // { id, key, alert, until (ms) }
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+const hash = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
+
+function follow() {
+  if (!last) return;
+  const live = last.event.status === 'live';
+  const kick = Date.parse(last.event.date);
+  // live: 20 min; before kickoff: until it starts (at most 90 min)
+  const until = live ? Date.now() + 20 * 60e3 : Math.min(Math.max(kick, Date.now() + 5 * 60e3), Date.now() + 90 * 60e3);
+  const alert = asked && asked.home ? $('q').value.trim() : null;
+  following = { id: last.event.id, key: last.event.id + '|' + hash(alert || 'manual'), alert, until };
+  $('auto').checked = true;
+  setAuto(true);
+  showFollow();
+  search('', last.event.id);
+}
+function unfollow(why) {
+  following = null;
+  showFollow(why);
+}
+function showFollow(why) {
+  $('follow').textContent = following ? '⏹ Dejar de seguir (hasta las ' + hhmm(following.until) + ')' : '📨 Mandar al bot y seguir';
+  if (why) status(why);
+}
+
+async function toBot() {
+  const f = following;
+  const final = Date.now() >= f.until;
+  try {
+    const { botCode } = await chrome.storage.local.get({ botCode: '' });
+    const [url, token] = String(botCode).split('#');
+    if (!token) throw new Error('falta el código del bot (⚙️ Configuración → Bot, con /extension)');
+    const res = await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ key: f.key, alert: f.alert, event: last.event, rows: rowsFor(last), live: last.event.status === 'live',
+        until: hhmm(f.until), final }),
+    });
+    if (res.status === 401) throw new Error('el bot no acepta el código: pide otro con /extension');
+    if (!res.ok) throw new Error('el bot ha respondido ' + res.status);
+    const out = await res.json();
+    if (out.stop || final) {
+      unfollow();
+      $('auto').checked = false; setAuto(false);
+      return out.stop && !final ? '⏹ Parado desde Telegram.' : '⏹ Seguimiento terminado.';
+    }
+    return '📨 Mandado al bot.';
+  } catch (e) {
+    return '❌ Bot: ' + (e.message || e) + (e instanceof TypeError ? ' (no llego: ¿está desplegado?)' : '');
+  }
+}
+
 function setAuto(on) {
   clearInterval(timer);
   // also while this tab is behind OddsHub's (you look there and come back)
@@ -224,6 +304,7 @@ setInterval(() => {
 // Enter searches (Shift+Enter: a new line); a pasted alert keeps its lines
 $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('f').requestSubmit(); } });
 $('auto').addEventListener('change', () => setAuto($('auto').checked));
+$('follow').addEventListener('click', () => (following ? unfollow('Ya no lo mando al bot.') : follow()));
 $('copy').addEventListener('click', async () => {
   if (!last) return;
   await navigator.clipboard.writeText(asText(last));
@@ -239,7 +320,9 @@ chrome.storage.local.get(['ohPlan', 'bookFlags'], (o) => {
     const reopened = new Set(Object.entries(flags).filter(([, f]) => f && f.reopen === true).map(([n]) => bookKey(n)));
     books = MINE.filter((b) => !off.has(b)).concat(CLOSED.filter((b) => reopened.has(b)));
     notMine = NOT_MINE.concat([...off], CLOSED.filter((b) => !reopened.has(b)));
-    const q = new URLSearchParams(location.search).get('q');
-    if (q) { $('q').value = q; search(q); } else $('q').focus();
+    const qs = new URLSearchParams(location.search);
+    const q = qs.get('q');
+    // ?follow=1: found, it goes straight to the bot (the alerts read in Telegram)
+    if (q) { $('q').value = q; search(q).then(() => { if (qs.get('follow') === '1' && last && !following) follow(); }); } else $('q').focus();
   });
 });

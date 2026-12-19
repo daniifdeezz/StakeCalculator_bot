@@ -593,3 +593,19 @@ Cómo lo lee: inyecta `ohlookup.js` en la pestaña de OddsHub solo al buscar, y
 pide lo mismo que pide la propia web (`/api/events?query=…` y
 `/api/odds/<id>`), con sus cookies y cabeceras. Solo lee; como mucho cuatro
 peticiones por búsqueda y una por actualización. No guarda nada de la sesión.
+
+### 📨 Mandar al bot y seguir (1.78.0)
+
+En «Buscar en OddsHub», con el partido encontrado, el botón manda al bot la
+alerta (si la pegaste) con dónde meterla: tus casas con la línea de la alerta,
+su EV y el stake según tu `/stake` (lo que ya llevas en la alerta descuenta).
+El bot publica un mensaje y lo **edita** cada vez que cambian las cuotas
+(cada 15 s se vuelve a leer OddsHub). Sigue 20 min en directo, o hasta el
+inicio del partido (máx. 90 min) en prematch; lo paras con «⏹ Parar» en
+Telegram o «Dejar de seguir» aquí. Responder a ese mensaje con tu apuesta
+(`40€ -12.5 @1.83 betfair`) cuenta en el tope, como en cualquier alerta.
+
+Necesita una vez el código del bot: `/extension` en el bot y pegarlo en
+⚙️ Configuración → Bot («Probar» comprueba que llega). Ese código solo sirve
+para mandarte alertas. La página tiene que seguir abierta (puede estar detrás
+de otras pestañas).

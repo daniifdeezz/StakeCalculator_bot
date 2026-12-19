@@ -71,3 +71,21 @@ def test_alert_message_posted_edited_and_stopped(fresh_db):
     # the extension's code: only for alerts, of this user
     code = web.ext_code(UID)
     assert web._verify(code.split("#", 1)[1], "ext") == UID and web._verify(code.split("#", 1)[1], "session") is None
+
+
+def test_ext_endpoint_needs_the_code(fresh_db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(web, "ALLOWED_USERS", {UID})
+    monkeypatch.setattr(web, "PUBLIC_URL", "https://bt.example")
+    app = FastAPI()
+    app.include_router(web.router)
+    bot = Bot()
+    app.state.tg = NS(bot=bot)
+    c = TestClient(app)
+    token = web.ext_code(UID).split("#", 1)[1]
+    assert c.post("/api/ext/alert", json=_body()).status_code == 401
+    assert c.post("/api/ext/alert", json=_body(), headers={"Authorization": "Bearer nope"}).status_code == 401
+    assert c.post("/api/ext/ping", headers={"Authorization": "Bearer " + token}).json() == {"ok": True}
+    r = c.post("/api/ext/alert", json=_body(), headers={"Authorization": "Bearer " + token})
+    assert r.status_code == 200 and r.json()["stop"] is False and len(bot.sent) == 1

@@ -170,5 +170,26 @@ $('diagCopy').addEventListener('click', () => {
     .then(() => toast('Diagnóstico copiado: pégalo en el chat'), () => toast('No se pudo copiar', true));
 });
 
+// Bot: the code /extension gives (the tracker's address # a token for alerts only)
+chrome.storage.local.get({ botCode: '' }, (o) => { $('botCode').value = o.botCode; $('botState').textContent = o.botCode ? 'Código guardado.' : ''; });
+$('botCode').addEventListener('change', () => {
+  const v = $('botCode').value.trim();
+  if (v && !/^https:\/\/[\w.-]+(:\d+)?\/?#ext:\S+$/.test(v)) { toast('Ese no es el código de /extension', true); return; }
+  chrome.storage.local.set({ botCode: v }, () => { toast('Guardado'); $('botState').textContent = v ? 'Código guardado.' : ''; });
+});
+$('botTest').addEventListener('click', async () => {
+  const v = $('botCode').value.trim();
+  const [url, token] = v.split('#');
+  try {
+    if (!token) throw new Error('Pega antes el código de /extension.');
+    const r = await fetch(url.replace(/\/$/, '') + '/api/ext/ping', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+    if (r.status === 401) throw new Error('El bot no acepta el código: pide otro con /extension.');
+    if (!r.ok) throw new Error('El bot ha respondido ' + r.status + '.');
+    $('botState').textContent = '✓ El bot responde.';
+  } catch (e) {
+    $('botState').textContent = '❌ ' + (e.message || e) + (e instanceof TypeError ? ' (no llego al bot: ¿está desplegado?)' : '');
+  }
+});
+
 // Jump to a section from the popup (ajustes.html#casas).
 if (location.hash) setTimeout(() => { const el = document.querySelector(location.hash); if (el) el.scrollIntoView(); }, 50);
