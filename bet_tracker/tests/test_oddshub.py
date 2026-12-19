@@ -134,22 +134,44 @@ def test_speedybet_read_as_paf_is_oddshubs_speedybet_bet(fresh_db):
     assert not db.find_unit_twin(UID, b2, db.OUTSIDE)
 
 
-def test_same_pick_at_paf_and_speedybet_oddshubs_is_its_casas(fresh_db):
-    """The same pick placed at Paf (first) and at Speedybet; OddsHub tracked the
-    Speedybet one: that one is OddsHub's, the Paf one keeps waiting."""
+def test_same_pick_at_two_casas_both_are_oddshubs(fresh_db):
+    """The same pick placed at Paf and at Speedybet; OddsHub tracked one (one casa
+    per bet): its twin is the bet at its casa, and the other one is the same
+    pick, OddsHub's too, keeping its own casa."""
     from app.betlogic import clean_extracted
     from tests.test_flow import raw_bet
     service.import_oddshub(UID, NAVA)
     ids = []
-    for book in ("Paf", "Speedybet"):
+    for book, odds in (("Paf", 2.35), ("Speedybet", 2.45)):
         b = clean_extracted(raw_bet(placed_at="2026-12-17 20:35", sport="Handball", event="BM Nava vs Eon Horneo Alicante",
                                     home="BM Nava", away="Eon Horneo Alicante", market_raw="Empate no válido",
                                     market_type="DNB", selection="BM Nava", team_side="home", home_handicap=None,
-                                    odds=2.45, stake=5, status="won", payout=12.25))
+                                    odds=odds, stake=5, status="won", payout=5 * odds))
         b["bookmaker"] = book
         ids.append(db.insert_bet(UID, db.new_batch(UID, "t" + book), b))
-    assert service.recheck_oddshub(UID) == [ids[1]]
-    assert db.get_bet(UID, ids[0])["state"] == "draft" and db.get_bet(UID, ids[0])["bookmaker"] == "Paf"
+    assert sorted(service.recheck_oddshub(UID)) == sorted(ids)
+    assert db.get_bet(UID, ids[0])["state"] == "oddshub" and db.get_bet(UID, ids[0])["bookmaker"] == "Paf"
+    assert db.get_bet(UID, ids[1])["bookmaker"] == "Speedybet"
+
+
+def test_same_pick_at_another_casa_read_later_is_oddshubs(fresh_db, monkeypatch):
+    """Read from the second casa's history after OddsHub's bet is known: OddsHub's
+    at once. Another pick of the match (the other side) is still asked."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    from tests.test_flow import fake_extract
+    service.import_oddshub(UID, HULL)
+    one = dict(placed_at="2026-12-18 13:40", sport="Football", event="Manchester City FC vs Hull City",
+               home="Manchester City FC", away="Hull City", market_raw="Tarjetas Hull City", market_type="TEAM_TOTAL",
+               selection="Hull City Menos de 2.5 tarjetas", team_side="under", line=2.5, home_handicap=None,
+               odds=2.3, stake=10, status="lost", payout=0, bookmaker="Winamax")
+    one = raw_bet(**one)
+    other = dict(one, selection="Hull City Más de 2.5 tarjetas", team_side="over", odds=1.6)
+    import asyncio
+    monkeypatch.setattr(service, "extract", fake_extract([one, other]))
+    r = asyncio.run(service.ingest(UID, text="historial"))
+    assert r["oh_dups"] == 1 and len(r["new"]) == 1
+    assert db.get_bet(UID, r["new"][0])["team_side"] == "over"
 
 
 HULL = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"

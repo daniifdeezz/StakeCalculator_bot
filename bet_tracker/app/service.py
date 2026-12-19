@@ -454,6 +454,11 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             continue
         bid = db.insert_bet(user_id, batch_id, b)
         inserted_from[bid] = srcs[i]
+        if not b.get("is_parlay") and db.find_split_sibling(user_id, db.get_bet(user_id, bid)):
+            claim_oddshub(user_id, bid, None)          # the same pick at another casa (or topped up): OddsHub's
+            dups += 1
+            oh_dups += 1
+            continue
         new_ids.append(bid)
     new_ids.sort()                                     # reading order, whatever the matching order
     # drafts read again join this batch, so its buttons (and its picks) cover them
