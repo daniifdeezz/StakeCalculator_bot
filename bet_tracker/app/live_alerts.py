@@ -22,7 +22,7 @@ import time
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, Forbidden
 
 from . import db, edge, picks, staking
 from .config import now_local
@@ -30,6 +30,7 @@ from .config import now_local
 log = logging.getLogger("bettracker.live")
 KEY = "ext_alert:%s"
 BY_PICK = "ext_alert_pick:%d"
+BY_MSG = "ext_alert_msg:%d"       # the alerts bot's message -> its pick (answers to it)
 SHOW = 8                  # rows in the message
 EDIT_EVERY = 60           # seconds: the time line is refreshed at least this often
 esc = html.escape
@@ -161,12 +162,19 @@ def _footer(body, stopped=False):
                 t, " · lo sigo hasta las %s" % esc(until) if until else ""))
 
 
-def keyboard(pick_id, stopped=False):
+def keyboard(pick_id, stopped=False, separate=False):
     row = [] if stopped else [InlineKeyboardButton("⏹ Parar", callback_data="xs:%d" % pick_id)]
-    # the pick's own buttons: answering this message is answering the alert
-    row += [InlineKeyboardButton("✏️ Corregir", callback_data="pe:%d" % pick_id),
-            InlineKeyboardButton("Borrar", callback_data="pdm:%d" % pick_id)]
-    return InlineKeyboardMarkup([row])
+    if not separate:
+        # in the tracker's chat, the pick's own buttons: answering this message is answering the alert
+        row += [InlineKeyboardButton("✏️ Corregir", callback_data="pe:%d" % pick_id),
+                InlineKeyboardButton("Borrar", callback_data="pdm:%d" % pick_id)]
+    return InlineKeyboardMarkup([row]) if row else None
+
+
+def pick_of_message(user_id, message_id):
+    """The alert (pick id) of an alerts bot's message, or None."""
+    v = db.setting(user_id, BY_MSG % message_id)
+    return int(v) if v and v.isdigit() else None
 
 
 def _pick_for(user_id, body):
@@ -179,8 +187,9 @@ def _pick_for(user_id, body):
                        alert_text or "%s vs %s" % (ev.get("home"), ev.get("away")))[0]
 
 
-async def update(bot, user_id, body):
-    """Post or edit the alert's message. -> {ok, stop, pick_id}"""
+async def update(bot, user_id, body, separate=False):
+    """Post or edit the alert's message, from the alerts bot (`separate`) or the
+    tracker's. -> {ok, stop, pick_id[, error]}"""
     key = hashlib.sha1(str(body.get("key") or "").encode()).hexdigest()[:20]
     st = _load(user_id, key)
     if st.get("stopped"):
@@ -189,6 +198,9 @@ async def update(bot, user_id, body):
         st["pick_id"] = _pick_for(user_id, body)
         db.set_setting(user_id, BY_PICK % st["pick_id"], key)
     pid = st["pick_id"]
+    via = "alerts" if separate else "main"
+    if st.get("message_id") and st.get("via", "main") != via:
+        st.pop("message_id")                    # sent by the other bot: this one can't edit it
     text = compose(user_id, pid, body)
     digest = hashlib.sha1(text.encode()).hexdigest()
     done = bool(body.get("final"))
@@ -196,14 +208,21 @@ async def update(bot, user_id, body):
     if st.get("message_id") and digest == st.get("digest") and now - st.get("edited", 0) < EDIT_EVERY and not done:
         return {"ok": True, "stop": False, "pick_id": pid}
     full = text + "\n\n" + _footer(body, stopped=done)
+    kb = keyboard(pid, done, separate)
     try:
         if st.get("message_id"):
             await bot.edit_message_text(full, chat_id=user_id, message_id=st["message_id"], parse_mode=ParseMode.HTML,
-                                        reply_markup=keyboard(pid, done), disable_web_page_preview=True)
+                                        reply_markup=kb, disable_web_page_preview=True)
         else:
-            m = await bot.send_message(user_id, full, parse_mode=ParseMode.HTML, reply_markup=keyboard(pid, done),
+            m = await bot.send_message(user_id, full, parse_mode=ParseMode.HTML, reply_markup=kb,
                                        disable_web_page_preview=True)
-            st["message_id"] = m.message_id
+            st["message_id"], st["via"] = m.message_id, via
+            if separate:
+                db.set_setting(user_id, BY_MSG % m.message_id, str(pid))
+    except Forbidden:                           # the alerts bot was never started
+        _save(user_id, key, st)
+        return {"ok": False, "stop": False, "pick_id": pid,
+                "error": "abre el bot de alertas en Telegram y pulsa Iniciar"}
     except BadRequest as ex:
         if "not modified" not in str(ex).lower():
             log.warning("live alert message: %s", ex)

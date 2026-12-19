@@ -11,7 +11,7 @@ from telegram import Update
 
 from . import db, repairs, web
 from .bot import build_application, publish_commands, tell_cut_readings
-from .config import BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
+from .config import ALERTS_BOT_TOKEN, BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -42,9 +42,28 @@ async def lifespan(app: FastAPI):
         await tg.updater.start_polling(allowed_updates=Update.ALL_TYPES)
         log.info("polling (no PUBLIC_URL)")
     app.state.tg = tg
+    app.state.alerts = alerts = None
+    if ALERTS_BOT_TOKEN:                       # the second bot, only for the followed alerts
+        from . import alerts_bot
+        alerts = alerts_bot.build(ALERTS_BOT_TOKEN, updater=not PUBLIC_URL)
+        await alerts.initialize()
+        await alerts.start()
+        if PUBLIC_URL:
+            await alerts.bot.set_webhook(PUBLIC_URL.rstrip("/") + "/telegram-alerts", secret_token=SECRET,
+                                         drop_pending_updates=False, allowed_updates=Update.ALL_TYPES)
+        else:
+            await alerts.bot.delete_webhook()
+            await alerts.updater.start_polling(allowed_updates=Update.ALL_TYPES)
+        app.state.alerts = alerts
+        log.info("alerts bot on")
     try:
         yield
     finally:
+        if alerts:
+            if alerts.updater and alerts.updater.running:
+                await alerts.updater.stop()
+            await alerts.stop()
+            await alerts.shutdown()
         if tg.updater and tg.updater.running:
             await tg.updater.stop()
         await tg.stop()
@@ -54,6 +73,18 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1024)    # the bets list is ~0.5 KB a bet
 app.include_router(web.router)
+
+
+@app.post("/telegram-alerts")
+async def telegram_alerts_webhook(request: Request,
+                                  x_telegram_bot_api_secret_token: str = Header(default="")):
+    if not secrets.compare_digest(x_telegram_bot_api_secret_token, SECRET):
+        raise HTTPException(status_code=403)
+    alerts = getattr(request.app.state, "alerts", None)
+    if alerts is None:
+        raise HTTPException(status_code=404)
+    await alerts.update_queue.put(Update.de_json(await request.json(), alerts.bot))
+    return {"ok": True}
 
 
 @app.get("/health")

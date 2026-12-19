@@ -142,7 +142,8 @@ async def ext_alert(request: Request):
     body = await request.json()
     if not isinstance(body, dict) or not body.get("key"):
         raise HTTPException(400, "Falta la alerta.")
-    return await live_alerts.update(request.app.state.tg.bot, uid, body)
+    alerts = getattr(request.app.state, "alerts", None)          # the alerts bot, when there is one
+    return await live_alerts.update((alerts or request.app.state.tg).bot, uid, body, separate=bool(alerts))
 
 
 def login_link(user_id):

@@ -605,6 +605,11 @@ inicio del partido (máx. 90 min) en prematch; lo paras con «⏹ Parar» en
 Telegram o «Dejar de seguir» aquí. Responder a ese mensaje con tu apuesta
 (`40€ -12.5 @1.83 betfair`) cuenta en el tope, como en cualquier alerta.
 
+Si en Railway pones `ALERTS_BOT_TOKEN` (un segundo bot creado con @BotFather),
+las alertas llegan por ese bot y no por el del tracker: ábrelo y pulsa
+Iniciar una vez. Allí, responder a la alerta con lo que has metido cuenta en
+su tope (las apuestas se siguen guardando en el tracker como siempre).
+
 Necesita una vez el código del bot: `/extension` en el bot y pegarlo en
 ⚙️ Configuración → Bot («Probar» comprueba que llega). Ese código solo sirve
 para mandarte alertas. La página tiene que seguir abierta (puede estar detrás

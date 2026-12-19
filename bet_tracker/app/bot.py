@@ -22,7 +22,7 @@ from telegram.ext import (
 
 from . import browse, db, edge, picks, service, staking, stats_view, undo, web
 from .betlogic import BOOK_IN_TEXT, BOOK_ALIASES, STATUS_ES, dedup_key, parse_date, split_reasons
-from .config import ALLOWED_USERS, LOCAL_TZ, PUBLIC_URL, now_local
+from .config import ALERTS_BOT_TOKEN, ALLOWED_USERS, LOCAL_TZ, PUBLIC_URL, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
 from .extract import BET_START, ExtractError, chunk_text, extract_picks
@@ -2314,7 +2314,11 @@ async def cmd_extension(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await reply(update.message,
                 "Pega esto en la extensión (⚙️ Configuración → <b>Bot</b>). Solo sirve para mandarte alertas, "
-                "vale un año y no lo compartas:\n\n<code>%s</code>" % esc(web.ext_code(update.message.from_user.id)))
+                "vale un año y no lo compartas:\n\n<code>%s</code>%s" % (
+                    esc(web.ext_code(update.message.from_user.id)),
+                    "\n\nLas alertas te llegan por el bot de alertas: ábrelo y pulsa Iniciar una vez." if ALERTS_BOT_TOKEN else
+                    "\n\nLlegan por este bot. Para que vayan a otro, crea uno con @BotFather y pon su token en Railway "
+                    "como <code>ALERTS_BOT_TOKEN</code>."))
 
 
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):

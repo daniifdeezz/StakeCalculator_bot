@@ -49,7 +49,8 @@ function parseAlert(text) {
     row = row.replace(/[⏰⏱🕐]\s*(?:Q|P)?\d{1,3}\s*(?:[-–·]\s*\d{1,2}:\d{2}|['’])?/g, ' ').replace(/[🔴🟢🏀⚽🎾🏒🏈🤾🏐]/gu, ' ').trim();
     let m = row.match(/^(.+?)\s+(?:vs\.?|v)\s+(.+)$/i);
     let scored = false;
-    if (!m) { m = row.match(/^(\D+?)\s+\d{1,3}\s*[:\-–]\s*\d{1,3}\s+(\D+)$/); scored = !!m; }
+    // "Vellaznimi 22:8 Rahoveci 029": names may carry numbers, the score is the one in between
+    if (!m) { m = row.match(/^(.*[^\W\d_].*?)\s+\d{1,3}\s*[:\-–]\s*\d{1,3}\s+(.*[^\W\d_].*)$/u); scored = !!m; }
     if (m && rows.length > 1) { out.home = m[1].trim(); out.away = m[2].trim(); out.live = scored || null; break; }
   }
   const mv = text.match(/((?:home|away|total)\s+(?:spread|total|h[aá]ndicap)?\s*(?:over|under)?)\s*from\s+([-+]?\d+(?:[.,]\d+)?)\s+to\s+([-+]?\d+(?:[.,]\d+)?)/i)
@@ -275,6 +276,7 @@ async function toBot() {
     if (res.status === 401) throw new Error('el bot no acepta el código: pide otro con /extension');
     if (!res.ok) throw new Error('el bot ha respondido ' + res.status);
     const out = await res.json();
+    if (out.ok === false) throw new Error(out.error || 'no ha podido mandarlo');
     if (out.stop || final) {
       unfollow();
       $('auto').checked = false; setAuto(false);

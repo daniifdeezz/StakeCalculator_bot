@@ -16,6 +16,9 @@ DATA_DIR = os.environ.get("DATA_DIR", "./data")
 # the bot answers with your id so you can add it.
 ALLOWED_USERS = {int(x) for x in os.environ.get("ALLOWED_USERS", "").replace(" ", "").split(",") if x}
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
+# Optional second bot (BotFather) only for the alerts followed from the
+# extension; without it they come from the tracker's bot.
+ALERTS_BOT_TOKEN = os.environ.get("ALERTS_BOT_TOKEN", "")
 # Railway sets RAILWAY_PUBLIC_DOMAIN once a public domain is generated. With a
 # URL the bot runs on a webhook; without one it falls back to polling (local).
 PUBLIC_URL = os.environ.get("PUBLIC_URL") or (

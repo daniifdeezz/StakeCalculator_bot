@@ -89,3 +89,43 @@ def test_ext_endpoint_needs_the_code(fresh_db, monkeypatch):
     assert c.post("/api/ext/ping", headers={"Authorization": "Bearer " + token}).json() == {"ok": True}
     r = c.post("/api/ext/alert", json=_body(), headers={"Authorization": "Bearer " + token})
     assert r.status_code == 200 and r.json()["stop"] is False and len(bot.sent) == 1
+
+
+def test_separate_alerts_bot(fresh_db):
+    """With the alerts bot: only «Parar» on the message, and answering it with
+    a bet counts in the alert's cap."""
+    from app import alerts_bot
+    from telegram.error import Forbidden
+    staking.update(UID, "banca 800")
+    bot = Bot()
+    sent_kw = []
+    orig = bot.send_message
+
+    async def send(chat_id, text, **kw):
+        sent_kw.append(kw)
+        return await orig(chat_id, text, **kw)
+    bot.send_message = send
+    r = asyncio.run(live_alerts.update(bot, UID, _body(), separate=True))
+    kb = sent_kw[0]["reply_markup"].inline_keyboard
+    assert [b.callback_data for row in kb for b in row] == ["xs:%d" % r["pick_id"]]
+    assert live_alerts.pick_of_message(UID, 1) == r["pick_id"]
+    # an answer to it, in the alerts bot
+    answers = []
+
+    async def reply_text(text, **kw):
+        answers.append(text)
+    msg = NS(from_user=NS(id=UID), text="30€ -15.5 @1.90 speedybet\n10€ -16.5 @2.05",
+             reply_to_message=NS(message_id=1), reply_text=reply_text)
+    asyncio.run(alerts_bot.on_text(NS(message=msg), None))
+    assert "Llevas <b>40 €</b>" in answers[-1]
+    assert sum(b["stake"] for b in staking.placed(UID, r["pick_id"])) == 40
+    # not an answer to an alert: how to do it
+    msg.reply_to_message = None
+    asyncio.run(alerts_bot.on_text(NS(message=msg), None))
+    assert "Responde a una alerta" in answers[-1]
+    # the alerts bot never started: the extension is told
+    class Shut(Bot):
+        async def send_message(self, chat_id, text, **kw):
+            raise Forbidden("bot can't initiate conversation with a user")
+    out = asyncio.run(live_alerts.update(Shut(), UID, dict(_body(), key="other"), separate=True))
+    assert out["ok"] is False and "Iniciar" in out["error"]

@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 6) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 6;
+  if (window.__oscLookupV === 7) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 7;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -54,7 +54,9 @@
     const teams = core(ev.home + ' ' + ev.away);
     const ws = req.words.map((w) => norm(w)).filter((w) => w.length >= 3);
     if (!ws.length || !teams.length) return 0;
-    return ws.map((w) => Math.max(...teams.map((t) => dice(w, t)))).reduce((s, x) => s + x, 0) / ws.length;
+    // the words that fit best (two: a team each); the rest may be anything (a pasted text)
+    const best = ws.map((w) => Math.max(...teams.map((t) => dice(w, t)))).sort((a, b) => b - a).slice(0, Math.min(2, ws.length));
+    return best.reduce((s, x) => s + x, 0) / best.length;
   };
   // the searches to try: both names, then their longest words
   const queries = (req) => {
@@ -65,7 +67,7 @@
       for (const n of [req.home, req.away]) add(core(n).sort((a, b) => b.length - a.length)[0] || '');
       add(req.home); add(req.away);
     } else {
-      add(req.words.join(' '));
+      if (req.words.length <= 3) add(req.words.join(' '));
       for (const w of req.words.slice().sort((a, b) => b.length - a.length)) if (w.length >= 4) add(w);
     }
     return out.slice(0, 4);
