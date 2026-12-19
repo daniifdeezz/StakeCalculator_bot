@@ -1804,6 +1804,16 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     op = parts[0]
     await q.answer()
 
+    if op == "xs":                                  # «Parar» on an alert followed live
+        from . import live_alerts
+        live_alerts.stop(user_id, int(parts[1]))
+        try:
+            await q.edit_message_reply_markup(live_alerts.keyboard(int(parts[1]), stopped=True))
+        except Exception:
+            pass
+        await context.bot.send_message(q.message.chat_id, "⏹ Dejo de actualizar esa alerta.",
+                                       reply_to_message_id=q.message.message_id)
+        return
     if op == "wipe" and parts[1] == "before":       # everything uploaded before a time: to the bin
         c = parts[2]
         cut = "%s-%s-%s %s:%s" % (c[:4], c[4:6], c[6:8], c[8:10], c[10:12])
@@ -2296,6 +2306,17 @@ async def cmd_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update.message, ("✅ Guardado.\n\n" if arg else "") + staking.plan_text(user_id))
 
 
+async def cmd_extension(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/extension: the code to paste in the extension (Configuración → Bot), so
+    it can send you the alerts it follows in OddsHub."""
+    if not PUBLIC_URL:
+        await reply(update.message, "Necesita el dominio público de Railway (Settings → Networking → Generate Domain).")
+        return
+    await reply(update.message,
+                "Pega esto en la extensión (⚙️ Configuración → <b>Bot</b>). Solo sirve para mandarte alertas, "
+                "vale un año y no lo compartas:\n\n<code>%s</code>" % esc(web.ext_code(update.message.from_user.id)))
+
+
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_document(document=_backup_doc(), caption="Copia de seguridad")
 
@@ -2360,6 +2381,7 @@ COMMANDS = [                                    # the menu: the rest still work,
     ("estadisticas", "Beneficio y yield por tipster"),
     ("graficas", "Gráficas de OddsHub"),
     ("stake", "Stake de las alertas de línea"),
+    ("extension", "Código para que la extensión te mande las alertas"),
     ("exportar", "CSV para Bet-Analytix"),
     ("ayuda", "Cómo funciona"),
 ]
@@ -2382,7 +2404,8 @@ def build_application(token, updater=True):
                      ("summary", stats_view.cmd_stats), ("graficas", stats_view.cmd_graphs),
                      ("graph", stats_view.cmd_graphs), ("unidad", stats_view.cmd_unit),
                      ("web", cmd_web), ("lista", cmd_list), ("picks", cmd_picks),
-                     ("backup", cmd_backup), ("borrartodo", cmd_wipe), ("stake", cmd_stake)]:
+                     ("backup", cmd_backup), ("borrartodo", cmd_wipe), ("stake", cmd_stake),
+                     ("extension", cmd_extension)]:
         app.add_handler(CommandHandler(name, tracked(fn)))
     app.add_handler(CallbackQueryHandler(tracked(browse.on_browse), pattern=r"^l"))
     app.add_handler(CallbackQueryHandler(stats_view.on_stats, pattern=r"^es:"))

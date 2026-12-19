@@ -1,0 +1,214 @@
+"""Alerts followed live: the extension (in your Chrome, with OddsHub open)
+reads a match's lines at your bookmakers and Pinnacle and sends them here;
+the bot posts the alert with where to bet it (EV and stake per casa) and
+edits that message as the odds move, until you tap «Parar» or the extension
+stops following it.
+
+    POST /api/ext/alert    (web.py)   {key, alert, event, rows, live, until}
+
+Each alert is a BetAlert pick, so answering its message with your bet
+("40€ -12.5 @1.83 betfair") counts in its cap (staking.note_bet) as on any
+other alert card.
+
+Rows (from the extension's evmath.js): {book, market, kind, side: a|b, hdp,
+odds, win, lose, push, how: exacta|modelo}. a = home / over.
+"""
+
+import hashlib
+import html
+import json
+import logging
+import time
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.constants import ParseMode
+from telegram.error import BadRequest
+
+from . import db, edge, picks, staking
+from .config import now_local
+
+log = logging.getLogger("bettracker.live")
+KEY = "ext_alert:%s"
+BY_PICK = "ext_alert_pick:%d"
+SHOW = 8                  # rows in the message
+EDIT_EVERY = 60           # seconds: the time line is refreshed at least this often
+esc = html.escape
+
+
+def _load(user_id, key):
+    try:
+        return json.loads(db.setting(user_id, KEY % key) or "{}")
+    except ValueError:
+        return {}
+
+
+def _save(user_id, key, st):
+    db.set_setting(user_id, KEY % key, json.dumps(st))
+
+
+def stop(user_id, pick_id):
+    """«Parar»: the extension is told to stop on its next update."""
+    key = db.setting(user_id, BY_PICK % pick_id)
+    if not key:
+        return False
+    st = _load(user_id, key)
+    st["stopped"] = True
+    _save(user_id, key, st)
+    return True
+
+
+def _side_of_alert(alert_text):
+    """(market words, side a|b) the alert is about, from edge.alert; (None, None)."""
+    a = edge.alert(alert_text or "") if alert_text else None
+    if not a:
+        return None, None
+    if a.get("team"):
+        return "team total " + a["team"], "a" if a["side"] == "over" else "b"
+    if a["kind"] == "total":
+        return "totals", "a" if a["side"] == "over" else "b"
+    return "spread", "a" if a["side"] == "home" else "b"
+
+
+def _fits(row, market, side):
+    if market is None:
+        return True
+    # full game only ("Spread", "Totals", "Team Total Home"), not the halves
+    return (row.get("market") or "").lower() == market and row.get("side") == side
+
+
+def _label(row, ev):
+    h = row.get("hdp")
+    if row.get("kind") == "spread":
+        team = ev.get("home") if row["side"] == "a" else ev.get("away")
+        h = h if row["side"] == "a" else -h
+        return "%s %s%g" % (team or ("Local" if row["side"] == "a" else "Visitante"), "+" if h > 0 else "", h)
+    what = "Más" if row["side"] == "a" else "Menos"
+    extra = "" if (row.get("market") or "") == "Totals" else " (%s)" % row.get("market")
+    return "%s %g%s" % (what, h, extra)
+
+
+def _local(iso):
+    """"2026-12-19T17:00:00Z" -> "18:00" (or "sáb 18:00" another day), local time."""
+    from datetime import datetime
+    from .config import LOCAL_TZ
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        t = t.astimezone(LOCAL_TZ).replace(tzinfo=None) if LOCAL_TZ else t.replace(tzinfo=None)
+    except (TypeError, ValueError):
+        return "?"
+    days = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+    return t.strftime("%H:%M") if t.date() == now_local().date() else "%s %s" % (days[t.weekday()], t.strftime("%d/%m %H:%M"))
+
+
+def _n(x, d=2):
+    return ("%.*f" % (d, x)).rstrip("0").rstrip(".").replace(".", ",")
+
+
+def compose(user_id, pick_id, body):
+    """The message (HTML) for what the extension read."""
+    ev = body.get("event") or {}
+    live = bool(body.get("live"))
+    alert_text = (body.get("alert") or "").strip()
+    market, side = _side_of_alert(alert_text)
+    rows = [r for r in body.get("rows") or [] if r.get("odds") and r.get("win") is not None]
+    for r in rows:
+        r["ev"] = r["win"] * r["odds"] + (r.get("push") or 0) - 1
+    mine = [r for r in rows if _fits(r, market, side)]
+    others = [r for r in rows if r not in mine]
+    mine.sort(key=lambda r: -r["ev"])
+    already = sum(b["stake"] for b in staking.placed(user_id, pick_id))
+    out = []
+    if alert_text:
+        out.append("📡 <b>Alerta</b>\n<blockquote>%s</blockquote>" % esc(alert_text[:700]))
+    sc = ev.get("scores") or {}
+    state = ("🔴 %s:%s" % (sc.get("home"), sc.get("away")) if live and sc.get("home") is not None else
+             "🔴 en directo" if live else "empieza %s" % _local(ev.get("date")))
+    out.append("<b>%s – %s</b> · %s" % (esc(ev.get("home") or "?"), esc(ev.get("away") or "?"), state))
+    if not rows:
+        out.append("Ninguna de tus casas tiene líneas de este partido en OddsHub ahora mismo.")
+    elif not mine:
+        out.append("Ninguna de tus casas tiene la línea de la alerta.")
+    lines = []
+    for r in mine[:SHOW]:
+        e = {"ev": r["ev"], "win": r["win"], "lose": r["lose"], "odds": r["odds"]}
+        s = staking.stake(user_id, e, live, already)
+        good = r["ev"] * 100 >= staking.plan(user_id)["min_ev"]
+        stake = (" → <b>%d €</b>" % s["eur"] if s["eur"] else " → ya tienes el tope") if good and not s["reason"] else ""
+        lines.append("%s %s · %s @<b>%s</b> · EV %s%s %%%s%s" % (
+            "✅" if good else "▫️", esc(r["book"].replace(" ES", "")), esc(_label(r, ev)), _n(r["odds"]),
+            "+" if r["ev"] > 0 else "", _n(r["ev"] * 100, 1), " ~" if r.get("how") == "modelo" else "", stake))
+    if lines:
+        out.append("\n".join(lines))
+    if len(mine) > SHOW:
+        out.append("<i>y %d líneas más sin tanto valor</i>" % (len(mine) - SHOW))
+    extra = [r for r in others if r["ev"] * 100 >= staking.plan(user_id)["min_ev"]]
+    if extra and market:
+        extra.sort(key=lambda r: -r["ev"])
+        out.append("Otras con valor: " + " · ".join("%s %s @%s (+%s %%)" % (
+            esc(r["book"].replace(" ES", "")), esc(_label(r, ev)), _n(r["odds"]), _n(r["ev"] * 100, 1)) for r in extra[:3]))
+    if already:
+        out.append("Llevas <b>%s €</b> en esta alerta: el stake de arriba ya lo descuenta." % _n(already))
+    return "\n\n".join(out)
+
+
+def _footer(body, stopped=False):
+    until = body.get("until")
+    t = now_local().strftime("%H:%M:%S")
+    if stopped:
+        return "<i>⏹ Parado a las %s.</i>" % t
+    return ("<i>Actualizado %s%s · «~»: línea distinta de Pinnacle (modelo). Responde con tu apuesta "
+            "(<code>40€ -12.5 @1.83 betfair</code>) y cuenta en el tope.</i>" % (
+                t, " · lo sigo hasta las %s" % esc(until) if until else ""))
+
+
+def keyboard(pick_id, stopped=False):
+    row = [] if stopped else [InlineKeyboardButton("⏹ Parar", callback_data="xs:%d" % pick_id)]
+    # the pick's own buttons: answering this message is answering the alert
+    row += [InlineKeyboardButton("✏️ Corregir", callback_data="pe:%d" % pick_id),
+            InlineKeyboardButton("Borrar", callback_data="pdm:%d" % pick_id)]
+    return InlineKeyboardMarkup([row])
+
+
+def _pick_for(user_id, body):
+    ev = body.get("event") or {}
+    alert_text = (body.get("alert") or "").strip()
+    tid = picks.tipster_named(user_id, "BetAlert")
+    channel = (alert_text.splitlines()[0].strip()[:80] if alert_text else "") or "OddsHub"
+    read = [{"home": ev.get("home"), "away": ev.get("away"), "sport": ev.get("sport")}]
+    return picks.store(user_id, read, tid, channel, now_local().strftime("%Y-%m-%d %H:%M"),
+                       alert_text or "%s vs %s" % (ev.get("home"), ev.get("away")))[0]
+
+
+async def update(bot, user_id, body):
+    """Post or edit the alert's message. -> {ok, stop, pick_id}"""
+    key = hashlib.sha1(str(body.get("key") or "").encode()).hexdigest()[:20]
+    st = _load(user_id, key)
+    if st.get("stopped"):
+        return {"ok": True, "stop": True, "pick_id": st.get("pick_id")}
+    if not st.get("pick_id"):
+        st["pick_id"] = _pick_for(user_id, body)
+        db.set_setting(user_id, BY_PICK % st["pick_id"], key)
+    pid = st["pick_id"]
+    text = compose(user_id, pid, body)
+    digest = hashlib.sha1(text.encode()).hexdigest()
+    done = bool(body.get("final"))
+    now = time.time()
+    if st.get("message_id") and digest == st.get("digest") and now - st.get("edited", 0) < EDIT_EVERY and not done:
+        return {"ok": True, "stop": False, "pick_id": pid}
+    full = text + "\n\n" + _footer(body, stopped=done)
+    try:
+        if st.get("message_id"):
+            await bot.edit_message_text(full, chat_id=user_id, message_id=st["message_id"], parse_mode=ParseMode.HTML,
+                                        reply_markup=keyboard(pid, done), disable_web_page_preview=True)
+        else:
+            m = await bot.send_message(user_id, full, parse_mode=ParseMode.HTML, reply_markup=keyboard(pid, done),
+                                       disable_web_page_preview=True)
+            st["message_id"] = m.message_id
+    except BadRequest as ex:
+        if "not modified" not in str(ex).lower():
+            log.warning("live alert message: %s", ex)
+            if "not found" in str(ex).lower():          # the message was deleted: stop following
+                st["stopped"] = True
+    st.update(digest=digest, edited=now, stopped=st.get("stopped") or done)
+    _save(user_id, key, st)
+    return {"ok": True, "stop": bool(st.get("stopped")), "pick_id": pid}

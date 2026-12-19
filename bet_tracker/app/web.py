@@ -109,6 +109,42 @@ def _verify(token, kind):
     return int(uid)
 
 
+EXT_TTL = 365 * 24 * 3600
+
+
+def ext_code(user_id):
+    """What /extension gives you to paste in the extension: the tracker's
+    address and a token (a year) that only lets it send alerts here."""
+    token = _sign("ext:%d:%d:%s" % (user_id, time.time() + EXT_TTL, secrets.token_hex(4)))
+    return PUBLIC_URL.rstrip("/") + "#" + token
+
+
+def _ext_user(request: Request):
+    auth = request.headers.get("authorization", "")
+    uid = _verify(auth[7:].strip() if auth.lower().startswith("bearer ") else "", "ext")
+    if uid is None or uid not in ALLOWED_USERS:
+        raise HTTPException(status_code=401, detail="Código de la extensión no válido: pide otro con /extension en el bot.")
+    return uid
+
+
+@router.post("/api/ext/ping")
+async def ext_ping(request: Request):
+    _ext_user(request)
+    return {"ok": True}
+
+
+@router.post("/api/ext/alert")
+async def ext_alert(request: Request):
+    """The extension's reading of an alert's match in OddsHub: the bot posts or
+    edits its message (live_alerts)."""
+    uid = _ext_user(request)
+    from . import live_alerts
+    body = await request.json()
+    if not isinstance(body, dict) or not body.get("key"):
+        raise HTTPException(400, "Falta la alerta.")
+    return await live_alerts.update(request.app.state.tg.bot, uid, body)
+
+
 def login_link(user_id):
     token = _sign("login:%d:%d:%s" % (user_id, time.time() + LOGIN_TTL, secrets.token_hex(4)))
     return PUBLIC_URL.rstrip("/") + "/web/login?t=" + token
