@@ -1,13 +1,17 @@
 // «Buscar en OddsHub» (buscar.html): runs in OddsHub's own page (world MAIN),
 // injected only when you search, and asks the site what its own search and
 // match window ask, nothing else:
-//   /api/events?query=…            the match (live, then the rest)
+//   /api/events?query=…            the match (live, then the rest), by each
+//                                  team's name when they come from an alert
 //   /api/odds/<id>                 every bookmaker's lines and odds of it
+//   /api/dashboard/prefs           your preferred bookmakers (once)
 // With the page's own headers (pinnhook.js keeps them) and its cookies, as the
-// page does. Only reads; at most four requests a search, one a refresh.
+// page does. Only reads; at most eight searches (it stops at the first good
+// match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookup) return;
+  if (window.__oscLookupV === 2) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 2;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -16,13 +20,68 @@
     if (!r.ok) throw new Error(url.split('?')[0] + ' → ' + r.status);
     return r.json();
   };
-  // how well an event fits the words searched: words found in its teams
-  const fit = (ev, words) => {
-    const teams = norm(ev.home + ' ' + ev.away).split(' ');
-    let n = 0;
-    for (const w of words) if (teams.some((t) => t === w || (w.length >= 4 && t.startsWith(w)) || (t.length >= 4 && w.startsWith(t)))) n++;
-    return n;
+  // Names differ between the alert and OddsHub ("Debrecen" / "Debreceni EAC",
+  // "Kormend" / "BC Körmend"): letters-pairs likeness, club words left out.
+  const GENERIC = new Set(['fc', 'cf', 'bc', 'kk', 'bk', 'sc', 'ac', 'cd', 'ud', 'sd', 'club', 'de', 'the', 'w', 'women', 'u21', 'u23', 'u19', 'basket', 'basketball']);
+  const core = (s) => norm(s).split(' ').filter((t) => t && !GENERIC.has(t));
+  const pairs = (s) => { const p = []; for (let i = 0; i < s.length - 1; i++) p.push(s.slice(i, i + 2)); return p; };
+  const dice = (a, b) => {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))) return 0.9;
+    const x = pairs(a), y = pairs(b);
+    let n = 0; const left = y.slice();
+    for (const p of x) { const i = left.indexOf(p); if (i >= 0) { n++; left.splice(i, 1); } }
+    return (2 * n) / (x.length + y.length || 1);
   };
+  // a name against a team: its words, each to the best word of the team
+  const nameSim = (name, team) => {
+    const a = core(name), b = core(team);
+    if (!a.length || !b.length) return 0;
+    const best = a.map((w) => Math.max(...b.map((t) => dice(w, t))));
+    return Math.max(dice(a.join(''), b.join('')), best.reduce((s, x) => s + x, 0) / best.length);
+  };
+  const fit = (ev, req) => {
+    if (req.home && req.away) {
+      const st = (nameSim(req.home, ev.home) + nameSim(req.away, ev.away)) / 2;
+      const sw = (nameSim(req.home, ev.away) + nameSim(req.away, ev.home)) / 2 * 0.9;
+      return Math.max(st, sw);
+    }
+    const teams = core(ev.home + ' ' + ev.away);
+    const ws = req.words.map((w) => norm(w)).filter((w) => w.length >= 3);
+    if (!ws.length || !teams.length) return 0;
+    return ws.map((w) => Math.max(...teams.map((t) => dice(w, t)))).reduce((s, x) => s + x, 0) / ws.length;
+  };
+  // the searches to try: both names, then their longest words
+  const queries = (req) => {
+    const out = [];
+    const add = (q) => { q = core(q).join(' '); if (q.length >= 3 && !out.includes(q)) out.push(q); };
+    if (req.home && req.away) {
+      add(req.home); add(req.away);
+      for (const n of [req.home, req.away]) add(core(n).sort((a, b) => b.length - a.length)[0] || '');
+    } else {
+      add(req.words.join(' '));
+      for (const w of req.words.slice().sort((a, b) => b.length - a.length)) if (w.length >= 4) add(w);
+    }
+    return out.slice(0, 4);
+  };
+  // your preferred bookmakers in OddsHub's own settings (the longest list of
+  // bookmaker names there), else the extension's
+  let prefBooks = null;
+  const preferred = async () => {
+    if (prefBooks) return prefBooks;
+    try {
+      const p = await get('/api/dashboard/prefs');
+      let best = null;
+      for (const [k, v] of Object.entries(p || {})) {
+        if (!/book/i.test(k) || /off|hidden|mute|removal/i.test(k) || !Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'string')) continue;
+        if (!best || v.length > best.list.length) best = { key: k, list: v };
+      }
+      if (best) prefBooks = best;
+    } catch (e) { /* the extension's list then */ }
+    return prefBooks;
+  };
+
   const line = (o) => {
     const hdp = o.hdp != null ? o.hdp : o.line != null ? o.line : o.points != null ? o.points : null;
     const a = o.home != null ? o.home : o.over;
@@ -34,11 +93,12 @@
     name: m.name, at: m.updatedAt, lines: (m.odds || []).map(line).filter((l) => l.a > 1 || l.b > 1),
   }));
 
-  // odds of an event: the wanted bookmakers (by bookKey) and Pinnacle
+  // odds of an event: your bookmakers (by bookKey) and Pinnacle
   const odds = async (id, want) => {
     const d = await get('/api/odds/' + encodeURIComponent(id));
     const books = {};
-    const keys = new Set((want || []).map(bookKey).concat('pinnacle'));
+    const pref = await preferred();
+    const keys = new Set((pref ? pref.list : want || []).map(bookKey).concat('pinnacle'));
     const shape = {};
     for (const [name, markets] of Object.entries(d.bookmakers || {})) {
       if (!keys.has(bookKey(name))) continue;
@@ -47,37 +107,44 @@
     }
     const ev = { id: d.id, home: d.home, away: d.away, date: d.date, status: d.status,
       sport: d.sport && d.sport.slug, league: d.league && d.league.name, scores: d.scores || null, clock: d.clock || null };
-    return { event: ev, books, shape, bookCount: Object.keys(d.bookmakers || {}).length, at: Date.now() };
+    return { event: ev, books, shape, bookCount: Object.keys(d.bookmakers || {}).length, at: Date.now(),
+      booksFrom: pref ? 'OddsHub (' + pref.key + ', ' + pref.list.length + ')' : 'extensión' };
   };
 
-  window.__oscLookup = async (query, want, eventId) => {
+  // req: { words: [...] } (what you typed) or { home, away } (an alert's
+  // teams), with { sport } (its slug) when known
+  window.__oscLookup = async (req, want, eventId) => {
     try {
       if (eventId) return await odds(eventId, want);
-      const words = norm(query).split(' ').filter((w) => w.length >= 3 && !/^\d/.test(w));
-      if (!words.length) return { error: 'Escribe el nombre de un equipo.' };
-      const q = encodeURIComponent(words.join(' '));
+      if (typeof req === 'string') req = { words: req.split(/\s+/) };
+      req.words = (req.words || []).filter((w) => w && !/^\d/.test(w));
+      const qs = queries(req);
+      if (!qs.length) return { error: 'Escribe el nombre de un equipo.' };
       const searched = [];
       const found = new Map();
-      for (const st of ['live', 'upcoming', '']) {
-        try {
-          const list = await get('/api/events?query=' + q + (st ? '&status=' + st : ''));
-          const arr = Array.isArray(list) ? list : (list && (list.events || list.items)) || [];
-          searched.push({ status: st || '(todos)', n: arr.length });
-          for (const ev of arr) if (ev && ev.id && !found.has(ev.id)) found.set(ev.id, ev);
-        } catch (e) {
-          searched.push({ status: st || '(todos)', error: String(e.message || e) });
-        }
-        if ([...found.values()].some((ev) => fit(ev, words) === words.length)) break;
-      }
       const now = Date.now();
-      const ranked = [...found.values()]
-        .filter((ev) => ev.status !== 'settled' && fit(ev, words) > 0)
-        .sort((x, y) => fit(y, words) - fit(x, words) || Math.abs(Date.parse(x.date) - now) - Math.abs(Date.parse(y.date) - now));
+      const ok = (ev) => ev.status !== 'settled' && (!req.sport || !ev.sport || ev.sport.slug === req.sport);
+      const score = (ev) => fit(ev, req) - (Math.abs(Date.parse(ev.date) - now) > 36 * 3600e3 ? 0.15 : 0);
+      search: for (const q of qs) {
+        for (const st of ['live', '']) {
+          try {
+            const list = await get('/api/events?query=' + encodeURIComponent(q) + (st ? '&status=' + st : ''));
+            const arr = Array.isArray(list) ? list : (list && (list.events || list.items)) || [];
+            searched.push({ q, status: st || '(todos)', n: arr.length });
+            for (const ev of arr) if (ev && ev.id && !found.has(ev.id)) found.set(ev.id, ev);
+          } catch (e) {
+            searched.push({ q, status: st || '(todos)', error: String(e.message || e) });
+          }
+          if ([...found.values()].some((ev) => ok(ev) && fit(ev, req) >= 0.85)) break search;
+        }
+      }
+      const ranked = [...found.values()].filter((ev) => ok(ev) && fit(ev, req) >= 0.45)
+        .sort((x, y) => score(y) - score(x) || Math.abs(Date.parse(x.date) - now) - Math.abs(Date.parse(y.date) - now));
       const others = ranked.slice(0, 6).map((ev) => ({ id: ev.id, home: ev.home, away: ev.away, date: ev.date,
-        status: ev.status, league: ev.league && ev.league.name, sport: ev.sport && ev.sport.slug }));
-      if (!ranked.length) return { error: 'No encuentro ese partido en OddsHub.', searched };
+        status: ev.status, league: ev.league && ev.league.name, sport: ev.sport && ev.sport.slug, fit: Math.round(fit(ev, req) * 100) }));
+      if (!ranked.length) return { error: 'No encuentro ese partido en OddsHub' + (req.sport ? ' (' + req.sport + ')' : '') + '.', searched };
       const out = await odds(ranked[0].id, want);
-      return { ...out, searched, others };
+      return { ...out, searched, others, fit: others[0].fit };
     } catch (e) {
       return { error: String(e.message || e) };
     }

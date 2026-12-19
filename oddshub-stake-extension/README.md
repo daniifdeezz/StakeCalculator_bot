@@ -581,6 +581,14 @@ y, con una pestaña de OddsHub abierta y tu sesión iniciada, muestra:
 - «Actualizar cada 15 s» vuelve a leer las cuotas del partido; «Copiar» da el
   resultado en texto para pegárselo a Claude si algo sale raro.
 
+Desde 1.77.0: puedes **pegar la alerta de Telegram entera**. Saca el deporte
+del emoji (🏀/⚽; también hay un selector), los dos equipos (`A vs B` o
+`A 67:58 B`) y lo que se movió, y busca cada equipo por separado: los nombres
+no tienen que ser iguales («Debrecen vs Körmend» encuentra «Debreceni EAC –
+BC Kormend»; si el parecido es dudoso lo avisa y ofrece los otros candidatos).
+Las casas son tus casas preferidas de OddsHub (sus ajustes), o las de la
+extensión si no las encuentra.
+
 Cómo lo lee: inyecta `ohlookup.js` en la pestaña de OddsHub solo al buscar, y
 pide lo mismo que pide la propia web (`/api/events?query=…` y
 `/api/odds/<id>`), con sus cookies y cabeceras. Solo lee; como mucho cuatro

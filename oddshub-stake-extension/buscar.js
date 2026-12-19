@@ -33,12 +33,32 @@ async function oddsHubTab() {
   return tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
 }
 
+// An alert pasted whole (BetAlert's text): its sport (the channel's emoji),
+// its teams and what moved. Else the words typed.
+const SPORTS = [[/🏀/, 'basketball'], [/⚽/, 'football'], [/🎾/, 'tennis'], [/🏒/, 'ice-hockey'], [/🏈/, 'american-football'], [/🤾/, 'handball'], [/🏐/, 'volleyball']];
+function parseAlert(text) {
+  const out = { sport: null, home: null, away: null, words: [], what: null };
+  for (const [re, slug] of SPORTS) if (re.test(text)) { out.sport = slug; break; }
+  const rows = text.split(/\n/).map((r) => r.trim()).filter(Boolean);
+  for (let row of rows) {
+    row = row.replace(/[⏰⏱🕐]\s*(?:Q|P)?\d{1,3}\s*(?:[-–·]\s*\d{1,2}:\d{2}|['’])?/g, ' ').replace(/[🔴🟢🏀⚽🎾🏒🏈🤾🏐]/gu, ' ').trim();
+    let m = row.match(/^(.+?)\s+(?:vs\.?|v)\s+(.+)$/i);
+    if (!m) m = row.match(/^(\D+?)\s+\d{1,3}\s*[:\-–]\s*\d{1,3}\s+(\D+)$/);
+    if (m && rows.length > 1) { out.home = m[1].trim(); out.away = m[2].trim(); break; }
+  }
+  const mv = text.match(/((?:home|away|total)\s+(?:spread|total|h[aá]ndicap)?\s*(?:over|under)?)\s*from\s+([-+]?\d+(?:[.,]\d+)?)\s+to\s+([-+]?\d+(?:[.,]\d+)?)/i)
+    || text.match(/((?:total\s+)?(?:over|under)|handicap\s*[12]|home|away)[^\n(]*\(([-+]?\d+(?:[.,]\d+)?)\)[^\n]*\n\s*pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)/i);
+  if (mv) out.what = mv[1].trim() + ': ' + mv[2] + ' → Pinnacle ' + mv[3];
+  if (!out.home) out.words = text.replace(/[^\p{L}\p{N}\s.-]/gu, ' ').split(/\s+/).filter((w) => w.length >= 3);
+  return out;
+}
+
 async function lookup(query, eventId) {
   const tab = await oddsHubTab();
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['ohlookup.js'], world: 'MAIN' });
   const [res] = await chrome.scripting.executeScript({
     target: { tabId: tab.id }, world: 'MAIN',
-    func: (q, b, id) => window.__oscLookup(q, b, id), args: [query || '', books, eventId || null],
+    func: (q, b, id) => window.__oscLookup(q, b, id), args: [query || { words: [] }, books, eventId || null],
   });
   const r = res && res.result;
   if (!r) throw new Error('No he podido leer OddsHub: recarga su pestaña y vuelve a probar.');
@@ -46,11 +66,16 @@ async function lookup(query, eventId) {
   return r;
 }
 
-async function search(query, eventId) {
+let asked = null;       // what was searched (an alert's teams and move, or words)
+async function search(text, eventId) {
   status(eventId ? 'Actualizando…' : 'Buscando…');
   try {
-    const r = await lookup(query, eventId);
-    if (eventId && last) { r.others = last.others; r.searched = last.searched; }
+    if (!eventId) {
+      asked = parseAlert(text || '');
+      if ($('sport').value) asked.sport = $('sport').value;
+    }
+    const r = await lookup(eventId ? null : { words: asked.words, home: asked.home, away: asked.away, sport: asked.sport }, eventId);
+    if (eventId && last) { r.others = last.others; r.searched = last.searched; r.fit = last.fit; }
     last = r;
     render(r);
     status('Leído a las ' + new Date(r.at).toLocaleTimeString('es-ES') + ' · ' + r.bookCount + ' casas en OddsHub, ' +
@@ -84,6 +109,10 @@ function render(r) {
     : 'Empieza ' + new Date(ev.date).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   let html = '<section class="ev"><h2>' + esc(ev.home) + ' – ' + esc(ev.away) + '</h2><div class="meta">' + esc(ev.league || '') +
     ' · ' + when + '</div>';
+  if (asked && asked.home) {
+    html += '<div class="meta">Alerta: ' + esc(asked.home + ' – ' + asked.away) + (asked.what ? ' · ' + esc(asked.what) : '') +
+      (r.fit != null && r.fit < 85 ? ' · <span class="old">nombres parecidos (' + r.fit + ' %): comprueba que es este</span>' : '') + '</div>';
+  }
   const others = (r.others || []).filter((o) => o.id !== ev.id);
   if (others.length) {
     html += '<div class="others">¿No es este? ' + others.map((o) => '<button data-id="' + esc(o.id) + '">' + esc(o.home + ' – ' + o.away) +
@@ -152,7 +181,8 @@ function asText(r) {
   const lines = ['Buscar en OddsHub · extensión ' + chrome.runtime.getManifest().version + ' · ' + new Date(r.at).toLocaleString('es-ES'),
     'Partido: ' + r.event.home + ' – ' + r.event.away + ' (' + r.event.sport + ', ' + r.event.status + ', ' + (r.event.league || '') + ')',
     'Marcador: ' + JSON.stringify(r.event.scores || null) + ' · reloj: ' + JSON.stringify(r.event.clock || null),
-    'Búsquedas: ' + JSON.stringify(r.searched || []), 'Formas: ' + JSON.stringify(r.shape || {}), ''];
+    'Búsquedas: ' + JSON.stringify(r.searched || []), 'Candidatos: ' + JSON.stringify(r.others || []),
+    'Casas de: ' + (r.booksFrom || '?'), 'Formas: ' + JSON.stringify(r.shape || {}), ''];
   for (const [book, markets] of Object.entries(r.books)) {
     lines.push(book + ':');
     for (const m of markets) lines.push('  ' + m.name + ' (' + ago(m.at) + '): ' + m.lines.map((l) => (l.hdp != null ? l.hdp + ' ' : '') + fmt(l.a) + '/' + fmt(l.b) + (l.d ? '/' + fmt(l.d) : '')).join(' · '));
@@ -166,6 +196,8 @@ function setAuto(on) {
 }
 
 $('f').addEventListener('submit', (e) => { e.preventDefault(); search($('q').value.trim()); history.replaceState(null, '', '?q=' + encodeURIComponent($('q').value.trim())); });
+// Enter searches (Shift+Enter: a new line); a pasted alert keeps its lines
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('f').requestSubmit(); } });
 $('auto').addEventListener('change', () => setAuto($('auto').checked));
 $('copy').addEventListener('click', async () => {
   if (!last) return;
