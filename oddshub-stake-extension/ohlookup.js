@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 3) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 3;
+  if (window.__oscLookupV === 4) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 4;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -57,8 +57,9 @@
     const out = [];
     const add = (q) => { q = core(q).join(' '); if (q.length >= 3 && !out.includes(q)) out.push(q); };
     if (req.home && req.away) {
-      add(req.home); add(req.away);
+      // OddsHub finds a word inside a name ("debreceni") better than the alert's whole name ("DEAC Debreceni")
       for (const n of [req.home, req.away]) add(core(n).sort((a, b) => b.length - a.length)[0] || '');
+      add(req.home); add(req.away);
     } else {
       add(req.words.join(' '));
       for (const w of req.words.slice().sort((a, b) => b.length - a.length)) if (w.length >= 4) add(w);
@@ -111,8 +112,10 @@
     const mine = new Set(pref.list.concat(want || []).map(bookKey));
     const keys = new Set([...mine, 'pinnacle']);
     const shape = {};
+    // the same casa twice ("Betano" / "Betano ES"): the Spanish one
+    const es = new Set(Object.keys(d.bookmakers || {}).filter((n) => / es$/i.test(n)).map(bookKey));
     for (const [name, markets] of Object.entries(d.bookmakers || {})) {
-      if (!keys.has(bookKey(name))) continue;
+      if (!keys.has(bookKey(name)) || (es.has(bookKey(name)) && !/ es$/i.test(name))) continue;
       books[name] = slim(markets);
       for (const m of markets || []) if (m.odds && m.odds[0] && !shape[m.name]) shape[m.name] = Object.keys(m.odds[0]);
     }

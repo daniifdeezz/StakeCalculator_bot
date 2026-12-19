@@ -19,9 +19,11 @@ const pct = (x) => (x > 0 ? '+' : '') + (x * 100).toFixed(1) + ' %';
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const sgn = (h) => (h > 0 ? '+' : '') + h;
 const ago = (t) => {
-  const s = Math.round((Date.now() - Date.parse(t)) / 1000);
-  if (!(s >= 0)) return '';
-  return s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h';
+  let s = Math.round((Date.now() - Date.parse(t)) / 1000);
+  if (isNaN(s)) return '';
+  s = Math.max(0, s);                       // OddsHub's clock a second ahead of yours
+  return s < 60 ? s + ' s' : s < 600 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s'
+    : s < 3600 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h';
 };
 
 function status(text, err) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
@@ -151,7 +153,7 @@ function render(r) {
       const p = EVM.noVig(l.a, l.b);
       html += '<tr class="pin"><td class="bk">Pinnacle</td><td>' + esc(label(l.hdp)) + '</td><td>' + fmt(l.a) +
         (p ? ' <span class="small">justa ' + fmt(1 / p) + '</span>' : '') + '</td><td>' + fmt(l.b) +
-        (p ? ' <span class="small">justa ' + fmt(1 / (1 - p)) + '</span>' : '') + '</td><td class="hide-sm small">' + esc(ago(x.pinAt)) + '</td></tr>';
+        (p ? ' <span class="small">justa ' + fmt(1 / (1 - p)) + '</span>' : '') + '</td><td class="hide-sm small" data-at="' + esc(x.pinAt) + '">' + esc(ago(x.pinAt)) + '</td></tr>';
     }
     const rows = [];
     for (const c of x.casas) {
@@ -168,7 +170,7 @@ function render(r) {
         };
         const a = cell('a', l.a), b = cell('b', l.b);
         rows.push({ best: Math.max(a.ev, b.ev), html: '<tr><td class="bk">' + esc(c.book) + '</td><td>' + esc(label(l.hdp)) + '</td><td' + (a.hit ? ' class="hit"' : '') + '>' + a.html +
-          '</td><td' + (b.hit ? ' class="hit"' : '') + '>' + b.html + '</td><td class="hide-sm small' + (Date.now() - Date.parse(c.at) > 300000 ? ' old' : '') + '">' + esc(ago(c.at)) + '</td></tr>' });
+          '</td><td' + (b.hit ? ' class="hit"' : '') + '>' + b.html + '</td><td class="hide-sm small" data-at="' + esc(c.at) + '">' + esc(ago(c.at)) + '</td></tr>' });
       }
     }
     rows.sort((p, q) => q.best - p.best);
@@ -178,6 +180,7 @@ function render(r) {
     (live ? '15 %' : '25 %') + ' sobre 100 u, tope por EV (8–15 %: ' + (live ? '2' : '3') + ' u, 15–30 %: ' + (live ? '3' : '5') + ' u, más de 30 %: ' +
     (live ? '5' : '10') + ' u)' + (unit > 0 ? ', 1 u = ' + unit + ' €.' : '. <span class="old">Sin valor de unidad: ponlo en Configuración para ver el stake.</span>') + '</p>';
   $('out').innerHTML = html;
+  for (const td of $('out').querySelectorAll('td[data-at]')) td.classList.toggle('old', Date.now() - Date.parse(td.dataset.at) > 300000);
   $('out').querySelectorAll('.others button').forEach((b) => b.addEventListener('click', () => search('', b.dataset.id)));
 }
 
@@ -204,6 +207,14 @@ function setAuto(on) {
 }
 
 $('f').addEventListener('submit', (e) => { e.preventDefault(); search($('q').value.trim()); history.replaceState(null, '', '?q=' + encodeURIComponent($('q').value.trim())); });
+// «Hace» counts up every second (a price older than 5 min turns orange)
+setInterval(() => {
+  for (const td of document.querySelectorAll('td[data-at]')) {
+    td.textContent = ago(td.dataset.at);
+    td.classList.toggle('old', Date.now() - Date.parse(td.dataset.at) > 300000);
+  }
+}, 1000);
+
 // Enter searches (Shift+Enter: a new line); a pasted alert keeps its lines
 $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('f').requestSubmit(); } });
 $('auto').addEventListener('change', () => setAuto($('auto').checked));
