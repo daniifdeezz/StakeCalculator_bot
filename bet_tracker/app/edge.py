@@ -540,7 +540,7 @@ def estimate(alert_text, line_text, strict=False):
     w, p, l = settle(pmf, side, line)
     return {"side": side, "line": line, "odds": odds, "win": w, "push": p, "lose": l,
             "fair": 1 + l / w if w > 1e-9 else None, "ev": w * (odds - 1) - l, "pin": pin,
-            "kind": a["kind"], "note": note, "pin_odds": pin_odds, "moved": a.get("moved"),
+            "kind": a["kind"], "note": note, "pin_odds": pin_odds, "moved": a.get("moved"), "live": bool(a.get("live")),
             "pin_shown": a.get("pin_shown") or (a["side"], a["pin"], pin_odds)}
 
 

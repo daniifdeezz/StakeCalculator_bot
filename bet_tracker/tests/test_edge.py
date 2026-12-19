@@ -331,3 +331,31 @@ def test_line_alert_with_a_lagging_delta():
     assert e["pin"] == -5.0 and e["ev"] > 0
     from app import picks
     assert picks._line_alerts("Home win (2.10) Bet365\nPinnacle (1.95)\nΔ 7%") == []   # odds alert: still not
+
+
+def test_stake_under_the_edge(fresh_db, monkeypatch):
+    """How much to put: Kelly on the edge, more for late pre-match than live, in whole euros."""
+    from app import staking
+    sent = _bot(monkeypatch)
+    pid = _alert(DROP, "Late prematch basket drops")
+    card = bot.pick_message(UID, db.get_pick(UID, pid))
+    _type("-7.5 @1.85", reply_to=NS(reply_markup=card["reply_markup"]))
+    assert "dime tu banca" in sent[-1]                                  # no bankroll, no unit yet
+    assert staking.update(UID, "banca 800") is None
+    assert staking.update(UID, "prematch 25% 25") is None and staking.update(UID, "live 15% 16") is None
+    assert staking.update(UID, "lo que sea")
+    _type("-7.5 @1.85", reply_to=NS(reply_markup=card["reply_markup"]))
+    e = edge.estimate(DROP, "-7.5 @1.85")
+    want = min(25, round(800 * 0.25 * staking.kelly(e["win"], e["lose"], 1.85)))
+    assert "💶 Stake: <b>%d €</b>" % want in sent[-1] and "late prematch, Kelly 25 %" in sent[-1]
+    # only other odds, answering the card: the same line at them
+    _type("1.70", reply_to=NS(reply_markup=card["reply_markup"]))
+    assert "Local -7.5 @1.7" in sent[-1] and "Stake" in sent[-1]
+    # live: its own fraction and cap; a huge EV is flagged
+    live = edge.estimate(LIVE, "over 150 @1.9")
+    s = staking.stake(UID, live, live["live"])
+    assert s["kind"] == "live" and s["eur"] <= 16
+    assert staking.stake(UID, dict(live, ev=0.3), True)["too_good"]
+    assert staking.stake(UID, dict(live, ev=0.01), True)["reason"] == "low"
+    assert staking.kelly(0.5, 0.5, 2.0) == 0 and round(staking.kelly(0.6, 0.4, 2.0), 3) == 0.2
+    assert round(staking.kelly(0.5, 0.25, 2.0), 3) == round((0.5 - 0.25) / 0.75, 3)   # pushes left out

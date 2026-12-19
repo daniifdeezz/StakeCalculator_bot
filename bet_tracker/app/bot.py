@@ -20,7 +20,7 @@ from telegram.ext import (
     ContextTypes, MessageHandler, TypeHandler, filters,
 )
 
-from . import browse, db, edge, picks, service, stats_view, undo, web
+from . import browse, db, edge, picks, service, staking, stats_view, undo, web
 from .betlogic import BOOK_IN_TEXT, BOOK_ALIASES, STATUS_ES, dedup_key, parse_date, split_reasons
 from .config import ALLOWED_USERS, LOCAL_TZ, PUBLIC_URL, now_local
 from .db import DB_PATH
@@ -91,7 +91,9 @@ HELP = (
     "<code>over 3.5 @1.6 pin 1.92</code>, o la de otra línea: <code>over 3.5 @1.6 pin o5.5 1.85</code>. "
     "Si la alerta se ha quedado atrás, añade el marcador de cuando apostaste (local primero) y, si quieres, el reloj: "
     "<code>away +30.5 @1.80 14:9 q2 5:00</code>, <code>over 2.5 @1.9 1-0 70'</code>: muevo la línea de Pinnacle "
-    "con lo que se ha marcado desde la alerta.\n\n"
+    "con lo que se ha marcado desde la alerta. Debajo te digo cuánto meter (Kelly, más en late prematch "
+    "que en directo): ajústalo con /stake. Respondiendo a la tarjeta solo con otra cuota (<code>1.83</code>) "
+    "lo recalculo.\n\n"
     "¿Lo he leído mal? Toca <b>✏️ Corregir</b> en la tarjeta (o respóndele) y escríbelo bien: "
     "lo que escribas sustituye a lo leído.\n\n"
     "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"
@@ -993,10 +995,22 @@ def edge_note(pick, text, strict=False):
         return None
     try:
         e = edge.estimate(pick.get("text") or "", text, strict)
+        if not e and not strict and _taken_of(pick):
+            # only the odds ("1.83", answering the card): the line you took before, at them
+            rest, score, clock = edge.now_state(text)
+            if re.fullmatch(r"@?\s*\d+(?:[.,]\d+)?", rest.strip()):
+                e = edge.estimate(pick.get("text") or "", "%s %s" % (_taken_of(pick), text.replace(rest, "")))
     except Exception as ex:                     # an estimate: never in the way of the pick
         log.warning("edge not estimated: %s", ex)
         return None
-    return edge.describe(e) if e else None
+    if not e:
+        return None
+    out = edge.describe(e)
+    try:
+        out += "\n" + staking.describe(pick["user_id"], e, e["live"])
+    except Exception as ex:
+        log.warning("stake not worked out: %s", ex)
+    return out
 
 
 def _taken_of(pick):
@@ -2266,6 +2280,18 @@ def _backup_doc():
     return doc
 
 
+async def cmd_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/stake: how much the line alerts say to put (Kelly, bankroll, caps)."""
+    user_id = update.message.from_user.id
+    arg = " ".join(context.args or []).strip()
+    if arg:
+        err = staking.update(user_id, arg)
+        if err:
+            await reply(update.message, esc(err) + "\n\n" + staking.plan_text(user_id))
+            return
+    await reply(update.message, ("✅ Guardado.\n\n" if arg else "") + staking.plan_text(user_id))
+
+
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_document(document=_backup_doc(), caption="Copia de seguridad")
 
@@ -2329,6 +2355,7 @@ COMMANDS = [                                    # the menu: the rest still work,
     ("picks", "Últimos picks"),
     ("estadisticas", "Beneficio y yield por tipster"),
     ("graficas", "Gráficas de OddsHub"),
+    ("stake", "Stake de las alertas de línea"),
     ("exportar", "CSV para Bet-Analytix"),
     ("ayuda", "Cómo funciona"),
 ]
@@ -2351,7 +2378,7 @@ def build_application(token, updater=True):
                      ("summary", stats_view.cmd_stats), ("graficas", stats_view.cmd_graphs),
                      ("graph", stats_view.cmd_graphs), ("unidad", stats_view.cmd_unit),
                      ("web", cmd_web), ("lista", cmd_list), ("picks", cmd_picks),
-                     ("backup", cmd_backup), ("borrartodo", cmd_wipe)]:
+                     ("backup", cmd_backup), ("borrartodo", cmd_wipe), ("stake", cmd_stake)]:
         app.add_handler(CommandHandler(name, tracked(fn)))
     app.add_handler(CallbackQueryHandler(tracked(browse.on_browse), pattern=r"^l"))
     app.add_handler(CallbackQueryHandler(stats_view.on_stats, pattern=r"^es:"))
