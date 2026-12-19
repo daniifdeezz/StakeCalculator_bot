@@ -35,6 +35,7 @@ BY_MSG = "ext_alert_msg:%d"       # the alerts bot's message -> its pick (answer
 SHOW = 8                  # rows in the message
 SHOW_EV = 7               # only casas with more EV than this (%), one line each
 EDIT_EVERY = 60           # seconds: the time line is refreshed at least this often
+WAIT_VALUE = 120          # seconds: an alert without value in your casas waits this long for it
 esc = html.escape
 
 
@@ -174,11 +175,9 @@ def _clock(ev):
     return ""
 
 
-def compose(user_id, pick_id, body):
-    """The message (HTML), shaped like the channel's: league, match, Pinnacle's
-    line; then the casas with value, most EV first: casa, line @odds, EV, stake."""
-    ev = body.get("event") or {}
-    live = bool(body.get("live"))
+def _select(body):
+    """-> (market, side, rows, has_line, best): the casas' lines of the alert's market
+    and side (has_line: any at all), and each casa's best one over SHOW_EV."""
     alert_text = (body.get("alert") or "").strip()
     market, side = _side_of_alert(alert_text)
     rows = [r for r in body.get("rows") or [] if r.get("odds") and r.get("win") is not None]
@@ -198,6 +197,16 @@ def compose(user_id, pick_id, body):
         k = (round(r["ev"] * 100), -gap(r), r["ev"])
         if r["book"] not in best or k > best[r["book"]][0]:
             best[r["book"]] = (k, r)
+    return market, side, rows, any(_fits(r, market, side) for r in rows), best
+
+
+def compose(user_id, pick_id, body):
+    """The message (HTML), shaped like the channel's: league, match, Pinnacle's
+    line; then the casas with value, most EV first: casa, line @odds, EV, stake."""
+    ev = body.get("event") or {}
+    live = bool(body.get("live"))
+    alert_text = (body.get("alert") or "").strip()
+    market, side, rows, _, best = _select(body)
     mine = sorted((r for _, r in best.values()), key=lambda r: -r["ev"])
     already = sum(b["stake"] for b in staking.placed(user_id, pick_id))
     icon = next((c for c in "🏀⚽🎾🏒🏈🤾🏐" if c in alert_text), None) or SPORT_ICON.get(ev.get("sport") or "", "📡")
@@ -275,6 +284,19 @@ async def update(bot, user_id, body, separate=False):
     st = _load(user_id, key)
     if st.get("stopped"):
         return {"ok": True, "stop": True, "pick_id": st.get("pick_id")}
+    if not st.get("message_id") and not body.get("notfound"):
+        # nothing sent yet: none of your casas has the alert's line -> nothing, ever;
+        # it has but without value -> wait (WAIT_VALUE) for value to show up, else nothing
+        _, _, _, has_line, best = _select(body)
+        if not has_line or not best:
+            now = time.time()
+            st.setdefault("first", now)
+            give_up = not has_line or now - st["first"] >= WAIT_VALUE or body.get("final")
+            st["stopped"] = bool(give_up)
+            _save(user_id, key, st)
+            return {"ok": True, "stop": bool(give_up), "pick_id": None,
+                    "skipped": "no line" if not has_line else "no value" if give_up else None,
+                    "waiting": not give_up}
     if not st.get("pick_id"):
         st["pick_id"] = _pick_for(user_id, body)
         db.set_setting(user_id, BY_PICK % st["pick_id"], key)

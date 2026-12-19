@@ -143,10 +143,9 @@ def test_alert_not_found_in_oddshub(fresh_db):
 def test_alert_gone_red(fresh_db):
     """The channel turned the alert red (Bet365 lost the difference): said, and still followed."""
     bot = Bot()
-    body = {"key": "g|x", "alert": ALERT, "gone": True, "event": {"home": "Vellaznimi", "away": "Rahoveci 029"},
-            "rows": [], "live": True}
-    asyncio.run(live_alerts.update(bot, UID, body))
-    assert bot.sent[0].startswith("🔴🏀 Hungary NB I\n⏱ <b>Vellaznimi vs Rahoveci 029</b>") and "⏹ Parado" not in bot.sent[0]
+    staking.update(UID, "banca 800")
+    asyncio.run(live_alerts.update(bot, UID, _body(key="g|x", gone=True)))
+    assert bot.sent[0].startswith("🔴🏀 Hungary NB I\n⏱ <b>Debreceni EAC 85:72 BC Kormend</b>") and "⏹ Parado" not in bot.sent[0]
 
 
 def test_market_of_a_cut_alert():
@@ -172,3 +171,26 @@ def test_one_line_per_casa_more_than_7(fresh_db):
     msg = bot.sent[0]
     assert msg.count("Winamax") == 1 and "🟢 Winamax · -14,5 @1,95 · +11 %" in msg
     assert "🟢 PAF · -15,5 @1,90 · +7 % · <b>0 €</b> (tu mínimo es 8 %)" in msg and "Luckia" not in msg
+
+
+def test_nothing_sent_without_line_or_value(fresh_db, monkeypatch):
+    """None of your casas has the line: nothing sent, follow stops. It has but no
+    value: waits 2 minutes for value (sent then), else nothing."""
+    staking.update(UID, "banca 800")
+    bot = Bot()
+    other = [r for r in _body()["rows"] if r["market"] == "Totals"]      # only another market
+    out = asyncio.run(live_alerts.update(bot, UID, dict(_body(), key="a", rows=other)))
+    assert out["stop"] and out["skipped"] == "no line" and not bot.sent
+    # the line without value: waiting; with value within 2 min: sent
+    clock = [1000.0]
+    monkeypatch.setattr(live_alerts.time, "time", lambda: clock[0])
+    out = asyncio.run(live_alerts.update(bot, UID, _body(key="b", odds=1.70)))
+    assert out["waiting"] and not out["stop"] and not bot.sent
+    clock[0] += 60
+    out = asyncio.run(live_alerts.update(bot, UID, _body(key="b", odds=1.95)))
+    assert not out["stop"] and len(bot.sent) == 1
+    # without value for 2 minutes: given up, nothing sent
+    out = asyncio.run(live_alerts.update(bot, UID, _body(key="c", odds=1.70)))
+    clock[0] += 121
+    out = asyncio.run(live_alerts.update(bot, UID, _body(key="c", odds=1.70)))
+    assert out["stop"] and out["skipped"] == "no value" and len(bot.sent) == 1

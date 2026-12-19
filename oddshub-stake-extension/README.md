@@ -667,6 +667,11 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
   solo en las pestañas de Telegram abiertas (antes había que recargarlas). El
   diagnóstico de Telegram dice si el lector funciona y lo último que ha hecho
   con cada alerta (abierta, repetida, antigua, interruptor apagado…).
+- (1.81.1) **Solo se manda lo que tiene valor**: si ninguna de tus casas tiene
+  la línea de la alerta, no llega nada a Telegram; si la tiene pero sin valor
+  (más del 7 %), se mira 2 minutos y solo se manda si aparece. Una vez
+  mandado, el mensaje se sigue actualizando aunque el valor se vaya. Si no
+  encuentra el partido en OddsHub, el bot sí lo avisa.
 - (1.81.0) Menos espera: el lector mira la lista como mucho cada 50 ms (antes
   esperaba 400 ms sin cambios, y con Telegram moviéndose podía tardar mucho);
   el buscador pide los dos equipos y tus casas de OddsHub a la vez, y manda al

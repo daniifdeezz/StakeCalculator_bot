@@ -342,6 +342,14 @@ async function toBot() {
     if (!res.ok) throw new Error('el bot ha respondido ' + res.status);
     const out = await res.json();
     if (out.ok === false) throw new Error(out.error || 'no ha podido mandarlo');
+    // the bot sends nothing: none of your casas has the line, or no value in 2 minutes
+    if (out.skipped) {
+      unfollow();
+      $('auto').checked = false; setAuto(false);
+      if (AUTO) closeSoon(5e3);
+      return out.skipped === 'no line' ? '🚫 Ninguna de tus casas tiene la línea: no mando nada.' : '🚫 Sin valor en 2 minutos: no mando nada.';
+    }
+    if (out.waiting) return '⏳ Sin valor todavía en tus casas: miro hasta 2 minutos.';
     if (out.stop || final) {
       unfollow();
       $('auto').checked = false; setAuto(false);
