@@ -667,6 +667,11 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
   solo en las pestañas de Telegram abiertas (antes había que recargarlas). El
   diagnóstico de Telegram dice si el lector funciona y lo último que ha hecho
   con cada alerta (abierta, repetida, antigua, interruptor apagado…).
+- (1.81.0) Menos espera: el lector mira la lista como mucho cada 50 ms (antes
+  esperaba 400 ms sin cambios, y con Telegram moviéndose podía tardar mucho);
+  el buscador pide los dos equipos y tus casas de OddsHub a la vez, y manda al
+  bot lo que acaba de leer sin volver a leerlo. La línea de estado dice cuánto
+  ha tardado desde Telegram («0,9 s desde Telegram»).
 - (1.80.9) Indicador: en la esquina de Telegram Web un puntito «🟢 leyendo
   Drops» (📨 unos segundos cuando manda una alerta; ⚪ si la carpeta no está
   seleccionada), sin tapar ni bloquear nada; y en el popup, bajo el

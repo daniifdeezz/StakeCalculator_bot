@@ -190,12 +190,14 @@
       flash = Date.now();
       shownDot();
       setTimeout(shownDot, 4100);
-      send({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + full });
+      send({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + full, at: Date.now() });
     }
   }
 
   let t = null;
-  const later = () => { clearTimeout(t); t = setTimeout(() => scan(false), 400); };
+  // at most every 50 ms; not pushed back by more changes (Telegram's clocks and animations
+  // keep changing the page: a debounce could wait for ever)
+  const later = () => { if (!t) t = setTimeout(() => { t = null; scan(false); }, 50); };
   const obs = new MutationObserver(later);
   const set = (v) => {
     const was = on;

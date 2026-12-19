@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 9) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 9;
+  if (window.__oscLookupV === 10) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 10;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -112,9 +112,8 @@
 
   // odds of an event: your bookmakers (by bookKey) and Pinnacle
   const odds = async (id, want, hit) => {
-    const d = await get('/api/odds/' + encodeURIComponent(id));
+    const [d, pref] = await Promise.all([get('/api/odds/' + encodeURIComponent(id)), preferred()]);   // at once
     const books = {};
-    const pref = await preferred();
     const mine = new Set(pref.list.concat(want || []).map(bookKey).filter((k) => !skip.has(k)));
     const keys = new Set([...mine, 'pinnacle']);
     const shape = {};
@@ -169,11 +168,25 @@
       const now = Date.now();
       const ok = (ev) => ev.status !== 'settled' && (!req.sport || !ev.sport || ev.sport.slug === req.sport);
       const score = (ev) => fit(ev, req) - (Math.abs(Date.parse(ev.date) - now) > 36 * 3600e3 ? 0.15 : 0);
+      // a live alert: only live matches; one before kickoff: all of them (and live, in case it just started)
+      const sts = req.live === true ? ['live'] : req.live === false ? ['', 'live'] : ['live', ''];
+      const asked = new Map();
+      const ask = (q, st) => {
+        const k = q + '|' + st;
+        if (!asked.has(k)) {
+          const p = get('/api/events?query=' + encodeURIComponent(q) + (st ? '&status=' + st : ''));
+          p.catch(() => {});                 // asked ahead and not needed: no unhandled error
+          asked.set(k, p);
+        }
+        return asked.get(k);
+      };
+      preferred();                          // your OddsHub casas, asked meanwhile (kept after)
+      // both teams' words at once: one is usually enough, but which one isn't known (saves a round trip)
+      for (const q of qs.slice(0, 2)) ask(q, sts[0]);
       search: for (const q of qs) {
-        // a live alert: only live matches; one before kickoff: all of them (and live, in case it just started)
-        for (const st of req.live === true ? ['live'] : req.live === false ? ['', 'live'] : ['live', '']) {
+        for (const st of sts) {
           try {
-            const list = await get('/api/events?query=' + encodeURIComponent(q) + (st ? '&status=' + st : ''));
+            const list = await ask(q, st);
             const arr = Array.isArray(list) ? list : (list && (list.events || list.items)) || [];
             searched.push({ q, status: st || '(todos)', n: arr.length });
             for (const ev of arr) if (ev && ev.id && !found.has(ev.id)) found.set(ev.id, ev);

@@ -284,8 +284,17 @@ function follow() {
   $('auto').checked = true;
   setAuto(true);
   showFollow();
-  search('', last.event.id);
+  // what was just read goes to the bot now (no second reading first); the refresh follows
+  if (!busy) { busy = true; toBot().then((s) => status($('status').textContent.replace(/ 📨.*$/, '') + ' ' + s + took())).finally(() => { busy = false; }); }
 }
+// how long since the alert was read in Telegram (?t=), for the status line
+const T0 = +new URLSearchParams(location.search).get('t') || 0;
+let tookShown = false;
+const took = () => {
+  if (!T0 || tookShown) return '';
+  tookShown = true;
+  return ' (' + ((Date.now() - T0) / 1000).toFixed(1).replace('.', ',') + ' s desde Telegram)';
+};
 function unfollow(why) {
   following = null;
   showFollow(why);

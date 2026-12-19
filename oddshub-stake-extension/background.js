@@ -290,11 +290,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const k = coreOf(msg.text).slice(0, 400);   // an edit of the alert (clock, «for 2m») isn't a new one
     if (Object.keys(s.tgSeen).some((x) => sameAlert(x, k))) return 'repetida (ya abierta)';
     s.tgSeen[k] = now;
-    const alive = [];
-    for (const id of s.tgTabs) { try { await chrome.tabs.get(id); alive.push(id); } catch (e) { /* closed */ } }
+    const alive = (await Promise.all(s.tgTabs.map((id) => chrome.tabs.get(id).then(() => id, () => null)))).filter((id) => id != null);
     if (alive.length >= MAX_AUTO) { await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive }); return 'ya hay ' + MAX_AUTO + ' pestañas de alertas abiertas'; }
     const [oh] = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
-    const tab = await chrome.tabs.create({ url: 'buscar.html?auto=1&follow=1&q=' + encodeURIComponent(msg.text.slice(0, 1500)),
+    const tab = await chrome.tabs.create({ url: 'buscar.html?auto=1&follow=1&t=' + (+msg.at || now) + '&q=' + encodeURIComponent(msg.text.slice(0, 1500)),
       active: false, windowId: oh ? oh.windowId : undefined });
     alive.push(tab.id);
     await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive });
