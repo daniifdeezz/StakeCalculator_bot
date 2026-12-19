@@ -206,3 +206,10 @@ def test_cut_alert_never_quarters(fresh_db):
     bot = Bot()
     asyncio.run(live_alerts.update(bot, UID, body))
     assert "@1,90" in bot.sent[0] and "@2,20" not in bot.sent[0] and "@2,10" not in bot.sent[0]
+
+
+def test_clock_like_the_alert():
+    """The period as the channel writes it: "1st Quarter" -> "1"."""
+    c = lambda d, p=None: live_alerts._clock({"clock": {"statusDetail": d, "period": p}})
+    assert c("1st Quarter") == "1" and c("End of 2nd Quarter") == "Fin 2" and c("Halftime") == "Descanso"
+    assert c("2nd Half") == "2" and c("67'") == "67'" and c(None, 3) == "3" and live_alerts._clock({}) == ""

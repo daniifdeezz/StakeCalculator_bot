@@ -74,8 +74,7 @@ function render(r) {
   const ev = r.event;
   const live = ev.status === 'live';
   const sc = ev.scores && ev.scores.home != null ? ev.scores.home + ':' + ev.scores.away : '';
-  const clock = ev.clock ? (ev.clock.statusDetail || (ev.clock.period ? 'P' + ev.clock.period : '') +
-    (ev.clock.minute != null ? ' ' + ev.clock.minute + "'" : '')) : '';
+  const clock = clockOf(ev);
   const when = live ? '<span class="live">● En directo ' + esc(sc) + (clock ? ' · ' + esc(clock) : '') + '</span>'
     : 'Empieza ' + new Date(ev.date).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   let html = '<section class="ev"><h2>' + esc(ev.home) + ' – ' + esc(ev.away) + '</h2><div class="meta">' + esc(ev.league || '') +

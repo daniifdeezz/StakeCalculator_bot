@@ -212,7 +212,7 @@ function head(c) {
   if (ev) {
     const live = ev.status === 'live';
     const sc = ev.scores && ev.scores.home != null ? ev.scores.home + ':' + ev.scores.away : null;
-    const clock = ev.clock ? (ev.clock.statusDetail || (ev.clock.period ? 'Q' + ev.clock.period : '') + (ev.clock.minute != null ? ' ' + ev.clock.minute + "'" : '')) : '';
+    const clock = clockOf(ev);
     match = live ? '⏱ ' + (clock ? esc(clock) + ' · ' : '') + esc(ev.home) + ' <b>' + esc(sc || 'vs') + '</b> ' + esc(ev.away)
       : '⏰ ' + esc(hhmm(Date.parse(ev.date))) + ' · ' + esc(ev.home) + ' vs ' + esc(ev.away);
   } else match = esc((p.home || '?') + ' – ' + (p.away || '?'));

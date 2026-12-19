@@ -130,6 +130,18 @@ async function ohLookup(query, eventId, books, notMine) {
 }
 
 // The alert's market and side, as the bot reads it: { market: 'Totals'|'Spread'|null, side: 'a'|'b'|null, pin }
+// OddsHub's clock as the channel's alert shows the period: "1st Quarter" -> "1",
+// "End of 2nd Quarter" -> "Fin 2", "Halftime" -> "Descanso"; a football minute as it is
+function clockOf(ev) {
+  const c = (ev && ev.clock) || {};
+  const d = String(c.statusDetail || '').trim();
+  const m = d.match(/\b(\d+)(?:st|nd|rd|th)\b/i);
+  if (m) return (/^end\b/i.test(d) ? 'Fin ' : '') + m[1];
+  if (/half\s*-?\s*time|break|intermission/i.test(d)) return 'Descanso';
+  if (/overtime|\bOT\b/i.test(d)) return 'Prórroga';
+  return d || (c.period ? String(c.period) : '');
+}
+
 function alertSide(text) {
   const t = String(text || '');
   let market = null, side = null;

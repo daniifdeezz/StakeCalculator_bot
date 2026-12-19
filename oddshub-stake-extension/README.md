@@ -744,3 +744,9 @@ previa ya trae el mercado, no abre nada.
 El diagnóstico de Telegram decía «Lector: NO está funcionando» aunque sí funcionara, porque
 miraba desde fuera de la extensión. Ahora mira desde dentro y enseña lo último que ha hecho el
 lector («alerta nueva», «abro el canal (cortada)», «→ …»).
+
+### 1.83.2 — El periodo como en el canal
+
+En el mensaje del bot, en «📡 Alertas en directo» y en «Buscar en OddsHub», el periodo sale
+como en la alerta de Telegram: «1st Quarter» → **1**, «End of 2nd Quarter» → **Fin 2**,
+«Halftime» → **Descanso**. El minuto del fútbol («67'») sale tal cual.

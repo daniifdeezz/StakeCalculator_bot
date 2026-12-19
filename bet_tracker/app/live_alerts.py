@@ -170,12 +170,20 @@ def _league(alert_text, ev):
 
 
 def _clock(ev):
+    """The period as the channel's alert shows it: "1st Quarter" -> "1", "End of 2nd
+    Quarter" -> "Fin 2", "Halftime" -> "Descanso"; a football minute ("67'") as it is."""
     c = ev.get("clock") or {}
-    if c.get("statusDetail"):
-        return str(c["statusDetail"])
-    if c.get("period"):
-        return "%s%s" % ("Q%s" % c["period"], " %s'" % c["minute"] if c.get("minute") is not None else "")
-    return ""
+    d = str(c.get("statusDetail") or "").strip()
+    m = re.search(r"\b(\d+)(?:st|nd|rd|th)\b", d, re.I)
+    if m:
+        return ("Fin " if re.match(r"end\b", d, re.I) else "") + m.group(1)
+    if re.search(r"half\s*-?\s*time|break|intermission", d, re.I):
+        return "Descanso"
+    if re.search(r"overtime|\bOT\b", d, re.I):
+        return "Prórroga"
+    if d:
+        return d
+    return str(c["period"]) if c.get("period") else ""
 
 
 def _select(body):
