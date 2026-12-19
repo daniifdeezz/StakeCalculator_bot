@@ -91,10 +91,10 @@ def _label(row, ev):
     if row.get("kind") == "spread":
         team = ev.get("home") if row["side"] == "a" else ev.get("away")
         h = h if row["side"] == "a" else -h
-        return "%s %s%g" % (team or ("Local" if row["side"] == "a" else "Visitante"), "+" if h > 0 else "", h)
+        return "%s %s%s" % (team or ("Local" if row["side"] == "a" else "Visitante"), "+" if h > 0 else "", _n(h))
     what = "Más" if row["side"] == "a" else "Menos"
     extra = "" if (row.get("market") or "") == "Totals" else " (%s)" % row.get("market")
-    return "%s %g%s" % (what, h, extra)
+    return "%s %s%s" % (what, _n(h), extra)
 
 
 def _local(iso):
@@ -114,8 +114,49 @@ def _n(x, d=2):
     return ("%.*f" % (d, x)).rstrip("0").rstrip(".").replace(".", ",")
 
 
+SPORT_ICON = {"basketball": "🏀", "football": "⚽", "soccer": "⚽", "tennis": "🎾", "ice-hockey": "🏒",
+              "american-football": "🏈", "handball": "🤾", "volleyball": "🏐"}
+
+
+def _odds(x):
+    return ("%.2f" % x).replace(".", ",")
+
+
+def _pct(x):
+    return "%s%d %%" % ("+" if x > 0 else "−" if x < 0 else "", abs(round(x * 100)))
+
+
+def _line(row):
+    """The line alone, from the side's view: -14,5 · +3,5 · 176,5."""
+    h = row.get("hdp")
+    if row.get("kind") == "spread":
+        h = h if row["side"] == "a" else -h
+        return ("+" if h > 0 else "") + _n(h, 2)
+    return _n(h, 2)
+
+
+def _target(alert_text, ev, market, side):
+    """«🎯 Debreceni EAC hándicap · Pinnacle -16,5» from the alert."""
+    a = edge.alert(alert_text or "") if alert_text else None
+    if market is None:
+        return ""
+    if market == "totals":
+        what = "Más" if side == "a" else "Menos"
+    elif market.startswith("team total"):
+        what = "%s %s" % (esc(market[11:].title()), "más" if side == "a" else "menos")
+    else:
+        what = "%s hándicap" % esc((ev.get("home") if side == "a" else ev.get("away")) or ("Local" if side == "a" else "Visitante"))
+    pin = a.get("pin") if a else None
+    if pin is None:
+        m = re.search(r"pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)", alert_text or "", re.I)
+        pin = float(m.group(1).replace(",", ".")) if m else None
+    tail = " · Pinnacle %s%s" % ("+" if market == "spread" and pin > 0 else "", _n(pin, 2)) if pin is not None else ""
+    return "🎯 <b>%s</b>%s" % (what, tail)
+
+
 def compose(user_id, pick_id, body):
-    """The message (HTML) for what the extension read."""
+    """The message (HTML) for what the extension read: the match, what the alert
+    is about, where to bet it (stake first), the alert itself folded at the end."""
     ev = body.get("event") or {}
     live = bool(body.get("live"))
     alert_text = (body.get("alert") or "").strip()
@@ -127,40 +168,54 @@ def compose(user_id, pick_id, body):
     others = [r for r in rows if r not in mine]
     mine.sort(key=lambda r: -r["ev"])
     already = sum(b["stake"] for b in staking.placed(user_id, pick_id))
+    min_ev = staking.plan(user_id)["min_ev"]
+    icon = next((c for c in "🏀⚽🎾🏒🏈🤾🏐" if c in alert_text), None) or SPORT_ICON.get(ev.get("sport") or "", "📡")
     out = []
-    if alert_text:
-        # 🔴: the channel turned it red (Bet365 lost the difference; your casas may not have)
-        out.append("📡%s <b>Alerta</b>\n<blockquote>%s</blockquote>" % ("🔴" if body.get("gone") else "", esc(alert_text[:700])))
+    # the match; 🔴 when the channel closed the alert (Bet365 lost it: your casas may not have)
+    head = ["%s%s <b>%s – %s</b>" % ("🔴" if body.get("gone") else "", icon, esc(ev.get("home") or "?"), esc(ev.get("away") or "?"))]
     sc = ev.get("scores") or {}
-    state = ("🔴 %s:%s" % (sc.get("home"), sc.get("away")) if live and sc.get("home") is not None else
-             "🔴 en directo" if live else "empieza %s" % _local(ev.get("date")) if ev.get("date") else "")
-    out.append("<b>%s – %s</b>%s" % (esc(ev.get("home") or "?"), esc(ev.get("away") or "?"), " · " + state if state else ""))
+    state = ("⏱ %s:%s" % (sc.get("home"), sc.get("away")) if live and sc.get("home") is not None else
+             "⏱ en directo" if live else "🕒 empieza %s" % _local(ev.get("date")) if ev.get("date") else "")
+    sub = " · ".join(x for x in (state, esc(ev.get("league") or "")) if x)
+    if sub:
+        head.append(sub)
+    target = _target(alert_text, ev, market, side)
+    if target:
+        head.append(target)
+    out.append("\n".join(head))
     if body.get("notfound"):
         out.append("❓ No encuentro este partido en OddsHub (puede que lo llame distinto): búscalo a mano.")
     elif not rows:
         out.append("Ninguna de tus casas tiene líneas de este partido en OddsHub ahora mismo.")
     elif not mine:
         out.append("Ninguna de tus casas tiene la línea de la alerta.")
-    lines = []
+    good, weak = [], []
     for r in mine[:SHOW]:
-        e = {"ev": r["ev"], "win": r["win"], "lose": r["lose"], "odds": r["odds"]}
-        s = staking.stake(user_id, e, live, already)
-        good = r["ev"] * 100 >= staking.plan(user_id)["min_ev"]
-        stake = (" → <b>%d €</b>" % s["eur"] if s["eur"] else " → ya tienes el tope") if good and not s["reason"] else ""
-        lines.append("%s %s · %s @<b>%s</b> · EV %s%s %%%s%s" % (
-            "✅" if good else "▫️", esc(r["book"].replace(" ES", "")), esc(_label(r, ev)), _n(r["odds"]),
-            "+" if r["ev"] > 0 else "", _n(r["ev"] * 100, 1), " ~" if r.get("how") == "modelo" else "", stake))
-    if lines:
-        out.append("\n".join(lines))
+        book = esc(r["book"].replace(" ES", ""))
+        line = "%s @<b>%s</b>" % (_line(r) if market else esc(_label(r, ev)), _odds(r["odds"]))
+        model = "≈" if r.get("how") == "modelo" else ""
+        if r["ev"] * 100 >= min_ev:
+            e = {"ev": r["ev"], "win": r["win"], "lose": r["lose"], "odds": r["odds"]}
+            s = staking.stake(user_id, e, live, already)
+            money = "<b>%d €</b>" % s["eur"] if s["eur"] and not s["reason"] else "✔️ tope"
+            good.append("%s · %s %s · %s%s" % (money, book, line, model, _pct(r["ev"])))
+        else:
+            weak.append("%s %s %s(%s)" % (book, line.replace("<b>", "").replace("</b>", ""), model, _pct(r["ev"])))
+    if good:
+        out.append("\n".join(good))
+    if weak:
+        out.append("<i>Sin valor: %s</i>" % " · ".join(weak))
     if len(mine) > SHOW:
-        out.append("<i>y %d líneas más sin tanto valor</i>" % (len(mine) - SHOW))
-    extra = [r for r in others if r["ev"] * 100 >= staking.plan(user_id)["min_ev"]]
+        out.append("<i>y %d líneas más</i>" % (len(mine) - SHOW))
+    extra = [r for r in others if r["ev"] * 100 >= min_ev]
     if extra and market:
         extra.sort(key=lambda r: -r["ev"])
-        out.append("Otras con valor: " + " · ".join("%s %s @%s (+%s %%)" % (
-            esc(r["book"].replace(" ES", "")), esc(_label(r, ev)), _n(r["odds"]), _n(r["ev"] * 100, 1)) for r in extra[:3]))
+        out.append("➕ También: " + " · ".join("%s %s @%s (%s)" % (
+            esc(r["book"].replace(" ES", "")), esc(_label(r, ev)), _odds(r["odds"]), _pct(r["ev"])) for r in extra[:3]))
     if already:
-        out.append("Llevas <b>%s €</b> en esta alerta: el stake de arriba ya lo descuenta." % _n(already))
+        out.append("💰 Llevas <b>%s €</b> en esta alerta (ya descontado)" % _n(already))
+    if alert_text:
+        out.append("<blockquote expandable>%s</blockquote>" % esc(alert_text[:700]))
     return "\n\n".join(out)
 
 
@@ -168,10 +223,8 @@ def _footer(body, stopped=False):
     until = body.get("until")
     t = now_local().strftime("%H:%M:%S")
     if stopped:
-        return "<i>⏹ Parado a las %s.</i>" % t
-    return ("<i>Actualizado %s%s · «~»: línea distinta de Pinnacle (modelo). Responde con tu apuesta "
-            "(<code>40€ -12.5 @1.83 betfair</code>) y cuenta en el tope.</i>" % (
-                t, " · lo sigo hasta las %s" % esc(until) if until else ""))
+        return "<i>⏹ Parado a las %s</i>" % t
+    return "<i>🔄 %s%s · responde con tu apuesta y cuenta en el tope</i>" % (t, " · sigo hasta las %s" % esc(until) if until else "")
 
 
 def keyboard(pick_id, stopped=False, separate=False):

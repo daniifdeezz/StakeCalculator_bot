@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 8) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 8;
+  if (window.__oscLookupV === 9) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 9;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -118,12 +118,28 @@
     const mine = new Set(pref.list.concat(want || []).map(bookKey).filter((k) => !skip.has(k)));
     const keys = new Set([...mine, 'pinnacle']);
     const shape = {};
-    // the same casa twice ("Betano" / "Betano ES"): the Spanish one
-    const es = new Set(Object.keys(d.bookmakers || {}).filter((n) => / es$/i.test(n)).map(bookKey));
+    // the same casa twice ("Betfair ES" / "Betfair Sportsbook", "Betano" / "Betano ES"): one casa,
+    // named as the Spanish one, each market from whichever has lines, the latest
+    const names = {};
+    for (const name of Object.keys(d.bookmakers || {})) {
+      const k = bookKey(name);
+      if (!names[k] || / es$/i.test(name)) names[k] = name;
+    }
+    const merged = {};
     for (const [name, markets] of Object.entries(d.bookmakers || {})) {
-      if (!keys.has(bookKey(name)) || (es.has(bookKey(name)) && !/ es$/i.test(name))) continue;
-      books[name] = slim(markets);
+      const k = bookKey(name);
+      if (!keys.has(k)) continue;
+      const into = (merged[names[k]] = merged[names[k]] || {});
+      for (const m of slim(markets)) {
+        const was = into[m.name];
+        if (!m.lines.length && was) continue;
+        if (!was || !was.lines.length || Date.parse(m.at || 0) > Date.parse(was.at || 0)) into[m.name] = m;
+      }
       for (const m of markets || []) if (m.odds && m.odds[0] && !shape[m.name]) shape[m.name] = Object.keys(m.odds[0]);
+    }
+    for (const [name, ms] of Object.entries(merged)) {
+      const list = Object.values(ms).filter((m) => m.lines.length);
+      if (list.length) books[name] = list;
     }
     const have = new Set(Object.keys(books).map(bookKey));
     const ev = { id: d.id, home: d.home, away: d.away, date: d.date, status: d.status,

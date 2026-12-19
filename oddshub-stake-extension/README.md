@@ -660,6 +660,12 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
   seleccionada en Telegram Web y solo los chats de su lista (con «All» u otra
   carpeta seleccionada no lee nada). El nombre se cambia en ⚙️ Configuración →
   Bot. El diagnóstico de Telegram dice qué carpeta ve seleccionada.
+- (1.80.7) **Betfair**: OddsHub la da dos veces («Betfair ES» y «Betfair
+  Sportsbook») y solo se cogía la ES, que a menudo viene sin líneas. Ahora es
+  una casa: cada mercado de la que tenga líneas, la más reciente.
+- (1.80.7) Mensaje del bot más claro: partido, marcador y a qué va la alerta
+  (🎯) arriba; luego una línea por casa con el stake delante; lo que no tiene
+  valor junto en «Sin valor»; la alerta original plegada al final.
 - Fútbol y hockey con otra línea que la de Pinnacle: goles que faltan como
   Poisson ajustada a los totales de Pinnacle, hándicap como Skellam;
   líneas asiáticas (.25/.75) mitad y mitad (medio ganado / medio devuelto).

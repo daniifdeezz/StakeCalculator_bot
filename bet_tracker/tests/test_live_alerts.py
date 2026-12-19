@@ -49,12 +49,13 @@ def test_alert_message_posted_edited_and_stopped(fresh_db):
     r = asyncio.run(live_alerts.update(bot, UID, _body()))
     assert r["ok"] and not r["stop"] and len(bot.sent) == 1
     msg = bot.sent[0]
-    assert "<blockquote>" in msg and "Debreceni EAC – BC Kormend" in msg and "🔴 85:72" in msg
-    # the alert's side first, with its stake; below the minimum EV: no stake
-    assert msg.index("Speedybet") < msg.index("PokerStars · Debreceni EAC -15.5 @<b>1,7</b>")
+    assert msg.startswith("🏀 <b>Debreceni EAC – BC Kormend</b>\n⏱ 85:72\n🎯 <b>Debreceni EAC hándicap</b> · Pinnacle -16,5")
+    assert "<blockquote expandable>" in msg and "🔴" not in msg.split("<blockquote")[0]     # red = closed, not live
+    # the alert's side, stake first; below the minimum EV: in «Sin valor»
     e = {"ev": 0.58 * 1.90 - 1, "win": 0.58, "lose": 0.42, "odds": 1.90}
-    assert "→ <b>%d €</b>" % staking.stake(UID, e, True)["eur"] in msg
-    assert "Otras con valor: PAF Más 176.5 @1,9" in msg and "BC Kormend +15,5" not in msg
+    assert "<b>%d €</b> · Speedybet -15,5 @<b>1,90</b> · +10 %%" % staking.stake(UID, e, True)["eur"] in msg
+    assert "<i>Sin valor: PokerStars -15,5 @1,70 (−1 %)</i>" in msg
+    assert "➕ También: PAF Más 176,5 @1,90 (+18 %)" in msg and "BC Kormend +15,5" not in msg
     # the same reading again: no edit; other odds: the message is edited
     asyncio.run(live_alerts.update(bot, UID, _body()))
     assert not bot.edits
@@ -146,7 +147,7 @@ def test_alert_gone_red(fresh_db):
     body = {"key": "g|x", "alert": ALERT, "gone": True, "event": {"home": "Vellaznimi", "away": "Rahoveci 029"},
             "rows": [], "live": True}
     asyncio.run(live_alerts.update(bot, UID, body))
-    assert bot.sent[0].startswith("📡🔴 <b>Alerta</b>") and "⏹ Parado" not in bot.sent[0]
+    assert bot.sent[0].startswith("🔴🏀 <b>Vellaznimi – Rahoveci 029</b>") and "⏹ Parado" not in bot.sent[0]
 
 
 def test_market_of_a_cut_alert():
