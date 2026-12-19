@@ -10,13 +10,13 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 2) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 2;
+  if (window.__oscLookupV === 3) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 3;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
   const get = async (url) => {
-    const r = await fetch(url, { credentials: 'include', headers: window.__oscApiHdrs || undefined });
+    const r = await fetch(url, { credentials: 'include', cache: 'no-store', headers: window.__oscApiHdrs || undefined });   // always fresh, never the browser's copy
     if (!r.ok) throw new Error(url.split('?')[0] + ' → ' + r.status);
     return r.json();
   };
@@ -65,21 +65,31 @@
     }
     return out.slice(0, 4);
   };
-  // your preferred bookmakers in OddsHub's own settings (the longest list of
-  // bookmaker names there), else the extension's
+  // your bookmakers: the lists of bookmaker names in OddsHub's own settings
+  // (preferred, value bets) together with the extension's
   let prefBooks = null;
   const preferred = async () => {
     if (prefBooks) return prefBooks;
     try {
       const p = await get('/api/dashboard/prefs');
-      let best = null;
+      const used = [], list = [], lists = [];
       for (const [k, v] of Object.entries(p || {})) {
-        if (!/book/i.test(k) || /off|hidden|mute|removal/i.test(k) || !Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'string')) continue;
-        if (!best || v.length > best.list.length) best = { key: k, list: v };
+        if (!Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'string')) continue;
+        lists.push(k + ' (' + v.length + ')');
+        if (!/book/i.test(k) || /off|hidden|mute|removal/i.test(k)) continue;
+        used.push(k); list.push(...v);
       }
-      if (best) prefBooks = best;
-    } catch (e) { /* the extension's list then */ }
+      prefBooks = { key: used.join('+') || '–', list, lists };
+    } catch (e) { prefBooks = { key: '–', list: [], lists: ['error: ' + (e.message || e)] }; }
     return prefBooks;
+  };
+  // the score and clock: in the search's answer, not in the odds'
+  const liveState = async (id, q) => {
+    try {
+      const arr = await get('/api/events?query=' + encodeURIComponent(q) + '&status=live');
+      const ev = (Array.isArray(arr) ? arr : []).find((x) => String(x.id) === String(id));
+      return ev ? { scores: ev.scores || null, clock: ev.clock || null } : null;
+    } catch (e) { return null; }
   };
 
   const line = (o) => {
@@ -94,28 +104,35 @@
   }));
 
   // odds of an event: your bookmakers (by bookKey) and Pinnacle
-  const odds = async (id, want) => {
+  const odds = async (id, want, hit) => {
     const d = await get('/api/odds/' + encodeURIComponent(id));
     const books = {};
     const pref = await preferred();
-    const keys = new Set((pref ? pref.list : want || []).map(bookKey).concat('pinnacle'));
+    const mine = new Set(pref.list.concat(want || []).map(bookKey));
+    const keys = new Set([...mine, 'pinnacle']);
     const shape = {};
     for (const [name, markets] of Object.entries(d.bookmakers || {})) {
       if (!keys.has(bookKey(name))) continue;
       books[name] = slim(markets);
       for (const m of markets || []) if (m.odds && m.odds[0] && !shape[m.name]) shape[m.name] = Object.keys(m.odds[0]);
     }
+    const have = new Set(Object.keys(books).map(bookKey));
     const ev = { id: d.id, home: d.home, away: d.away, date: d.date, status: d.status,
-      sport: d.sport && d.sport.slug, league: d.league && d.league.name, scores: d.scores || null, clock: d.clock || null };
+      sport: d.sport && d.sport.slug, league: d.league && d.league.name,
+      scores: d.scores || (hit && hit.scores) || null, clock: d.clock || (hit && hit.clock) || null };
     return { event: ev, books, shape, bookCount: Object.keys(d.bookmakers || {}).length, at: Date.now(),
-      booksFrom: pref ? 'OddsHub (' + pref.key + ', ' + pref.list.length + ')' : 'extensión' };
+      booksFrom: 'OddsHub ' + pref.key + ' + extensión (' + mine.size + ')', prefLists: pref.lists,
+      missing: [...mine].filter((k) => !have.has(k)) };
   };
 
   // req: { words: [...] } (what you typed) or { home, away } (an alert's
   // teams), with { sport } (its slug) when known
   window.__oscLookup = async (req, want, eventId) => {
     try {
-      if (eventId) return await odds(eventId, want);
+      if (eventId) {                         // a refresh: the odds, and the score when live
+        const hit = req && req.q ? await liveState(eventId, req.q) : null;
+        return await odds(eventId, want, hit);
+      }
       if (typeof req === 'string') req = { words: req.split(/\s+/) };
       req.words = (req.words || []).filter((w) => w && !/^\d/.test(w));
       const qs = queries(req);
@@ -143,7 +160,7 @@
       const others = ranked.slice(0, 6).map((ev) => ({ id: ev.id, home: ev.home, away: ev.away, date: ev.date,
         status: ev.status, league: ev.league && ev.league.name, sport: ev.sport && ev.sport.slug, fit: Math.round(fit(ev, req) * 100) }));
       if (!ranked.length) return { error: 'No encuentro ese partido en OddsHub' + (req.sport ? ' (' + req.sport + ')' : '') + '.', searched };
-      const out = await odds(ranked[0].id, want);
+      const out = await odds(ranked[0].id, want, ranked[0]);
       return { ...out, searched, others, fit: others[0].fit };
     } catch (e) {
       return { error: String(e.message || e) };

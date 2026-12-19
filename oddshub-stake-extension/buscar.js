@@ -67,14 +67,18 @@ async function lookup(query, eventId) {
 }
 
 let asked = null;       // what was searched (an alert's teams and move, or words)
+let busy = false;       // a reading under way: a refresh doesn't start another
 async function search(text, eventId) {
   status(eventId ? 'Actualizando…' : 'Buscando…');
+  busy = true;
   try {
     if (!eventId) {
       asked = parseAlert(text || '');
       if ($('sport').value) asked.sport = $('sport').value;
     }
-    const r = await lookup(eventId ? null : { words: asked.words, home: asked.home, away: asked.away, sport: asked.sport }, eventId);
+    // a refresh of a live match asks its score again (searching its home team)
+    const again = eventId && last && last.event.status === 'live' && String(last.event.id) === String(eventId) ? { q: last.event.home } : null;
+    const r = await lookup(eventId ? again : { words: asked.words, home: asked.home, away: asked.away, sport: asked.sport }, eventId);
     if (eventId && last) { r.others = last.others; r.searched = last.searched; r.fit = last.fit; }
     last = r;
     render(r);
@@ -82,6 +86,8 @@ async function search(text, eventId) {
       (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.');
   } catch (e) {
     status('❌ ' + (e.message || e), true);
+  } finally {
+    busy = false;
   }
 }
 
@@ -182,7 +188,8 @@ function asText(r) {
     'Partido: ' + r.event.home + ' – ' + r.event.away + ' (' + r.event.sport + ', ' + r.event.status + ', ' + (r.event.league || '') + ')',
     'Marcador: ' + JSON.stringify(r.event.scores || null) + ' · reloj: ' + JSON.stringify(r.event.clock || null),
     'Búsquedas: ' + JSON.stringify(r.searched || []), 'Candidatos: ' + JSON.stringify(r.others || []),
-    'Casas de: ' + (r.booksFrom || '?'), 'Formas: ' + JSON.stringify(r.shape || {}), ''];
+    'Casas de: ' + (r.booksFrom || '?') + ' · listas en ajustes: ' + JSON.stringify(r.prefLists || []),
+    'Tuyas sin líneas en este partido: ' + (r.missing || []).join(', '), 'Formas: ' + JSON.stringify(r.shape || {}), ''];
   for (const [book, markets] of Object.entries(r.books)) {
     lines.push(book + ':');
     for (const m of markets) lines.push('  ' + m.name + ' (' + ago(m.at) + '): ' + m.lines.map((l) => (l.hdp != null ? l.hdp + ' ' : '') + fmt(l.a) + '/' + fmt(l.b) + (l.d ? '/' + fmt(l.d) : '')).join(' · '));
@@ -192,7 +199,8 @@ function asText(r) {
 
 function setAuto(on) {
   clearInterval(timer);
-  timer = on ? setInterval(() => { if (last && !document.hidden) search('', last.event.id); }, REFRESH_MS) : null;
+  // also while this tab is behind OddsHub's (you look there and come back)
+  timer = on ? setInterval(() => { if (last && !busy) search('', last.event.id); }, REFRESH_MS) : null;
 }
 
 $('f').addEventListener('submit', (e) => { e.preventDefault(); search($('q').value.trim()); history.replaceState(null, '', '?q=' + encodeURIComponent($('q').value.trim())); });
