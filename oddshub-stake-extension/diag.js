@@ -106,11 +106,25 @@
     const FOLD = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim().replace(/\s*\d+$/, '').trim();
     const marked = (el) => el.matches('[aria-selected="true"], [aria-current="true"], [aria-current="page"]') ||
       /(^|[\s_-])(active|selected|current)($|[\s_-])|--active|_active/i.test(typeof el.className === 'string' ? el.className : '');
+    // inside the visible part of the clipped copy (clip-path: inset(t r b l)) laid over the tabs?
+    function clipped(tab) {
+      const over = tab.parentElement.querySelector(':scope > [aria-hidden="true"][style*="clip-path"]');
+      const m = over && (over.style.clipPath || '').match(/inset\(([^)]*)\)/);
+      if (!m) return null;
+      const v = m[1].split(/\s+round\s+/)[0].trim().split(/\s+/);
+      const r = v[1] || v[0], l = v[3] || r;
+      const box = over.getBoundingClientRect(), t = tab.getBoundingClientRect();
+      if (!box.width || !t.width) return null;
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const px = (x) => (/%$/.test(x) ? parseFloat(x) / 100 * box.width : /rem$/.test(x) ? parseFloat(x) * rem : parseFloat(x) || 0);
+      const x1 = box.left + px(l), x2 = box.right - px(r), mid = (t.left + t.right) / 2;
+      return mid > x1 && mid < x2;
+    }
     function folderTab(name) {
       const want = FOLD(name);
       const left = document.querySelector('#LeftColumn, .LeftColumn, #column-left') || document.body;
       for (const el of left.querySelectorAll('div, span, a, button, li')) {
-        if (el.children.length > 4 || FOLD(el.textContent) !== want || el.closest('.ListItem, .chatlist-chat, .chat-list')) continue;
+        if (el.children.length > 4 || el.closest('[aria-hidden="true"]') || FOLD(el.textContent) !== want || el.closest('.ListItem, .chatlist-chat, .chat-list')) continue;
         // up to the tab: the box whose parent holds the other tabs too
         let tab = el;
         for (let k = 0; k < 5 && tab.parentElement; k++) {
@@ -121,8 +135,10 @@
         const sibs = [...tab.parentElement.children].filter((c) => c !== tab && c.textContent.trim());
         if (!sibs.length) continue;
         const any = (t) => marked(t) || [...t.querySelectorAll('*')].some(marked);
-        let active = any(tab);
-        if (!active && !sibs.some(any)) {
+        // Telegram Web A: a copy of the tabs over them, clipped to the selected one
+        const lit = clipped(tab);
+        let active = lit != null ? lit : any(tab);
+        if (lit != null) { /* decided */ } else if (!active && !sibs.some(any)) {
           // no marker anywhere: the one class only this tab has
           const cls = (t) => new Set(String(t.className || '').split(/\s+/).filter(Boolean));
           const mine = [...cls(tab)].filter((c) => sibs.every((s) => !cls(s).has(c)));
