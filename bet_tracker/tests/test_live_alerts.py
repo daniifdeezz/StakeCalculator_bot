@@ -154,3 +154,21 @@ def test_market_of_a_cut_alert():
     cut = "Divergence LIVE Soft\n🟢🏀 NCAAB ⏱ 1 - 08:26 Temple 16:16 Wright State Total Over (140.5) Bet3…"
     assert live_alerts._side_of_alert(cut) == ("totals", "a")
     assert live_alerts._side_of_alert("🟢🏀 Germany Pro A ⏱ 2 - 05:00 Artland Dragons 15:26 Crailsheim Merlins Handicap 2 (+16.5) B…") == ("spread", "b")
+
+
+def test_one_line_per_casa_more_than_7(fresh_db):
+    """Only casas with more than 7 % EV, each once: its line with most EV, and on the
+    same EV its main line (over / under closest)."""
+    staking.update(UID, "banca 800")
+    row = lambda book, hdp, side, odds, win: {"book": book, "market": "Spread", "kind": "spread", "side": side, "hdp": hdp,
+                                             "odds": odds, "win": win, "lose": 1 - win, "push": 0, "how": "exacta"}
+    rows = [row("Winamax ES", -14.5, "a", 1.95, 0.57), row("Winamax ES", -14.5, "b", 1.85, 0.43),     # +11 %, main
+            row("Winamax ES", -12.5, "a", 1.60, 0.693), row("Winamax ES", -12.5, "b", 2.30, 0.307),   # +11 %, not main
+            row("Winamax ES", -16.5, "a", 2.30, 0.45),                                               # +3,5 %
+            row("PAF ES", -15.5, "a", 1.90, 0.565),                                                  # +7,4 %: shown
+            row("Luckia ES", -15.5, "a", 1.88, 0.565)]                                               # +6,2 %: not
+    bot = Bot()
+    asyncio.run(live_alerts.update(bot, UID, dict(_body(), rows=rows)))
+    msg = bot.sent[0]
+    assert msg.count("Winamax") == 1 and "🟢 Winamax · -14,5 @1,95 · +11 %" in msg
+    assert "🟢 PAF · -15,5 @1,90 · +7 % · <b>0 €</b> (tu mínimo es 8 %)" in msg and "Luckia" not in msg

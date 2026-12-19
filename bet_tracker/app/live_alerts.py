@@ -33,6 +33,7 @@ KEY = "ext_alert:%s"
 BY_PICK = "ext_alert_pick:%d"
 BY_MSG = "ext_alert_msg:%d"       # the alerts bot's message -> its pick (answers to it)
 SHOW = 8                  # rows in the message
+SHOW_EV = 7               # only casas with more EV than this (%), one line each
 EDIT_EVERY = 60           # seconds: the time line is refreshed at least this often
 esc = html.escape
 
@@ -183,8 +184,21 @@ def compose(user_id, pick_id, body):
     rows = [r for r in body.get("rows") or [] if r.get("odds") and r.get("win") is not None]
     for r in rows:
         r["ev"] = r["win"] * r["odds"] + (r.get("push") or 0) - 1
-    min_ev = staking.plan(user_id)["min_ev"]
-    mine = sorted((r for r in rows if _fits(r, market, side) and r["ev"] * 100 >= min_ev), key=lambda r: -r["ev"])
+    # each casa once: its line with most EV; the same EV (as shown): its main line there,
+    # the one with over and under (home and away) closest
+    pair = {}
+    for r in rows:
+        pair.setdefault((r["book"], r.get("market"), r.get("hdp")), {})[r.get("side")] = r["odds"]
+    gap = lambda r: abs(pair[(r["book"], r.get("market"), r.get("hdp"))].get("a", 99) -
+                        pair[(r["book"], r.get("market"), r.get("hdp"))].get("b", -99))
+    best = {}
+    for r in rows:
+        if not _fits(r, market, side) or r["ev"] * 100 <= SHOW_EV:
+            continue
+        k = (round(r["ev"] * 100), -gap(r), r["ev"])
+        if r["book"] not in best or k > best[r["book"]][0]:
+            best[r["book"]] = (k, r)
+    mine = sorted((r for _, r in best.values()), key=lambda r: -r["ev"])
     already = sum(b["stake"] for b in staking.placed(user_id, pick_id))
     icon = next((c for c in "🏀⚽🎾🏒🏈🤾🏐" if c in alert_text), None) or SPORT_ICON.get(ev.get("sport") or "", "📡")
     home, away = esc(ev.get("home") or "?"), esc(ev.get("away") or "?")
@@ -209,8 +223,9 @@ def compose(user_id, pick_id, body):
     for r in mine[:SHOW]:
         e = {"ev": r["ev"], "win": r["win"], "lose": r["lose"], "odds": r["odds"]}
         s = staking.stake(user_id, e, live, already)
-        money = "<b>%d €</b>" % s["eur"] if s["eur"] and not s["reason"] else "<b>tope ✔️</b>"
-        lines.append("%s · %s @%s · %s%s · %s" % (
+        money = ("<b>%d €</b>" % s["eur"] if s["eur"] and not s["reason"] else
+                 "<b>0 €</b> (tu mínimo es %s %%)" % _n(staking.plan(user_id)["min_ev"]) if s["reason"] == "low" else "<b>tope ✔️</b>")
+        lines.append("🟢 %s · %s @%s · %s%s · %s" % (
             esc(r["book"].replace(" ES", "")), _line(r) if market else esc(_label(r, ev)), _odds(r["odds"]),
             "≈" if r.get("how") == "modelo" else "", _pct(r["ev"]), money))
     if lines:
