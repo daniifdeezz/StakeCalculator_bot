@@ -122,22 +122,31 @@ BOOKS = ("betfair", "retabet", "pokerstars", "winamax", "paf", "luckia", "888", 
 
 
 def note_bet(user_id, pick_id, text):
-    """Your answer to an alert with money ("40€ -12.5 @1.83 betfair"): kept on
-    the alert at once, so its cap counts it before the bet is saved."""
-    m = AMOUNT.search(text or "")
-    if not pick_id or not m:
-        return None
-    o = ODDS.search(text)
-    low = text.lower()
-    b = {"stake": float((m.group(1) or m.group(2)).replace(",", ".")), "odds": float(o.group(1).replace(",", ".")) if o else None,
-         "bookmaker": next((x.title() for x in BOOKS if x in low), None), "at": now_local().strftime("%Y-%m-%d %H:%M")}
+    """Your answer to an alert with money ("40€ -12.5 @1.83 betfair"), one bet
+    per line (two lines at the same casa: two lines): kept on the alert at
+    once, so its cap counts them before the bets are saved. -> the bets kept."""
+    if not pick_id:
+        return []
+    new, book = [], None
+    for part in (text or "").splitlines():
+        m = AMOUNT.search(part)
+        low = part.lower()
+        book = next((x.title() for x in BOOKS if x in low), None) or book      # the casa of the line before
+        if not m:
+            continue
+        o = ODDS.search(part)
+        new.append({"stake": float((m.group(1) or m.group(2)).replace(",", ".")),
+                    "odds": float(o.group(1).replace(",", ".")) if o else None,
+                    "bookmaker": book, "at": now_local().strftime("%Y-%m-%d %H:%M")})
+    if not new:
+        return []
     key = "alert_bets:%d" % pick_id
     try:
         had = json.loads(db.setting(user_id, key) or "[]")
     except ValueError:
         had = []
-    db.set_setting(user_id, key, json.dumps(had + [b]))
-    return b
+    db.set_setting(user_id, key, json.dumps(had + new))
+    return new
 
 
 def placed(user_id, pick_id):

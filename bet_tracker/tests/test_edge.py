@@ -396,3 +396,7 @@ def test_stake_cap_by_ev_and_what_you_already_have(fresh_db, monkeypatch):
         c.execute("INSERT INTO bets (user_id, created_at, state, stake, odds, bookmaker, pick_id) "
                   "VALUES (?, '2026-12-15 10:05', 'saved', 40, 1.85, 'Betfair ES', ?)", (UID, pid))
     assert sum(b["stake"] for b in staking.placed(UID, pid)) == 40
+    # two lines at the same casa, one message, one bet per line
+    got = staking.note_bet(UID, pid, "betfair 30€ -13.5 @1.85\n20€ -14.5 @1,95")
+    assert [(b["stake"], b["odds"], b["bookmaker"]) for b in got] == [(30, 1.85, "Betfair"), (20, 1.95, "Betfair")]
+    assert sum(b["stake"] for b in staking.placed(UID, pid)) == 90
