@@ -141,9 +141,9 @@ def test_alert_not_found_in_oddshub(fresh_db):
 
 
 def test_alert_gone_red(fresh_db):
-    """The channel turned the alert red: the last message says the difference is gone."""
+    """The channel turned the alert red (Bet365 lost the difference): said, and still followed."""
     bot = Bot()
     body = {"key": "g|x", "alert": ALERT, "gone": True, "event": {"home": "Vellaznimi", "away": "Rahoveci 029"},
-            "rows": [], "live": True, "final": True}
+            "rows": [], "live": True}
     asyncio.run(live_alerts.update(bot, UID, body))
-    assert "El canal ya la marca en rojo" in bot.sent[0] and "⏹ Parado" in bot.sent[0]
+    assert "El canal ya la marca en rojo" in bot.sent[0] and "en Bet365" in bot.sent[0] and "⏹ Parado" not in bot.sent[0]

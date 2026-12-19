@@ -126,7 +126,8 @@ def compose(user_id, pick_id, body):
              "🔴 en directo" if live else "empieza %s" % _local(ev.get("date")) if ev.get("date") else "")
     out.append("<b>%s – %s</b>%s" % (esc(ev.get("home") or "?"), esc(ev.get("away") or "?"), " · " + state if state else ""))
     if body.get("gone"):
-        out.append("🔴 <b>El canal ya la marca en rojo</b>: la diferencia se ha cerrado.")
+        out.append("🔴 <b>El canal ya la marca en rojo</b>: en Bet365 ya no está la diferencia. "
+                   "Tus casas, abajo: puede que alguna la siga teniendo.")
     if body.get("notfound"):
         out.append("❓ No encuentro este partido en OddsHub (puede que lo llame distinto): búscalo a mano.")
     elif not rows:

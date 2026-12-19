@@ -109,7 +109,7 @@ async function search(text, eventId) {
     document.title = (AUTO ? '📡 ' : '') + r.event.home + ' – ' + r.event.away;
     status('Leído a las ' + new Date(r.at).toLocaleTimeString('es-ES') + ' · ' + r.bookCount + ' casas en OddsHub, ' +
       (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.' +
-      ((following ? following.gone : asked && asked.gone) ? ' 🔴 El canal la marca en rojo: la diferencia ya no está.' : '') +
+      ((following ? following.gone : asked && asked.gone) ? ' 🔴 El canal la marca en rojo: en Bet365 ya no está la diferencia (tus casas, abajo).' : '') +
       (following ? ' ' + await toBot() : ''));
   } catch (e) {
     status('❌ ' + (e.message || e), true);
@@ -338,11 +338,11 @@ async function toBot() {
   }
 }
 
-// Telegram turned the alert red (tgwatch → background): one last message to the bot, and stop
+// Telegram turned the alert red (tgwatch → background): Bet365 lost the difference, which the
+// channel compares; your casas may still have it, so it keeps following and the bot says so
 if (chrome.runtime.onMessage) chrome.runtime.onMessage.addListener((msg) => {
   if (!msg || msg.type !== 'tgGone' || !following || !following.alert || coreOf(following.alert) !== msg.core) return;
   following.gone = true;
-  following.until = Date.now();
   if (last && !busy) search('', last.event.id);
 });
 

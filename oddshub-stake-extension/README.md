@@ -645,10 +645,12 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
   Divergence Late Prematch (`⏰ starts in 1m  A vs B`, `Pinnacle (…)`, `Δ`).
   En directo = reloj `⏱`, canal «LIVE» o marcador que no es 0:0. Las de antes
   del partido buscan en todos los partidos (y en directo, por si acaba de empezar).
-- **🔴 no es «en directo»**: es que el canal ha cerrado la alerta (esa línea
-  ya no tiene la diferencia). Si una alerta que se sigue pasa a 🔴, el bot
-  lo pone («El canal ya la marca en rojo») y deja de seguirla. Si te llega ya
-  en rojo, el buscador lo avisa.
+- **🔴 no es «en directo»**: 🟢 = la diferencia sigue, 🔴 = ya no (en todos
+  los canales, también fútbol Divergence Late Prematch). El canal solo
+  compara **Bet365** con Pinnacle: tus casas pueden seguir teniendo valor,
+  así que con 🔴 **se sigue siguiendo**; el bot lo pone («El canal ya la marca
+  en rojo: en Bet365 ya no está la diferencia») y las filas de tus casas
+  siguen con su EV. Si te llega ya en rojo, el buscador lo avisa.
 - Una alerta editada (reloj, marcador, «for 2m», el color) no es una nueva:
   no abre otra pestaña.
 - Fútbol y hockey con otra línea que la de Pinnacle: goles que faltan como
