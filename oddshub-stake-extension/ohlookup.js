@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 4) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 4;
+  if (window.__oscLookupV === 5) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 5;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -109,7 +109,7 @@
     const d = await get('/api/odds/' + encodeURIComponent(id));
     const books = {};
     const pref = await preferred();
-    const mine = new Set(pref.list.concat(want || []).map(bookKey));
+    const mine = new Set(pref.list.concat(want || []).map(bookKey).filter((k) => !skip.has(k)));
     const keys = new Set([...mine, 'pinnacle']);
     const shape = {};
     // the same casa twice ("Betano" / "Betano ES"): the Spanish one
@@ -130,7 +130,9 @@
 
   // req: { words: [...] } (what you typed) or { home, away } (an alert's
   // teams), with { sport } (its slug) when known
-  window.__oscLookup = async (req, want, eventId) => {
+  let skip = new Set();                     // casas you don't have (or switched off), even if OddsHub lists them
+  window.__oscLookup = async (req, want, eventId, notMine) => {
+    skip = new Set((notMine || []).map(bookKey));
     try {
       if (eventId) {                         // a refresh: the odds, and the score when live
         const hit = req && req.q ? await liveState(eventId, req.q) : null;

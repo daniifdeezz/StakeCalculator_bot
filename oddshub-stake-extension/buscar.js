@@ -5,14 +5,17 @@
 const $ = (id) => document.getElementById(id);
 const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
 // your bookmakers (Casas y saldos can switch one off; a closed one stays out)
-const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'betano', 'speedybet'];
+const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'speedybet'];
 const CLOSED = ['leovegas'];
+// not yours (yet): left out even when OddsHub's own lists have them
+const NOT_MINE = ['betano', 'codere'];
 const REFRESH_MS = 15000;
 
 let last = null;        // the last answer
 let timer = null;
 let unit = 0;
 let books = MINE.slice();
+let notMine = NOT_MINE.concat(CLOSED);
 
 const fmt = (x, d = 2) => (x == null || isNaN(x) ? '–' : (+x).toFixed(d));
 const pct = (x) => (x > 0 ? '+' : '') + (x * 100).toFixed(1) + ' %';
@@ -60,7 +63,7 @@ async function lookup(query, eventId) {
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['ohlookup.js'], world: 'MAIN' });
   const [res] = await chrome.scripting.executeScript({
     target: { tabId: tab.id }, world: 'MAIN',
-    func: (q, b, id) => window.__oscLookup(q, b, id), args: [query || { words: [] }, books, eventId || null],
+    func: (q, b, id, n) => window.__oscLookup(q, b, id, n), args: [query || { words: [] }, books, eventId || null, notMine],
   });
   const r = res && res.result;
   if (!r) throw new Error('No he podido leer OddsHub: recarga su pestaña y vuelve a probar.');
@@ -232,6 +235,7 @@ chrome.storage.local.get(['ohPlan', 'bookFlags'], (o) => {
     const off = new Set(Object.entries(flags).filter(([, f]) => f && f.active === false).map(([n]) => bookKey(n)));
     const reopened = new Set(Object.entries(flags).filter(([, f]) => f && f.reopen === true).map(([n]) => bookKey(n)));
     books = MINE.filter((b) => !off.has(b)).concat(CLOSED.filter((b) => reopened.has(b)));
+    notMine = NOT_MINE.concat([...off], CLOSED.filter((b) => !reopened.has(b)));
     const q = new URLSearchParams(location.search).get('q');
     if (q) { $('q').value = q; search(q); } else $('q').focus();
   });
