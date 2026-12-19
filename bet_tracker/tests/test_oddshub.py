@@ -109,3 +109,26 @@ def test_recheck_finds_a_bet_named_otherwise_and_without_side(fresh_db):
     assert service.recheck_oddshub(UID) == [bid]
     assert db.get_bet(UID, bid)["state"] == "oddshub"
     assert service.recheck_oddshub(UID) == []
+
+
+NAVA = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+        "2026-12-17T19:34:00.000Z,Handball,Spain,BM Nava v Eon Horneo Alicante,Draw No Bet,home,,Speedybet ES,2.45,1,won,1.45,2.3,1\n")
+
+
+def test_speedybet_read_as_paf_is_oddshubs_speedybet_bet(fresh_db):
+    """Speedybet's history reads like Paf's: OddsHub (which knows the casa)
+    still finds it, and the bet takes OddsHub's casa."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    service.import_oddshub(UID, NAVA)
+    b = clean_extracted(raw_bet(placed_at="2026-12-17 20:35", sport="Handball", event="Viveros Herol Bm. Nava vs Eon Horneo Alicante",
+                                home="Viveros Herol Bm. Nava", away="Eon Horneo Alicante", market_raw="Empate no válido",
+                                market_type="DNB", selection="Viveros Herol Bm. Nava", team_side="home", home_handicap=None,
+                                odds=2.45, stake=6.89, status="won", payout=16.88))
+    b["bookmaker"] = "Paf"
+    bid = db.insert_bet(UID, db.new_batch(UID, "t"), b)
+    assert service.recheck_oddshub(UID) == [bid]
+    assert db.get_bet(UID, bid)["bookmaker"] == "Speedybet ES" or db.get_bet(UID, bid)["bookmaker"].startswith("Speedybet")
+    # another casa is still another bet
+    b2 = dict(b, bookmaker="Winamax")
+    assert not db.find_unit_twin(UID, b2, db.OUTSIDE)

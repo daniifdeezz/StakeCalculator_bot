@@ -573,7 +573,7 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None):
             [r for r in pool if r.get("state") == state and isinstance(r.get("placed_at"), str)
              and span[0] <= r["placed_at"] <= span[1]])
     for row in rows:
-        if row["id"] in exclude or not row.get("odds") or _conflict(b, row):
+        if row["id"] in exclude or not row.get("odds") or _conflict(b, row, siblings=True):
             continue
         if b.get("ticket_id") and row.get("ticket_id"):
             continue                                   # both referenced: find_existing decided
@@ -599,7 +599,7 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None):
                 selection_tokens(row.get("selection") or row.get("market_raw"))) < 0.3:
             continue                                   # props: the same player and stat
         wr = _when(row)
-        score = abs((wb - wr).total_seconds()) / 3600 + abs(b["odds"] - row["odds"]) * 10
+        score = abs((wb - wr).total_seconds()) / 3600 + abs(b["odds"] - row["odds"]) * 10 + 100 * _other_book(b, row)
         if best_score is None or score < best_score:
             best, best_score = row, score
     return best
@@ -694,12 +694,22 @@ def _same_scope(b, row):
     return True
 
 
-def _conflict(b, row):
+# Kambi brands whose histories read alike: a Speedybet bet pasted without saying so
+# is read as Paf's, and OddsHub (which knows) has it as Speedybet's
+TWIN_BOOKS = {"paf", "speedybet"}
+
+
+def _other_book(b, row):
+    return bool(b.get("bookmaker") and row.get("bookmaker")) and _book_key(b["bookmaker"]) != _book_key(row["bookmaker"])
+
+
+def _conflict(b, row, siblings=False):
     """Something that proves two reads are different bets, whatever else
-    matches: different references, days apart, opposite picks."""
+    matches: different references, days apart, opposite picks. siblings:
+    Paf and Speedybet may be the same bet (OddsHub's twin of a history)."""
     if b.get("ticket_id") and row.get("ticket_id") and not same_ticket(b["ticket_id"], row["ticket_id"]):
         return True
-    if b.get("bookmaker") and row.get("bookmaker") and _book_key(b["bookmaker"]) != _book_key(row["bookmaker"]):
+    if _other_book(b, row) and not (siblings and {_book_key(b["bookmaker"]), _book_key(row["bookmaker"])} <= TWIN_BOOKS):
         return True                                    # placed at different bookmakers
     wb, wr = _when(b), _when(row)
     if wb and wr and abs((wb - wr).total_seconds()) > 48 * 3600:

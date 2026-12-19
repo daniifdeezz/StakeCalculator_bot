@@ -72,6 +72,7 @@ def import_oddshub(user_id, text):
                 matched.add(draft["id"])
                 claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
                 db.update_bet(user_id, draft["id"], oddshub_claimed=1)
+                _oddshub_book(user_id, draft, b["bookmaker"])
                 keep_oh.append((draft["id"], raw))
                 continue
             kept = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched | set(saved))
@@ -92,6 +93,7 @@ def import_oddshub(user_id, text):
                 matched.add(draft["id"])
                 claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
                 db.update_bet(user_id, draft["id"], oddshub_claimed=1)
+                _oddshub_book(user_id, draft, b["bookmaker"])
             fill_gaps(user_id, old, b)
             if b["closing_odds"]:                       # the latest closing line wins
                 db.update_bet(user_id, old["id"], closing_odds=b["closing_odds"], clv=b["clv"])
@@ -167,7 +169,16 @@ def claim_oddshub(user_id, bet_id, twin_id):
     tid = db.add_tipster(user_id, oddshub.TIPSTER)
     claimed = db.save_batch(user_id, d["batch_id"], tid, only_bet=d["id"])
     db.update_bet(user_id, d["id"], oddshub_claimed=1)
+    twin = db.get_bet(user_id, twin_id) if twin_id else None
+    if twin:
+        _oddshub_book(user_id, d, twin.get("bookmaker"))
     return claimed
+
+
+def _oddshub_book(user_id, d, book):
+    """OddsHub knows the casa: a Speedybet bet read as Paf's takes it."""
+    if book and d.get("bookmaker") and db._other_book(d, {"bookmaker": book}):
+        db.update_bet(user_id, d["id"], bookmaker=book)
 
 
 TYPED = "typed"                # source of bets the user wrote by hand in the chat
