@@ -36,13 +36,13 @@ async function lookup(query, eventId) {
   });
   const r = res && res.result;
   if (!r) throw new Error('No he podido leer OddsHub: recarga su pestaña y vuelve a probar.');
-  if (r.error) throw new Error(r.error);
+  if (r.error) { const e = new Error(r.error); e.limited = !!r.limited; throw e; }
   return r;
 }
 
 let asked = null;       // what was searched (an alert's teams and move, or words)
 let busy = false;       // a reading under way: a refresh doesn't start another
-async function search(text, eventId) {
+async function search(text, eventId, tries = 0) {
   status(eventId ? 'Actualizando…' : 'Buscando…');
   busy = true;
   try {
@@ -63,7 +63,14 @@ async function search(text, eventId) {
       ((following ? following.gone : asked && asked.gone) ? ' 🔴' : '') +
       (following ? ' ' + await toBot() : ''));
   } catch (e) {
-    status('❌ ' + (e.message || e), true);
+    // OddsHub said 429 (too many requests): not "not found"; the search again in a while
+    if (e.limited && !eventId && tries < 6) {
+      const wait = Math.min(10e3 * 2 ** tries, 60e3);
+      status('⏳ OddsHub nos frena (demasiadas peticiones): vuelvo a buscar en ' + wait / 1000 + ' s…');
+      await new Promise((r) => setTimeout(r, wait));
+      return search(text, null, tries + 1);
+    }
+    status((e.limited ? '⏳ ' : '❌ ') + (e.message || e), !e.limited);
   } finally {
     busy = false;
   }

@@ -13,11 +13,21 @@ const WAIT_VALUE = 120e3;       // a line without value: watched this long for i
 const GONE_MS = 5 * 60e3;       // after the channel turns it red
 const MAX_CARDS = 40;
 const BOT_EVERY = 15e3;         // the bot: when something changed, else this often
-const PARALLEL = 3;
+const PARALLEL = 2;
+const SCORE_MS = 20e3;          // a live match's score asked again at most this often (the odds: every read)
 
 let unit = 0, books = MINE.slice(), notMine = NOT_MINE.concat(CLOSED), botCode = '';
 const cards = [];               // newest first
 let running = 0;
+// OddsHub said 429 (too many requests): nobody asks until then; each time longer
+let pauseUntil = 0, backoff = 10e3;
+function slowDown(c) {
+  pauseUntil = Date.now() + backoff;
+  c.warn = '⏳ OddsHub nos frena (demasiadas peticiones): vuelvo a probar a las ' + hms(pauseUntil);
+  c.retryAt = pauseUntil;
+  backoff = Math.min(backoff * 2, 120e3);
+  render(c);
+}
 
 const n2 = (x) => (+x).toFixed(2).replace('.', ',');
 const nl = (x) => String(x).replace('.', ',');
@@ -57,6 +67,7 @@ async function refresh(c) {
     if (!c.r) {
       const p = c.parsed;
       r = await ohLookup({ words: p.words, home: p.home, away: p.away, sport: p.sport, live: p.live }, null, books, notMine);
+      if (r.limited) { slowDown(c); return; }          // not "not found": asked again later
       if (r.error) {
         c.state = 'notfound'; c.err = r; c.done = true;
         render(c);
@@ -69,12 +80,17 @@ async function refresh(c) {
       if (c.gone) c.until = Math.min(c.until, now + GONE_MS);
       c.took = now - c.at;
     } else {
-      const again = c.r.event.status === 'live' ? { q: c.r.event.home } : null;
+      // live: its score too (a search), but not every time; the odds every time (one request)
+      const again = c.r.event.status === 'live' && now - (c.scoreAt || 0) >= SCORE_MS ? { q: c.r.event.home } : null;
+      if (again) c.scoreAt = now;
       r = await ohLookup(again, c.r.event.id, books, notMine);
+      if (r.limited) { slowDown(c); return; }
       if (r.error) { c.warn = r.error; render(c); return; }
+      if (!again) { r.event.scores = r.event.scores || c.r.event.scores; r.event.clock = r.event.clock || c.r.event.clock; }
       r.searched = c.found.searched; r.others = c.found.others;
     }
     c.warn = '';
+    backoff = 10e3;
     c.r = r;
     c.readAt = Date.now();
     c.rows = rowsFor(r);
@@ -94,16 +110,19 @@ async function refresh(c) {
     c.busy = false;
     running--;
     const live = c.r && c.r.event.status === 'live';
-    c.next = Date.now() + (c.r ? (live ? LIVE_MS : PRE_MS) : 5000);
+    // many cards at once: each a little less often (OddsHub limits how much is asked)
+    const active = cards.filter((x) => !x.done).length;
+    c.next = Math.max(c.retryAt || 0, Date.now() + (c.r ? Math.max(live ? LIVE_MS : PRE_MS, active * 1000) : 5000));
+    c.retryAt = 0;
   }
 }
 
+// one reading started at a time (every 0,4 s at most), none while OddsHub is slowing us down
 function pump() {
   const now = Date.now();
-  for (const c of cards.slice().reverse()) {          // oldest first: no card waits for ever
-    if (running >= PARALLEL) break;
-    if (!c.done && !c.busy && c.next <= now) refresh(c);
-  }
+  if (now < pauseUntil || running >= PARALLEL) return;
+  const c = cards.slice().reverse().find((x) => !x.done && !x.busy && x.next <= now);   // oldest first: no card waits for ever
+  if (c) refresh(c);
 }
 setInterval(pump, 400);
 

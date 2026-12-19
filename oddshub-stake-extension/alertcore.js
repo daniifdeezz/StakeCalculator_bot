@@ -129,7 +129,6 @@ async function ohLookup(query, eventId, books, notMine) {
   return (res && res.result) || { error: 'No he podido leer OddsHub: recarga su pestaña.' };
 }
 
-// The alert's market and side, as the bot reads it: { market: 'Totals'|'Spread'|null, side: 'a'|'b'|null, pin }
 // OddsHub's clock as the channel's alert shows the period: "1st Quarter" -> "1",
 // "End of 2nd Quarter" -> "Fin 2", "Halftime" -> "Descanso"; a football minute as it is
 function clockOf(ev) {
@@ -142,6 +141,7 @@ function clockOf(ev) {
   return d || (c.period ? String(c.period) : '');
 }
 
+// The alert's market and side, as the bot reads it: { market: 'Totals'|'Spread'|null, side: 'a'|'b'|null, pin }
 function alertSide(text) {
   const t = String(text || '');
   let market = null, side = null;

@@ -750,3 +750,10 @@ lector («alerta nueva», «abro el canal (cortada)», «→ …»).
 En el mensaje del bot, en «📡 Alertas en directo» y en «Buscar en OddsHub», el periodo sale
 como en la alerta de Telegram: «1st Quarter» → **1**, «End of 2nd Quarter» → **Fin 2**,
 «Halftime» → **Descanso**. El minuto del fútbol («67'») sale tal cual.
+
+### 1.83.3 — Cuando OddsHub frena (429)
+
+Si OddsHub contesta 429 («demasiadas peticiones»), la alerta ya no se da por «no encontrada»:
+se espera (10 s, 20 s, 40 s… hasta 2 min) y se vuelve a buscar. Además se le pide menos: una
+lectura a la vez, el marcador de un partido en directo cada 20 s (las cuotas en cada lectura) y,
+con muchas alertas abiertas a la vez, cada una un poco menos a menudo.

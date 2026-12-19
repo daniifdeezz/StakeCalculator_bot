@@ -10,14 +10,14 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 11) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 11;
+  if (window.__oscLookupV === 12) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 12;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
   const get = async (url) => {
     const r = await fetch(url, { credentials: 'include', cache: 'no-store', headers: window.__oscApiHdrs || undefined });   // always fresh, never the browser's copy
-    if (!r.ok) throw new Error(url.split('?')[0] + ' → ' + r.status);
+    if (!r.ok) throw new Error(url.split('?')[0] + ' → ' + r.status);     // 429: OddsHub says too many requests
     return r.json();
   };
   // Names differ between the alert and OddsHub ("Debrecen" / "Debreceni EAC",
@@ -174,6 +174,7 @@
       const qs = queries(req);
       if (!qs.length) return { error: 'Escribe el nombre de un equipo.' };
       const searched = [];
+      let limited = false;                  // OddsHub said 429 (too many requests): no more asking now
       const found = new Map();
       const now = Date.now();
       const ok = (ev) => ev.status !== 'settled' && (!req.sport || !ev.sport || ev.sport.slug === req.sport);
@@ -202,6 +203,7 @@
             for (const ev of arr) if (ev && ev.id && !found.has(ev.id)) found.set(ev.id, ev);
           } catch (e) {
             searched.push({ q, status: st || '(todos)', error: String(e.message || e) });
+            if (/→ 429/.test(String(e.message))) { limited = true; break search; }
           }
           if ([...found.values()].some((ev) => ok(ev) && (fit(ev, req) >= 0.85 || strong(ev, req)))) break search;
         }
@@ -210,6 +212,7 @@
         .sort((x, y) => score(y) - score(x) || Math.abs(Date.parse(x.date) - now) - Math.abs(Date.parse(y.date) - now));
       const others = ranked.slice(0, 6).map((ev) => ({ id: ev.id, home: ev.home, away: ev.away, date: ev.date,
         status: ev.status, league: ev.league && ev.league.name, sport: ev.sport && ev.sport.slug, fit: Math.round(fit(ev, req) * 100) }));
+      if (!ranked.length && limited) return { error: 'OddsHub nos frena: demasiadas peticiones (429).', limited: true, searched };
       if (!ranked.length) {
         // what it did see, for the diagnostic: every match found, with how well it fits
         const seen = [...found.values()].map((ev) => ({ home: ev.home, away: ev.away, date: ev.date, status: ev.status,
@@ -220,7 +223,8 @@
       const out = await odds(ranked[0].id, want, ranked[0]);
       return { ...out, searched, others, fit: others[0].fit };
     } catch (e) {
-      return { error: String(e.message || e) };
+      const msg = String(e.message || e);
+      return { error: msg, limited: /→ 429/.test(msg) };
     }
   };
 })();
