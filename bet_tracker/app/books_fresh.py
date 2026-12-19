@@ -13,8 +13,13 @@ is taken in that same order, so «hasta aquí» is where you stop reading:
   keep, and a bet settles when its match ends.
 
 Pending bets are listed apart: they have to be read again once they settle.
-Bets typed in the chat and OddsHub's own rows don't count: only what was read
-from the casa."""
+Bets typed in the chat and OddsHub's own rows (its CSV) don't count: only what
+was read from the casa.
+
+Each casa also says when its history was copied last (`copied`): any upload of
+its history (the copier, a paste, captures) that read bets of it, even if all of
+them were already saved. Before that was kept: the newest upload that saved a
+bet of it."""
 import json
 import re
 from datetime import datetime
@@ -26,6 +31,7 @@ from .config import now_local
 # How each casa's history is ordered (the user can switch it in the web).
 SETTLED_FIRST = {"betfair", "888sport"}   # 888: its «Asentadas» page
 SETTING = "book_order"
+COPIED = "book_copied"     # {casa: "YYYY-MM-DD HH:MM"}: its history copied last
 # How a casa is written where it is listed ("Paf" is how the bot names it).
 SHOWN = {"paf": "PAF"}
 # Accounts closed (banned): no reminder to read their history unless a bet
@@ -61,6 +67,41 @@ def set_order(user_id, book, mode):
     return mode
 
 
+def copied(user_id, books):
+    """An upload read bets of these casas (names as the bets have them): now."""
+    keys = {(book_name(b) or "").lower() for b in books if b}
+    keys.discard("")
+    if not keys:
+        return
+    from .config import now_str
+    try:
+        o = json.loads(db.setting(user_id, COPIED) or "{}")
+    except ValueError:
+        o = {}
+    for k in keys:
+        o[k] = now_str()
+    db.set_setting(user_id, COPIED, json.dumps(o))
+
+
+def _copied_all(user_id, bets_by_book):
+    """{casa: when its history was copied last}: kept since uploads say so, else the
+    newest upload (batch) with a bet of it."""
+    try:
+        o = json.loads(db.setting(user_id, COPIED) or "{}")
+    except ValueError:
+        o = {}
+    with db.conn() as c:
+        when = {r["id"]: r["created_at"] for r in c.execute(
+            "SELECT id, created_at FROM batches WHERE user_id=? AND source NOT IN ('typed','oddshub')", (user_id,))}
+    for key, bets in bets_by_book.items():
+        if key in o:
+            continue
+        ts = [when[b["batch_id"]] for b in bets if b.get("batch_id") in when]
+        if ts:
+            o[key] = max(ts)
+    return o
+
+
 def _when(s):
     m = re.match(r"(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?", s or "")
     return (m.group(1) + (" " + m.group(2) if m.group(2) else "")) if m else None
@@ -79,7 +120,7 @@ def freshness(user_id):
     casa with bets read from it, the most behind first."""
     rows = db.bets_where(
         user_id, "state IN ('saved','draft') AND (batch_id IS NULL OR batch_id NOT IN "
-                 "(SELECT id FROM batches WHERE user_id=? AND source='typed'))", (user_id,))
+                 "(SELECT id FROM batches WHERE user_id=? AND source IN ('typed','oddshub')))", (user_id,))
     chosen = orders(user_id)
     now = now_local()
     books = {}
@@ -88,6 +129,7 @@ def freshness(user_id):
         if not name:
             continue
         books.setdefault(name.lower(), {"book": name, "bets": []})["bets"].append(b)
+    cp = _copied_all(user_id, {k: g["bets"] for k, g in books.items()})
     out = []
     for key, g in books.items():
         mode = chosen.get(key) or ("settled" if key in SETTLED_FIRST else "placed")
@@ -107,6 +149,9 @@ def freshness(user_id):
         out.append({"book": g["book"], "mode": mode, "last": last, "event": event,
                     "days": _age(last, now) if last else None, "n": len(g["bets"]),
                     "pending": len([b for b in g["bets"] if b.get("status") == "pending"]),
-                    "oldest_pending": pend[0] if pend else None})
-    out.sort(key=lambda x: (x["days"] is None, -(x["days"] or 0), x["book"].lower()))
+                    "oldest_pending": pend[0] if pend else None,
+                    "copied": cp.get(key), "copied_days": _age(cp[key], now) if cp.get(key) else None})
+    # copied longest ago first (never: first of all), then the last bet longest ago
+    out.sort(key=lambda x: (-(x["copied_days"] if x["copied_days"] is not None else 10 ** 6),
+                            x["days"] is None, -(x["days"] or 0), x["book"].lower()))
     return out

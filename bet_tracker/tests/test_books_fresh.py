@@ -110,3 +110,18 @@ def test_closed_casa_hidden_unless_pending(fresh_db):
     # ...unless a bet there is still waiting for its result
     _bet("LeoVegas", "2026-12-11 20:00", status="pending")
     assert _by_book()["LeoVegas"]["pending"] == 1
+
+
+def test_last_copy_of_each_casa(fresh_db, monkeypatch):
+    """When each casa's history was copied last; OddsHub's CSV rows don't count."""
+    import datetime
+    monkeypatch.setattr(books_fresh, "now_local", lambda: datetime.datetime(2026, 12, 16, 12, 0))
+    _bet("Retabet", "2026-12-10 20:00")
+    _bet("Winamax", "2026-12-15 20:00", source="oddshub")              # OddsHub's CSV: not read from the casa
+    b = _by_book()
+    assert set(b) == {"Retabet"}
+    assert b["Retabet"]["copied"]                                       # before: the upload that saved it
+    monkeypatch.setattr("app.config.now_local", lambda: datetime.datetime(2026, 12, 16, 11, 30))
+    books_fresh.copied(UID, ["Retabet ES", "PokerStars", None])
+    b = _by_book()
+    assert b["Retabet"]["copied"] == "2026-12-16 11:30" and b["Retabet"]["copied_days"] == 0

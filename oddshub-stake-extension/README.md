@@ -796,3 +796,17 @@ ya no se queda con los números del momento del clic: se actualiza sola mientras
 - Es la misma apuesta: no se reinicia nada (ni la cuota que escribiste, ni la del boleto) y el
   importe solo se vuelve a copiar si cambia.
 - Los 30 minutos de validez cuentan desde la última actualización.
+
+### 1.86.0 — La tarjeta de la casa sigue la línea del boleto
+
+Si tu casa mueve la línea (por ejemplo, Más de 182,5 pasa a Más de 183,5), la tarjeta la lee **del
+boleto de la casa**, no de OddsHub, y calcula el fair de Pinnacle para esa línea nueva: EV, cuota
+mínima y stake salen de ella. La tarjeta pone «**Línea aquí 183,5** (OddsHub 182,5) · fair …».
+
+- Para eso, «📡 Alertas» manda con la apuesta el fair de Pinnacle de cada línea cercana de ese
+  mercado y lado (±15 puntos en totales y ±8 en hándicaps de baloncesto; ±3 y ±2 en goles), y
+  lo va actualizando en cada lectura.
+- Se lee en el boleto de Retabet, PokerStars, Betfair, Luckia, Winamax, PAF/Speedybet y 888:
+  «Más de 183,5», «Over 183.5», «Lakers -6,5», «(-0.5)»…
+- Solo para apuestas abiertas desde «📡 Alertas» (desde la página de OddsHub no hay datos de
+  Pinnacle para otras líneas).

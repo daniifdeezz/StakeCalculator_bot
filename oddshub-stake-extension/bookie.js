@@ -41,6 +41,7 @@
         odds,
         eventKey: eventId,
         event: link ? (link.title || link.textContent).trim() : '',
+        text: it.textContent.replace(/\s+/g, ' ').trim().slice(0, 200),
         active: !opt.getAttribute('data-st') || /active/i.test(opt.getAttribute('data-st')),
       });
     }
@@ -109,6 +110,7 @@
         odds,
         eventKey: slugOf(link && link.getAttribute('href')),
         event: names.join(' - ') || (link ? link.textContent.trim() : ''),
+        text: (card || del.parentElement || del).textContent.replace(/\s+/g, ' ').trim().slice(0, 200),
         active: !del.disabled,
       });
     }
@@ -456,7 +458,7 @@
       return { mismatch: best.event + ' @ ' + best.odds + ' (OddsHub ' + p.price + ')' };
     }
     if (!best.active) return { suspended: best.event };
-    return { odds: best.odds, event: best.event };
+    return { odds: best.odds, event: best.event, text: best.text || best.event };
   }
 
   // integer: the stake field takes no decimals. decimal: separator to copy.
@@ -522,6 +524,37 @@
   const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
   let plan = { ...PLAN_DEFAULTS };
   const PENDING_MAX_AGE = 30 * 60 * 1000;
+  // The line in your casa's slip ("Más de 183,5", "Lakers -5,5"): when the casa moved it
+  // from OddsHub's, the fair is Pinnacle's for that line (pending.line.fairs, kept live by
+  // «📡 Alertas»). -> { hdp, fair } or null
+  let slipLine = null;      // { ts (pending's), hdp, fair }
+  function lineIn(text, p) {
+    const L = p && p.line;
+    if (!L || !L.fairs || !text) return null;
+    const t = String(text).replace(/\u2212/g, '-');
+    const num = (s) => parseFloat(String(s).replace(/\s/g, '').replace(',', '.'));
+    const quarter = (x) => Number.isFinite(x) && Math.abs(x * 4 - Math.round(x * 4)) < 1e-6;
+    const span = L.kind === 'total' ? (L.goals ? 3 : 15) : (L.goals ? 2 : 8);
+    const cands = [];
+    if (L.kind === 'total') {
+      const word = L.side === 'a' ? '(?:m[aá]s(?:\\s+de)?|over)' : '(?:menos(?:\\s+de)?|under)';
+      const re = new RegExp('(?:^|[^a-záéíóúñ])' + word + '\\s*\\(?\\s*(\\d{1,3}(?:[.,]\\d{1,2})?)(?![.,]?\\d)', 'gi');
+      for (const m of t.matchAll(re)) cands.push(num(m[1]));
+    } else if (L.kind === 'spread') {
+      // the side's own handicap, signed ("(-0.5)", "+5,5"); stored from the home side
+      for (const m of t.matchAll(/(?:^|[\s(])([+-]\s?\d{1,2}(?:[.,]\d{1,2})?)(?=[\s)]|$)/g)) {
+        const v = num(m[1]);
+        cands.push(L.side === 'a' ? v : -v);
+      }
+    }
+    const ok = cands.filter((x) => quarter(x) && Math.abs(x - L.hdp) <= span);
+    if (!ok.length) return null;
+    const hdp = ok.reduce((a, b) => (Math.abs(b - L.hdp) < Math.abs(a - L.hdp) ? b : a));
+    const fair = L.fairs[String(Math.round(hdp * 4) / 4)];
+    return fair > 1 ? { hdp, fair } : null;
+  }
+  // a line as you bet it: totals as they are, a handicap from your side
+  const lineTxt = (L, hdp) => { const v = L.kind === 'spread' && L.side === 'b' ? -hdp : hdp; return (L.kind === 'spread' && v > 0 ? '+' : '') + fmtN(v); };
   // its age: from the click, or from its last live update (the alerts page keeps it fresh)
   const pendingAge = (p) => Date.now() - Math.max(p.ts || 0, p.upd || 0);
   // Odds figure: a short text holding a decimal number ("2,62", "@ 2.62", "Cuota 2,62").
@@ -1183,6 +1216,7 @@
       known = pickSelection(pending, sels, base.ids);
       if (known.none && (bookie.noGeneric || document.querySelector(bookie.slipWidget))) known = { empty: true };
     }
+    if (!known.odds && slipLine) { slipLine = null; if (ov) ov.fairKey = null; }     // no selection read: no line either
     if (known.odds) {
       odds = known.odds;
     } else if (known.leftover) {
@@ -1204,7 +1238,11 @@
       if (window === window.top || document.querySelector('input')) status('buscando', survey(pending.price));
       return;
     }
-    status('leida', 'cuota ' + odds + (known.event ? ' (' + known.event + ')' : ''));
+    const ln = lineIn(known.text, pending);
+    const was = slipLine;
+    slipLine = ln ? { ts: pending.ts, ...ln } : null;
+    if (JSON.stringify(was) !== JSON.stringify(slipLine) && ov) ov.fairKey = null;     // the card's fair and EV again
+    status('leida', 'cuota ' + odds + (ln && ln.hdp !== pending.line.hdp ? ' · línea ' + lineTxt(pending.line, ln.hdp) : '') + (known.event ? ' (' + known.event + ')' : ''));
     slipOdds = odds;
     renderOverlay();
     const s = computeStake(odds);
@@ -1670,7 +1708,8 @@
       ov.el.input.value = '';
     }
     // OddsHub's price and fair: again whenever they change (live from «📡 Alertas»)
-    const fk = p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0);
+    const sl = slipLine && slipLine.ts === p.ts ? slipLine : null;
+    const fk = p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0) + '|' + (sl ? sl.hdp + '/' + sl.fair : '');
     if (fresh || ov.fairKey !== fk) {
       ov.fairKey = fk;
       const ev = p.price > 1 ? p.price / p.fair - 1 : null;
@@ -1679,6 +1718,13 @@
       const b = document.createElement('b'); b.textContent = p.price ? fmtN(p.price) : '—';
       ov.el.ref.append(b, ' · fair ' + fmtN(p.fair) + (ev != null ? ' · EV ' + (ev >= 0 ? '+' : '') + fmtN(ev * 100, 1) + '%' : ''));
       if (p.upd) ov.el.ref.append(p.gone ? ' · ⚠️ ya no está en OddsHub' : ' · 🔄 en directo');
+      if (sl && p.line && Math.abs(sl.hdp - p.line.hdp) > 1e-9) {
+        // the casa moved the line: what its slip says, with Pinnacle's fair for it
+        const d = document.createElement('div');
+        const lb = document.createElement('b'); lb.textContent = 'Línea aquí ' + lineTxt(p.line, sl.hdp);
+        d.append(lb, ' (OddsHub ' + lineTxt(p.line, p.line.hdp) + ') · fair ' + fmtN(sl.fair));
+        ov.el.ref.append(d);
+      }
       const hr = houseRule(p);
       ov.el.rule.textContent = '';
       if (hr) {
@@ -1934,7 +1980,12 @@
     ruleCache = { key, r: r.notes.length ? r : null };
     return ruleCache.r;
   }
-  const fairFor = (p) => { const r = houseRule(p); return (r && r.fair) || p.fair; };
+  const fairFor = (p) => {
+    // the line in the slip (read from your casa), with Pinnacle's fair for it
+    if (p === pending && slipLine && slipLine.ts === p.ts) return slipLine.fair;
+    const r = houseRule(p);
+    return (r && r.fair) || p.fair;
+  };
 
   let cardsFoundTs = 0, cardsScrolledFor = null, cardsFrame = null, cardsEls = null, cardsCopiedFor = null;
   function copyCardsWord(btn) {

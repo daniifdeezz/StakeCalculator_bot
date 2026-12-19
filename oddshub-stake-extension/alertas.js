@@ -132,18 +132,43 @@ function pump() {
 setInterval(pump, 400);
 
 // ---- the bet you opened from a card: its price and fair to the casa's card (bookie.js), live
+// Pinnacle's fair of each line near the bet's (that market and side), for the casa's card:
+// it reads the line in your casa's slip and, if the casa moved it, takes that line's fair
+const GOALS = /^(?:football|soccer|ice-hockey|hockey)$/;
+function fairsFor(c, b) {
+  try {
+    const markets = lineMarkets(c.r);
+    const ctx = ctxOf(c.r, markets);
+    const mk = markets.find(([n]) => n === b.market);
+    const kind = EVM.kindOf(b.market);
+    if (!mk || !kind) return null;
+    const m = modelOf(b.market, kind, mk[1], ctx);
+    const goals = GOALS.test(ctx.sport || '');
+    const span = goals ? 3 : 15, step = goals ? 0.25 : 0.5;
+    const fairs = {};
+    for (let h = b.hdp - span; h <= b.hdp + span + 1e-9; h += step) {
+      const k = Math.round(h * 4) / 4;
+      const pr = EVM.prob(m, b.side, k);
+      if (pr && pr.win > 0) fairs[String(k)] = Math.round((1 - (pr.push || 0)) / pr.win * 1000) / 1000;
+    }
+    return { kind, side: b.side, hdp: b.hdp, goals, fairs };
+  } catch (e) { return null; }
+}
 function pushBet(c) {
   const b = c.bet;
   if (!b) return;
   const r = (c.rows || []).find((x) => x.book === b.book && x.market === b.market && x.hdp === b.hdp && x.side === b.side);
   const fair = r && r.win > 0 ? Math.round((1 - (r.push || 0)) / r.win * 1000) / 1000 : null;
-  const sig = r ? fair + '|' + r.odds : 'gone';
+  const line = fairsFor(c, b);
+  const sig = JSON.stringify([r ? r.odds : 'gone', fair, line && line.fairs]);
   if (sig === b.sig) return;
   b.sig = sig;
   chrome.storage.local.get({ pendingBet: null }, (o) => {
     const p = o.pendingBet;
     if (!p || p.ts !== b.ts) { c.bet = null; return; }          // another bet opened since
-    chrome.storage.local.set({ pendingBet: r ? { ...p, fair, price: r.odds, upd: Date.now(), gone: false } : { ...p, gone: true, upd: Date.now() } });
+    const keep = line || p.line;
+    chrome.storage.local.set({ pendingBet: r ? { ...p, fair, price: r.odds, line: keep, upd: Date.now(), gone: false }
+      : { ...p, line: keep, gone: true, upd: Date.now() } });
   });
 }
 
@@ -244,9 +269,11 @@ function onGo(e) {
   if (terms && terms.length) navigator.clipboard.writeText(terms[0]).catch(() => {});
   const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
   // kept: its price and fair go on to the casa's card as this card is read again
-  c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts, sig: f3 + '|' + r.odds };
+  c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts };
+  const line = fairsFor(c, c.bet);
+  c.bet.sig = JSON.stringify([r.odds, f3, line && line.fairs]);
   chrome.storage.local.set({ pendingBet: { bookie, fair: f3, price: r.odds, eventId: evId,
-    href: a.href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betName(c, r), searchTerms: terms, ts } });
+    href: a.href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betName(c, r), searchTerms: terms, ts, line } });
 }
 
 // ---- drawing: big and short — the match, what to bet, and each casa with value as a row to bet

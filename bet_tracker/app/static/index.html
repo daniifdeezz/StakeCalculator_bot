@@ -708,7 +708,7 @@ input[type=date] { background: var(--surface); border: 1px solid var(--border); 
     <h2>Subir apuestas</h2>
     <div class="card" id="fresh-card" style="margin-bottom:16px" hidden>
       <div class="row" style="margin-bottom:4px"><b>Hasta dónde has leído cada casa</b></div>
-      <p class="muted small" style="margin:0 0 10px">La última apuesta que tienes de cada casa, en el orden de su historial: lee desde ahí hacia delante. Toca «realización / finalización» si la casa las ordena de la otra forma.</p>
+      <p class="muted small" style="margin:0 0 10px">Cuándo copiaste por última vez el historial de cada casa, y su última apuesta (en el orden de su historial: lee desde ahí hacia delante). Las de OddsHub no cuentan. Toca «realización / finalización» si la casa las ordena de la otra forma.</p>
       <div class="fresh" id="fresh"></div>
     </div>
     <div class="card" id="oh-card" style="margin-bottom:16px">
@@ -759,7 +759,7 @@ input[type=date] { background: var(--surface); border: 1px solid var(--border); 
   <!-- POR GUARDAR -->
   <section id="tab-import">
     <h2>Por guardar <span class="muted" id="draft-count"></span></h2>
-    <div class="freshstrip" id="fresh-strip" aria-label="Última apuesta leída de cada casa"></div>
+    <div class="freshstrip" id="fresh-strip" aria-label="Cuándo copiaste por última vez cada casa"></div>
     <div class="views" id="draft-views" role="group" aria-label="Vistas"></div>
     <div class="row" style="margin-bottom:8px">
       <select id="dv-sport" aria-label="Deporte"><option value="">Todos los deportes</option></select>
@@ -1424,16 +1424,17 @@ function renderFresh(books) {
     // bets still open in the tracker: read them again once they settle (the oldest one is how far back)
     const pend = b.pending ? (b.pending === 1 ? "1 apuesta sin resolver aquí" : `${b.pending} apuestas sin resolver aquí`)
       + (b.oldest_pending ? ` (${b.pending === 1 ? "hecha" : "la más antigua"} el ${esc(shortDate(b.oldest_pending))}): vuelve a leerla${b.pending === 1 ? "" : "s"} cuando acabe${b.pending === 1 ? "" : "n"}` : "") : "";
-    return `<div class="fb ${freshTone(b.days)}" title="${esc(b.event || "")}">
+    return `<div class="fb ${freshTone(b.copied_days)}" title="${esc(b.event || "")}">
       <b>${esc(b.book)}</b>
-      <div class="fd">${b.last ? esc(shortDate(b.last)) : "—"}</div>
-      <div class="fx">${esc(freshAgo(b.days))} · por <button class="fm" data-book="${esc(b.book)}" data-mode="${b.mode === "placed" ? "settled" : "placed"}" title="Cambiar a ${b.mode === "placed" ? "finalización" : "realización"}">${FRESH_MODE[b.mode]}</button></div>
+      <div class="fd">${b.copied ? "Copiado " + esc(shortDate(b.copied)) : "Sin copiar"}</div>
+      ${b.copied ? `<div class="fx">${esc(freshAgo(b.copied_days))}</div>` : ""}
+      <div class="fx">Última apuesta ${b.last ? esc(shortDate(b.last)) : "—"} · por <button class="fm" data-book="${esc(b.book)}" data-mode="${b.mode === "placed" ? "settled" : "placed"}" title="Cambiar a ${b.mode === "placed" ? "finalización" : "realización"}">${FRESH_MODE[b.mode]}</button></div>
       ${b.event ? `<div class="fx">${esc(b.event)}</div>` : ""}
       ${pend ? `<div class="fp">${pend}</div>` : ""}
     </div>`;
   }).join("");
   $("#fresh-strip").innerHTML = books.map(b =>
-    `<button class="fpill ${freshTone(b.days)}" title="${esc(b.book)}: última apuesta ${esc(shortDate(b.last) || "—")} (${esc(freshAgo(b.days))}, por ${FRESH_MODE[b.mode]})${b.pending ? " · " + pl(b.pending, "apuesta sin resolver", "apuestas sin resolver") + " aquí" : ""}">${esc(b.book)} <span>${b.last ? esc(shortDate(b.last).split(",")[0]) : "—"}</span></button>`).join("");
+    `<button class="fpill ${freshTone(b.copied_days)}" title="${esc(b.book)}: copiado ${esc(shortDate(b.copied) || "nunca")}${b.copied ? " (" + esc(freshAgo(b.copied_days)) + ")" : ""} · última apuesta ${esc(shortDate(b.last) || "—")} (por ${FRESH_MODE[b.mode]})${b.pending ? " · " + pl(b.pending, "apuesta sin resolver", "apuestas sin resolver") + " aquí" : ""}">${esc(b.book)} <span>${b.copied ? esc(shortDate(b.copied).split(",")[0]) : "—"}</span></button>`).join("");
 }
 async function loadFresh() {
   try { renderFresh((await getJSON("/api/books/fresh")).books); } catch (e) { /* shown on the next visit */ }

@@ -198,6 +198,11 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
                 r["_book"] = book
         raw += got
         failed += f
+    # «hasta dónde has leído cada casa»: when each casa's history was copied last
+    if source != TYPED and raw:
+        from . import books_fresh
+        books_fresh.copied(user_id, [r.get("_book") or canonical_book(r.get("bookmaker")) or book_from_ticket(r.get("ticket_id"))
+                                     for r in raw])
     # what was read is stored as one change, which can be undone (the slow
     # reading above doesn't hold back the user's other changes)
     async with undo.action(user_id, "web" if source == "web" else "bot"):
