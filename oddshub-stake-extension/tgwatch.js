@@ -5,6 +5,8 @@
 //
 // How: when a channel gets a message, Telegram moves it to the top of the
 // chat list with the message's text under its name. Only that is read:
+// - only with your alerts folder («Drops», ⚙️ Configuración → Bot) selected,
+//   and only the chats of that folder's list;
 // - only channels and groups (never private chats: people, bots, yours);
 // - only a text shaped like a line alert ("Pinnacle (…)", "from X to Y"), or
 //   starting with a sport emoji (the list cuts messages at ~80 characters);
@@ -21,6 +23,8 @@
   const looks = (t) => ALERT.test(t) || SPORT.test(t);
   const ITEMS = '.ListItem.Chat, .chatlist-chat';
   let on = false;
+  let folder = 'Drops';
+  let wasIn = false;              // the folder was selected at the last look
   let since = 0;
   const seen = new Map();          // chat -> the text last seen under its name
 
@@ -70,9 +74,28 @@
   // them, at a place that moves when a number gets longer: compare up to near the cut
   const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return n >= 15 && a.slice(0, n) === b.slice(0, n); };
 
+  // the folder selected above the chat list (its name without the unread count)
+  const fold = (s) => String(s).toLowerCase().replace(/[\d\s]+$/, '').replace(/\s+/g, ' ').trim();
+  const activeFolder = () => {
+    const tab = document.querySelector('.Tab.Tab--active, .Tab--active, .menu-horizontal-div-item.active');
+    return tab ? fold(textOf(tab)) : null;
+  };
+  // shown, not a list left behind by a folder you moved away from
+  const shown = (el) => {
+    for (let s = el.closest('.Transition_slide'); s; s = s.parentElement && s.parentElement.closest('.Transition_slide')) {
+      if (!s.classList.contains('Transition_slide-active')) return false;
+    }
+    return true;
+  };
+
   function scan(first) {
     if (!on) return;
+    const inFolder = activeFolder() === fold(folder);
+    const back = inFolder && !wasIn;   // back to the folder: what changed meanwhile only if just now
+    wasIn = inFolder;
+    if (!inFolder) return;
     for (const item of document.querySelectorAll(ITEMS)) {
+      if (!shown(item)) continue;
       if (item.classList.contains('private') || item.classList.contains('chat-item-archive')) continue;
       const a = item.matches('a') ? item : item.querySelector('a[href^="#"]');
       const key = (a && a.getAttribute('href')) || item.getAttribute('data-peer-id') || '';
@@ -92,7 +115,7 @@
         }
         continue;
       }
-      if (old === undefined && !recent(item)) continue;     // just scrolled into view: an old message
+      if ((old === undefined || back) && !recent(item)) continue;     // just scrolled into view: an old message
       const titleEl = item.querySelector('.fullName, .peer-title');
       const title = titleEl ? textOf(titleEl) : '';
       const full = fullText(title, text) || text;
@@ -115,6 +138,10 @@
     }
     if (!on && was) obs.disconnect();
   };
-  chrome.storage.local.get({ tgWatch: false }, (o) => set(o.tgWatch));
-  chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.tgWatch) set(ch.tgWatch.newValue); });
+  chrome.storage.local.get({ tgWatch: false, tgFolder: 'Drops' }, (o) => { folder = o.tgFolder || 'Drops'; set(o.tgWatch); });
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area !== 'local') return;
+    if (ch.tgFolder) { folder = ch.tgFolder.newValue || 'Drops'; wasIn = false; }
+    if (ch.tgWatch) set(ch.tgWatch.newValue);
+  });
 })();

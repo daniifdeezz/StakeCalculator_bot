@@ -656,6 +656,10 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
   «Pinnacle (…)» se quedaba fuera: ahora vale cualquier mensaje nuevo de un
   canal que empiece por emoji de deporte y tenga partido (`vs` o marcador).
   Si ese canal es el que tienes abierto, se coge el texto entero de ahí.
+- (1.80.4) **Solo la carpeta «Drops»**: lee únicamente con esa carpeta
+  seleccionada en Telegram Web y solo los chats de su lista (con «All» u otra
+  carpeta seleccionada no lee nada). El nombre se cambia en ⚙️ Configuración →
+  Bot. El diagnóstico de Telegram dice qué carpeta ve seleccionada.
 - Fútbol y hockey con otra línea que la de Pinnacle: goles que faltan como
   Poisson ajustada a los totales de Pinnacle, hándicap como Skellam;
   líneas asiáticas (.25/.75) mitad y mitad (medio ganado / medio devuelto).

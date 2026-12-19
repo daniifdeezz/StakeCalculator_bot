@@ -100,7 +100,10 @@
     const boxes = [...middle.querySelectorAll('.Message, .message-list-item, .bubble[data-mid], [data-message-id]')]
       .filter((b) => !b.parentElement.closest('.Message, .bubble[data-mid], [data-message-id]'));
     const alerts = boxes.filter((b) => ALERT.test(textOf(b))).slice(-6);
-    const out = ['Chat abierto: ' + (title ? clean(title.textContent.trim()).slice(0, 60) : '?'),
+    // the folder selected (only its name: what «Leer alertas» checks)
+    const tab = document.querySelector('.Tab.Tab--active, .Tab--active, .menu-horizontal-div-item.active');
+    const out = ['Carpeta seleccionada: ' + (tab ? clean(textOf(tab)).replace(/[\d\s]+$/, '').trim().slice(0, 40) : 'no la encuentro'),
+      'Chat abierto: ' + (title ? clean(title.textContent.trim()).slice(0, 60) : '?'),
       'Mensajes en pantalla: ' + boxes.length + ' · con forma de alerta: ' + alerts.length, ''];
     alerts.forEach((b, k) => {
       const txt = b.querySelector('.text-content, .message, .translatable-message') || b;

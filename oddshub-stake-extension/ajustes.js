@@ -191,5 +191,13 @@ $('botTest').addEventListener('click', async () => {
   }
 });
 
+// Telegram: the folder with the alert channels (the only one read)
+chrome.storage.local.get({ tgFolder: 'Drops' }, (o) => { $('tgFolder').value = o.tgFolder; });
+$('tgFolder').addEventListener('change', () => {
+  const v = $('tgFolder').value.trim() || 'Drops';
+  $('tgFolder').value = v;
+  chrome.storage.local.set({ tgFolder: v }, () => toast('Guardado'));
+});
+
 // Jump to a section from the popup (ajustes.html#casas).
 if (location.hash) setTimeout(() => { const el = document.querySelector(location.hash); if (el) el.scrollIntoView(); }, 50);
