@@ -18,6 +18,7 @@ import hashlib
 import html
 import json
 import logging
+import re
 import time
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -62,6 +63,14 @@ def _side_of_alert(alert_text):
     """(market words, side a|b) the alert is about, from edge.alert; (None, None)."""
     a = edge.alert(alert_text or "") if alert_text else None
     if not a:
+        # cut by Telegram's chat list before the Pinnacle line: the market is still there
+        t = alert_text or ""
+        m = re.search(r"total\s+(over|under)\b", t, re.I)
+        if m:
+            return "totals", "a" if m.group(1).lower() == "over" else "b"
+        m = re.search(r"handicap\s*([12])\b|\b(home|away)\s+(?:spread|h[aá]ndicap)", t, re.I)
+        if m:
+            return "spread", "a" if (m.group(1) == "1" or (m.group(2) or "").lower() == "home") else "b"
         return None, None
     if a.get("team"):
         return "team total " + a["team"], "a" if a["side"] == "over" else "b"

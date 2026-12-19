@@ -147,3 +147,10 @@ def test_alert_gone_red(fresh_db):
             "rows": [], "live": True}
     asyncio.run(live_alerts.update(bot, UID, body))
     assert bot.sent[0].startswith("📡🔴 <b>Alerta</b>") and "⏹ Parado" not in bot.sent[0]
+
+
+def test_market_of_a_cut_alert():
+    """Telegram's chat list cut it before «Pinnacle (…)»: the market still comes from it."""
+    cut = "Divergence LIVE Soft\n🟢🏀 NCAAB ⏱ 1 - 08:26 Temple 16:16 Wright State Total Over (140.5) Bet3…"
+    assert live_alerts._side_of_alert(cut) == ("totals", "a")
+    assert live_alerts._side_of_alert("🟢🏀 Germany Pro A ⏱ 2 - 05:00 Artland Dragons 15:26 Crailsheim Merlins Handicap 2 (+16.5) B…") == ("spread", "b")

@@ -6,7 +6,9 @@
 // How: when a channel gets a message, Telegram moves it to the top of the
 // chat list with the message's text under its name. Only that is read:
 // - only channels and groups (never private chats: people, bots, yours);
-// - only a text shaped like a line alert ("Pinnacle (…)", "from X to Y");
+// - only a text shaped like a line alert ("Pinnacle (…)", "from X to Y"), or
+//   starting with a sport emoji (the list cuts messages at ~80 characters);
+// - when that channel is the one open, its full text from the open chat;
 // - only new ones (what is there when you switch it on is left alone).
 // Nothing else is read, kept or sent. Never clicks or writes in Telegram.
 (() => {
@@ -14,6 +16,9 @@
   if (window.__oscTgWatch) return;
   window.__oscTgWatch = true;
   const ALERT = /pinnacle\s*\(|from\s+[-+]?\d+(?:[.,]\d+)?\s+to\s+[-+]?\d/i;
+  // the list shows only the start of a message: "🟢🏀 NCAAB ⏱ 1 - 08:26 Temple 16:16 Wrig…"
+  const SPORT = /^[🔴🟢🟡]?\s*[🏀⚽🎾🏒🏈🤾🏐]/u;
+  const looks = (t) => ALERT.test(t) || SPORT.test(t);
   const ITEMS = '.ListItem.Chat, .chatlist-chat';
   let on = false;
   let since = 0;
@@ -25,7 +30,8 @@
     const walk = (n) => {
       if (n.nodeType === 3) { t += n.nodeValue; return; }
       if (n.nodeType !== 1) return;
-      if (n.matches('[data-entity-type="MessageEntitySpoiler"], .spoiler, tg-spoiler')) return;
+      // spoilers; and in the open chat the time, views, «edited» and reactions
+      if (n.matches('[data-entity-type="MessageEntitySpoiler"], .spoiler, tg-spoiler, .MessageMeta, .Reactions, .message-reactions, .time, .views')) return;
       if (n.tagName === 'IMG') { t += n.alt || ''; return; }
       if (n.tagName === 'BR') t += '\n';
       for (const c of n.childNodes) walk(c);
@@ -46,7 +52,23 @@
   // an alert without what changes while it's edited: the same as buscar.js's
   const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
     .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
-    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim();
+    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim().replace(/\s*(?:…|\.\.\.)$/, '');
+
+  // the channel open in the middle: the whole message whose start the list shows
+  const flat = (t) => t.replace(/[\uFE0F]/g, '').replace(/\s+/g, ' ').trim();
+  function fullText(title, preview) {
+    const mid = document.querySelector('#MiddleColumn, .MiddleColumn');
+    const head = mid && mid.querySelector('.ChatInfo .fullName, .MiddleHeader .title');
+    if (!head || !title || flat(textOf(head)) !== flat(title)) return null;
+    const start = flat(preview).replace(/\s*(?:…|\.\.\.)$/, '').slice(0, 40);
+    const msgs = [...mid.querySelectorAll('.Message .text-content')].reverse();
+    for (const m of msgs.slice(0, 15)) { const t = textOf(m); if (flat(t).startsWith(start)) return t; }
+    return null;
+  }
+
+  // the same alert: equal but for what changes while it's edited; the list cuts
+  // them, at a place that moves when a number gets longer: compare up to near the cut
+  const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return n >= 15 && a.slice(0, n) === b.slice(0, n); };
 
   function scan(first) {
     if (!on) return;
@@ -61,9 +83,9 @@
       const text = textOf(prev);
       const old = seen.get(key);
       seen.set(key, text);
-      if (first || text === old || !ALERT.test(text)) continue;
+      if (first || text === old || !looks(text)) continue;
       // the same alert edited (its clock, «for 2m», the red dot): not a new one
-      if (old !== undefined && coreOf(old) === coreOf(text)) {
+      if (old !== undefined && sameAlert(coreOf(old), coreOf(text))) {
         if (/🔴/u.test(text) && !/🔴/u.test(old)) {
           const t = item.querySelector('.fullName, .peer-title');     // as sent with tgAlert: its channel first
           chrome.runtime.sendMessage({ type: 'tgGone', core: coreOf((t ? textOf(t) + '\n' : '') + text) });
@@ -73,7 +95,9 @@
       if (old === undefined && !recent(item)) continue;     // just scrolled into view: an old message
       const titleEl = item.querySelector('.fullName, .peer-title');
       const title = titleEl ? textOf(titleEl) : '';
-      chrome.runtime.sendMessage({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + text });
+      const full = fullText(title, text) || text;
+      if (!ALERT.test(full) && !/\bvs\.?\s|\d{1,3}:\d{1,3}/.test(full)) continue;     // a sport emoji but no match in it
+      chrome.runtime.sendMessage({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + full });
     }
   }
 

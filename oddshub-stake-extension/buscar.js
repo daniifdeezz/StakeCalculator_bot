@@ -44,8 +44,8 @@ const SPORTS = [[/🏀/, 'basketball'], [/⚽/, 'football'], [/🎾/, 'tennis'],
 function parseAlert(text) {
   const out = { sport: null, home: null, away: null, words: [], what: null, live: null };
   for (const [re, slug] of SPORTS) if (re.test(text)) { out.sport = slug; break; }
-  // the chat list may give it on one line: split it again where its parts start
-  if (!/\n/.test(text.trim())) {
+  // the chat list gives it on one line (after the channel's name): split it again where its parts start
+  {
     text = text.replace(/\s+(?=(?:[🔴🟢]?[🏀⚽🎾🏒🏈🤾🏐]|⏱|⏰|Total\s|Home\s|Away\s|Handicap\s|Team\s+total|Pinnacle\s*\(|Δ|starts\s+in|about\s+to\s+start))/gi, '\n');
   }
   const rows = text.split(/\n/).map((r) => r.trim()).filter(Boolean);
@@ -65,6 +65,10 @@ function parseAlert(text) {
   const mv = text.match(/((?:home|away|total)\s+(?:spread|total|h[aá]ndicap)?\s*(?:over|under)?)\s*from\s+([-+]?\d+(?:[.,]\d+)?)\s+to\s+([-+]?\d+(?:[.,]\d+)?)/i)
     || text.match(/((?:total\s+)?(?:over|under)|handicap\s*[12]|home|away)[^\n(]*\(([-+]?\d+(?:[.,]\d+)?)\)[^\n]*\n\s*pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)/i);
   if (mv) out.what = mv[1].trim() + ': ' + mv[2] + ' → ' + (/pinnacle/i.test(mv[0]) ? 'Pinnacle ' : '') + mv[3];
+  else {   // cut by the chat list before «Pinnacle (…)»
+    const c = text.match(/(total\s+(?:over|under)|handicap\s*[12])\s*\(([-+]?\d+(?:[.,]\d+)?)\)/i);
+    if (c) out.what = c[1] + ': ' + c[2];
+  }
   // live: the clock, or a score that isn't 0:0; "starts in" (with its red dot) or Bet365's "0:0" before kickoff: not
   if (out.home) {
     const before = /starts\s+in|about\s+to\s+start|prelive|prematch/i.test(text);
@@ -264,7 +268,7 @@ const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit',
 // an alert without what changes while it's edited (red dot, clock, score, «for 2m»): the same alert
 const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
     .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
-    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim();
+    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim().replace(/\s*(?:…|\.\.\.)$/, '');
 const hash = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
 
 function follow() {
@@ -341,7 +345,10 @@ async function toBot() {
 // Telegram turned the alert red (tgwatch → background): Bet365 lost the difference, which the
 // channel compares; your casas may still have it, so it keeps following and the bot says so
 if (chrome.runtime.onMessage) chrome.runtime.onMessage.addListener((msg) => {
-  if (!msg || msg.type !== 'tgGone' || !following || !following.alert || coreOf(following.alert) !== msg.core) return;
+  if (!msg || msg.type !== 'tgGone' || !following || !following.alert) return;
+  // the chat list cuts long messages: one may be the start of the other
+  const a = coreOf(following.alert), b = String(msg.core || ''), n = Math.min(a.length, b.length) - 6;
+  if (n < 15 || a.slice(0, n) !== b.slice(0, n)) return;
   following.gone = true;
   if (last && !busy) search('', last.event.id);
 });

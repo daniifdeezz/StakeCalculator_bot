@@ -652,6 +652,10 @@ chat abierto (sin la lista de chats, sin spoilers ni códigos).
   y las filas de tus casas siguen con su EV.
 - Una alerta editada (reloj, marcador, «for 2m», el color) no es una nueva:
   no abre otra pestaña.
+- (1.80.3) La lista de chats corta los mensajes (~80 caracteres) y la línea
+  «Pinnacle (…)» se quedaba fuera: ahora vale cualquier mensaje nuevo de un
+  canal que empiece por emoji de deporte y tenga partido (`vs` o marcador).
+  Si ese canal es el que tienes abierto, se coge el texto entero de ahí.
 - Fútbol y hockey con otra línea que la de Pinnacle: goles que faltan como
   Poisson ajustada a los totales de Pinnacle, hándicap como Skellam;
   líneas asiáticas (.25/.75) mitad y mitad (medio ganado / medio devuelto).

@@ -87,6 +87,7 @@
         if (n.nodeType === 3) { t += n.nodeValue; return; }
         if (n.nodeType !== 1) return;
         if (n.matches('[data-entity-type="MessageEntitySpoiler"], .spoiler, tg-spoiler')) { t += '[oculto]'; return; }
+        if (n.matches('.MessageMeta, .Reactions, .message-reactions')) return;      // time, views, «edited»
         if (n.tagName === 'IMG') { t += n.alt || ''; return; }
         if (n.tagName === 'BR') { t += '\n'; return; }
         for (const c of n.childNodes) walk(c);

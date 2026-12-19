@@ -265,9 +265,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 // itself when done. At most 8 at a time; the same alert only once.
 const MAX_AUTO = 8;
 // an alert without what changes while it's edited: the same as buscar.js's
+// the same alert: equal but for what changes while it's edited; the list cuts
+// them, at a place that moves when a number gets longer: compare up to near the cut
+const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return n >= 15 && a.slice(0, n) === b.slice(0, n); };
 const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
     .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
-    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim();
+    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim().replace(/\s*(?:…|\.\.\.)$/, '');
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.type === 'tgGone' && sender.tab && /^https:\/\/web\.telegram\.org\//.test(sender.tab.url || '')) {
     chrome.runtime.sendMessage({ type: 'tgGone', core: String(msg.core || '') }).catch(() => {});   // to the buscar tabs
@@ -281,7 +284,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     const s = await chrome.storage.session.get({ tgSeen: {}, tgTabs: [] });
     for (const [k, at] of Object.entries(s.tgSeen)) if (now - at > 30 * 60e3) delete s.tgSeen[k];
     const k = coreOf(msg.text).slice(0, 400);   // an edit of the alert (clock, «for 2m») isn't a new one
-    if (s.tgSeen[k]) return;
+    if (Object.keys(s.tgSeen).some((x) => sameAlert(x, k))) return;
     s.tgSeen[k] = now;
     const alive = [];
     for (const id of s.tgTabs) { try { await chrome.tabs.get(id); alive.push(id); } catch (e) { /* closed */ } }
