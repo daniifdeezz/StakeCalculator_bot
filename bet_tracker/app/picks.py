@@ -775,10 +775,12 @@ def _one_team_near(b, p, bt):
     if not others:
         return 0
     # the other team a word alike but not the same ('Real Madrid' / 'Real Sociedad'):
-    # another club, not another name of the same one
+    # another club, not another name of the same one; unless the word is its own
+    # (a town, not 'Real'): 'Geneve Elite Basket' / 'Ravens de Geneve', a club a day
     o, q = others[0]
-    if any(_token_match(x, y) for x in team_key(o)[1] for y in team_key(q)[1]):
-        return 0
+    shared = [x for x in team_key(o)[1] for y in team_key(q)[1] if _token_match(x, y)]
+    if shared:
+        return 1 if any(len(x) >= 4 and x not in COMMON for x in shared) else 0
     return 0.5
 
 
@@ -795,10 +797,24 @@ def candidates(b, picks):
         if not fx:
             continue
         mf = market_fit(b, p)
+        if mf is None and _same_numbers(b, p):
+            mf = 1                               # the line and odds you wrote for it: the slip read its market oddly
         pt = _parse(p["posted_at"])[0]
         out.append((fx * 2 + (OTHER_MARKET if mf is None else mf), -abs((bt - pt).total_seconds()), p))
     out.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return out
+
+
+def _same_numbers(b, p):
+    """The bet has the pick's line and odds exactly ("Under 167.5@1.71" forwarded
+    with the alert), the same way (más / menos, the sign)."""
+    po, bo, pl, bl = p.get("odds"), b.get("odds"), pick_line(p), b.get("line")
+    if None in (po, bo, pl, bl) or abs(po - bo) > 0.005 or abs(abs(pl) - abs(bl)) > 0.01:
+        return False
+    pd, bd = _direction(_pick_text(p)), _direction(b.get("selection")) or _direction(_bet_text(b))
+    if pd and bd and pd != bd:
+        return False
+    return not (pd is None and bd is None and pl * bl < 0)
 
 
 def name_doubts(b, picks):
@@ -1157,6 +1173,7 @@ def parse_edit(text):
             odds = _f(last)
             cut = t.rfind(last)
             t = (t[:cut] + t[cut + len(last):]).strip()
+    t = re.sub(r"\s+\d{1,3}:\d{1,3}$", "", t)        # the score when you took it: "Home -1.5@1.80 21:26"
     line = line_in(t) if {"total", "handicap"} & set(families(t)) else None
     return t.strip(" -·@,") or None, line, odds
 

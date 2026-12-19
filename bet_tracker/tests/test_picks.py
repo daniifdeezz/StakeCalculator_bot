@@ -1477,3 +1477,45 @@ def test_edit_pick_sign_apart_is_the_line(fresh_db):
               selection="Emlak Konut SK Women (+18.5)", team_side="away", line=18.5, home_handicap=-18.5,
               placed_at="2026-12-06 14:38", odds=1.91)
     assert sugg(b)["pick_id"] == pid
+
+
+GENEVE = {"home": "Baden 54 (W)", "away": "Geneve Elite Basket (W)", "sport": "Basketball"}
+
+
+def test_forwarded_alert_with_what_you_took_finds_the_other_name(fresh_db):
+    """'Geneve Elite Basket (W)' in the alert, 'Ravens de Geneve Women' in the slip:
+    the same home team and a word of its own in common, the same day."""
+    pid = pick("BetAlert", "Pinnacle 🏀 Late Prematch Hard", "2026-12-19 14:55", GENEVE,
+               text="🏀 Switzerland SB League Women\nBaden 54 (W) vs Geneve Elite Basket (W)\n"
+                    "Away spread from +11.00 to +6.00\nstarts in 6m")
+    picks.edit(UID, pid, "Away +10.5@1.83")
+    b = draft(event="Baden Basket 54 Women vs Ravens de Geneve Women", home="Baden Basket 54 Women",
+              away="Ravens de Geneve Women", sport="Basketball", market_type="SPREAD", market_raw="Hándicap",
+              selection="Ravens de Geneve Women +10.5", line=10.5, odds=1.83, placed_at="2026-12-19 14:54")
+    s = sugg(b)
+    assert s and s["pick_id"] == pid and s["sure"]
+    # 'Real Madrid' / 'Real Sociedad': a word many clubs share is not the same club
+    pick("Gamester", "GAMESTER🦈", "2026-12-19 14:00", {"home": "Getafe", "away": "Real Madrid", "sport": "Football",
+                                                        "market": "Getafe +1.5", "line": 1.5, "odds": 1.8})
+    b2 = draft(event="Getafe vs Real Sociedad", home="Getafe", away="Real Sociedad", sport="Football",
+               market_type="SPREAD", selection="Getafe +1.5", line=1.5, odds=1.8, placed_at="2026-12-19 14:10")
+    assert not sugg(b2)
+
+
+def test_the_line_and_odds_you_wrote_are_the_pick(fresh_db):
+    """The comment forwarded with the alert ("Under 167.5@1.71") has the bet's
+    line and odds: the pick's, even if the slip's market reads oddly."""
+    pid = pick("BetAlert", "Divergence LIVE Soft", "2026-12-18 18:48",
+               {"home": "Anadolu Efes", "away": "Milano", "sport": "Basketball"},
+               text="🔴🏀 Euroleague\n⏱ 1 - 00:00 Anadolu Efes 18:23 Milano\nTotal Under (168.5) Bet365\n"
+                    "Pinnacle (164.0)\nΔ 4.5 for 28s")
+    picks.edit(UID, pid, "Under 167.5@1.71")
+    b = draft(event="Anadolu Efes vs Milano", home="Anadolu Efes", away="Milano", sport="Basketball",
+              market_type="TOTAL", market_raw="Hándicap y totales", selection="Menos de 167.5", team_side="under",
+              line=167.5, odds=1.71, placed_at="2026-12-18 18:49")
+    s = sugg(b)
+    assert s and s["pick_id"] == pid and s["sure"] and not s["other_market"]
+    # más, not menos: still another market
+    b2 = draft(**dict(b, selection="Más de 167.5", team_side="over"))
+    assert sugg(b2)["other_market"]
+    assert picks.parse_edit("Home -1.5@1.80 21:26") == ("Home -1.5", -1.5, 1.8)
