@@ -770,3 +770,9 @@ con muchas alertas abiertas a la vez, cada una un poco menos a menudo.
   casas o se quedaron sin valor, una línea cada una.
 - Fuera «Solo con valor» y los textos de pie («encontrada en», «leída», «sigo hasta»…). Del bot
   solo se ve algo si falla (🤖❌).
+
+### 1.84.1 — Retabet en «📡 Alertas»
+
+«Apostar» de Retabet: el enlace del partido de OddsHub (`apuestas.retabet.es/…`) se abre en
+`madrid.retabet.es/…`, la misma ruta; sin enlace del partido, la portada `madrid.retabet.es/`
+(antes `/apuestas`) con el nombre del equipo copiado para el buscador.

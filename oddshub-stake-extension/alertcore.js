@@ -186,6 +186,6 @@ function pickRows(rows, market, side, minEv) {
 }
 
 // the casa's site when OddsHub gives no link to the bet itself
-const HOME = { betfair: 'https://www.betfair.es/sport/', retabet: 'https://madrid.retabet.es/apuestas', pokerstars: 'https://www.pokerstars.es/sports/',
+const HOME = { betfair: 'https://www.betfair.es/sport/', retabet: 'https://madrid.retabet.es/', pokerstars: 'https://www.pokerstars.es/sports/',
   winamax: 'https://www.winamax.es/apuestas-deportivas', paf: 'https://www.paf.es/betting', luckia: 'https://www.luckia.es/apuestas/',
   '888sport': 'https://www.888sport.es/', speedybet: 'https://www.speedybet.es/betting', leovegas: 'https://www.leovegas.es/apuestas' };

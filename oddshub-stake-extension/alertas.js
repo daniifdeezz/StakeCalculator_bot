@@ -181,6 +181,9 @@ function linkFor(c, r) {
     if (m) href = 'https://www.leovegas.es/apuestas-deportivas' + (m[1] ? '#event/' + m[1] : '');
     m = href.match(/^https?:\/\/(?:www\.)?888sport\.com\/sport\/([^?#]*-e-\d+\/?)/i);
     if (m) href = 'https://www.888sport.es/' + m[1];
+    // Retabet: the match's page on madrid.retabet.es (your Retabet), the same path
+    m = href.match(/^https?:\/\/(?:apuestas|www)\.retabet\.es\/(.*)$/i);
+    if (m) href = 'https://madrid.retabet.es/' + m[1];
   }
   // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)
   if (k === 'speedybet' && !(href && /#event\/\d+/.test(href))) {
