@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db, undo
-from .betlogic import (HCAP_PRESETS, OU_MARKETS, bet_book, drop_hcap_doubts, book_from_text, book_from_ticket, canonical_book,
+from .betlogic import (HCAP_PRESETS, OU_MARKETS, BOOK_ALIASES, bet_book, book_named, drop_hcap_doubts, book_from_text, book_from_ticket, canonical_book,
                        ou_side, set_ou_side, clean_extracted, to_three_way,
                        whole_line_handicap, dedup_key, norm_text, realized_profit)
 from .config import now_local
@@ -187,15 +187,24 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     # The extension heads what it copies with the bookmaker of the page; the
     # web may join several such files, each read with its own bookmaker.
     raw, failed = [], 0
+    # a casa named in the note ("speedybet"): Speedybet's history reads just like Paf's
+    noted = book_named(note)
     for k, (book, part) in enumerate(split_by_bookmaker(text)):
+        # …or alone on the first line of what was pasted ("Speedybet", then the bets)
+        first = part.strip().split("\n", 1)
+        if not book and first[0].strip().lower().rstrip(":") in BOOK_ALIASES and len(first[0]) <= 25:
+            book, part = canonical_book(first[0].strip().rstrip(":")), (first[1] if len(first) > 1 else "")
+        book = book or noted
         if not part.strip() and (k or not images):
             continue
         got, f = await extract(images=images if k == 0 else (), text=part, note=note,
                                **({"typed": True} if source == TYPED else {}))
+        told = bool(book)                              # the extension's header, the note or the first line say it
         book = book or book_from_text(part)            # Retabet's "Nº de boleto", Paf's "ID del cupón"
         for r in got:
             if book:
                 r["_book"] = book
+                r["_told"] = told
         raw += got
         failed += f
     # «hasta dónde has leído cada casa»: when each casa's history was copied last
@@ -339,7 +348,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
     placed = printed_placed(text)
     sides = printed_sides(text)
-    told = {id(b) for b, r in zip(cleaned, raw) if r.get("_book")}   # the extension said the casa
+    told = {id(b) for b, r in zip(cleaned, raw) if r.get("_told")}   # the casa said (not guessed from the words)
     for b, r in zip(cleaned, raw):
         # the extension says where it copied from; failing that, the shape of
         # the reference does ("O/14203801/0002512" is Betfair's)
@@ -405,8 +414,8 @@ def _store_read(user_id, raw, failed, since, source, text, images):
         if old:
             matched.add(old["id"])
             fill_gaps(user_id, old, b)
-            # the same ticket copied again from the casa the extension names: that casa
-            # (Speedybet's bets were saved as Paf's: its history comes from Paf's pages)
+            # the same ticket copied again saying its casa (the extension, the note): that casa
+            # (Speedybet's history reads like Paf's: its bets were saved as Paf's)
             if id(b) in told and b.get("bookmaker") and old.get("bookmaker") != b["bookmaker"] and b["ticket_id"] \
                     and old.get("ticket_id") and db.same_ticket(b["ticket_id"], old["ticket_id"]):
                 db.update_bet(user_id, old["id"], bookmaker=b["bookmaker"])

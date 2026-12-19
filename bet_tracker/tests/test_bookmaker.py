@@ -77,3 +77,28 @@ def test_copied_again_from_its_casa_fixes_the_casa(fresh_db, monkeypatch):
     r = run(service.ingest(UID, text="BETTRACKER_CASA: Speedybet\n\nx"))
     assert r["dups"] == 1 and not r["new"]
     assert db.get_bet(UID, first)["bookmaker"] == "Speedybet"
+
+
+def test_casa_from_the_note_or_first_line(fresh_db, monkeypatch):
+    """Speedybet's history pasted by hand reads like Paf's ("ID del cupón"): the note, or
+    the casa alone on the first line, says it is Speedybet's."""
+    a = raw_bet(event="A vs B", home="A", away="B", ticket_id="111111111")
+    capture(monkeypatch, [[a]])
+    r = run(service.ingest(UID, text="ID del cupón: 111111111", note="son de speedybet"))
+    assert db.get_bet(UID, r["new"][0])["bookmaker"] == "Speedybet"
+    c = raw_bet(event="C vs D", home="C", away="D", ticket_id="222222222")
+    seen = capture(monkeypatch, [[c]])
+    r = run(service.ingest(UID, text="Speedybet\nID del cupón: 222222222"))
+    assert db.get_bet(UID, r["new"][0])["bookmaker"] == "Speedybet" and not seen[0].startswith("Speedybet")
+    # without saying it: Paf, as before; and that guess never changes a casa already said
+    e = raw_bet(event="E vs F", home="E", away="F", ticket_id="333333333")
+    capture(monkeypatch, [[e]])
+    r = run(service.ingest(UID, text="ID del cupón: 333333333"))
+    assert db.get_bet(UID, r["new"][0])["bookmaker"] == "Paf"
+    capture(monkeypatch, [[a]])
+    run(service.ingest(UID, text="ID del cupón: 111111111"))
+    assert db.get_bet(UID, db.find_existing(UID, {"ticket_id": "111111111"})["id"])["bookmaker"] == "Speedybet"
+    # Paf's saved before, pasted again saying Speedybet: Speedybet
+    capture(monkeypatch, [[e]])
+    run(service.ingest(UID, text="ID del cupón: 333333333", note="speedybet"))
+    assert db.find_existing(UID, {"ticket_id": "333333333"})["bookmaker"] == "Speedybet"
