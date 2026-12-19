@@ -203,6 +203,9 @@ th[data-sort].on { color: var(--ink); text-decoration: underline; text-underline
 .fresh .fx { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fresh .fm { all: unset; cursor: pointer; font-size: 12px; color: var(--pos); text-decoration: underline; text-underline-offset: 2px; }
 .fresh .fp { font-size: 12px; color: var(--amber); margin-top: 2px; }
+.fresh .fa { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 7px; }
+.fresh .fa button { font-size: 12px; padding: 3px 9px; }
+.fresh .fa input { font-size: 12px; padding: 2px 4px; min-width: 0; max-width: 100%; }
 .fb.ok, .fpill.ok { --fc: var(--won); }
 .fb.mid, .fpill.mid { --fc: var(--amber); }
 .fb.old, .fpill.old { --fc: var(--neg); }
@@ -1431,6 +1434,11 @@ function renderFresh(books) {
       <div class="fx">Última apuesta ${b.last ? esc(shortDate(b.last)) : "—"} · por <button class="fm" data-book="${esc(b.book)}" data-mode="${b.mode === "placed" ? "settled" : "placed"}" title="Cambiar a ${b.mode === "placed" ? "finalización" : "realización"}">${FRESH_MODE[b.mode]}</button></div>
       ${b.event ? `<div class="fx">${esc(b.event)}</div>` : ""}
       ${pend ? `<div class="fp">${pend}</div>` : ""}
+      <div class="fa">
+        <button class="btn fok" data-book="${esc(b.book)}" title="La has mirado y no hay apuestas nuevas: la marca como copiada ahora">✓ Al día</button>
+        <button class="btn fed" data-book="${esc(b.book)}" title="Poner a mano hasta cuándo está leída">Cambiar fecha</button>
+        <span class="fedit" hidden><input type="datetime-local" value="${esc((b.copied || "").replace(" ", "T"))}"><button class="btn fsave" data-book="${esc(b.book)}">Guardar</button></span>
+      </div>
     </div>`;
   }).join("");
   $("#fresh-strip").innerHTML = books.map(b =>
@@ -1440,6 +1448,20 @@ async function loadFresh() {
   try { renderFresh((await getJSON("/api/books/fresh")).books); } catch (e) { /* shown on the next visit */ }
 }
 $("#fresh").addEventListener("click", async e => {
+  // how far it is read, by hand: «Al día» (now) or another date
+  const ok = e.target.closest(".fok, .fsave"), ed = e.target.closest(".fed");
+  if (ed) { const s = ed.parentElement.querySelector(".fedit"); s.hidden = !s.hidden; if (!s.hidden) s.querySelector("input").focus(); return; }
+  if (ok) {
+    const json = {book: ok.dataset.book};
+    if (ok.classList.contains("fsave")) {
+      const v = ok.parentElement.querySelector("input").value;
+      if (!v) { toast("Pon una fecha y hora."); return; }
+      json.at = v;
+    }
+    try { renderFresh((await getJSON("/api/books/copied", {method: "POST", json})).books); toast(esc(ok.dataset.book) + ": guardado"); }
+    catch (err) { if (err.message !== "401") toast(esc(err.message)); }
+    return;
+  }
   const b = e.target.closest(".fm");
   if (!b) return;
   try { renderFresh((await getJSON("/api/books/order", {method: "POST", json: {book: b.dataset.book, mode: b.dataset.mode}})).books); }

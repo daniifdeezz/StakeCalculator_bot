@@ -67,20 +67,24 @@ def set_order(user_id, book, mode):
     return mode
 
 
-def copied(user_id, books):
-    """An upload read bets of these casas (names as the bets have them): now."""
+def copied(user_id, books, at=None):
+    """An upload read bets of these casas (names as the bets have them): now. Or you
+    set it by hand («Al día»: read, nothing new; or another date and time), `at`
+    "YYYY-MM-DD HH:MM". -> the date kept, None if no casa."""
     keys = {(book_name(b) or "").lower() for b in books if b}
     keys.discard("")
     if not keys:
-        return
+        return None
     from .config import now_str
+    when = at or now_str()
     try:
         o = json.loads(db.setting(user_id, COPIED) or "{}")
     except ValueError:
         o = {}
     for k in keys:
-        o[k] = now_str()
+        o[k] = when
     db.set_setting(user_id, COPIED, json.dumps(o))
+    return when
 
 
 def _copied_all(user_id, bets_by_book):

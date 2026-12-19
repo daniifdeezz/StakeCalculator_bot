@@ -868,6 +868,23 @@ async def books_order(body: dict, uid: int = Depends(current_user)):
     return {"books": books_fresh.freshness(uid)}
 
 
+@router.post("/api/books/copied")
+async def books_copied(body: dict, uid: int = Depends(current_user)):
+    """How far a casa has been read, set by hand: «Al día» (now: read, nothing new) or
+    a date and time ("YYYY-MM-DD HH:MM" or "YYYY-MM-DDTHH:MM")."""
+    from . import books_fresh
+    from datetime import datetime
+    at = str(body.get("at") or "").strip().replace("T", " ")[:16] or None
+    if at:
+        try:
+            datetime.strptime(at, "%Y-%m-%d %H:%M")
+        except ValueError:
+            raise HTTPException(400, "Fecha no válida.")
+    if not books_fresh.copied(uid, [str(body.get("book") or "")], at):
+        raise HTTPException(400, "Casa no válida.")
+    return {"books": books_fresh.freshness(uid)}
+
+
 # ── casas: one page each ────────────────────────────────────────────────
 
 @router.get("/api/casas")

@@ -125,3 +125,14 @@ def test_last_copy_of_each_casa(fresh_db, monkeypatch):
     books_fresh.copied(UID, ["Retabet ES", "PokerStars", None])
     b = _by_book()
     assert b["Retabet"]["copied"] == "2026-12-16 11:30" and b["Retabet"]["copied_days"] == 0
+
+
+def test_copied_by_hand(client):
+    """«Al día» (nothing new) or another date: kept as the casa's last copy."""
+    _bet("Luckia", "2026-12-15 10:00")
+    r = client.post("/api/books/copied", json={"book": "Luckia"}, headers=H).json()
+    assert r["books"][0]["copied"] and r["books"][0]["copied_days"] == 0
+    r = client.post("/api/books/copied", json={"book": "Luckia", "at": "2026-12-01T09:30"}, headers=H).json()
+    assert r["books"][0]["copied"] == "2026-12-01 09:30"
+    assert client.post("/api/books/copied", json={"book": "Luckia", "at": "ayer"}, headers=H).status_code == 400
+    assert client.post("/api/books/copied", json={"book": ""}, headers=H).status_code == 400
