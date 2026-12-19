@@ -544,3 +544,19 @@ stake calculado y los botones de Casas y saldos y Configuración.
 2. Abre `chrome://extensions` y activa el **Modo desarrollador**.
 3. Pulsa **Cargar descomprimida** y elige la carpeta.
 4. Recarga oddshub.io/terminal.
+
+## 🔬 Copiar diagnóstico (1.75.0)
+
+Botón del icono de la extensión, para preparar el lector de alertas:
+
+- **En OddsHub:** busca el partido (Ctrl+K), ve a **Matches**, abre el mercado
+  (p. ej. Totals) y despliega una línea; entonces pulsa el botón. Copia las
+  direcciones `/api/…` que ha pedido la página y la forma de sus datos (con
+  algunos valores), más un esquema de lo que hay en pantalla. Las de la cuenta
+  (login, usuario, suscripción, pagos) salen sin contenido; nunca emails,
+  tokens ni números largos.
+- **En Telegram Web** (web.telegram.org), con un canal de alertas abierto:
+  el esquema de los últimos mensajes que parecen alertas. Nunca la lista de
+  chats ni otros chats.
+
+Se pega a Claude. Solo lee.

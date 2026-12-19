@@ -23,15 +23,37 @@
   const kindOf = (url) => (/realtime\/detail/.test(url) ? 'detail' : 'rows');
   const abs = (url) => { try { return new URL(url, location.href).href; } catch (e) { return String(url); } };
 
+  // For «Copiar diagnóstico»: the last answer of each of the site's /api/
+  // addresses (its data only, read by diag.js when you press the button).
+  // Account addresses are listed without their content.
+  const ANY_API = /^\/api\//;
+  const ACCOUNT = /auth|user|account|billing|subscri|session|profile|login|logout|\/me\b|payment|invoice|stripe|token/i;
+  const log = window.__oscApiLog = new Map();
+  const note = (url, status, data) => {
+    try {
+      const u = new URL(url, location.href);
+      if (u.origin !== location.origin || !ANY_API.test(u.pathname)) return;
+      const key = u.pathname.replace(/\/\d{3,}(?=\/|$)/g, '/{n}');
+      log.delete(key);
+      log.set(key, { path: u.pathname, query: [...u.searchParams.keys()], q: u.search.slice(0, 200), status, at: Date.now(),
+        data: ACCOUNT.test(u.pathname) ? undefined : data, account: ACCOUNT.test(u.pathname) });
+      while (log.size > 30) log.delete(log.keys().next().value);
+    } catch (e) { /* never break the page */ }
+  };
+
   window.fetch = function (input, init) {
     const p = ofetch.apply(this, arguments);
     try {
       const url = typeof input === 'string' ? input : input && input.url ? input.url : String(input || '');
+      if (/\/api\//.test(url) && !API.test(url)) {
+        p.then((r) => { const ct = r.headers.get('content-type') || ''; return /json/.test(ct) ? r.clone().json().then((d) => note(url, r.status, d)) : note(url, r.status); })
+          .catch(() => {});
+      }
       if (API.test(url)) {
         const h = (init && init.headers) || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : null);
         if (h) hdrs = new Headers(h);
         p.then((r) => (r.ok ? r.clone().json() : null))
-          .then((data) => { if (data) keep({ type: 'data', kind: kindOf(url), url: abs(url), data }); })
+          .then((data) => { if (data) { note(url, 200, data); keep({ type: 'data', kind: kindOf(url), url: abs(url), data }); } })
           .catch(() => {});
       }
     } catch (e) { /* never break the page */ }
@@ -41,10 +63,14 @@
   const xopen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
     try {
+      if (/\/api\//.test(String(url)) && !API.test(String(url))) {
+        const u = abs(url);
+        this.addEventListener('load', () => { try { note(u, this.status, JSON.parse(this.responseText)); } catch (e) { note(u, this.status); } });
+      }
       if (API.test(String(url))) {
         const u = abs(url);
         this.addEventListener('load', () => {
-          try { if (this.status >= 200 && this.status < 300) keep({ type: 'data', kind: kindOf(u), url: u, data: JSON.parse(this.responseText) }); } catch (e) { /* not JSON */ }
+          try { if (this.status >= 200 && this.status < 300) { const d = JSON.parse(this.responseText); note(u, this.status, d); keep({ type: 'data', kind: kindOf(u), url: u, data: d }); } } catch (e) { /* not JSON */ }
         });
       }
     } catch (e) { /* never break the page */ }

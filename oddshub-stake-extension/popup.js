@@ -26,6 +26,25 @@ const open = (page) => { chrome.tabs.create({ url: chrome.runtime.getURL(page) }
 $('openCasas').addEventListener('click', () => open('casas.html'));
 $('openAjustes').addEventListener('click', () => open('ajustes.html'));
 
+// ---- 🔬 Copiar diagnóstico: diag.js in the open tab (OddsHub or Telegram
+// Web), its text to the clipboard to send to Claude.
+$('diagCopy').addEventListener('click', async () => {
+  const st = $('dstatus');
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !/^https:\/\/([\w-]+\.)*(oddshub\.io|telegram\.org)\//.test(tab.url || '')) throw new Error('Ábrelo en OddsHub o en Telegram Web.');
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['diag.js'], world: 'MAIN' });
+    const text = (res && res.result) || '';
+    if (!text) throw new Error('No he podido leer la página.');
+    await navigator.clipboard.writeText('Extensión ' + chrome.runtime.getManifest().version + '\n' + text);
+    st.style.color = '#3ecf8e';
+    st.textContent = '✓ Copiado (' + Math.round(text.length / 1000) + ' mil letras): pégaselo a Claude.';
+  } catch (e) {
+    st.style.color = '';
+    st.textContent = '❌ ' + (e.message || e);
+  }
+});
+
 // ---- Copiar historial: historial.js (from BetTracker) is injected into the
 // bookmaker's tab on demand and one of its actions is called; its panel in the
 // page takes over, so this window can close.
