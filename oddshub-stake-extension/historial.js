@@ -42,7 +42,13 @@
     [/goldenpark/, "Golden Park"], [/casumo/, "Casumo"], [/jokerbet/, "Jokerbet"], [/olybet/, "Olybet"],
     [/tonybet/, "TonyBet"], [/betsson/, "Betsson"], [/yaass/, "Yaass Casino"], [/aupabet/, "Aupabet"],
   ];
-  const BOOK = (BOOKS.find(([re]) => re.test(host)) || [])[1]
+  // In a frame (Speedybet's history comes from Paf's own sportsbook, on a Paf address):
+  // the casa is the page you are on, the top one, not the frame's.
+  const topHost = (() => {
+    try { const a = location.ancestorOrigins; if (a && a.length) return new URL(a[a.length - 1]).hostname.replace(/^www\./, ""); } catch (e) { /* none */ }
+    try { return window.top.location.hostname.replace(/^www\./, ""); } catch (e) { return ""; }
+  })();
+  const BOOK = (BOOKS.find(([re]) => re.test(topHost)) || BOOKS.find(([re]) => re.test(host)) || [])[1]
     || (/^[\d.]+$|^localhost$|^\[/.test(host) ? ""                 // a test page, not a bookmaker
       : (host.split(".").slice(-2, -1)[0] || host).replace(/^./, (c) => c.toUpperCase()));
   // Personal data the tracker doesn't need (PokerStars prints the account

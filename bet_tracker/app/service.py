@@ -339,6 +339,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
     placed = printed_placed(text)
     sides = printed_sides(text)
+    told = {id(b) for b, r in zip(cleaned, raw) if r.get("_book")}   # the extension said the casa
     for b, r in zip(cleaned, raw):
         # the extension says where it copied from; failing that, the shape of
         # the reference does ("O/14203801/0002512" is Betfair's)
@@ -404,6 +405,11 @@ def _store_read(user_id, raw, failed, since, source, text, images):
         if old:
             matched.add(old["id"])
             fill_gaps(user_id, old, b)
+            # the same ticket copied again from the casa the extension names: that casa
+            # (Speedybet's bets were saved as Paf's: its history comes from Paf's pages)
+            if id(b) in told and b.get("bookmaker") and old.get("bookmaker") != b["bookmaker"] and b["ticket_id"] \
+                    and old.get("ticket_id") and db.same_ticket(b["ticket_id"], old["ticket_id"]):
+                db.update_bet(user_id, old["id"], bookmaker=b["bookmaker"])
             if old["state"] == "draft":
                 waiting.append(old["id"])              # read before, still without a tipster: ask again
             elif old.get("tipster_id"):

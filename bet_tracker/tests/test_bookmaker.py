@@ -64,3 +64,16 @@ def test_stats_by_bookmaker(fresh_db, monkeypatch):
         db.save_batch(UID, r["batch_id"], tid, only_bet=i)
     books = {b["name"]: b for b in stats.report(UID)["books"]}
     assert set(books) == {"Betfair", "Winamax"} and books["Betfair"]["n"] == 2
+
+
+def test_copied_again_from_its_casa_fixes_the_casa(fresh_db, monkeypatch):
+    """Speedybet's bets saved as Paf's (its history is on Paf's pages): the same ticket
+    copied again from Speedybet takes Speedybet."""
+    bet = raw_bet(event="A vs B", home="A", away="B", ticket_id="13430798391")
+    capture(monkeypatch, [[bet]])
+    first = run(service.ingest(UID, text="BETTRACKER_CASA: Paf\n\nx"))["new"][0]
+    assert db.get_bet(UID, first)["bookmaker"] == "Paf"
+    capture(monkeypatch, [[bet]])
+    r = run(service.ingest(UID, text="BETTRACKER_CASA: Speedybet\n\nx"))
+    assert r["dups"] == 1 and not r["new"]
+    assert db.get_bet(UID, first)["bookmaker"] == "Speedybet"

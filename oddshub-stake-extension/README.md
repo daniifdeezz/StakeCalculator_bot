@@ -815,3 +815,11 @@ mínima y stake salen de ella. La tarjeta pone «**Línea aquí 183,5** (OddsHub
 
 Se lee el saldo de Speedybet del botón de perfil de arriba (`button[data-name="profile-tray-button"]`,
 «5,65 €»), igual que en PAF, que usa la misma página de Kambi.
+
+### 1.86.2 — Speedybet no es PAF
+
+El copiador de historial marca la casa por la página en la que estás (la de arriba), no por el
+marco donde están las apuestas: el historial de Speedybet viene de las páginas de PAF y salía
+como «Paf». El bot, al volver a copiar una apuesta con el mismo número de boleto desde la casa
+que dice la extensión, le cambia la casa: copia otra vez el historial de Speedybet y las que
+estaban como PAF pasan a Speedybet.
