@@ -2078,7 +2078,7 @@ function moreOh() {
     const v = ohUnit ? x.profit : x.profit_u;
     return `<tr><td class="mono">${esc(shortDate(x.date))}</td>
       <td><b>${esc(x.event)}</b><div class="muted small">${esc(x.selection)}${x.ev != null ? " · EV " + esc(String(x.ev)) + "%" : ""}</div></td>
-      <td>${esc(x.book)}</td><td class="num mono">${x.odds ? esc(String(x.odds)) : ""}</td><td class="num mono">${esc(stake)}</td>
+      <td><input type="text" class="w-book oh-book" data-id="${x.id}" value="${esc(x.book)}" size="${Math.max(6, (x.book || "").length)}" placeholder="casa" title="Casa de apuestas: cámbiala si OddsHub la leyó mal (Paf → Speedybet)"></td><td class="num mono">${x.odds ? esc(String(x.odds)) : ""}</td><td class="num mono">${esc(stake)}</td>
       <td class="${x.status === "won" ? "pos" : x.status === "lost" ? "neg" : ""}">${esc(st(x.status))}</td>
       <td class="num mono ${cls(v || 0)}">${esc(pr)}</td></tr>`;
   }).join(""));
@@ -2086,6 +2086,19 @@ function moreOh() {
   $("#bets-oh-more").textContent = `Ver más (${ohList.length - ohShown})`;
 }
 $("#bets-oh-more").addEventListener("click", moreOh);
+// an OddsHub bet's casa, by hand (OddsHub reads Speedybet's as Paf's)
+$("#bets-oh-table").addEventListener("change", async e => {
+  const inp = e.target.closest(".oh-book");
+  if (!inp) return;
+  const x = ohRaw.find(o => String(o.id) === inp.dataset.id);
+  const v = inp.value.trim();
+  try {
+    await getJSON("/api/bets/" + inp.dataset.id, {method: "PATCH", json: {bookmaker: v}});
+    if (x) { x.book = v; x.casa = v; }
+    toast("Casa guardada: " + esc(v || "sin casa"));
+  } catch (err) { if (err.message !== "401") toast(esc(err.message)); if (x) inp.value = x.book; }
+});
+$("#bets-oh-table").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.closest(".oh-book")) e.target.blur(); });
 $("#f-book").addEventListener("change", () => { page = 0; renderBets(); renderOh2(ohRaw, ohUnit); });
 /* order: the menu, or a click on a column (again: the other way) */
 try { const o = localStorage.getItem("bt-sort"); if (o && [...$("#f-sort").options].some(x => x.value === o)) $("#f-sort").value = o; } catch (_) {}

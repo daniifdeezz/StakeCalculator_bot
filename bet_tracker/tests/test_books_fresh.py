@@ -136,3 +136,11 @@ def test_copied_by_hand(client):
     assert r["books"][0]["copied"] == "2026-12-01 09:30"
     assert client.post("/api/books/copied", json={"book": "Luckia", "at": "ayer"}, headers=H).status_code == 400
     assert client.post("/api/books/copied", json={"book": ""}, headers=H).status_code == 400
+
+
+def test_oddshub_bet_casa_by_hand(client):
+    """OddsHub read a Speedybet bet as Paf's: its casa can be changed from the web."""
+    i = _oh_bet("Foo vs Bar", "2026-12-12 16:18")
+    assert client.patch("/api/bets/%d" % i, json={"bookmaker": "Speedybet"}, headers=H).status_code == 200
+    x = client.get("/api/bets?q=foo").json()["oddshub"][0]
+    assert x["book"] == "Speedybet" and x["casa"] == "Speedybet"
