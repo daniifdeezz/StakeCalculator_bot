@@ -26,6 +26,14 @@ const open = (page) => { chrome.tabs.create({ url: chrome.runtime.getURL(page) }
 $('openCasas').addEventListener('click', () => open('casas.html'));
 $('openAjustes').addEventListener('click', () => open('ajustes.html'));
 $('openBuscar').addEventListener('click', () => open('buscar.html'));
+chrome.storage.local.get({ tgWatch: false }, (o) => { $('tgWatch').checked = o.tgWatch; });
+$('tgWatch').addEventListener('change', () => {
+  const on = $('tgWatch').checked;
+  chrome.storage.local.set({ tgWatch: on }, () => {
+    $('status').textContent = on ? '📡 Leyendo alertas: deja abiertos Telegram Web y OddsHub.' : 'Ya no leo alertas.';
+    setTimeout(() => ($('status').textContent = ''), 2500);
+  });
+});
 
 // ---- 🔬 Copiar diagnóstico: diag.js in the open tab (OddsHub or Telegram
 // Web), its text to the clipboard to send to Claude.

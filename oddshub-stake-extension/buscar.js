@@ -92,6 +92,7 @@ async function search(text, eventId) {
     if (following && String(following.id) !== String(r.event.id)) following = null;   // another match now
     last = r;
     render(r);
+    document.title = (AUTO ? '📡 ' : '') + r.event.home + ' – ' + r.event.away;
     status('Leído a las ' + new Date(r.at).toLocaleTimeString('es-ES') + ' · ' + r.bookCount + ' casas en OddsHub, ' +
       (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.' + (following ? ' ' + await toBot() : ''));
   } catch (e) {
@@ -255,6 +256,28 @@ function follow() {
 function unfollow(why) {
   following = null;
   showFollow(why);
+  if (AUTO) closeSoon(30e3);
+}
+
+// ---- opened by an alert read in Telegram (?auto=1): closes itself when done
+const AUTO = new URLSearchParams(location.search).get('auto') === '1';
+let closing = null;
+function closeSoon(ms) {
+  clearTimeout(closing);
+  closing = setTimeout(() => chrome.tabs.getCurrent((t) => t && chrome.tabs.remove(t.id)), ms);
+}
+// not found in OddsHub: the bot says so, so the alert isn't lost
+async function notFound(why) {
+  try {
+    const { botCode } = await chrome.storage.local.get({ botCode: '' });
+    const [url, token] = String(botCode).split('#');
+    if (!token || !asked) return;
+    await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ key: 'nf|' + hash($('q').value), alert: $('q').value.trim(), notfound: String(why).slice(0, 200),
+        event: { home: asked.home, away: asked.away, sport: asked.sport }, rows: [], live: !!asked.live, final: true }),
+    });
+  } catch (e) { /* the bot unreachable: nothing more to do */ }
 }
 function showFollow(why) {
   $('follow').textContent = following ? '⏹ Dejar de seguir (hasta las ' + hhmm(following.until) + ')' : '📨 Mandar al bot y seguir';
@@ -325,6 +348,12 @@ chrome.storage.local.get(['ohPlan', 'bookFlags'], (o) => {
     const qs = new URLSearchParams(location.search);
     const q = qs.get('q');
     // ?follow=1: found, it goes straight to the bot (the alerts read in Telegram)
-    if (q) { $('q').value = q; search(q).then(() => { if (qs.get('follow') === '1' && last && !following) follow(); }); } else $('q').focus();
+    if (q) {
+      $('q').value = q;
+      search(q).then(() => {
+        if (qs.get('follow') === '1' && last && !following) follow();
+        else if (AUTO && !last) { notFound($('status').textContent.replace(/^❌\s*/, '')); closeSoon(120e3); }
+      });
+    } else $('q').focus();
   });
 });

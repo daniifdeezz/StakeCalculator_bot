@@ -123,9 +123,11 @@ def compose(user_id, pick_id, body):
         out.append("📡 <b>Alerta</b>\n<blockquote>%s</blockquote>" % esc(alert_text[:700]))
     sc = ev.get("scores") or {}
     state = ("🔴 %s:%s" % (sc.get("home"), sc.get("away")) if live and sc.get("home") is not None else
-             "🔴 en directo" if live else "empieza %s" % _local(ev.get("date")))
-    out.append("<b>%s – %s</b> · %s" % (esc(ev.get("home") or "?"), esc(ev.get("away") or "?"), state))
-    if not rows:
+             "🔴 en directo" if live else "empieza %s" % _local(ev.get("date")) if ev.get("date") else "")
+    out.append("<b>%s – %s</b>%s" % (esc(ev.get("home") or "?"), esc(ev.get("away") or "?"), " · " + state if state else ""))
+    if body.get("notfound"):
+        out.append("❓ No encuentro este partido en OddsHub (puede que lo llame distinto): búscalo a mano.")
+    elif not rows:
         out.append("Ninguna de tus casas tiene líneas de este partido en OddsHub ahora mismo.")
     elif not mine:
         out.append("Ninguna de tus casas tiene la línea de la alerta.")

@@ -614,3 +614,24 @@ Necesita una vez el código del bot: `/extension` en el bot y pegarlo en
 ⚙️ Configuración → Bot («Probar» comprueba que llega). Ese código solo sirve
 para mandarte alertas. La página tiene que seguir abierta (puede estar detrás
 de otras pestañas).
+
+## 📡 Leer alertas de Telegram (1.79.0)
+
+Interruptor en el popup (apagado por defecto). Con **Telegram Web**
+(web.telegram.org) y **OddsHub** abiertos en este navegador, cada alerta nueva
+de tus canales:
+
+1. se lee de la lista de chats (cuando un canal recibe un mensaje sube arriba
+   con su texto: no hace falta tenerlo abierto, vale cualquier carpeta en la
+   que estén tus canales, p. ej. «Bet Alert»);
+2. abre «Buscar en OddsHub» en una pestaña de fondo, que encuentra el partido
+   y lo sigue en el bot (como «Mandar al bot y seguir»), y se cierra sola al
+   terminar. Si no lo encuentra, el bot te lo dice igualmente;
+3. como mucho 8 a la vez; la misma alerta solo una vez.
+
+Qué lee: solo canales y grupos (nunca chats privados: personas, bots, el
+tuyo), solo textos con forma de alerta (`Pinnacle (…)`, `from X to Y`) y solo
+los nuevos desde que lo enciendes. No hace clic ni escribe nada en Telegram.
+
+El diagnóstico de Telegram (1.79.0) copia solo el texto de las alertas del
+chat abierto (sin la lista de chats, sin spoilers ni códigos).

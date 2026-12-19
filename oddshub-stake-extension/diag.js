@@ -5,8 +5,9 @@
 // - OddsHub: the site's own /api/ answers seen since the page opened
 //   (addresses and the shape of their data, with a few values), and the
 //   outline of what is on screen;
-// - Telegram Web: the outline of the last messages of the open chat that look
-//   like an alert (never the chat list, contacts or other chats).
+// - Telegram Web: the text of the last messages of the open chat that look
+//   like an alert (only the middle column: never the chat list, contacts or
+//   other chats; spoilers and codes taken out).
 //
 // Only reads. No e-mails, long numbers, tokens or account data.
 (() => {
@@ -72,32 +73,42 @@
   const head = ['Diagnóstico de ' + location.hostname + location.pathname.slice(0, 80) + ' · ' + new Date().toLocaleString(), ''];
 
   // ---- Telegram Web ----
+  // Only the open chat (the middle column), never the chat list or anything
+  // else: if the middle column isn't found, nothing is copied. Each alert as
+  // text (emoji included), with spoilers, codes and long numbers taken out.
   if (/(^|\.)telegram\.org$/.test(location.hostname)) {
-    const ALERT = /pinnacle|spread|h[aá]ndicap|total|Δ|prematch|divergence/i;
-    const left = document.querySelector('#column-left, .LeftColumn, .chatlist-container, .sidebar-left');
-    const title = document.querySelector('.chat-info .peer-title, .ChatInfo .fullName, .chat-info .title, .MiddleHeader .title');
-    const found = [];
-    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = w.nextNode())) {
-      if (!ALERT.test(n.nodeValue) || (left && left.contains(n))) continue;
-      // the whole message: the box with its id (data-mid / data-message-id), else a "bubble" / "Message"
-      const start = n.parentElement;
-      let box = start.closest('[data-mid], [data-message-id]');
-      if (!box) {
-        box = start;
-        for (let i = 0; box && i < 12; i++, box = box.parentElement) {
-          const c = typeof box.className === 'string' ? box.className : '';
-          if (/(^|\s)(bubble|Message|message)(\s|$)/.test(c)) break;
-        }
-      }
-      if (box && visible(box) && !found.includes(box) && !found.some((f) => f.contains(box))) found.push(box);
-    }
-    const last = found.slice(-5);
-    const out = [];
-    last.forEach((b, k) => { out.push('--- mensaje ' + (k + 1) + ' ---'); outline(b, 0, out, out.length + 120); });
-    return head.join('\n') + 'Chat abierto: ' + (title ? scrub(title.textContent.trim()).slice(0, 60) : '?') + '\n' +
-      (last.length ? out.join('\n') : 'No veo alertas en el chat abierto: abre el canal con alguna alerta a la vista.');
+    const ALERT = /pinnacle\s*\(|Δ|from\s+[-+]?\d+(?:\.\d+)?\s+to\s+[-+]?\d/i;
+    const middle = document.querySelector('#MiddleColumn, .MiddleColumn, #column-center, .chat.tabs-tab.active');
+    if (!middle) return head.join('\n') + 'No encuentro el chat abierto: abre un canal de alertas y repite.';
+    const title = middle.querySelector('.ChatInfo .fullName, .MiddleHeader .title, .chat-info .peer-title, .chat-info .title');
+    const textOf = (el) => {
+      let t = '';
+      const walk = (n) => {
+        if (n.nodeType === 3) { t += n.nodeValue; return; }
+        if (n.nodeType !== 1) return;
+        if (n.matches('[data-entity-type="MessageEntitySpoiler"], .spoiler, tg-spoiler')) { t += '[oculto]'; return; }
+        if (n.tagName === 'IMG') { t += n.alt || ''; return; }
+        if (n.tagName === 'BR') { t += '\n'; return; }
+        for (const c of n.childNodes) walk(c);
+      };
+      walk(el);
+      return t;
+    };
+    const clean = (t) => scrub(t).split('\n').filter((l) => !/c[oó]digo|code|contrase|password/i.test(l))
+      .join('\n').replace(/\b\d{5,}\b/g, '[n]').slice(0, 600);
+    const boxes = [...middle.querySelectorAll('.Message, .message-list-item, .bubble[data-mid], [data-message-id]')]
+      .filter((b) => !b.parentElement.closest('.Message, .bubble[data-mid], [data-message-id]'));
+    const alerts = boxes.filter((b) => ALERT.test(textOf(b))).slice(-6);
+    const out = ['Chat abierto: ' + (title ? clean(title.textContent.trim()).slice(0, 60) : '?'),
+      'Mensajes en pantalla: ' + boxes.length + ' · con forma de alerta: ' + alerts.length, ''];
+    alerts.forEach((b, k) => {
+      const txt = b.querySelector('.text-content, .message, .translatable-message') || b;
+      const cls = (el) => (typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 3).join('.') : '');
+      out.push('--- alerta ' + (k + 1) + ' (' + b.tagName.toLowerCase() + '.' + cls(b) + ' · texto en ' + txt.tagName.toLowerCase() + '.' + cls(txt) + ') ---');
+      out.push(clean(textOf(txt)).trim());
+    });
+    if (!alerts.length) out.push('No veo alertas en el chat abierto: abre el canal con alguna alerta a la vista.');
+    return head.join('\n') + out.join('\n');
   }
 
   // ---- OddsHub (or any other site) ----

@@ -1,0 +1,83 @@
+// «📡 Leer alertas de Telegram» (switch in the popup, off by default): in
+// Telegram Web, a new alert in any of your alert channels is sent to
+// background.js, which opens «Buscar en OddsHub» behind, finds the match,
+// and follows it in the bot.
+//
+// How: when a channel gets a message, Telegram moves it to the top of the
+// chat list with the message's text under its name. Only that is read:
+// - only channels and groups (never private chats: people, bots, yours);
+// - only a text shaped like a line alert ("Pinnacle (…)", "from X to Y");
+// - only new ones (what is there when you switch it on is left alone).
+// Nothing else is read, kept or sent. Never clicks or writes in Telegram.
+(() => {
+  'use strict';
+  if (window.__oscTgWatch) return;
+  window.__oscTgWatch = true;
+  const ALERT = /pinnacle\s*\(|from\s+[-+]?\d+(?:[.,]\d+)?\s+to\s+[-+]?\d/i;
+  const ITEMS = '.ListItem.Chat, .chatlist-chat';
+  let on = false;
+  let since = 0;
+  const seen = new Map();          // chat -> the text last seen under its name
+
+  // the text with its emoji (images in Telegram Web), without spoilers
+  const textOf = (el) => {
+    let t = '';
+    const walk = (n) => {
+      if (n.nodeType === 3) { t += n.nodeValue; return; }
+      if (n.nodeType !== 1) return;
+      if (n.matches('[data-entity-type="MessageEntitySpoiler"], .spoiler, tg-spoiler')) return;
+      if (n.tagName === 'IMG') { t += n.alt || ''; return; }
+      if (n.tagName === 'BR') t += '\n';
+      for (const c of n.childNodes) walk(c);
+    };
+    walk(el);
+    return t.replace(/\u00a0/g, ' ').trim();
+  };
+  // "19:44" under the name: a message of the last 2 minutes (and after switching on)
+  const recent = (item) => {
+    const el = item.querySelector('.LastMessageMeta .time, .message-time, .time');
+    const m = el && el.textContent.match(/(\d{1,2}):(\d{2})/);
+    if (!m) return false;
+    const d = new Date();
+    d.setHours(+m[1], +m[2], 0, 0);
+    return Date.now() - d.getTime() < 2 * 60e3 && d.getTime() >= since - 60e3;
+  };
+
+  function scan(first) {
+    if (!on) return;
+    for (const item of document.querySelectorAll(ITEMS)) {
+      if (item.classList.contains('private') || item.classList.contains('chat-item-archive')) continue;
+      const a = item.matches('a') ? item : item.querySelector('a[href^="#"]');
+      const key = (a && a.getAttribute('href')) || item.getAttribute('data-peer-id') || '';
+      // people and bots have positive ids; channels and groups negative ones
+      if (!key || /^#?\d+$/.test(key)) continue;
+      const prev = item.querySelector('.last-message-summary, .last-message, .row-subtitle');
+      if (!prev) continue;
+      const text = textOf(prev);
+      const old = seen.get(key);
+      seen.set(key, text);
+      if (first || text === old || !ALERT.test(text)) continue;
+      if (old === undefined && !recent(item)) continue;     // just scrolled into view: an old message
+      const titleEl = item.querySelector('.fullName, .peer-title');
+      const title = titleEl ? textOf(titleEl) : '';
+      chrome.runtime.sendMessage({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + text });
+    }
+  }
+
+  let t = null;
+  const later = () => { clearTimeout(t); t = setTimeout(() => scan(false), 400); };
+  const obs = new MutationObserver(later);
+  const set = (v) => {
+    const was = on;
+    on = !!v;
+    if (on && !was) {
+      since = Date.now();
+      seen.clear();
+      scan(true);                       // what is there now: not new
+      obs.observe(document.body, { subtree: true, childList: true, characterData: true });
+    }
+    if (!on && was) obs.disconnect();
+  };
+  chrome.storage.local.get({ tgWatch: false }, (o) => set(o.tgWatch));
+  chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.tgWatch) set(ch.tgWatch.newValue); });
+})();

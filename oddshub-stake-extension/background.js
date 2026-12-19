@@ -258,3 +258,30 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   })();
   return true;            // reply asynchronously
 });
+
+// ---- 📡 Alerts read in Telegram Web (tgwatch.js, switched on in the popup):
+// each new one opens «Buscar en OddsHub» behind (?auto=1&follow=1), which
+// finds the match in your OddsHub tab and follows it in the bot, and closes
+// itself when done. At most 8 at a time; the same alert only once.
+const MAX_AUTO = 8;
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.type !== 'tgAlert' || !sender.tab || !/^https:\/\/web\.telegram\.org\//.test(sender.tab.url || '')) return;
+  (async () => {
+    const { tgWatch } = await chrome.storage.local.get({ tgWatch: false });
+    if (!tgWatch || typeof msg.text !== 'string') return;
+    const now = Date.now();
+    const s = await chrome.storage.session.get({ tgSeen: {}, tgTabs: [] });
+    for (const [k, at] of Object.entries(s.tgSeen)) if (now - at > 30 * 60e3) delete s.tgSeen[k];
+    const k = msg.text.slice(0, 400);
+    if (s.tgSeen[k]) return;
+    s.tgSeen[k] = now;
+    const alive = [];
+    for (const id of s.tgTabs) { try { await chrome.tabs.get(id); alive.push(id); } catch (e) { /* closed */ } }
+    if (alive.length >= MAX_AUTO) { await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive }); return; }
+    const [oh] = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
+    const tab = await chrome.tabs.create({ url: 'buscar.html?auto=1&follow=1&q=' + encodeURIComponent(msg.text.slice(0, 1500)),
+      active: false, windowId: oh ? oh.windowId : undefined });
+    alive.push(tab.id);
+    await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive });
+  })().catch(() => {});
+});

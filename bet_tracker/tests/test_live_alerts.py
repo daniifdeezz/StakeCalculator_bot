@@ -129,3 +129,12 @@ def test_separate_alerts_bot(fresh_db):
             raise Forbidden("bot can't initiate conversation with a user")
     out = asyncio.run(live_alerts.update(Shut(), UID, dict(_body(), key="other"), separate=True))
     assert out["ok"] is False and "Iniciar" in out["error"]
+
+
+def test_alert_not_found_in_oddshub(fresh_db):
+    bot = Bot()
+    body = {"key": "nf|x", "alert": ALERT, "notfound": "No encuentro ese partido", "event": {"home": "Vellaznimi", "away": "Rahoveci 029"},
+            "rows": [], "live": False, "final": True}
+    asyncio.run(live_alerts.update(bot, UID, body))
+    assert "No encuentro este partido en OddsHub" in bot.sent[0] and "<b>Vellaznimi – Rahoveci 029</b>\n" in bot.sent[0]
+    assert "⏹ Parado" in bot.sent[0]
