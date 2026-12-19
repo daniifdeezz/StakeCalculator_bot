@@ -264,7 +264,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 // finds the match in your OddsHub tab and follows it in the bot, and closes
 // itself when done. At most 8 at a time; the same alert only once.
 const MAX_AUTO = 8;
+// an alert without what changes while it's edited: the same as buscar.js's
+const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
+    .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
+    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim();
 chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === 'tgGone' && sender.tab && /^https:\/\/web\.telegram\.org\//.test(sender.tab.url || '')) {
+    chrome.runtime.sendMessage({ type: 'tgGone', core: String(msg.core || '') }).catch(() => {});   // to the buscar tabs
+    return;
+  }
   if (!msg || msg.type !== 'tgAlert' || !sender.tab || !/^https:\/\/web\.telegram\.org\//.test(sender.tab.url || '')) return;
   (async () => {
     const { tgWatch } = await chrome.storage.local.get({ tgWatch: false });
@@ -272,7 +280,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     const now = Date.now();
     const s = await chrome.storage.session.get({ tgSeen: {}, tgTabs: [] });
     for (const [k, at] of Object.entries(s.tgSeen)) if (now - at > 30 * 60e3) delete s.tgSeen[k];
-    const k = msg.text.slice(0, 400);
+    const k = coreOf(msg.text).slice(0, 400);   // an edit of the alert (clock, «for 2m») isn't a new one
     if (s.tgSeen[k]) return;
     s.tgSeen[k] = now;
     const alive = [];

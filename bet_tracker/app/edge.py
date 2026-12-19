@@ -129,7 +129,9 @@ def alert(text):
     if kind == "spread" and not side:
         side = "home"
     sport = _sport(text, pin)
-    live = bool(re.search(r"🔴|⏱|\blive\b", text, re.I))
+    # live: the clock or a LIVE channel. The red dot isn't live: the channel marks the alert
+    # red when the difference is gone ("🔴⚽️ … ⏰ starts in 1m" is a closed prematch one)
+    live = bool(re.search(r"⏱|\blive\b", text, re.I))
     a = {"sport": sport, "kind": kind, "nba": bool(re.search(r"\bNBA\b", text)), "side": side, "team": team, "pin": pin,
          "soft": soft, "live": live, "score": _score(text) if live else None,
          "left": _clock(text, sport) if live else None}

@@ -635,3 +635,23 @@ los nuevos desde que lo enciendes. No hace clic ni escribe nada en Telegram.
 
 El diagnóstico de Telegram (1.79.0) copia solo el texto de las alertas del
 chat abierto (sin la lista de chats, sin spoilers ni códigos).
+
+### Prematch y 🔴 (1.80.0)
+
+- Deja seleccionada en Telegram Web la carpeta **«Drops»** (con todos los
+  canales): así todos suben a la lista que se lee.
+- Lee todos los formatos: Bet365 prelive (`0:0`, `from X to Y`), Pinnacle
+  Late Prematch (`starts in 14m`, `about to start`), Divergence LIVE (`⏱`) y
+  Divergence Late Prematch (`⏰ starts in 1m  A vs B`, `Pinnacle (…)`, `Δ`).
+  En directo = reloj `⏱`, canal «LIVE» o marcador que no es 0:0. Las de antes
+  del partido buscan en todos los partidos (y en directo, por si acaba de empezar).
+- **🔴 no es «en directo»**: es que el canal ha cerrado la alerta (esa línea
+  ya no tiene la diferencia). Si una alerta que se sigue pasa a 🔴, el bot
+  lo pone («El canal ya la marca en rojo») y deja de seguirla. Si te llega ya
+  en rojo, el buscador lo avisa.
+- Una alerta editada (reloj, marcador, «for 2m», el color) no es una nueva:
+  no abre otra pestaña.
+- Fútbol y hockey con otra línea que la de Pinnacle: goles que faltan como
+  Poisson ajustada a los totales de Pinnacle, hándicap como Skellam;
+  líneas asiáticas (.25/.75) mitad y mitad (medio ganado / medio devuelto).
+  Sale con «~» (modelo).

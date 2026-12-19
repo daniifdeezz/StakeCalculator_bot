@@ -138,3 +138,12 @@ def test_alert_not_found_in_oddshub(fresh_db):
     asyncio.run(live_alerts.update(bot, UID, body))
     assert "No encuentro este partido en OddsHub" in bot.sent[0] and "<b>Vellaznimi – Rahoveci 029</b>\n" in bot.sent[0]
     assert "⏹ Parado" in bot.sent[0]
+
+
+def test_alert_gone_red(fresh_db):
+    """The channel turned the alert red: the last message says the difference is gone."""
+    bot = Bot()
+    body = {"key": "g|x", "alert": ALERT, "gone": True, "event": {"home": "Vellaznimi", "away": "Rahoveci 029"},
+            "rows": [], "live": True, "final": True}
+    asyncio.run(live_alerts.update(bot, UID, body))
+    assert "El canal ya la marca en rojo" in bot.sent[0] and "⏹ Parado" in bot.sent[0]

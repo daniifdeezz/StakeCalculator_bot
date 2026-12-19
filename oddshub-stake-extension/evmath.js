@@ -4,7 +4,10 @@
 // - the same line as Pinnacle: its fair odds straight;
 // - another line (points sports): the score as a normal around what
 //   Pinnacle's lines say (sd 1.2·√points left for totals, 0.85·√points left for
-//   the margin), integer lines with their push. Football etc.: only the same line.
+//   the margin), integer lines with their push;
+// - another line (football, hockey): goals left as a Poisson fitted to Pinnacle's
+//   totals, the margin as a Skellam fitted to its handicaps; Asian lines (.25/.75)
+//   half on each neighbour line (half won / half pushed).
 // Stake: Kelly on it, capped by EV tiers in units (the bot's /stake defaults).
 'use strict';
 const EVM = (() => {
@@ -16,6 +19,54 @@ const EVM = (() => {
   };
   const Phi = (x) => 0.5 * (1 + erf(x / Math.SQRT2));
   const POINTS = /basketball|american-football|handball|tennis|volleyball|rugby/;
+  const GOALS = /^(?:football|soccer|ice-hockey|hockey)$/;   // not american-football
+
+  // ---- goals: a pmf { lo, p[] } of X = lo + i
+  const pois = (lam, n) => { const p = []; let t = Math.exp(-lam); for (let k = 0; k <= n; k++) { p.push(t); t *= lam / (k + 1); } return p; };
+  const totalD = (lam, scored) => ({ lo: scored, p: pois(lam, 30) });
+  const marginD = (lh, la, diff) => {
+    const ph = pois(lh, 20), pa = pois(la, 20), p = new Array(41).fill(0);
+    for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) p[i - j + 20] += ph[i] * pa[j];
+    return { lo: diff - 20, p };
+  };
+  // {win, lose, push} of 'over L' (shares of the stake: an Asian half-won is half win, half push)
+  function settle(d, L) {
+    const q = Math.round(L * 4) / 4;
+    if (Math.abs(q * 2 - Math.round(q * 2)) > 1e-9) {
+      const a = settle(d, q - 0.25), b = settle(d, q + 0.25);
+      return { win: (a.win + b.win) / 2, lose: (a.lose + b.lose) / 2, push: (a.push + b.push) / 2 };
+    }
+    let win = 0, lose = 0, push = 0;
+    d.p.forEach((pr, i) => { const x = d.lo + i; if (x > q + 1e-9) win += pr; else if (x < q - 1e-9) lose += pr; else push += pr; });
+    return { win, lose, push };
+  }
+  // the x in [lo, hi] where f (growing) gives p
+  const solve = (f, p, lo, hi) => { for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (f(m) < p) lo = m; else hi = m; } return (lo + hi) / 2; };
+  const share = (r) => (r.win + r.lose > 0 ? r.win / (r.win + r.lose) : 0.5);
+
+  function goals(kind, exact, ctx, out) {
+    const live = ctx.live && ctx.scores && ctx.scores.home != null;
+    const scored = live ? (+ctx.scores.home || 0) + (+ctx.scores.away || 0) : 0;
+    const diff = live ? (+ctx.scores.home || 0) - (+ctx.scores.away || 0) : 0;
+    let sw = 0, s = 0;
+    const lam = kind === 'total' ? null : ctx.lam || (/hockey/.test(ctx.sport) ? 5.6 : 2.6);
+    for (const [hdp, p] of exact) {
+      if (p < 0.03 || p > 0.97) continue;
+      const L = asOver(kind, hdp), w = p * (1 - p);
+      if (kind === 'total') {
+        if (L < scored) continue;
+        s += w * solve((x) => share(settle(totalD(x, scored), L)), p, 0.01, 15);
+      } else {
+        s += w * solve((x) => share(settle(marginD((lam + x) / 2, (lam - x) / 2, diff), L)), p, -lam + 0.02, lam - 0.02);
+      }
+      sw += w;
+    }
+    if (!(sw > 0)) return out;
+    const x = s / sw;
+    out.lam = kind === 'total' ? x : lam;
+    out.dist = kind === 'total' ? totalD(x, scored) : marginD((lam + x) / 2, (lam - x) / 2, diff);
+    return out;
+  }
 
   // P(over L) etc. for an integer score X ~ N(mu, sd)
   const ou = (L, mu, sd) => {
@@ -46,6 +97,7 @@ const EVM = (() => {
     const exact = new Map();
     for (const l of pinLines || []) { const p = noVig(l.a, l.b); if (p != null && l.hdp != null) exact.set(l.hdp, p); }
     const out = { kind, exact, mu: null, sd: null };
+    if (exact.size && GOALS.test(ctx.sport || '')) return goals(kind, exact, ctx, out);
     if (!exact.size || !POINTS.test(ctx.sport || '')) return out;
     const scored = ctx.live && ctx.scores ? (+ctx.scores.home || 0) + (+ctx.scores.away || 0) : 0;
     let sd;
@@ -71,6 +123,7 @@ const EVM = (() => {
     const L = asOver(m.kind, hdp);
     let r = null, how = null;
     if (m.mu != null) { r = ou(L, m.mu, m.sd); how = 'modelo'; }
+    if (m.dist) { r = settle(m.dist, L); how = 'modelo'; }
     if (m.exact.has(hdp)) {
       const p = m.exact.get(hdp), push = r ? r.push : 0;
       r = { win: p * (1 - push), lose: (1 - p) * (1 - push), push }; how = 'exacta';
@@ -98,6 +151,6 @@ const EVM = (() => {
     const k = 100 * unit * KELLY[kind] * kelly(r, odds);
     return { eur: Math.round(Math.min(k, cap)), cap, capped: k >= cap };
   }
-  return { model, prob, ev, kelly, stake, kindOf, noVig, Phi, MIN_EV };
+  return { model, prob, ev, kelly, stake, kindOf, noVig, Phi, MIN_EV, settle };
 })();
 if (typeof module !== 'undefined') module.exports = EVM;

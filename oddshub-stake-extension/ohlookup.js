@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 7) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 7;
+  if (window.__oscLookupV === 8) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 8;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -154,8 +154,8 @@
       const ok = (ev) => ev.status !== 'settled' && (!req.sport || !ev.sport || ev.sport.slug === req.sport);
       const score = (ev) => fit(ev, req) - (Math.abs(Date.parse(ev.date) - now) > 36 * 3600e3 ? 0.15 : 0);
       search: for (const q of qs) {
-        // a live alert: only live matches; one before kickoff: all of them
-        for (const st of req.live === true ? ['live'] : req.live === false ? [''] : ['live', '']) {
+        // a live alert: only live matches; one before kickoff: all of them (and live, in case it just started)
+        for (const st of req.live === true ? ['live'] : req.live === false ? ['', 'live'] : ['live', '']) {
           try {
             const list = await get('/api/events?query=' + encodeURIComponent(q) + (st ? '&status=' + st : ''));
             const arr = Array.isArray(list) ? list : (list && (list.events || list.items)) || [];

@@ -400,3 +400,14 @@ def test_stake_cap_by_ev_and_what_you_already_have(fresh_db, monkeypatch):
     got = staking.note_bet(UID, pid, "betfair 30€ -13.5 @1.85\n20€ -14.5 @1,95")
     assert [(b["stake"], b["odds"], b["bookmaker"]) for b in got] == [(30, 1.85, "Betfair"), (20, 1.95, "Betfair")]
     assert sum(b["stake"] for b in staking.placed(UID, pid)) == 90
+
+
+def test_prematch_alert_formats():
+    """Late prematch alerts (red dot but "starts in", or Bet365's "0:0"): not live."""
+    t = "🔴⚽️ Malawi League Women\n⏰ starts in 0s  MDF Lioness (W) vs FACT Ladies (W)\nHandicap 2 (+3.25) Bet365\nPinnacle (+2.5)\nΔ 0.75 for 30m 57s"
+    a = edge.alert(t)
+    assert (a["sport"], a["kind"], a["side"], a["pin"], a["live"]) == ("football", "spread", "away", 2.5, False)
+    a = edge.alert("🏀 WNCAAB\nFlorida State (W) 0:0 NC State (W)\nTotal under from 137.50 to 135.50")
+    assert (a["kind"], a["side"], a["pin"], a["live"]) == ("total", "under", 135.5, False)
+    a = edge.alert("🔴🏀 Slovakia Extraliga\n⏱ 2 - 03:00 MBK Handlova 40:24 Inter Bratislava\nHandicap 2 (+26.5) Bet365\nPinnacle (+23.0)\nΔ 3.5 for 42s")
+    assert a["live"] and a["side"] == "away" and a["score"] == (40, 24)

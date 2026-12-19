@@ -44,20 +44,34 @@ const SPORTS = [[/🏀/, 'basketball'], [/⚽/, 'football'], [/🎾/, 'tennis'],
 function parseAlert(text) {
   const out = { sport: null, home: null, away: null, words: [], what: null, live: null };
   for (const [re, slug] of SPORTS) if (re.test(text)) { out.sport = slug; break; }
+  // the chat list may give it on one line: split it again where its parts start
+  if (!/\n/.test(text.trim())) {
+    text = text.replace(/\s+(?=(?:[🔴🟢]?[🏀⚽🎾🏒🏈🤾🏐]|⏱|⏰|Total\s|Home\s|Away\s|Handicap\s|Team\s+total|Pinnacle\s*\(|Δ|starts\s+in|about\s+to\s+start))/gi, '\n');
+  }
   const rows = text.split(/\n/).map((r) => r.trim()).filter(Boolean);
+  let score = null;
   for (let row of rows) {
-    row = row.replace(/[⏰⏱🕐]\s*(?:Q|P)?\d{1,3}\s*(?:[-–·]\s*\d{1,2}:\d{2}|['’])?/g, ' ').replace(/[🔴🟢🏀⚽🎾🏒🏈🤾🏐]/gu, ' ').trim();
+    row = row.replace(/[⏰⏱🕐]\s*(?:Q|P)?\d{1,3}\s*(?:[-–·]\s*\d{1,2}:\d{2}|['’])?/g, ' ')
+      // "⏰ starts in 1m  Al Duhail vs Al Markhiya": the teams after it
+      .replace(/^[⏰🕐]?\s*(?:starts\s+in\s+[\dhms\s]+?(?=\s{2}|\s+\S+\s+vs\b)|about\s+to\s+start)/i, ' ')
+      .replace(/[🔴🟢🏀⚽🎾🏒🏈🤾🏐⏰\uFE0F]/gu, ' ').trim();
+    if (/^(?:starts\s+in|about\s+to\s+start)/i.test(row)) continue;
     let m = row.match(/^(.+?)\s+(?:vs\.?|v)\s+(.+)$/i);
-    let scored = false;
+    let sc = null;
     // "Vellaznimi 22:8 Rahoveci 029": names may carry numbers, the score is the one in between
-    if (!m) { m = row.match(/^(.*[^\W\d_].*?)\s+\d{1,3}\s*[:\-–]\s*\d{1,3}\s+(.*[^\W\d_].*)$/u); scored = !!m; }
-    if (m && rows.length > 1) { out.home = m[1].trim(); out.away = m[2].trim(); out.live = scored || null; break; }
+    if (!m) { m = row.match(/^(.*[^\W\d_].*?)\s+(\d{1,3})\s*[:\-–]\s*(\d{1,3})\s+(.*[^\W\d_].*)$/u); if (m) { sc = [+m[2], +m[3]]; m = [m[0], m[1], m[4]]; } }
+    if (m && rows.length > 1) { out.home = m[1].trim(); out.away = m[2].trim(); score = sc; break; }
   }
   const mv = text.match(/((?:home|away|total)\s+(?:spread|total|h[aá]ndicap)?\s*(?:over|under)?)\s*from\s+([-+]?\d+(?:[.,]\d+)?)\s+to\s+([-+]?\d+(?:[.,]\d+)?)/i)
     || text.match(/((?:total\s+)?(?:over|under)|handicap\s*[12]|home|away)[^\n(]*\(([-+]?\d+(?:[.,]\d+)?)\)[^\n]*\n\s*pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)/i);
-  if (mv) out.what = mv[1].trim() + ': ' + mv[2] + ' → Pinnacle ' + mv[3];
-  // an alert (teams read): live if it says so (🔴, the clock, a score between the teams)
-  if (out.home) out.live = out.live || /🔴|⏱|\blive\b|directo/i.test(text);
+  if (mv) out.what = mv[1].trim() + ': ' + mv[2] + ' → ' + (/pinnacle/i.test(mv[0]) ? 'Pinnacle ' : '') + mv[3];
+  // live: the clock, or a score that isn't 0:0; "starts in" (with its red dot) or Bet365's "0:0" before kickoff: not
+  if (out.home) {
+    const before = /starts\s+in|about\s+to\s+start|prelive|prematch/i.test(text);
+    out.live = /⏱/.test(text) || (!before && ((score && score[0] + score[1] > 0) || /\blive\b/i.test(text)));
+  }
+  // the channels turn the alert red when the difference is gone
+  out.gone = /🔴/u.test(text);
   if (!out.home) out.words = text.replace(/[^\p{L}\p{N}\s.-]/gu, ' ').split(/\s+/).filter((w) => w.length >= 3);
   return out;
 }
@@ -94,7 +108,9 @@ async function search(text, eventId) {
     render(r);
     document.title = (AUTO ? '📡 ' : '') + r.event.home + ' – ' + r.event.away;
     status('Leído a las ' + new Date(r.at).toLocaleTimeString('es-ES') + ' · ' + r.bookCount + ' casas en OddsHub, ' +
-      (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.' + (following ? ' ' + await toBot() : ''));
+      (Object.keys(r.books).length - (r.books.Pinnacle ? 1 : 0)) + ' tuyas con cuotas.' +
+      ((following ? following.gone : asked && asked.gone) ? ' 🔴 El canal la marca en rojo: la diferencia ya no está.' : '') +
+      (following ? ' ' + await toBot() : ''));
   } catch (e) {
     status('❌ ' + (e.message || e), true);
   } finally {
@@ -122,10 +138,17 @@ function ctxOf(r, markets) {
   const t = markets.find(([n]) => n === 'Totals');
   const lines = t ? t[1].pin : [];
   const main = lines.filter((l) => l.a > 1 && l.b > 1).sort((x, y) => Math.abs(x.a - x.b) - Math.abs(y.a - y.b))[0];
-  return { sport: r.event.sport, live: r.event.status === 'live', scores: r.event.scores, total: main ? main.hdp : null };
+  const ctx = { sport: r.event.sport, live: r.event.status === 'live', scores: r.event.scores, total: main ? main.hdp : null };
+  // football / hockey: the goals left that Pinnacle's totals say, for the handicaps
+  if (t) ctx.lam = EVM.model('total', lines, ctx).lam || null;
+  return ctx;
 }
-// a half's margin: half the points
-const modelOf = (name, kind, x, ctx) => EVM.model(kind, x.pin, /HT|1st|half|mitad/i.test(name) && ctx.total ? { ...ctx, total: ctx.total / 2 } : ctx);
+// a half: half the points (goals: 45 % of them); live, its score isn't the match's: same line only
+const modelOf = (name, kind, x, ctx) => {
+  if (!/HT|1st|half|mitad/i.test(name)) return EVM.model(kind, x.pin, ctx);
+  if (ctx.live && /^(?:football|soccer|ice-hockey|hockey)$/.test(ctx.sport || '')) return EVM.model(kind, x.pin, { ...ctx, sport: '' });
+  return EVM.model(kind, x.pin, { ...ctx, total: ctx.total && ctx.total / 2, lam: ctx.lam && ctx.lam * 0.45 });
+};
 
 // Every line of your casas with its chances, for the bot (it works out the stake)
 function rowsFor(r) {
@@ -238,6 +261,10 @@ function asText(r) {
 // Telegram, the time below, or «Dejar de seguir» here.
 let following = null;   // { id, key, alert, until (ms) }
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+// an alert without what changes while it's edited (red dot, clock, score, «for 2m»): the same alert
+const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
+    .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
+    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim();
 const hash = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
 
 function follow() {
@@ -247,7 +274,7 @@ function follow() {
   // live: 20 min; before kickoff: until it starts (at most 90 min)
   const until = live ? Date.now() + 20 * 60e3 : Math.min(Math.max(kick, Date.now() + 5 * 60e3), Date.now() + 90 * 60e3);
   const alert = asked && asked.home ? $('q').value.trim() : null;
-  following = { id: last.event.id, key: last.event.id + '|' + hash(alert || 'manual'), alert, until };
+  following = { id: last.event.id, key: last.event.id + '|' + hash(alert || 'manual'), alert, until, gone: !!(asked && asked.gone) };
   $('auto').checked = true;
   setAuto(true);
   showFollow();
@@ -294,7 +321,7 @@ async function toBot() {
     const res = await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ key: f.key, alert: f.alert, event: last.event, rows: rowsFor(last), live: last.event.status === 'live',
-        until: hhmm(f.until), final }),
+        until: hhmm(f.until), final, gone: !!f.gone }),
     });
     if (res.status === 401) throw new Error('el bot no acepta el código: pide otro con /extension');
     if (!res.ok) throw new Error('el bot ha respondido ' + res.status);
@@ -310,6 +337,14 @@ async function toBot() {
     return '❌ Bot: ' + (e.message || e) + (e instanceof TypeError ? ' (no llego: ¿está desplegado?)' : '');
   }
 }
+
+// Telegram turned the alert red (tgwatch → background): one last message to the bot, and stop
+if (chrome.runtime.onMessage) chrome.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.type !== 'tgGone' || !following || !following.alert || coreOf(following.alert) !== msg.core) return;
+  following.gone = true;
+  following.until = Date.now();
+  if (last && !busy) search('', last.event.id);
+});
 
 function setAuto(on) {
   clearInterval(timer);
