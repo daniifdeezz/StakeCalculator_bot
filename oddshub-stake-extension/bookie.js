@@ -522,6 +522,8 @@
   const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
   let plan = { ...PLAN_DEFAULTS };
   const PENDING_MAX_AGE = 30 * 60 * 1000;
+  // its age: from the click, or from its last live update (the alerts page keeps it fresh)
+  const pendingAge = (p) => Date.now() - Math.max(p.ts || 0, p.upd || 0);
   // Odds figure: a short text holding a decimal number ("2,62", "@ 2.62", "Cuota 2,62").
   const ODDS_IN_TEXT = /(?:^|[\s@x:(])(\d{1,3}[.,]\d{1,3})(?=\s|$|\))/g;
   const MONEY_RE = /€|eur|ganancia|importe|total|saldo|balance/i;
@@ -1162,7 +1164,7 @@
       return;
     }
     if (!cfg.bookieCopy) return;
-    if (!pending || pending.bookie !== bookieKey || Date.now() - pending.ts > PENDING_MAX_AGE) {
+    if (!pending || pending.bookie !== bookieKey || pendingAge(pending) > PENDING_MAX_AGE) {
       status('sin-enlace', pending ? 'enlace de hace más de 30 min o de otra casa' : 'no se ha pulsado ningún enlace de ' + bookie.name + ' en OddsHub');
       return;
     }
@@ -1290,7 +1292,7 @@
 
   function overlayWanted() {
     return window === window.top && cfg && cfg.enabled && cfg.overlay !== false && forThisSite(pending) &&
-      pending.fair > 1 && Date.now() - pending.ts <= PENDING_MAX_AGE && dismissedTs !== pending.ts;
+      pending.fair > 1 && pendingAge(pending) <= PENDING_MAX_AGE && dismissedTs !== pending.ts;
   }
 
   const CSS = `
@@ -1638,7 +1640,8 @@
     if (!overlayWanted()) { removeOverlay(); return; }
     if (!ov || !ov.host.isConnected) { removeOverlay(); ov = buildOverlay(); }
     const p = pending;
-    if (ov.pendingTs !== p.ts) {
+    const fresh = ov.pendingTs !== p.ts;
+    if (fresh) {
       ov.pendingTs = p.ts;
       ov.edited = false;
       const name = p.bookName || bookie.name || location.hostname.replace(/^www\./, '');
@@ -1664,11 +1667,18 @@
           ov.el.find.append(b);
         }
       }
+      ov.el.input.value = '';
+    }
+    // OddsHub's price and fair: again whenever they change (live from «📡 Alertas»)
+    const fk = p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0);
+    if (fresh || ov.fairKey !== fk) {
+      ov.fairKey = fk;
       const ev = p.price > 1 ? p.price / p.fair - 1 : null;
       ov.el.ref.innerHTML = '';
       ov.el.ref.append('OddsHub ');
       const b = document.createElement('b'); b.textContent = p.price ? fmtN(p.price) : '—';
       ov.el.ref.append(b, ' · fair ' + fmtN(p.fair) + (ev != null ? ' · EV ' + (ev >= 0 ? '+' : '') + fmtN(ev * 100, 1) + '%' : ''));
+      if (p.upd) ov.el.ref.append(p.gone ? ' · ⚠️ ya no está en OddsHub' : ' · 🔄 en directo');
       const hr = houseRule(p);
       ov.el.rule.textContent = '';
       if (hr) {
@@ -1683,7 +1693,6 @@
       const minOdds = fairFor(p) * (1 + (cfg.evMin > 0 ? cfg.evMin / 100 : 0));
       ov.el.hint.textContent = 'Cuota mínima para apostar: ' + fmtN(minOdds) +
         (cfg.evMin > 0 ? ' (EV ' + cfg.evMin + ' %)' : '') + '.';
-      ov.el.input.value = '';
     }
     // Odds field: the slip's odds if read, else OddsHub's price, until the user types.
     if (!ov.edited) {
@@ -2075,7 +2084,12 @@
     if (area === 'sync' && (ch.houseRules || ch.cardsRule || ch.cardsRuleStake || ch.roundEuros) && ov) ov.pendingTs = null;
     if (area === 'local' && ch.ohPlan) { setPlan(ch.ohPlan.newValue); lastSent = ''; }
     if (area === 'local' && ch.splitPlaced) { splitPlaced = ch.splitPlaced.newValue || {}; lastSent = ''; if (ov) updateCalc(); }
-    if (area === 'local' && ch.pendingBet) { pending = ch.pendingBet.newValue || null; lastSent = ''; slipOdds = null; }
+    if (area === 'local' && ch.pendingBet) {
+      const nv = ch.pendingBet.newValue || null;
+      const same = !!(nv && pending && nv.ts === pending.ts);    // the same bet, its price / fair updated live
+      pending = nv;
+      if (!same) { lastSent = ''; slipOdds = null; }
+    }
     if (area === 'local' && ch.overlayDismissed) dismissedTs = ch.overlayDismissed.newValue || 0;
     if (area === 'local' && ch.overlayMin) minimized = !!ch.overlayMin.newValue;
     if (area === 'local' && ch.lastCopy) lastCopy = ch.lastCopy.newValue || null;

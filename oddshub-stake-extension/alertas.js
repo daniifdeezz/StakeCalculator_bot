@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SHOW_EV = 7;              // casas shown: more EV than this (%)
 const LIVE_MS = 5000;           // a live match read again every…
+const BET_MS = 3000;            // …the one whose bet you opened (its casa's card follows it)
 const PRE_MS = 15000;           // …and one not started
 const WAIT_VALUE = 120e3;       // a line without value: watched this long for it
 const GONE_MS = 5 * 60e3;       // after the channel turns it red
@@ -102,6 +103,7 @@ async function refresh(c) {
     if (c.state === 'sinlinea' || c.state === 'sinvalor') c.done = true;
     if (Date.now() >= c.until) c.done = true;
     render(c);
+    pushBet(c);
     toBot(c);
   } catch (e) {
     c.warn = String(e.message || e);
@@ -113,7 +115,9 @@ async function refresh(c) {
     const live = c.r && c.r.event.status === 'live';
     // many cards at once: each a little less often (OddsHub limits how much is asked)
     const active = cards.filter((x) => !x.done).length;
-    c.next = Math.max(c.retryAt || 0, Date.now() + (c.r ? Math.max(live ? LIVE_MS : PRE_MS, active * 1000) : 5000));
+    // the one you're betting: more often (its casa's card follows it)
+    const every = c.bet && Date.now() - c.bet.ts < 15 * 60e3 ? (live ? BET_MS : LIVE_MS) : Math.max(live ? LIVE_MS : PRE_MS, active * 1000);
+    c.next = Math.max(c.retryAt || 0, Date.now() + (c.r ? every : 5000));
     c.retryAt = 0;
   }
 }
@@ -126,6 +130,22 @@ function pump() {
   if (c) refresh(c);
 }
 setInterval(pump, 400);
+
+// ---- the bet you opened from a card: its price and fair to the casa's card (bookie.js), live
+function pushBet(c) {
+  const b = c.bet;
+  if (!b) return;
+  const r = (c.rows || []).find((x) => x.book === b.book && x.market === b.market && x.hdp === b.hdp && x.side === b.side);
+  const fair = r && r.win > 0 ? Math.round((1 - (r.push || 0)) / r.win * 1000) / 1000 : null;
+  const sig = r ? fair + '|' + r.odds : 'gone';
+  if (sig === b.sig) return;
+  b.sig = sig;
+  chrome.storage.local.get({ pendingBet: null }, (o) => {
+    const p = o.pendingBet;
+    if (!p || p.ts !== b.ts) { c.bet = null; return; }          // another bet opened since
+    chrome.storage.local.set({ pendingBet: r ? { ...p, fair, price: r.odds, upd: Date.now(), gone: false } : { ...p, gone: true, upd: Date.now() } });
+  });
+}
 
 // ---- the bot (as the background tabs did): it decides whether to send it
 async function toBot(c, extra) {
@@ -222,8 +242,11 @@ function onGo(e) {
   const evId = (a.href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || a.href.match(/-e-(\d{5,})/) || a.href.match(/#event\/(\d{5,})/) || [])[1] || null;
   const terms = a.dataset.deep === '1' ? null : [termOf(ev.home), termOf(ev.away)].filter(Boolean);
   if (terms && terms.length) navigator.clipboard.writeText(terms[0]).catch(() => {});
-  chrome.storage.local.set({ pendingBet: { bookie, fair: fair ? Math.round(fair * 1000) / 1000 : null, price: r.odds, eventId: evId,
-    href: a.href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betName(c, r), searchTerms: terms, ts: Date.now() } });
+  const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
+  // kept: its price and fair go on to the casa's card as this card is read again
+  c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts, sig: f3 + '|' + r.odds };
+  chrome.storage.local.set({ pendingBet: { bookie, fair: f3, price: r.odds, eventId: evId,
+    href: a.href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betName(c, r), searchTerms: terms, ts } });
 }
 
 // ---- drawing: big and short — the match, what to bet, and each casa with value as a row to bet

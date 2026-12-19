@@ -782,3 +782,17 @@ con muchas alertas abiertas a la vez, cada una un poco menos a menudo.
 OddsHub suele dar de Retabet solo su página de apuestas (`/apuestas`), no la del partido. Ese
 enlace ya no cuenta como «del partido»: «Apostar» abre `madrid.retabet.es/` y copia el nombre del
 equipo para pegarlo (Ctrl+V) en el buscador de Retabet, como en Betfair o Luckia.
+
+### 1.85.0 — La tarjeta de la casa en tiempo real
+
+La tarjeta que sale en la casa con la apuesta (cuota de OddsHub, fair, EV, cuota mínima y stake)
+ya no se queda con los números del momento del clic: se actualiza sola mientras apuestas.
+
+- **Desde «📡 Alertas»:** la alerta cuyo «Apostar» pulsaste se lee cada 3 s (en directo) y, en
+  cuanto cambian la cuota de esa casa o el fair de Pinnacle, la tarjeta de la casa los cambia.
+  Pone «🔄 en directo», o «⚠️ ya no está en OddsHub» si la línea desaparece.
+- **Desde la página de OddsHub:** mientras la fila pulsada siga en pantalla, se mira cada 1,5 s y
+  pasa lo mismo.
+- Es la misma apuesta: no se reinicia nada (ni la cuota que escribiste, ni la del boleto) y el
+  importe solo se vuelve a copiar si cambia.
+- Los 30 minutos de validez cuentan desde la última actualización.

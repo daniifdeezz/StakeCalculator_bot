@@ -785,6 +785,44 @@
     try { chrome.storage.local.set({ lastClick: { ...info, ts: Date.now() } }); } catch (e) { /* orphaned */ }
   }
 
+  // the row's price: its data-price, else its last number, else the row's odds
+  function priceOf(el) {
+    const priceEl = el.querySelector('[data-price]');
+    const prices = (el.textContent.match(/\d+[.,]\d+/g) || []).map(parseNum).filter((x) => x > 1);
+    let price = priceEl ? parseNum(priceEl.getAttribute('data-price'))
+      : prices.length ? prices[prices.length - 1] : NaN;
+    if (!(price > 1)) {
+      const r = rowContext(el);
+      price = r ? r.odds : NaN;
+    }
+    return price;
+  }
+
+  // The bet clicked: while its row is on OddsHub's page, its price and fair go to the
+  // bookmaker's card as they change (the same bet: its ts is kept).
+  let rowWatch = null;
+  function watchRow(el, ts) {
+    clearInterval(rowWatch);
+    let last = null;
+    rowWatch = setInterval(() => {
+      if (!el.isConnected || Date.now() - ts > 30 * 60e3) { clearInterval(rowWatch); return; }
+      const bc = betContext(el);
+      const price = priceOf(el);
+      if (!bc || !(bc.fair > 1) || !(price > 1)) return;
+      const sig = bc.fair + '|' + price;
+      if (last === null) { last = sig; return; }
+      if (sig === last) return;
+      last = sig;
+      try {
+        chrome.storage.local.get({ pendingBet: null }, (o) => {
+          const p = o.pendingBet;
+          if (!p || p.ts !== ts) { clearInterval(rowWatch); return; }      // another bet clicked since
+          chrome.storage.local.set({ pendingBet: { ...p, fair: bc.fair, price: Math.round(price * 1000) / 1000, upd: Date.now() } });
+        });
+      } catch (e) { clearInterval(rowWatch); }      // the extension reloaded
+    }, 1500);
+  }
+
   function handleBetClick(el) {
     const isRowLink = el.matches('a[data-testid="bet-at"]');
     // Terminal row link: also press that row's "Track" button.
@@ -796,14 +834,7 @@
       note({ step: 'sin fair en la fila', track, bookie });
       return;
     }
-    const priceEl = el.querySelector('[data-price]');
-    const prices = (el.textContent.match(/\d+[.,]\d+/g) || []).map(parseNum).filter((x) => x > 1);
-    let price = priceEl ? parseNum(priceEl.getAttribute('data-price'))
-      : prices.length ? prices[prices.length - 1] : NaN;
-    if (!(price > 1)) {
-      const r = rowContext(el);
-      price = r ? r.odds : NaN;
-    }
+    const price = priceOf(el);
     // ".../12345678/" or 888's ".../avila-contra-real-madrid-e-8762105/"
     const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/) || (el.getAttribute('href') || '').match(/-e-(\d{5,})\/?(?:[?#]|$)/);
     const info = betInfo(el);
@@ -815,11 +846,13 @@
     if (searchTerms && searchTerms.length) {
       try { chrome.runtime.sendMessage({ type: 'copyText', text: searchTerms[0] }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
     }
+    const ts = Date.now();
     chrome.storage.local.set({ pendingBet: {
       bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null,
       eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, host: el.host,
-      ...info, searchTerms, ts: Date.now(),
+      ...info, searchTerms, ts,
     } });
+    watchRow(el, ts);
     note({ step: 'guardado', track, bookie: bookie || el.host, fair: bc.fair });
   }
 
