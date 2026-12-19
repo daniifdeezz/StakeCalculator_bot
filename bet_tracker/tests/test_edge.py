@@ -318,3 +318,16 @@ def test_score_sent_with_the_bet_moves_pinnacles_line():
     assert edge.without_pin("o3.5 @1.6 2:1 pin o5.25 1.92") == "o3.5 @1.6"
     goals = "🔴⚽ Liga\n⏱ 67' Betis 1:0 Getafe\nTotal Over (2.5) Bet365\nPinnacle (1.75)\nΔ 0.75"
     assert edge.estimate(goals, "over 2.5 @1.9 2:0 70'")["pin"] == 2.75
+
+
+def test_line_alert_with_a_lagging_delta():
+    """«Handicap 1 (+1.5) Bet365 / Pinnacle (-4.0) / Δ 3.5»: the Δ is not the gap
+    (5.5), but it is about a line: still read, so the EV is worked out."""
+    t = ("🔴🏀 Switzerland SB League Women\n⏱ 2 - 05:00 Baden 54 (W) 18:24 Geneve Elite Basket (W)\n"
+         "Handicap 1 (+1.5) Bet365\nPinnacle (-4.0)\nΔ 3.5 for 18s")
+    a = edge.alert(t)
+    assert a["side"] == "home" and a["pin"] == -4.0 and a["score"] == (18, 24)
+    e = edge.estimate(t, "Home -1.5@1.80 21:26")
+    assert e["pin"] == -5.0 and e["ev"] > 0
+    from app import picks
+    assert picks._line_alerts("Home win (2.10) Bet365\nPinnacle (1.95)\nΔ 7%") == []   # odds alert: still not

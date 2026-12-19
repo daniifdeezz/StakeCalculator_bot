@@ -138,10 +138,13 @@ def _line_alerts(text):
         first, pin = _f(m.group(1)), _f(m.group(2))
         tail = text[m.end():blocks[i + 1].start() if i + 1 < len(blocks) else len(text)]
         d = re.match(r"\s*\n?\s*Δ\s*([-+]?\d+(?:[.,]\d+)?)\s*(%?)", tail)
+        about_line = re.search(r"total|over|under|spread|h[aá]ndicap|\bline\b|l[ií]nea", label, re.I)
         if d:
-            if d.group(2) or abs(abs(pin - first) - _f(d.group(1))) > 0.01:
+            # a Δ in % is an odds alert; a Δ that is not the gap, a line alert only if
+            # it is about a line (BetAlert's Δ can lag: "+1.5 / -4.0, Δ 3.5")
+            if d.group(2) or (abs(abs(pin - first) - _f(d.group(1))) > 0.01 and not about_line):
                 continue
-        elif not re.search(r"total|over|under|spread|h[aá]ndicap|\bline\b|l[ií]nea", label, re.I):
+        elif not about_line:
             continue
         out.append((label, first, pin))
     return out
