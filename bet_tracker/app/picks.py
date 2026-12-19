@@ -78,8 +78,8 @@ TYPE_FAMILY = {"MATCH_1X2": "winner", "DNB": "winner", "DOUBLE_CHANCE": "winner"
                "CORRECT_SCORE": "correct_score"}
 # "Goztepe más de 2.5" (the goals of one team) is not "más de 3.5" (the match's)
 ONE_TEAM = re.compile(r"team\s*total|\b(home|away)\s+(team\s+)?(total|over|under|goals)|goles\s+del?\s+(local|visitante)|"
-                      r"\b(local|visitante)\s+(m[aá]s|menos)|\b(over|under|m[aá]s|menos)\s+(del?\s+)?(local|visitante|home|away)\b|\btt\b|\b(it|tt|ti)\s?[12](?![.,\d])|"
-                      r"\btotal\s+[12](?![.,\d])|(total|goles)\s+individual|\btotals?\s+(home|away)\b", re.I)
+                      r"\b(local|visitante)\s+(m[aá]s|menos)|\b(over|under|m[aá]s|menos)\s+(del?\s+)?(local|visitante|home|away)\b|\btt\b|\b(it|tt|ti)\s?[12](?![.,\d]|\s*-\s*way)|"
+                      r"\btotal\s+[12](?![.,\d]|\s*-\s*way)|(total|goles)\s+individual|\btotals?\s+(home|away)\b", re.I)
 COUNTED = {"total", "shots", "sot", "corners", "cards", "fouls", "offsides"}
 # counted things with a line, one way or the other: más / menos
 OVER_UNDER = COUNTED | {"assists", "rebounds", "threes", "saves"}
@@ -671,6 +671,9 @@ def market_fit(b, p):
             return None                          # words of a market not known: you look at it
     if not pfam:
         return 0 if not ptext else None          # the pick only names the match
+    sel = b.get("selection") or ""
+    if not bfam and (b.get("team_side") in ("home", "away", "draw") or _side_in(sel, b, p)) and not re.search(r"\d", sel):
+        bfam = "winner"                          # "St. Patrick F.C. (descanso)": a team alone wins
     if not bfam:
         return None                              # a market not known (fouls of a player...) is not the pick's
     cross = {bfam, pfam} == {"winner", "handicap"}

@@ -1519,3 +1519,26 @@ def test_the_line_and_odds_you_wrote_are_the_pick(fresh_db):
     b2 = draft(**dict(b, selection="Más de 167.5", team_side="over"))
     assert sugg(b2)["other_market"]
     assert picks.parse_edit("Home -1.5@1.80 21:26") == ("Home -1.5", -1.5, 1.8)
+
+
+def test_two_way_total_and_a_team_alone(fresh_db):
+    """'Total 2-Way Over 170.5' is the match's total, not the away team's (a line
+    moved by a point is still it); 'St. Patrick F.C. (descanso)' is the 1st-half winner."""
+    pid = pick("SUS tg", "OFM", "2026-12-19 11:40", {"home": "Korfez Basket", "away": "Bursaspor", "sport": "Basketball",
+                                                     "market": "Total 2-Way Over 170.5", "line": 170.5, "odds": 1.8})
+    b = draft(event="Glint Korfez Basket vs Bursaspor", home="Glint Korfez Basket", away="Bursaspor", sport="Basketball",
+              market_type="TOTAL", market_raw="Total de puntos", selection="Más de 171.5", team_side="over", line=171.5, odds=1.8,
+              placed_at="2026-12-19 11:41")
+    s = sugg(b)
+    assert s and s["pick_id"] == pid and not s["other_market"]
+    pid = pick("SUS tg", "OFM", "2026-12-19 19:20", {"home": "Saint Patrick FC Zabbar", "away": "Gudja United",
+                                                     "sport": "Football", "market": "Home -0.5 First Half",
+                                                     "line": -0.5, "odds": 1.75})
+    b = draft(event="Zabbar St. Patrick F.C. vs Gudja United", home="Zabbar St. Patrick F.C.", away="Gudja United",
+              sport="Football", market_type="OTHER", market_raw="Descanso", selection="St. Patrick F.C. (descanso)",
+              odds=1.7, placed_at="2026-12-19 19:25")
+    s = sugg(b)
+    assert s and s["pick_id"] == pid and not s["other_market"]
+    # the other team alone at the break is not it
+    b2 = draft(**dict(b, selection="Gudja United (descanso)", team_side="away"))
+    assert sugg(b2)["other_market"]
