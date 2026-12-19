@@ -342,12 +342,13 @@ def test_stake_under_the_edge(fresh_db, monkeypatch):
     _type("-7.5 @1.85", reply_to=NS(reply_markup=card["reply_markup"]))
     assert "dime tu banca" in sent[-1]                                  # no bankroll, no unit yet
     assert staking.update(UID, "banca 800") is None
-    assert staking.update(UID, "prematch 25% 25") is None and staking.update(UID, "live 15% 16") is None
+    assert staking.update(UID, "prematch 25%") is None and staking.update(UID, "live 15%") is None
     assert staking.update(UID, "min 2") is None                         # the default is 8 %
     assert staking.update(UID, "lo que sea")
     _type("-7.5 @1.85", reply_to=NS(reply_markup=card["reply_markup"]))
     e = edge.estimate(DROP, "-7.5 @1.85")
-    want = min(25, round(800 * 0.25 * staking.kelly(e["win"], e["lose"], 1.85)))
+    cap = 8 * staking.cap_units(staking.TIERS["pre"], e["ev"] * 100)
+    want = round(min(cap, 800 * 0.25 * staking.kelly(e["win"], e["lose"], 1.85)))
     assert "💶 Stake: <b>%d €</b>" % want in sent[-1] and "late prematch, Kelly 25 %" in sent[-1]
     # only other odds, answering the card: the same line at them
     _type("1.70", reply_to=NS(reply_markup=card["reply_markup"]))
@@ -355,8 +356,43 @@ def test_stake_under_the_edge(fresh_db, monkeypatch):
     # live: its own fraction and cap; a huge EV is flagged
     live = edge.estimate(LIVE, "over 150 @1.9")
     s = staking.stake(UID, live, live["live"])
-    assert s["kind"] == "live" and s["eur"] <= 16
+    assert s["kind"] == "live" and s["eur"] <= 40
     assert staking.stake(UID, dict(live, ev=0.3), True)["too_good"]
     assert staking.stake(UID, dict(live, ev=0.01), True)["reason"] == "low"
     assert staking.kelly(0.5, 0.5, 2.0) == 0 and round(staking.kelly(0.6, 0.4, 2.0), 3) == 0.2
     assert round(staking.kelly(0.5, 0.25, 2.0), 3) == round((0.5 - 0.25) / 0.75, 3)   # pushes left out
+
+
+def test_stake_cap_by_ev_and_what_you_already_have(fresh_db, monkeypatch):
+    """The cap grows with the EV (tiers in units) and is for the whole alert:
+    what you answered it with counts, so another line elsewhere gets the rest."""
+    from app import staking
+    sent = _bot(monkeypatch)
+    assert staking.update(UID, "banca 800") is None                  # 1u = 8 €
+    assert staking.cap_units(staking.TIERS["pre"], 9) == 3 and staking.cap_units(staking.TIERS["pre"], 20) == 5
+    assert staking.cap_units(staking.TIERS["pre"], 45) == 10 and staking.cap_units(staking.TIERS["live"], 45) == 5
+    huge = {"ev": 0.6, "win": 0.87, "lose": 0.13, "odds": 1.83}
+    s = staking.stake(UID, huge, False)
+    assert s["capped"] and s["cap"] == 80 and s["eur"] == 80
+    assert staking.stake(UID, huge, True)["eur"] == 40
+    assert staking.stake(UID, huge, False, already=50)["eur"] == 30
+    assert staking.update(UID, "tramos prematch 8:3 15:5 30:12") is None
+    assert staking.stake(UID, huge, False)["eur"] == 96 and "≥ 30 %: hasta 12 u (96 €)" in staking.plan_text(UID)
+    assert staking.update(UID, "prematch 20%") is None and staking.plan(UID)["pre"]["tiers"][-1] == [30, 12]
+    # on a real alert: 40 € answered on it, then another line at another casa
+    pid = _alert(DROP, "Late prematch basket drops")
+    card = bot.pick_message(UID, db.get_pick(UID, pid))
+    _type("40€ -7.5 @1.85 betfair", reply_to=NS(reply_markup=card["reply_markup"]))
+    assert [(b["stake"], b["odds"], b["bookmaker"]) for b in staking.placed(UID, pid)] == [(40, 1.85, "Betfair")]
+    _type("-8 @1.95", reply_to=NS(reply_markup=card["reply_markup"]))
+    out = next(x for x in reversed(sent) if "Stake" in x)
+    e = edge.estimate(DROP, "-8 @1.95")
+    cap = 8 * staking.cap_units(staking.TIERS["pre"], e["ev"] * 100)
+    want = max(0, round(min(cap, 800 * 0.20 * staking.kelly(e["win"], e["lose"], 1.95)) - 40))
+    assert "Llevas <b>40 €</b> en esta alerta (40 € @1,85 Betfair)" in out
+    assert ("<b>%d € más</b>" % want in out) if want else "ya tienes lo que toca" in out
+    # the same bet saved later and linked to the alert: still 40 €, not 80
+    with db.conn() as c:
+        c.execute("INSERT INTO bets (user_id, created_at, state, stake, odds, bookmaker, pick_id) "
+                  "VALUES (?, '2026-12-15 10:05', 'saved', 40, 1.85, 'Betfair ES', ?)", (UID, pid))
+    assert sum(b["stake"] for b in staking.placed(UID, pid)) == 40

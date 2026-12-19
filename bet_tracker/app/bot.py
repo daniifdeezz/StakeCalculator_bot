@@ -92,8 +92,10 @@ HELP = (
     "Si la alerta se ha quedado atrás, añade el marcador de cuando apostaste (local primero) y, si quieres, el reloj: "
     "<code>away +30.5 @1.80 14:9 q2 5:00</code>, <code>over 2.5 @1.9 1-0 70'</code>: muevo la línea de Pinnacle "
     "con lo que se ha marcado desde la alerta. Debajo te digo cuánto meter (Kelly, más en late prematch "
-    "que en directo): ajústalo con /stake. Respondiendo a la tarjeta solo con otra cuota (<code>1.83</code>) "
-    "lo recalculo.\n\n"
+    "que en directo, con tope según el EV): ajústalo con /stake. Respondiendo a la tarjeta solo con otra cuota "
+    "(<code>1.83</code>) lo recalculo. El tope es por alerta: lo que ya le has metido (respóndele con tu apuesta, "
+    "<code>40€ -12.5 @1.83 betfair</code>) cuenta, y otra línea u otra casa (<code>-13.5 @1.95</code>) "
+    "solo recibe lo que falta hasta el tope.\n\n"
     "¿Lo he leído mal? Toca <b>✏️ Corregir</b> en la tarjeta (o respóndele) y escríbelo bien: "
     "lo que escribas sustituye a lo leído.\n\n"
     "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"
@@ -751,6 +753,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         note = edge_note(rp, msg.text or "")
         if note:
             await reply(msg, note)
+        if picks._is_betalert(rp.get("tipster_id"), rp.get("channel")):
+            staking.note_bet(user_id, rp["id"], msg.text or "")   # counted in the alert's cap from now on
         await _process(context, msg.chat_id, user_id, text=msg.text, source=service.TYPED,
                        note="Es una apuesta sobre %s." % (picks.describe(rp) or rp.get("text") or ""))
         return
@@ -1007,7 +1011,7 @@ def edge_note(pick, text, strict=False):
         return None
     out = edge.describe(e)
     try:
-        out += "\n" + staking.describe(pick["user_id"], e, e["live"])
+        out += "\n" + staking.describe(pick["user_id"], e, e["live"], pick.get("id"))
     except Exception as ex:
         log.warning("stake not worked out: %s", ex)
     return out
