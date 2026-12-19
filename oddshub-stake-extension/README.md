@@ -656,7 +656,7 @@ de tus canales:
 
 Qué lee: solo canales y grupos (nunca chats privados: personas, bots, el
 tuyo), solo textos con forma de alerta (`Pinnacle (…)`, `from X to Y`) y solo
-los nuevos desde que lo enciendes. No hace clic ni escribe nada en Telegram.
+los nuevos desde que lo enciendes. No escribe nada en Telegram; solo abre un canal de la carpeta cuando la lista le corta la alerta antes del mercado (ver 1.83.0).
 
 El diagnóstico de Telegram (1.79.0) copia solo el texto de las alertas del
 chat abierto (sin la lista de chats, sin spoilers ni códigos).
@@ -723,3 +723,18 @@ Si Telegram corta la alerta antes de la línea del mercado (nombres largos), ant
 aceptaba cualquier mercado y podían colarse cuartos, mitades o totales de equipo. Ahora,
 con o sin mercado, solo valen el **hándicap y el total del partido entero**, tanto en el
 bot como en la página «📡 Alertas en directo».
+
+### 1.83.0 — Leer la alerta entera
+
+La lista de chats de Telegram corta cada mensaje a ~80 caracteres. Si el corte deja fuera el
+mercado (Total Over…, Handicap 1…), el lector **abre ese canal** (solo canales de la carpeta
+«Drops»), lee la alerta entera del chat y **vuelve al chat que tenías abierto**. Si la vista
+previa ya trae el mercado, no abre nada.
+
+- Solo con «📡 Leer alertas de Telegram» encendido y la carpeta seleccionada.
+- Nunca mientras haces clic o escribes en Telegram (espera 3 s desde tu último clic o tecla),
+  ni con la ventana estrecha (< 700 px), porque ahí la lista se esconde al abrir un chat.
+- Abrir el canal lo marca como leído, así que esas alertas pueden dejar de avisarte en el móvil.
+- Se apaga en ⚙️ Configuración → Bot → «Abrir el canal para leer la alerta entera».
+- En el diagnóstico de Telegram verás «abro el canal (cortada)», o «⚠️ no pude leerla entera»
+  si Telegram no la mostró en 2,5 s (entonces manda la vista previa, como antes).

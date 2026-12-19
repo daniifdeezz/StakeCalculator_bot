@@ -12,7 +12,11 @@
 //   starting with a sport emoji (the list cuts messages at ~80 characters);
 // - when that channel is the one open, its full text from the open chat;
 // - only new ones (what is there when you switch it on is left alone).
-// Nothing else is read, kept or sent. Never clicks or writes in Telegram.
+// When the list cut the alert before its market (Total Over…, Handicap 1…), it
+// opens that channel of the folder to read it whole (⚙️ «Abrir el canal…», on by
+// default; it marks it as read), and goes back to the chat you had open; never
+// while you're clicking or typing in Telegram. Nothing else is clicked; never writes.
+// Nothing else is read, kept or sent.
 (() => {
   'use strict';
   // a reloaded extension injects this again: the old copy (cut off from the extension) stops
@@ -35,6 +39,8 @@
   // the list shows only the start of a message: "🟢🏀 NCAAB ⏱ 1 - 08:26 Temple 16:16 Wrig…"
   const SPORT = /^[🔴🟢🟡]?\s*[🏀⚽🎾🏒🏈🤾🏐]/u;
   const looks = (t) => ALERT.test(t) || SPORT.test(t);
+  // what the bot needs from an alert: its market and side, with the line after them
+  const HAS_MARKET = /(?:total\s*(?:over|under)|\b(?:over|under)\b|handicap\s*[12]\b|\b(?:home|away)\s+(?:spread|h[aá]ndicap))[^\d\n]{0,14}[-+]?\d/i;
   const ITEMS = '.ListItem.Chat, .chatlist-chat';
   let on = false;
   let folder = 'Drops';
@@ -81,7 +87,7 @@
     if (!head || !title || flat(textOf(head)) !== flat(title)) return null;
     const start = flat(preview).replace(/\s*(?:…|\.\.\.)$/, '').slice(0, 40);
     const msgs = [...mid.querySelectorAll('.Message .text-content')].reverse();
-    for (const m of msgs.slice(0, 15)) { const t = textOf(m); if (flat(t).startsWith(start)) return t; }
+    for (const m of msgs.slice(0, 60)) { const t = textOf(m); if (flat(t).startsWith(start)) return t; }
     return null;
   }
 
@@ -184,14 +190,44 @@
       if ((old === undefined || back) && !recent(item)) { note('antigua (hora ' + ((item.querySelector('.LastMessageMeta .time, .message-time, .time') || {}).textContent || '?') + ')', '', text); continue; }     // just scrolled into view: an old message
       const titleEl = item.querySelector('.fullName, .peer-title');
       const title = titleEl ? textOf(titleEl) : '';
-      const full = fullText(title, text) || text;
-      if (!ALERT.test(full) && !/\bvs\.?\s|\d{1,3}:\d{1,3}/.test(full)) { note('sin partido', title, full); continue; }     // a sport emoji but no match in it
-      note('alerta nueva', title, full);
-      flash = Date.now();
-      shownDot();
-      setTimeout(shownDot, 4100);
-      send({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + full, at: Date.now() });
+      const full = fullText(title, text);
+      if (full || HAS_MARKET.test(text) || !canOpen() || !a) emit(title, full || text);
+      else queue = queue.then(() => openFor(a, title, text)).then((t) => emit(title, t), () => emit(title, text));
     }
+  }
+
+  function emit(title, full) {
+    if (!ALERT.test(full) && !/\bvs\.?\s|\d{1,3}:\d{1,3}/.test(full)) { note('sin partido', title, full); return; }     // a sport emoji but no match in it
+    note('alerta nueva', title, full);
+    flash = Date.now();
+    shownDot();
+    setTimeout(shownDot, 4100);
+    send({ type: 'tgAlert', channel: title, text: (title ? title + '\n' : '') + full, at: Date.now() });
+  }
+
+  // ---- the list cut the alert before its market: open its channel (in the folder) to read it whole
+  let openOk = true;               // ⚙️ «Abrir el canal para leer la alerta entera»
+  let queue = Promise.resolve();   // one at a time
+  let touched = 0;                 // your last click or key in Telegram
+  const mine = (e) => { if (e.isTrusted) touched = Date.now(); };
+  addEventListener('pointerdown', mine, true);
+  addEventListener('keydown', mine, true);
+  const typing = () => { const el = document.activeElement; return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName)); };
+  // not while you use Telegram, and only with the chat list beside the chat (a narrow window hides it)
+  const canOpen = () => openOk && on && Date.now() - touched > 3000 && !typing() && innerWidth > 700;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const linkTo = (href) => [...document.querySelectorAll('a[href^="#"]')].find((x) => x.getAttribute('href') === href && x.closest(ITEMS));
+  async function openFor(a, title, text) {
+    if (!a.isConnected || !canOpen()) return fullText(title, text) || text;
+    const was = location.hash, href = a.getAttribute('href');
+    note('abro el canal (cortada)', title, '');
+    a.click();
+    let full = null;
+    for (const t0 = Date.now(); !full && Date.now() - t0 < 2500;) { await sleep(40); full = fullText(title, text); }
+    if (!full) note('⚠️ no pude leerla entera', title, '');
+    // back to the chat you had open (if it's in the list, and you didn't move meanwhile)
+    if (was && was !== href && Date.now() - touched > 3000) { const b = linkTo(was); if (b) b.click(); }
+    return full || text;
   }
 
   let t = null;
@@ -237,11 +273,19 @@
     try { chrome.runtime.sendMessage({ type: 'tgState', reading, folder }, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ }
   };
   const beat = setInterval(() => tell(true), 20e3);
-  window.__oscTgWatch = { state, stop: () => { on = false; obs.disconnect(); clearInterval(beat); if (dot) dot.remove(); } };
-  chrome.storage.local.get({ tgWatch: false, tgFolder: 'Drops' }, (o) => { folder = window.__oscTgFolder = o.tgFolder || 'Drops'; set(o.tgWatch); });
+  window.__oscTgWatch = { state, stop: () => {
+    on = false; obs.disconnect(); clearInterval(beat); if (dot) dot.remove();
+    removeEventListener('pointerdown', mine, true); removeEventListener('keydown', mine, true);
+  } };
+  chrome.storage.local.get({ tgWatch: false, tgFolder: 'Drops', tgOpen: true }, (o) => {
+    folder = window.__oscTgFolder = o.tgFolder || 'Drops';
+    openOk = o.tgOpen !== false;
+    set(o.tgWatch);
+  });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local') return;
     if (ch.tgFolder) { folder = window.__oscTgFolder = ch.tgFolder.newValue || 'Drops'; wasIn = false; }
+    if (ch.tgOpen) openOk = ch.tgOpen.newValue !== false;
     if (ch.tgWatch) set(ch.tgWatch.newValue);
   });
 })();

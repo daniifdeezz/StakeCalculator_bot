@@ -193,6 +193,8 @@ $('botTest').addEventListener('click', async () => {
 
 // Telegram: the folder with the alert channels (the only one read)
 chrome.storage.local.get({ tgFolder: 'Drops' }, (o) => { $('tgFolder').value = o.tgFolder; });
+chrome.storage.local.get({ tgOpen: true }, (o) => { $('tgOpen').checked = o.tgOpen !== false; });
+$('tgOpen').addEventListener('change', () => chrome.storage.local.set({ tgOpen: $('tgOpen').checked }, () => toast('Guardado')));
 $('tgFolder').addEventListener('change', () => {
   const v = $('tgFolder').value.trim() || 'Drops';
   $('tgFolder').value = v;
