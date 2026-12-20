@@ -880,3 +880,13 @@ dónde trae OddsHub enlaces a casas (solo la ruta y la web de la casa, nada de t
 OddsHub pone el enlace al partido en el nombre de la casa (p. ej. pokerstars.es/apuestas-deportivas/
 eventos-deportivos/…). Si no está en las líneas ni en los mercados, ahora vale cualquier enlace a la
 web de esa casa que venga en la respuesta de OddsHub para el partido.
+
+### 1.93.0 — Las pestañas de cada alerta, por casa
+
+Las pestañas que se abren al llegar una alerta («Buscar en OddsHub») empiezan ahora con un bloque
+«Por casa»: la apuesta de la alerta en cada una de tus casas, la mejor primero. Cada línea trae la
+cuota de OddsHub, la justa de Pinnacle, una casilla «Cuota ahora» (escribes la que ves en la casa y
+el EV y el stake se recalculan al momento), y su botón «Apostar». Si el enlace es solo la portada
+de la casa, el botón lo dice. Al abrir la casa desde ahí y poner la apuesta en el boleto, el lector
+de stake devuelve la cuota del boleto: rellena la casilla, enseña el stake que ha copiado y se la
+pasa al mensaje del bot. Las tablas por mercado siguen debajo, plegadas.

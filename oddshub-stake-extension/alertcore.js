@@ -197,6 +197,82 @@ function pickRows(rows, market, side, minEv) {
   return { hasLine, best: list(best), weak: list(weak).filter((r) => !best.has(r.book)) };
 }
 
+// ---- links to the casa and the bet opened there (shared by «📡 Alertas» and «Buscar en OddsHub»)
+const GOALS = /^(?:football|soccer|ice-hockey|hockey)$/;
+function fairsOf(r, b) {
+  try {
+    const markets = lineMarkets(r);
+    const ctx = ctxOf(r, markets);
+    const mk = markets.find(([n]) => n === b.market);
+    const kind = EVM.kindOf(b.market);
+    if (!mk || !kind) return null;
+    const m = modelOf(b.market, kind, mk[1], ctx);
+    const goals = GOALS.test(ctx.sport || '');
+    const span = goals ? 3 : 15, step = goals ? 0.25 : 0.5;
+    const fairs = {};
+    for (let h = b.hdp - span; h <= b.hdp + span + 1e-9; h += step) {
+      const k = Math.round(h * 4) / 4;
+      const pr = EVM.prob(m, b.side, k);
+      if (pr && pr.win > 0) fairs[String(k)] = Math.round((1 - (pr.push || 0)) / pr.win * 1000) / 1000;
+    }
+    return { kind, side: b.side, hdp: b.hdp, goals, fairs };
+  } catch (e) { return null; }
+}
+
+function linkOf(r, rows) {
+  const k = bookKey(r.book);
+  let href = r.link || null;
+  if (href) {
+    let m = href.match(/^https?:\/\/(?:www\.)?leovegas\.com\/[^#]*(?:#event\/(\d+))?/i);
+    if (m) href = 'https://www.leovegas.es/apuestas-deportivas' + (m[1] ? '#event/' + m[1] : '');
+    m = href.match(/^https?:\/\/(?:www\.)?888sport\.com\/sport\/([^?#]*-e-\d+\/?)/i);
+    if (m) href = 'https://www.888sport.es/' + m[1];
+    // Retabet: the match's page on madrid.retabet.es (your Retabet), the same path
+    m = href.match(/^https?:\/\/(?:apuestas|www)\.retabet\.es\/(.*)$/i);
+    if (m) href = 'https://madrid.retabet.es/' + m[1];
+    // OddsHub's Retabet link is often just its sports page ("/apuestas"), not the match's
+    if (/retabet\.es\/?(?:apuestas\/?)?(?:[?#].*)?$/i.test(href)) href = null;
+  }
+  // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)
+  if (k === 'speedybet' && !(href && /#event\/\d+/.test(href))) {
+    const kambi = (rows || []).map((x) => (x.link || '').match(/(?:paf|leovegas|unibet)\.[a-z.]+\/[^#]*#event\/(\d{6,})/i)).find(Boolean);
+    if (kambi) href = 'https://www.speedybet.es/betting#event/' + kambi[1];
+  }
+  return { href: href || HOME[k] || null, deep: !!href };
+}
+const BOOKIE = [[/retabet/i, 'retabet'], [/pokerstars/i, 'pokerstars'], [/betfair/i, 'betfair'], [/luckia/i, 'luckia'], [/winamax/i, 'winamax'],
+  [/(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, 'kambi'], [/(^|\.)888sport\.(es|com)$/i, 'sport888']];
+const GENERIC = new Set('fc sc cf cd ud sd ac as afc bk fk sk nk hk if bc kk hc cb club united real deportivo sporting athletic atletico women ladies basket basketball de del la los el the'.split(' '));
+const termOf = (team) => {
+  const w = String(team || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/).filter((x) => x.length >= 3 && !GENERIC.has(x.toLowerCase()));
+  const best = w.find((x) => x.length >= 4) || w[0];
+  return best ? (best.length <= 6 ? best : best.slice(0, 5)) : null;
+};
+const betLabel = (r, ev) => {
+  if (r.kind === 'spread') { const h = r.side === 'a' ? r.hdp : -r.hdp; return (r.side === 'a' ? ev.home : ev.away) + ' ' + (h > 0 ? '+' : '') + h; }
+  return (r.side === 'a' ? 'Over ' : 'Under ') + r.hdp;
+};
+
+// A bet opened from one of the extension's pages: the casa's stake reader (bookie.js) gets
+// it as when you click it in OddsHub. r: the row (rowsFor), ans: the OddsHub answer,
+// href/deep: linkOf's. -> the pendingBet written (its ts identifies the casa's readings)
+function openBet(r, ans, href, deep) {
+  let host = '';
+  try { host = new URL(href).host; } catch (err) { /* no link */ }
+  const bookie = (BOOKIE.find(([re]) => re.test(host)) || [])[1] || null;
+  const ev = ans.event;
+  const fair = r.win > 0 ? (1 - (r.push || 0)) / r.win : null;
+  const evId = (href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || href.match(/-e-(\d{5,})/) || href.match(/#event\/(\d{5,})/) || [])[1] || null;
+  const terms = deep ? null : [termOf(ev.home), termOf(ev.away)].filter(Boolean);
+  if (terms && terms.length) navigator.clipboard.writeText(terms[0]).catch(() => {});
+  const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
+  const line = fairsOf(ans, { book: r.book, market: r.market, hdp: r.hdp, side: r.side });
+  const p = { bookie, fair: f3, price: r.oh != null ? r.oh : r.odds, eventId: evId,
+    href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betLabel(r, ev), searchTerms: terms, ts, line };
+  chrome.storage.local.set({ pendingBet: p });
+  return p;
+}
+
 // the casa's site when OddsHub gives no link to the bet itself
 const HOME = { betfair: 'https://www.betfair.es/sport/', retabet: 'https://madrid.retabet.es/', pokerstars: 'https://www.pokerstars.es/sports/',
   winamax: 'https://www.winamax.es/apuestas-deportivas', paf: 'https://www.paf.es/betting', luckia: 'https://www.luckia.es/apuestas/',

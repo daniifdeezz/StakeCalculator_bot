@@ -96,6 +96,8 @@ function render(r) {
       ' <span class="small">' + esc(o.status === 'live' ? 'directo' : new Date(o.date).toLocaleDateString('es-ES')) + '</span></button>').join('') + '</div>';
   }
   html += '</section>';
+  html += casasBlock(r);
+  html += '<details id="allm"' + (allOpen ? ' open' : '') + '><summary>Todas las líneas, por mercado</summary>';
 
   const markets = lineMarkets(r);
   const ctx = ctxOf(r, markets);
@@ -137,13 +139,156 @@ function render(r) {
     rows.sort((p, q) => q.best - p.best);
     html += rows.map((x) => x.html).join('') + '</table></div></section>';
   }
+  html += '</details>';
   html += '<p class="small">EV con la justa de Pinnacle; «~» = línea distinta de las de Pinnacle (modelo, aproximado). Stake: Kelly ' +
     (live ? '15 %' : '25 %') + ' sobre 100 u, tope por EV (8–15 %: ' + (live ? '2' : '3') + ' u, 15–30 %: ' + (live ? '3' : '5') + ' u, más de 30 %: ' +
     (live ? '5' : '10') + ' u)' + (unit > 0 ? ', 1 u = ' + unit + ' €.' : '. <span class="old">Sin valor de unidad: ponlo en Configuración para ver el stake.</span>') + '</p>';
+  const focus = document.activeElement && document.activeElement.classList.contains('od')
+    ? { k: document.activeElement.dataset.k, at: document.activeElement.selectionStart } : null;
   $('out').innerHTML = html;
+  if (focus) {
+    const el = [...document.querySelectorAll('input.od')].find((x) => x.dataset.k === focus.k);
+    if (el) { el.focus(); try { el.setSelectionRange(focus.at, focus.at); } catch (e) { /* number field */ } }
+  }
+  pushBet();
   for (const td of $('out').querySelectorAll('td[data-at]')) td.classList.toggle('old', Date.now() - Date.parse(td.dataset.at) > 300000);
   $('out').querySelectorAll('.others button').forEach((b) => b.addEventListener('click', () => search('', b.dataset.id)));
 }
+
+// ---- by casa: the alert's bet (or, searched by hand, the handicaps and totals) at each of
+// your casas, best first, with Pinnacle's fair, a box for the odds you see now (EV and
+// stake from them, at once) and its link. A bet opened here: the casa's slip (bookie.js)
+// fills the box with its odds and says the stake; those odds also go to the bot.
+const rowKey = (r) => r.book + '|' + r.market + '|' + r.hdp + '|' + r.side;
+const edits = {};          // row key -> the odds you typed
+const slip = {};           // row key -> { odds, oh, at, euros }: what the casa's slip showed
+const opened = {};         // pendingBet ts -> { key, hdp, oh }
+let lastOpen = null;       // the last bet opened here: { key, ts }
+let allOpen = false;
+const SLIP_KEEP = 20 * 60e3;
+const fairOf = (r) => (r.win > 0 ? (1 - (r.push || 0)) / r.win : null);
+const lineTxt = (r, ev) => (r.kind === 'spread'
+  ? (r.side === 'a' ? ev.home : ev.away) + ' ' + sgn(r.side === 'a' ? r.hdp : -r.hdp)
+  : (r.side === 'a' ? 'Más de ' : 'Menos de ') + r.hdp);
+// the rows, with the casa's slip odds while OddsHub still shows the old ones (also for the bot)
+function liveRows(ans) {
+  const now = Date.now();
+  return rowsFor(ans).flatMap((r) => {
+    const k = rowKey(r), s = slip[k];
+    if (!s) return [r];
+    if (now - s.at > SLIP_KEEP || Math.abs(r.odds - s.oh) > 1e-9) { delete slip[k]; return [r]; }   // OddsHub has caught up
+    return s.odds == null ? [] : [{ ...r, odds: s.odds, oh: r.odds, slip: true }];
+  });
+}
+function wanted(ans) {
+  const s = asked && asked.home ? alertSide($('q').value) : { market: null };
+  const fits = (r) => (s.market ? r.market === s.market && r.side === s.side : r.market === 'Spread' || r.market === 'Totals');
+  return { rows: liveRows(ans).filter(fits), side: s };
+}
+function rowCalc(r, live) {
+  const k = rowKey(r);
+  const odds = edits[k] > 1 ? edits[k] : r.odds;
+  const e = EVM.ev(r, odds);
+  return { k, odds, e, st: EVM.stake(r, odds, live, unit) };
+}
+function casasBlock(ans) {
+  const ev = ans.event, live = ev.status === 'live';
+  const { rows, side } = wanted(ans);
+  if (!rows.length) return '';
+  const by = new Map();
+  for (const r of rows) { if (!by.has(r.book)) by.set(r.book, []); by.get(r.book).push({ r, c: rowCalc(r, live) }); }
+  const casas = [...by.entries()].map(([book, list]) => {
+    list.sort((p, q) => q.c.e - p.c.e);
+    return { book, list, best: list[0].c.e };
+  }).sort((p, q) => q.best - p.best);
+  const one = (x) => {
+    const { r, c } = x;
+    const f = fairOf(r);
+    const l = linkOf(r, rows);
+    const s = slip[c.k];
+    const mine = edits[c.k] > 1;
+    return '<tr data-k="' + esc(c.k) + '"' + (lastOpen && lastOpen.key === c.k ? ' class="open"' : '') + '><td class="ln">' + esc(lineTxt(r, ev)) + '</td>' +
+      '<td>' + fmt(r.slip ? r.oh : r.odds) + '</td>' +
+      '<td class="fair">' + fmt(f) + (r.how === 'modelo' ? '<span class="small">~</span>' : '') + '</td>' +
+      '<td><input class="od' + (mine ? ' mine' : '') + '" data-k="' + esc(c.k) + '" inputmode="decimal" value="' + esc(mine ? String(edits[c.k]) : fmt(r.odds)) + '"></td>' +
+      '<td class="evc ' + (c.e > 0 ? 'pos' : 'neg') + '">' + pct(c.e) + '</td>' +
+      '<td class="stc">' + (c.st && c.st.eur > 0 ? '<span class="st">' + c.st.eur + ' €' + (c.st.capped ? ' tope' : '') + '</span>' : unit > 0 ? '0 €' : '–') + '</td>' +
+      '<td>' + (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-k="' + esc(c.k) + '" data-deep="' + (l.deep ? 1 : 0) + '">Apostar' + (l.deep ? '' : ' <span class="small">(portada)</span>') + '</a>' : '') + '</td></tr>' +
+      (s ? '<tr class="slip"><td colspan="7">🧾 En el boleto de ' + esc(r.book.replace(/ ES$/, '')) + ': @' + fmt(s.odds) +
+        (s.euros > 0 ? ' · stake <b>' + s.euros + ' €</b>' : s.novalue ? ' · <b>sin valor</b>' : '') + '</td></tr>' : '');
+  };
+  const head = '<tr><th>Apuesta</th><th>OddsHub</th><th>Justa</th><th>Cuota ahora</th><th>EV</th><th>Stake</th><th></th></tr>';
+  let h = '<section class="casas"><h3>Por casa' + (side.market ? ' <span class="small">· la apuesta de la alerta</span>' : '') +
+    ' <span class="small">· escribe la cuota que ves en la casa y se recalcula</span></h3>';
+  for (const k of casas) {
+    const top = k.list.slice(0, 4), more = k.list.slice(4);
+    h += '<div class="casa' + (k.best * 100 >= EVM.MIN_EV ? ' val' : '') + '"><div class="cn">' + esc(k.book.replace(/ ES$/, '')) +
+      ' <span class="' + (k.best > 0 ? 'pos' : 'neg') + '">' + pct(k.best) + '</span></div><div class="wrap"><table>' + head + top.map(one).join('') + '</table>' +
+      (more.length ? '<details><summary>' + more.length + ' líneas más</summary><table>' + more.map(one).join('') + '</table></details>' : '') + '</div></div>';
+  }
+  return h + '</section>';
+}
+// a box typed in: that row's EV and stake at once (the rest of the page stays)
+document.addEventListener('input', (e) => {
+  const el = e.target.closest && e.target.closest('input.od');
+  if (!el || !last) return;
+  const v = parseFloat(String(el.value).replace(',', '.'));
+  if (v > 1) edits[el.dataset.k] = v; else delete edits[el.dataset.k];
+  el.classList.toggle('mine', v > 1);
+  const r = liveRows(last).find((x) => rowKey(x) === el.dataset.k);
+  const tr = el.closest('tr');
+  if (!r || !tr) return;
+  const c = rowCalc(r, last.event.status === 'live');
+  tr.querySelector('.evc').textContent = pct(c.e);
+  tr.querySelector('.evc').className = 'evc ' + (c.e > 0 ? 'pos' : 'neg');
+  tr.querySelector('.stc').innerHTML = c.st && c.st.eur > 0 ? '<span class="st">' + c.st.eur + ' €' + (c.st.capped ? ' tope' : '') + '</span>' : unit > 0 ? '0 €' : '–';
+});
+// «Apostar»: the casa's stake reader gets the bet (as from OddsHub)
+function onGo(e) {
+  const a = e.target.closest && e.target.closest('a.go');
+  if (!a || !last) return;
+  const r = liveRows(last).find((x) => rowKey(x) === a.dataset.k);
+  if (!r) return;
+  const p = openBet(r, last, a.href, a.dataset.deep === '1');
+  opened[p.ts] = { key: rowKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
+  lastOpen = { key: rowKey(r), ts: p.ts, sig: '' };
+  for (const tr of document.querySelectorAll('tr.open')) tr.classList.remove('open');
+  const tr = a.closest('tr'); if (tr) tr.classList.add('open');
+}
+document.addEventListener('click', onGo);
+document.addEventListener('auxclick', (e) => { if (e.button === 1) onGo(e); });
+document.addEventListener('toggle', (e) => { if (e.target.id === 'allm') allOpen = e.target.open; }, true);
+// the bet opened here, kept up to date for the casa's card as Pinnacle moves (as «📡 Alertas» does)
+function pushBet() {
+  if (!lastOpen || !last) return;
+  const r = rowsFor(last).find((x) => rowKey(x) === lastOpen.key);
+  const [book, market, hdp, sideK] = lastOpen.key.split('|');
+  const fair = r ? fairOf(r) : null;
+  const line = fairsOf(last, { book, market, hdp: +hdp, side: sideK });
+  const sig = JSON.stringify([r ? r.odds : 'gone', fair, line && line.fairs]);
+  if (sig === lastOpen.sig) return;
+  lastOpen.sig = sig;
+  chrome.storage.local.get({ pendingBet: null }, (o) => {
+    const p = o.pendingBet;
+    if (!p || p.ts !== lastOpen.ts) { lastOpen = null; return; }          // another bet opened since
+    const f3 = fair ? Math.round(fair * 1000) / 1000 : p.fair;
+    chrome.storage.local.set({ pendingBet: r ? { ...p, fair: f3, price: r.odds, line: line || p.line, upd: Date.now(), gone: false }
+      : { ...p, line: line || p.line, gone: true, upd: Date.now() } });
+  });
+}
+// the casa's reading of a bet opened here: its odds in the box, the stake it worked out, and the bot told
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area !== 'local' || !ch.bookieReading || !last) return;
+  const x = ch.bookieReading.newValue;
+  const o = x && opened[x.pendingTs];
+  if (!o || !(x.odds > 1)) return;
+  const sameLine = x.slipHdp == null || Math.abs(x.slipHdp - o.hdp) < 1e-9;
+  const novalue = !(x.ev * 100 >= EVM.MIN_EV);
+  if (sameLine) { slip[o.key] = { odds: x.odds, oh: o.oh, at: Date.now(), euros: x.betEuros || x.euros, novalue }; edits[o.key] = x.odds; }
+  else if (novalue) slip[o.key] = { odds: null, oh: o.oh, at: Date.now() };
+  render(last);
+  if (following && !busy) toBot();
+});
 
 // the answer as text, for Claude when something looks wrong (no account data in it)
 function asText(r) {
@@ -233,7 +378,7 @@ async function toBot() {
     if (!token) throw new Error('falta el código del bot (⚙️ Configuración → Bot, con /extension)');
     const res = await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ key: f.key, alert: f.alert, event: last.event, rows: rowsFor(last), pin: pinNow(last), live: last.event.status === 'live',
+      body: JSON.stringify({ key: f.key, alert: f.alert, event: last.event, rows: liveRows(last), pin: pinNow(last), live: last.event.status === 'live',
         until: hhmm(f.until), final, gone: !!f.gone, manual: MANUAL }),
     });
     if (res.status === 401) throw new Error('el bot no acepta el código: pide otro con /extension');

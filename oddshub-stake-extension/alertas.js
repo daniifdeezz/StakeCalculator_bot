@@ -130,26 +130,7 @@ setInterval(pump, 400);
 // ---- the bet you opened from a card: its price and fair to the casa's card (bookie.js), live
 // Pinnacle's fair of each line near the bet's (that market and side), for the casa's card:
 // it reads the line in your casa's slip and, if the casa moved it, takes that line's fair
-const GOALS = /^(?:football|soccer|ice-hockey|hockey)$/;
-function fairsFor(c, b) {
-  try {
-    const markets = lineMarkets(c.r);
-    const ctx = ctxOf(c.r, markets);
-    const mk = markets.find(([n]) => n === b.market);
-    const kind = EVM.kindOf(b.market);
-    if (!mk || !kind) return null;
-    const m = modelOf(b.market, kind, mk[1], ctx);
-    const goals = GOALS.test(ctx.sport || '');
-    const span = goals ? 3 : 15, step = goals ? 0.25 : 0.5;
-    const fairs = {};
-    for (let h = b.hdp - span; h <= b.hdp + span + 1e-9; h += step) {
-      const k = Math.round(h * 4) / 4;
-      const pr = EVM.prob(m, b.side, k);
-      if (pr && pr.win > 0) fairs[String(k)] = Math.round((1 - (pr.push || 0)) / pr.win * 1000) / 1000;
-    }
-    return { kind, side: b.side, hdp: b.hdp, goals, fairs };
-  } catch (e) { return null; }
-}
+const fairsFor = (c, b) => fairsOf(c.r, b);
 // The rows as shown and sent to the bot: OddsHub's, but a casa you opened from here
 // counts at the odds its own slip shows (bookie.js's reading) while OddsHub still
 // has the old ones; a casa that moved its line and has no value there is left out.
@@ -257,40 +238,8 @@ async function postNotFound(c) {
 }
 
 // ---- a bet's link: the casa's own one from OddsHub, fixed like on OddsHub's page
-function linkFor(c, r) {
-  const k = bookKey(r.book);
-  let href = r.link || null;
-  if (href) {
-    let m = href.match(/^https?:\/\/(?:www\.)?leovegas\.com\/[^#]*(?:#event\/(\d+))?/i);
-    if (m) href = 'https://www.leovegas.es/apuestas-deportivas' + (m[1] ? '#event/' + m[1] : '');
-    m = href.match(/^https?:\/\/(?:www\.)?888sport\.com\/sport\/([^?#]*-e-\d+\/?)/i);
-    if (m) href = 'https://www.888sport.es/' + m[1];
-    // Retabet: the match's page on madrid.retabet.es (your Retabet), the same path
-    m = href.match(/^https?:\/\/(?:apuestas|www)\.retabet\.es\/(.*)$/i);
-    if (m) href = 'https://madrid.retabet.es/' + m[1];
-    // OddsHub's Retabet link is often just its sports page ("/apuestas"), not the match's
-    if (/retabet\.es\/?(?:apuestas\/?)?(?:[?#].*)?$/i.test(href)) href = null;
-  }
-  // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)
-  if (k === 'speedybet' && !(href && /#event\/\d+/.test(href))) {
-    const kambi = (c.rows || []).map((x) => (x.link || '').match(/(?:paf|leovegas|unibet)\.[a-z.]+\/[^#]*#event\/(\d{6,})/i)).find(Boolean);
-    if (kambi) href = 'https://www.speedybet.es/betting#event/' + kambi[1];
-  }
-  return { href: href || HOME[k] || null, deep: !!href };
-}
-const BOOKIE = [[/retabet/i, 'retabet'], [/pokerstars/i, 'pokerstars'], [/betfair/i, 'betfair'], [/luckia/i, 'luckia'], [/winamax/i, 'winamax'],
-  [/(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, 'kambi'], [/(^|\.)888sport\.(es|com)$/i, 'sport888']];
-const GENERIC = new Set('fc sc cf cd ud sd ac as afc bk fk sk nk hk if bc kk hc cb club united real deportivo sporting athletic atletico women ladies basket basketball de del la los el the'.split(' '));
-const termOf = (team) => {
-  const w = String(team || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/).filter((x) => x.length >= 3 && !GENERIC.has(x.toLowerCase()));
-  const best = w.find((x) => x.length >= 4) || w[0];
-  return best ? (best.length <= 6 ? best : best.slice(0, 5)) : null;
-};
-const betName = (c, r) => {
-  const ev = c.r.event;
-  if (r.kind === 'spread') { const h = r.side === 'a' ? r.hdp : -r.hdp; return (r.side === 'a' ? ev.home : ev.away) + ' ' + (h > 0 ? '+' : '') + h; }
-  return (r.side === 'a' ? 'Over ' : 'Under ') + r.hdp;
-};
+const linkFor = (c, r) => linkOf(r, c.rows);
+
 // a click: the casa's stake reader gets the bet (as when you click it in OddsHub)
 function onGo(e) {
   const a = e.target.closest('a.go');
@@ -298,23 +247,13 @@ function onGo(e) {
   const c = cards.find((x) => x.id === a.dataset.card);
   const r = c && c.pick && c.pick.best[+a.dataset.i];
   if (!r) return;
-  let host = '';
-  try { host = new URL(a.href).host; } catch (err) { /* no link */ }
-  const bookie = (BOOKIE.find(([re]) => re.test(host)) || [])[1] || null;
-  const ev = c.r.event;
-  const fair = r.win > 0 ? (1 - (r.push || 0)) / r.win : null;
-  const evId = (a.href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || a.href.match(/-e-(\d{5,})/) || a.href.match(/#event\/(\d{5,})/) || [])[1] || null;
-  const terms = a.dataset.deep === '1' ? null : [termOf(ev.home), termOf(ev.away)].filter(Boolean);
-  if (terms && terms.length) navigator.clipboard.writeText(terms[0]).catch(() => {});
-  const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
+  const p = openBet(r, c.r, a.href, a.dataset.deep === '1');
+  const ts = p.ts;
   // kept: its price and fair go on to the casa's card as this card is read again
   c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts };
   c.opened = c.opened || {};
   c.opened[ts] = { key: slipKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
-  const line = fairsFor(c, c.bet);
-  c.bet.sig = JSON.stringify([r.odds, f3, line && line.fairs]);
-  chrome.storage.local.set({ pendingBet: { bookie, fair: f3, price: r.odds, eventId: evId,
-    href: a.href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betName(c, r), searchTerms: terms, ts, line } });
+  c.bet.sig = JSON.stringify([r.odds, p.fair, p.line && p.line.fairs]);
 }
 
 // ---- drawing: big and short — the match, what to bet, and each casa with value as a row to bet

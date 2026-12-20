@@ -50,6 +50,23 @@
   .old { color: var(--warn); }
   details { margin-top: 6px; }
   summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .casas table { table-layout: fixed; }
+  .casas th:nth-child(1) { width: 30%; } .casas th:nth-child(2), .casas th:nth-child(3) { width: 10%; }
+  .casas th:nth-child(4) { width: 13%; } .casas th:nth-child(5) { width: 10%; } .casas th:nth-child(6) { width: 12%; }
+  .casas td.ln { white-space: normal; }
+  .casas .casa { border-top: 1px solid var(--line); padding: 10px 0 4px; }
+  .casas .casa:first-of-type { border-top: 0; }
+  .casas .cn { font-weight: 650; font-size: 15px; margin-bottom: 4px; }
+  .casas .casa:not(.val) { opacity: .6; }
+  .casas td.ln { text-align: left; font-weight: 600; }
+  .casas td.fair { color: var(--accent); }
+  .casas input.od { width: 66px; background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 6px;
+    padding: 4px 6px; font: inherit; text-align: right; }
+  .casas input.od.mine { border-color: var(--warn); }
+  .casas a.go { display: inline-block; padding: 3px 10px; border-radius: 6px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; }
+  .casas tr.open td { background: rgba(37,99,235,.12); }
+  .casas tr.slip td { text-align: left; font-size: 13px; color: var(--text); background: rgba(62,207,142,.08); }
+  #allm > summary { margin: 4px 0 12px; }
   @media (max-width: 560px) { th, td { padding: 6px 5px; } .hide-sm { display: none; } }
 </style>
 </head>
