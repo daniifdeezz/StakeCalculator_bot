@@ -898,3 +898,9 @@ de stake de esa página: Kelly del 25 % antes del partido y del 15 % en directo 
 por EV y EV mínimo del 8 %, en euros enteros. La tarjeta de la casa calcula y copia ese stake, el
 mismo que enseña la página, y lo indica («stake de alerta»). Lo que abres desde OddsHub sigue con el
 plan de OddsHub, sin cambios.
+
+### 1.94.1 — La tarjeta de la casa dice «Alerta»
+
+Con una apuesta abierta desde una alerta, la tarjeta de la casa ya no habla de OddsHub. Pone
+«Alerta · Winamax ES» y «Alerta 1.8 · fair…», y el stake del boleto se muestra como «lo que has
+puesto tú» en vez de «esto es lo que pasará a OddsHub». Desde OddsHub sigue igual.

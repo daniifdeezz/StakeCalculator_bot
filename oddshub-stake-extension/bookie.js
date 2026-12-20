@@ -455,7 +455,7 @@
     // Odds far from OddsHub's price mean another bet (without an event to
     // match) or another market of the same event.
     if (p.price && Math.abs(best.odds - p.price) / p.price > 0.35) {
-      return { mismatch: best.event + ' @ ' + best.odds + ' (OddsHub ' + p.price + ')' };
+      return { mismatch: best.event + ' @ ' + best.odds + ' (' + fromName(p) + ' ' + p.price + ')' };
     }
     if (!best.active) return { suspended: best.event };
     return { odds: best.odds, event: best.event, text: best.text || best.event };
@@ -765,6 +765,8 @@
   // rule (pending.rule: the line alerts' one, as on that page): Kelly over 100 u capped by EV
   // tiers, whole euros. From OddsHub, nothing changes: its plan below.
   const evMinOf = (p) => (p && p.rule ? p.rule.minEv : cfg.evMin);
+  // where the bet came from, as the card says it: an alert's page, or OddsHub
+  const fromName = (p) => (p && p.rule ? 'Alerta' : 'OddsHub');
   function alertStake(odds, R) {
     const fair = fairFor(pending);
     const push = slipLine && slipLine.ts === pending.ts && slipLine.hdp !== (pending.line && pending.line.hdp) ? 0 : (R.push || 0);
@@ -1328,13 +1330,13 @@
   function showOwnStake(typed, s, placed) {
     if (placed && ov && ov.el.own) {
       ov.el.own.textContent = '✓ Apuesta hecha: ' + fmtN(typed) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency) +
-        ' a ' + fmtN(slipOdds || 0) + ' — esto es lo que pasará a OddsHub';
+        ' a ' + fmtN(slipOdds || 0) + (pending && pending.rule ? '' : ' — esto es lo que pasará a OddsHub');
       return;
     }
     if (!ov || !ov.el.own) return;
     const own = typed != null && (s.euros == null || Math.abs(typed - s.euros) > 0.004);
     ov.el.own.textContent = own ? 'En el boleto: ' + fmtN(typed) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency) +
-      ' — esto es lo que pasará a OddsHub' : '';
+      (pending && pending.rule ? ' (lo que has puesto tú)' : ' — esto es lo que pasará a OddsHub') : '';
   }
 
   // ---------- bet card (overlay) ----------
@@ -1714,7 +1716,7 @@
       ov.pendingTs = p.ts;
       ov.edited = false;
       const name = p.bookName || bookie.name || location.hostname.replace(/^www\./, '');
-      ov.el.t.textContent = 'OddsHub · ' + name;
+      ov.el.t.textContent = fromName(p) + ' · ' + name;
       ov.el.bet.textContent = p.bet || '(apuesta sin nombre)';
       ov.el.match.textContent = p.match || '';
       // Betfair: search terms to find the event (the first one is already copied).
@@ -1745,15 +1747,15 @@
       ov.fairKey = fk;
       const ev = p.price > 1 ? p.price / p.fair - 1 : null;
       ov.el.ref.innerHTML = '';
-      ov.el.ref.append('OddsHub ');
+      ov.el.ref.append(fromName(p) + ' ');
       const b = document.createElement('b'); b.textContent = p.price ? fmtN(p.price) : '—';
       ov.el.ref.append(b, ' · fair ' + fmtN(p.fair) + (ev != null ? ' · EV ' + (ev >= 0 ? '+' : '') + fmtN(ev * 100, 1) + '%' : ''));
-      if (p.upd) ov.el.ref.append(p.gone ? ' · ⚠️ ya no está en OddsHub' : ' · 🔄 en directo');
+      if (p.upd) ov.el.ref.append(p.gone ? ' · ⚠️ ya no está en ' + (p.rule ? 'la alerta' : 'OddsHub') : ' · 🔄 en directo');
       if (sl && p.line && Math.abs(sl.hdp - p.line.hdp) > 1e-9) {
         // the casa moved the line: what its slip says, with Pinnacle's fair for it
         const d = document.createElement('div');
         const lb = document.createElement('b'); lb.textContent = 'Línea aquí ' + lineTxt(p.line, sl.hdp);
-        d.append(lb, ' (OddsHub ' + lineTxt(p.line, p.line.hdp) + ') · fair ' + fmtN(sl.fair));
+        d.append(lb, ' (' + fromName(p) + ' ' + lineTxt(p.line, p.line.hdp) + ') · fair ' + fmtN(sl.fair));
         ov.el.ref.append(d);
       }
       const hr = houseRule(p);
@@ -1797,7 +1799,7 @@
         'suspendida': 'Selección suspendida en el boleto',
         'buscando': 'Añade la apuesta al boleto',
       }[st] || (cfg.bookieCopy === false ? 'Lectura del boleto desactivada en el icono' : 'Añade la apuesta al boleto');
-      src.textContent = why + ' · usando la cuota de OddsHub';
+      src.textContent = why + ' · usando la cuota de ' + (p.rule ? 'la alerta' : 'OddsHub');
       if (st === 'previa' || st === 'otro-evento' || st === 'suspendida') src.classList.add('warn');
     }
     // PAF / LeoVegas: back to the bet's page after logging in.
@@ -1808,7 +1810,7 @@
       if (back) {
         const b = document.createElement('button');
         b.textContent = '↩ Volver a la apuesta';
-        b.title = 'Abre otra vez el partido del enlace de OddsHub';
+        b.title = 'Abre otra vez el partido del enlace';
         b.addEventListener('click', () => { location.href = back; });
         ov.el.go.append(b);
       }
