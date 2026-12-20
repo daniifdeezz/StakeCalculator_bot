@@ -724,7 +724,8 @@
       texts.push(t);
     }
     res.unique = texts.length;
-    res.text = withBook(texts.join("\n\n"));
+    // a line between two bets: the tracker cuts a long history only there (never inside a ticket)
+    res.text = withBook(texts.join("\n\nBETTRACKER_APUESTA\n\n"));
     logLine("fin: " + res.done + " en el rango · abiertas " + res.opened + " · distintas en el texto " + res.unique + " · " + res.text.length + " caracteres");
     return res;
   }

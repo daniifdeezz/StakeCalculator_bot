@@ -857,3 +857,13 @@ boleto sustituye a la de OddsHub para esa casa, mientras OddsHub siga mostrando 
 mucho 20 min). Si con la cuota real ya no hay valor, la casa sale de la alerta y del mensaje del bot
 y pasa a «Sin valor», con la nota de la cuota que decía OddsHub. Si la casa ha movido la línea y ya
 no tiene valor, sale igual. Cuando OddsHub se actualiza, vuelve a usarse su cuota.
+
+### 1.91.0 — Historial de Betfair sin apuestas vacías
+
+Un historial largo se lee en trozos. En Betfair, las fechas y la referencia van al final de cada
+tarjeta, y el tracker podía cortar justo ahí: el trozo siguiente empezaba con «Realizada … 14:05»
+y salía una apuesta vacía, mientras la de verdad perdía su referencia. Ahora el copiador pone una
+línea `BETTRACKER_APUESTA` entre apuesta y apuesta, y el tracker solo corta por ahí (después la
+quita). Si pegas un historial de Betfair a mano, corta donde empieza cada tarjeta («Simple @ …»
+con su estado encima). Además, los enlaces de «📡 Alertas» buscan el enlace de la casa también
+un nivel más dentro de lo que devuelve OddsHub.

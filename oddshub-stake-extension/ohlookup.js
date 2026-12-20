@@ -107,8 +107,11 @@
       d: o.draw == null ? null : +o.draw };
   };
   // a link to the bet at the casa, wherever OddsHub puts it (its rows have bookmakerOdds.href)
-  const linkIn = (o) => {
-    for (const v of Object.values(o || {})) if (typeof v === 'string' && /^https?:\/\//.test(v) && !/oddshub/i.test(v)) return v;
+  // (also one level down: { links: { desktop: … } }, { bookmakerOdds: { href } })
+  const linkIn = (o, depth = 0) => {
+    const vals = Object.values(o && typeof o === 'object' ? o : {});
+    for (const v of vals) if (typeof v === 'string' && /^https?:\/\//.test(v) && !/oddshub/i.test(v)) return v;
+    if (depth < 2) for (const v of vals) if (v && typeof v === 'object') { const x = linkIn(v, depth + 1); if (x) return x; }
     return null;
   };
   const slim = (markets) => (Array.isArray(markets) ? markets : []).map((m) => ({

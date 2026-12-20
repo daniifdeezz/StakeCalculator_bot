@@ -325,8 +325,32 @@ def _luckia_starts(lines):
     return out
 
 
+# Betfair: "Ganada" / "Simple @ 2.35" / … / "ID de Apuesta" / "O/14203801/0002790" /
+# "Realizada" / "3 de diciembre de 2026 a las 12:14" / "Asentadas" / date. Its dates
+# and its reference come at the END of a card: a ticket starts at "Simple @" (or
+# "Doble @"…), with the state line just above it.
+BETFAIR_REF = re.compile(r"\b[A-Z]/\d{6,}/\d+\b")
+BETFAIR_HEAD = re.compile(r"^\s*(simple|doble|triple|cu[aá]druple|combinada|m[uú]ltiple|acumulada|sistema|trixie|"
+                          r"yankee|patent|lucky\s*\d+|canadian|heinz|goliath|\w+fold)\b[^\n]{0,20}@\s*\d", re.I)
+BETFAIR_STATE = re.compile(r"^\s*(ganada|perdida|abierta|nula|anulada|reembolsada|apuesta retirada|cash ?out|"
+                           r"pendiente|en curso|medio ganada|medio perdida)\s*$", re.I)
+# The copier puts this line between two bets: there and only there a piece may be cut.
+CARD_MARK = "BETTRACKER_APUESTA"
+
+
+def _betfair_starts(lines):
+    out = set()
+    for i, l in enumerate(lines):
+        if BETFAIR_HEAD.match(l):
+            j = i - 1 if i and BETFAIR_STATE.match(lines[i - 1]) else i
+            out.add(j)
+    return out
+
+
 def _site_starts(lines):
-    """The lines that start a ticket on Retabet's, Paf's, PokerStars' or Luckia's page, or None."""
+    """The lines that start a ticket on Retabet's, Paf's, PokerStars', Luckia's or Betfair's page, or None."""
+    if any(l.strip() == CARD_MARK for l in lines):
+        return {i for i, l in enumerate(lines) if l.strip() == CARD_MARK}
     if any(LUCKIA_REF.match(l) for l in lines) and any(re.search(r"Importe apostado", l, re.I) for l in lines):
         return _luckia_starts(lines) or None
     if any(PS_REF.search(l) for l in lines):
@@ -342,6 +366,8 @@ def _site_starts(lines):
         return out
     if any(PAF_REF.search(l) for l in lines):
         return {i for i, l in enumerate(lines) if PAF_START.match(l)}
+    if any(BETFAIR_REF.search(l) for l in lines) and any(BETFAIR_HEAD.match(l) for l in lines):
+        return _betfair_starts(lines) or None
     return None
 
 
@@ -352,7 +378,13 @@ def _boundaries(lines):
     site = _site_starts(lines)
     strong = ({0} | site) if site else {i for i, l in enumerate(lines) if i == 0 or BET_START.search(l)}
     weak = {i for i in range(1, len(lines)) if not lines[i - 1].strip()}
+    if site:
+        weak = set()                       # the site's own starts only: a blank line inside a ticket isn't one
     return strong, weak
+
+
+def _unmark(text):
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(l for l in text.splitlines() if l.strip() != CARD_MARK)).strip()
 
 
 def chunk_text(text, size=TEXT_CHUNK):
@@ -376,7 +408,7 @@ def chunk_text(text, size=TEXT_CHUNK):
             begin, last_strong, last_weak = cut, None, None
             length = sum(len(l) + 1 for l in lines[begin:i + 1])
     chunks.append("\n".join(lines[begin:]).strip())
-    return [c for c in chunks if c]
+    return [c for c in (_unmark(c) for c in chunks) if c]
 
 
 def split_half(chunk):
