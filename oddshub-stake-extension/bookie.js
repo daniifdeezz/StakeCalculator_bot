@@ -1742,7 +1742,7 @@
     }
     // OddsHub's price and fair: again whenever they change (live from «📡 Alertas»)
     const sl = slipLine && slipLine.ts === p.ts ? slipLine : null;
-    const fk = p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0) + '|' + (sl ? sl.hdp + '/' + sl.fair : '');
+    const fk = p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0) + '|' + (sl ? sl.hdp + '/' + sl.fair + '/' + slipOdds : '');
     if (fresh || ov.fairKey !== fk) {
       ov.fairKey = fk;
       const ev = p.price > 1 ? p.price / p.fair - 1 : null;
@@ -1753,9 +1753,14 @@
       if (p.upd) ov.el.ref.append(p.gone ? ' · ⚠️ ya no está en ' + (p.rule ? 'la alerta' : 'OddsHub') : ' · 🔄 en directo');
       if (sl && p.line && Math.abs(sl.hdp - p.line.hdp) > 1e-9) {
         // the casa moved the line: what its slip says, with Pinnacle's fair for it
+        // «Tu boleto: -16,5 → fair 1,80 · EV +2,6 %»: the fair of the line you have, not the alert's
         const d = document.createElement('div');
-        const lb = document.createElement('b'); lb.textContent = 'Línea aquí ' + lineTxt(p.line, sl.hdp);
-        d.append(lb, ' (' + fromName(p) + ' ' + lineTxt(p.line, p.line.hdp) + ') · fair ' + fmtN(sl.fair));
+        const so = slipOdds || p.price;
+        const ev2 = so > 1 ? so / sl.fair - 1 : null;
+        const lb = document.createElement('b');
+        lb.textContent = 'Tu boleto: ' + lineTxt(p.line, sl.hdp) + ' → fair ' + sl.fair.toFixed(2).replace('.', ',') +
+          (ev2 != null ? ' · EV ' + (ev2 >= 0 ? '+' : '') + fmtN(ev2 * 100, 1) + ' %' : '');
+        d.append(lb, ' (la de ' + (p.rule ? 'la alerta' : 'OddsHub') + ' era ' + lineTxt(p.line, p.line.hdp) + ')');
         ov.el.ref.append(d);
       }
       const hr = houseRule(p);

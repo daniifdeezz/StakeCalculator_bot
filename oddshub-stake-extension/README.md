@@ -957,3 +957,10 @@ Ahora en el terminal queda solo la fila «ES», y su enlace abre el partido de l
 Si no hay fila «ES» de esa apuesta, la otra se sigue viendo. Las pestañas de alerta usan
 también ese enlace para «888Sport ES» / «Betfair ES», y marcan «(portada)» cuando el enlace
 solo lleva a la portada.
+
+### 1.96.1 — La línea de tu boleto, más clara
+
+Cuando la casa tiene otra línea, la tarjeta lo dice así:
+«**Tu boleto: -16,5 → fair 1,80 · EV +2,6 %** (la de la alerta era -15,5)».
+Antes ponía «Línea aquí -16.5 (Alerta -15.5) · fair 1.8», y no quedaba claro de qué línea era
+ese fair.

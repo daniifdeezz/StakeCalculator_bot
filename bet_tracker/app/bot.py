@@ -37,6 +37,7 @@ MIN_TEXT_FOR_BETS = 15
 # arrive one after another; they are joined back before reading.
 PASTE_WAIT = 4.0            # seconds of silence that end a paste
 NOTE_WAIT = 2.5             # a short text may be the comment of a forward that follows it
+FWD_WAIT = 45              # a line written while a forward is read waits for its pick this long
 NOTE_MAX = 160             # a pick written on one line, with its tipster
 PASTE_SPLIT_LEN = 3000      # a message this long may be the first piece of a paste
 
@@ -193,7 +194,18 @@ def _later_doubts(context, chat_id, user_id):
         app.create_task(_check_doubts(context, chat_id, user_id))
 
 
+_DOUBT_LOCKS = {}
+_DOUBT_SAID = {}            # user -> (message, when): the same one twice in a row is not sent again
+
+
 async def _check_doubts(context, chat_id, user_id):
+    # one check at a time per user (a pick and a bet together started two, and both said «Te dejo 1 duda»)
+    lock = _DOUBT_LOCKS.setdefault(user_id, asyncio.Lock())
+    async with lock:
+        await _check_doubts_now(context, chat_id, user_id)
+
+
+async def _check_doubts_now(context, chat_id, user_id):
     from . import doubts
     try:
         r = await doubts.check(user_id, saving=lambda: undo.action(user_id, "bot"))
@@ -219,7 +231,12 @@ async def _check_doubts(context, chat_id, user_id):
         lines.append("❓ %s en la pestaña «Dudas» de /web: no tengo claro si son los mismos equipos." % (
             "Te dejo 1 duda" if r["left"] == 1 else "Te dejo %d dudas" % r["left"]))
     if lines:
-        await context.bot.send_message(chat_id, "\n".join(lines))
+        text = "\n".join(lines)
+        said = _DOUBT_SAID.get(user_id)
+        if said and said[0] == text and time.monotonic() - said[1] < 120 and not r.get("joined"):
+            return
+        _DOUBT_SAID[user_id] = (text, time.monotonic())
+        await context.bot.send_message(chat_id, text)
 
 
 async def _read_and_answer(context, status, chat_id, user_id, images, text, source, note):
@@ -800,6 +817,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if note["used"]:
                 return
             note["used"] = True                            # too late now to be a forward's comment
+            t0 = time.monotonic()                          # a forward still being read: its pick first
+            while context.chat_data.get("fwd_busy") and time.monotonic() - t0 < FWD_WAIT:
+                await asyncio.sleep(0.5)
             # "over 3.5 @1.6" just after a BetAlert line alert: what you took on it
             last = None if written else recent_betalert(user_id)
             if last and pin_pick(last, note["text"]) and not MONEY.search(note["text"]):
@@ -1182,7 +1202,7 @@ async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
                  msg.document.mime_type)
     text = msg.text or msg.caption or ""
     if not msg.media_group_id:
-        await _save_forward(context, msg, title, posted, [image] if image else [], text, comment)
+        await _forward_busy(context, _save_forward(context, msg, title, posted, [image] if image else [], text, comment))
         return
     # an album: its photos come as separate messages, the caption on one
     albums = context.application.bot_data.setdefault("fwd_albums", {})
@@ -1197,8 +1217,25 @@ async def on_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
     async def flush(mgid=msg.media_group_id):
         await asyncio.sleep(ALBUM_WAIT)
         a = albums.pop(mgid)
-        await _save_forward(context, msg, title, posted, a["images"], a["text"], a["comment"])
-    context.application.create_task(flush())
+        await _forward_busy(context, _save_forward(context, msg, title, posted, a["images"], a["text"], a["comment"]))
+    context.chat_data["fwd_busy"] = context.chat_data.get("fwd_busy", 0) + 1     # till the album is saved
+
+    async def flush_album():
+        try:
+            await flush()
+        finally:
+            context.chat_data["fwd_busy"] -= 1
+    context.application.create_task(flush_album())
+
+
+async def _forward_busy(context, saving):
+    """A forward being read and saved (its pick is not there yet): a line you
+    write meanwhile ("-16.5 @1.85") waits for it."""
+    context.chat_data["fwd_busy"] = context.chat_data.get("fwd_busy", 0) + 1
+    try:
+        await saving
+    finally:
+        context.chat_data["fwd_busy"] -= 1
 
 
 @tracked

@@ -520,12 +520,54 @@ def model(a):
 
 # ── the answer ───────────────────────────────────────────────────────────
 
+TEAM_JUNK = {"kk", "fc", "cf", "cd", "bc", "bk", "sc", "ac", "club", "basket", "basketball", "de", "del", "la", "el"}
+
+
+def _fold(s):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", s or "") if unicodedata.category(c) != "Mn").lower()
+
+
+def teams_of(alert_text):
+    """(home, away) of an alert ("Cibona vs Alkar"), or None."""
+    for ln in (alert_text or "").splitlines():
+        ln = re.sub(r"^[^\w(]+", "", ln.strip())
+        m = re.match(r"^(.+?)\s+(?:vs\.?|v|@)\s+(.+?)$", ln, re.I)
+        if not m and not re.search(r"\d", ln):
+            m = re.match(r"^(.+?)\s+[-–]\s+(.+?)$", ln)
+        if not m:                                   # live: "⏱ 3 Beijing Ducks 59:49 Liaoning"
+            m = re.search(r"([^\W\d][^\d:]*?)\s+\d{1,3}:\d{1,3}\s+([^\W\d].*)$", ln)
+        if m and len(m.group(1)) <= 40 and len(m.group(2)) <= 40:
+            return m.group(1), m.group(2)
+    return None
+
+
+def with_sides(alert_text, line_text):
+    """"Cibona -16.5 @1.85" -> "home -16.5 @1.85": a team of the alert written
+    by its name is its side (the name's other words go)."""
+    teams = teams_of(alert_text)
+    if not teams:
+        return line_text
+    t = _fold(line_text)
+    for team, side in zip(teams, ("home", "away")):
+        words = [w for w in re.findall(r"[a-z0-9]+", _fold(team)) if w not in TEAM_JUNK and len(w) >= 3]
+        hit = next((w for w in words if re.search(r"\b%s" % re.escape(w[:max(4, len(w) - 2)]), t)), None)
+        if not hit:
+            continue
+        for w in re.findall(r"[a-z0-9]+", _fold(team)):
+            if not re.fullmatch(r"\d+", w):
+                t = re.sub(r"\b%s\w*\b" % re.escape(w[:max(4, len(w) - 2)] if len(w) >= 4 else w), " ", t)
+        return side + " " + " ".join(w for w in t.split() if w not in TEAM_JUNK)
+    return line_text
+
+
 def estimate(alert_text, line_text, strict=False):
     """{side, line, odds, win, push, lose, fair, ev, pin, note} for what you
     took on this alert, or None if the alert or the line are not read."""
     a = alert(alert_text)
     if not a:
         return None
+    line_text = with_sides(alert_text, line_text)
     line_text, now_score, now_clock = now_state(line_text)
     t = taken(line_text, a, strict)
     if not t:
