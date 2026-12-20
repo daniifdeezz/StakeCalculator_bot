@@ -933,3 +933,12 @@ la descartan:
 
 Si a esa línea no hay valor, la apuesta sale de la alerta como cuando la cuota baja. La tarjeta
 de la casa ya lo hacía («Línea aquí 181,5 … fair 1,68»).
+
+### 1.95.2 — Partidos que acaban de empezar
+
+Una alerta en directo buscaba en OddsHub solo partidos «en directo». Un partido que acaba de
+empezar sigue a veces como «por empezar» en OddsHub, y no salía. Si en directo no aparece, ahora
+busca también sin ese filtro.
+
+Si no sale nada por ninguno de los dos equipos, el aviso lo dice claro: «OddsHub no tiene ese
+partido».

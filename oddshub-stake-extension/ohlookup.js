@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 13) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 13;
+  if (window.__oscLookupV === 14) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 14;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -266,8 +266,9 @@
       const now = Date.now();
       const ok = (ev) => ev.status !== 'settled' && (!req.sport || !ev.sport || ev.sport.slug === req.sport);
       const score = (ev) => fit(ev, req) - (Math.abs(Date.parse(ev.date) - now) > 36 * 3600e3 ? 0.15 : 0);
-      // a live alert: only live matches; one before kickoff: all of them (and live, in case it just started)
-      const sts = req.live === true ? ['live'] : req.live === false ? ['', 'live'] : ['live', ''];
+      // a live alert: live matches first, then all of them (one that has just started is often
+      // still «upcoming» in OddsHub); one before kickoff: all of them (and live, in case it just started)
+      const sts = req.live === false ? ['', 'live'] : ['live', ''];
       const asked = new Map();
       const ask = (q, st) => {
         const k = q + '|' + st;
@@ -305,7 +306,10 @@
         const seen = [...found.values()].map((ev) => ({ home: ev.home, away: ev.away, date: ev.date, status: ev.status,
           league: ev.league && ev.league.name, sport: ev.sport && ev.sport.slug, fit: Math.round(fit(ev, req) * 100) }))
           .sort((x, y) => y.fit - x.fit).slice(0, 8);
-        return { error: 'No encuentro ese partido en OddsHub' + (req.sport ? ' (' + req.sport + ')' : '') + '.', searched, seen };
+        // searched by both teams, live and not, and nothing came back: OddsHub doesn't have it
+        const none = !found.size && searched.length && searched.every((s) => s.n === 0);
+        return { error: none ? 'OddsHub no tiene ese partido: buscado por los dos equipos, en directo y por empezar, y no sale nada.'
+          : 'No encuentro ese partido en OddsHub' + (req.sport ? ' (' + req.sport + ')' : '') + '.', searched, seen, none };
       }
       const out = await odds(ranked[0].id, want, ranked[0]);
       return { ...out, searched, others, fit: others[0].fit };
