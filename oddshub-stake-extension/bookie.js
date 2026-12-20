@@ -1260,6 +1260,8 @@
           currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
           match: pending.match || '', bet: pending.bet || '',
           ts: Date.now(), pendingTs: pending.ts,
+          // the line in the slip when the casa has moved it (OddsHub's terms), for «📡 Alertas»
+          slipHdp: slipLine && slipLine.ts === pending.ts ? slipLine.hdp : null,
         },
       });
     }

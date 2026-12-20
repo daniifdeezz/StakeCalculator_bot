@@ -849,3 +849,11 @@ La extensión le manda también al bot la línea principal de Pinnacle en ese mo
 dice ahora la línea con la que vino la alerta y en qué casa («📣 Alerta: Más de 179,5 (Bet365) ·
 Pinnacle 183»), y la de Pinnacle ahora («📌 Pinnacle ahora: 189,5»), que es con la que se calcula
 el EV. Cada casa se escribe entera: «Speedybet · Más de 184,5 @2,04».
+
+### 1.90.0 — La cuota real de la casa manda en «📡 Alertas»
+
+Cuando abres una casa desde una alerta («Apostar»), la cuota que lee el lector de stake en el
+boleto sustituye a la de OddsHub para esa casa, mientras OddsHub siga mostrando la antigua (como
+mucho 20 min). Si con la cuota real ya no hay valor, la casa sale de la alerta y del mensaje del bot
+y pasa a «Sin valor», con la nota de la cuota que decía OddsHub. Si la casa ha movido la línea y ya
+no tiene valor, sale igual. Cuando OddsHub se actualiza, vuelve a usarse su cuota.

@@ -96,13 +96,8 @@ async function refresh(c) {
     backoff = 10e3;
     c.r = r;
     c.readAt = Date.now();
-    c.rows = rowsFor(r);
-    c.pick = pickRows(c.rows, c.side.market, c.side.side, SHOW_EV);
-    if (c.pick.best.length) { c.hadValue = true; c.valueAt = Date.now(); }
-    c.state = !c.pick.hasLine ? 'sinlinea' : c.pick.best.length ? 'valor'
-      : c.hadValue ? 'sinvalor-ya' : Date.now() - c.got < WAIT_VALUE ? 'esperando' : 'sinvalor';
-    if (c.state === 'sinlinea' || c.state === 'sinvalor') c.done = true;
-    if (Date.now() >= c.until) c.done = true;
+    c.rawRows = rowsFor(r);
+    settle(c);
     render(c);
     pushBet(c);
     toBot(c);
@@ -155,10 +150,51 @@ function fairsFor(c, b) {
     return { kind, side: b.side, hdp: b.hdp, goals, fairs };
   } catch (e) { return null; }
 }
+// The rows as shown and sent to the bot: OddsHub's, but a casa you opened from here
+// counts at the odds its own slip shows (bookie.js's reading) while OddsHub still
+// has the old ones; a casa that moved its line and has no value there is left out.
+const SLIP_KEEP = 20 * 60e3;
+const slipKey = (r) => r.book + '|' + r.market + '|' + r.hdp + '|' + r.side;
+function applySlip(c, rows) {
+  if (!c.slip) return rows;
+  const now = Date.now();
+  return rows.flatMap((r) => {
+    const k = slipKey(r), s = c.slip[k];
+    if (!s) return [r];
+    if (now - s.at > SLIP_KEEP || Math.abs(r.odds - s.oh) > 1e-9) { delete c.slip[k]; return [r]; }   // OddsHub has caught up
+    return s.odds == null ? [] : [{ ...r, odds: s.odds, oh: r.odds, slip: true }];
+  });
+}
+function settle(c) {
+  c.rows = applySlip(c, c.rawRows || []);
+  c.pick = pickRows(c.rows, c.side.market, c.side.side, SHOW_EV);
+  if (c.pick.best.length) { c.hadValue = true; c.valueAt = Date.now(); }
+  c.state = !c.pick.hasLine ? 'sinlinea' : c.pick.best.length ? 'valor'
+    : c.hadValue ? 'sinvalor-ya' : Date.now() - c.got < WAIT_VALUE ? 'esperando' : 'sinvalor';
+  if (c.state === 'sinlinea' || c.state === 'sinvalor') c.done = true;
+  if (Date.now() >= c.until) c.done = true;
+}
+// the casa's reading of a bet opened from a card: its real odds; no value there → out of the alert (and the bot's message)
+function onSlipReading(x) {
+  if (!x || x.placed || !(x.odds > 1)) return;
+  const c = cards.find((k) => k.opened && k.opened[x.pendingTs]);
+  if (!c || !c.r) return;
+  const o = c.opened[x.pendingTs];
+  const sameLine = x.slipHdp == null || Math.abs(x.slipHdp - o.hdp) < 1e-9;
+  c.slip = c.slip || {};
+  if (sameLine) c.slip[o.key] = { odds: x.odds, oh: o.oh, at: Date.now() };
+  else if (!(x.ev * 100 > SHOW_EV)) c.slip[o.key] = { odds: null, oh: o.oh, at: Date.now() };
+  else delete c.slip[o.key];
+  settle(c);
+  render(c);
+  toBot(c);
+}
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.bookieReading) onSlipReading(ch.bookieReading.newValue); });
+
 function pushBet(c) {
   const b = c.bet;
   if (!b) return;
-  const r = (c.rows || []).find((x) => x.book === b.book && x.market === b.market && x.hdp === b.hdp && x.side === b.side);
+  const r = (c.rawRows || c.rows || []).find((x) => x.book === b.book && x.market === b.market && x.hdp === b.hdp && x.side === b.side);
   const fair = r && r.win > 0 ? Math.round((1 - (r.push || 0)) / r.win * 1000) / 1000 : null;
   const line = fairsFor(c, b);
   const sig = JSON.stringify([r ? r.odds : 'gone', fair, line && line.fairs]);
@@ -273,6 +309,8 @@ function onGo(e) {
   const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
   // kept: its price and fair go on to the casa's card as this card is read again
   c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts };
+  c.opened = c.opened || {};
+  c.opened[ts] = { key: slipKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   const line = fairsFor(c, c.bet);
   c.bet.sig = JSON.stringify([r.odds, f3, line && line.fairs]);
   chrome.storage.local.set({ pendingBet: { bookie, fair: f3, price: r.odds, eventId: evId,
@@ -333,7 +371,8 @@ function body(c) {
   if (note) h += '<div class="note">' + note + '</div>';
   if (pk && pk.weak.length && c.state !== 'sinlinea') {
     h += '<details class="weak" data-card="' + c.id + '"' + (c.weakOpen ? ' open' : '') + '><summary>Sin valor (' + pk.weak.length + ')</summary>' + pk.weak.map((r) =>
-      '<div><b>' + esc(r.book.replace(/ ES$/, '')) + '</b> ' + esc(lineOf(r)) + ' @' + n2(r.odds) + ' <span class="neg">' + pctTxt(r.ev) + '</span></div>').join('') + '</details>';
+      '<div><b>' + esc(r.book.replace(/ ES$/, '')) + '</b> ' + esc(lineOf(r)) + ' @' + n2(r.odds) + ' <span class="neg">' + pctTxt(r.ev) + '</span>' +
+      (r.slip ? ' <span class="muted">(cuota de la casa al abrirla; OddsHub decía ' + n2(r.oh) + ')</span>' : '') + '</div>').join('') + '</details>';
   }
   if (c.warn && c.r) h += '<div class="note warn">⚠️ ' + esc(c.warn) + '</div>';
   return h;
