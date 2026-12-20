@@ -981,3 +981,35 @@ partido directamente, sin buscarlo otra vez.
 
 **Otra línea** (nuevo, en cada casa de esa pestaña): escribe la línea que ves en la casa
 («-16,5», «Más de 181,5») y su cuota, y sale la justa de Pinnacle para esa línea, el EV y el stake.
+
+### 1.98.0 — «📥 Leer apuestas»: todas las casas de una vez
+
+Un botón lee las apuestas nuevas de todas tus casas y las sube al tracker. Está en dos sitios:
+- en la extensión: «📥 Leer apuestas de todas las casas»;
+- en la web: Subir → «📥 Leer apuestas». La extensión lo recoge en unos segundos (30 como mucho).
+
+Cómo funciona:
+- abre una tras otra la página de «Mis apuestas» de cada casa;
+- lee las nuevas y las que se han resuelto, igual que «Copiar apuestas nuevas»;
+- las manda al tracker sin copiar ni pegar nada;
+- cierra la pestaña y sigue con la siguiente casa.
+
+Cómo sabe hasta dónde leer:
+- se para en las apuestas que ya copiaste en este navegador;
+- se para también en los boletos que el tracker ya tiene, aunque los subieras a mano o desde otro
+  ordenador. Betfair repite su número de cuenta en todos los boletos y no se tiene en cuenta;
+- las que estaban sin resolver se vuelven a leer cuando se resuelven.
+
+Una casa solo queda «leída» si se cumplen dos cosas:
+- la lectura llegó hasta las que ya tenías (o hasta el final de la lista) sin dejarse ninguna
+  cerrada;
+- el tracker leyó todas.
+
+Si no, sale ⚠️ en esa casa y la próxima vez se vuelve a leer.
+
+Cada casa aparece en la lista cuando la copias a mano una vez («Copiar apuestas nuevas» → Copiar). Se
+guarda esa página y la forma de leerla. También puedes añadir una pestaña abierta en la propia página
+de «Leer apuestas».
+
+No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
+sigue con las demás. La web enseña cómo va cada casa.

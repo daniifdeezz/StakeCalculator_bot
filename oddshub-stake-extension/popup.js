@@ -26,6 +26,7 @@ const open = (page) => { chrome.tabs.create({ url: chrome.runtime.getURL(page) }
 $('openCasas').addEventListener('click', () => open('casas.html'));
 $('openAjustes').addEventListener('click', () => open('ajustes.html'));
 $('openBuscar').addEventListener('click', () => open('buscar.html'));
+$('openLeer').addEventListener('click', () => open('leer.html'));
 // «📡 Alertas»: the one already open if there is one
 $('openAlertas').addEventListener('click', async () => {
   const ok = await chrome.runtime.sendMessage({ type: 'alertasPing' }).catch(() => null);

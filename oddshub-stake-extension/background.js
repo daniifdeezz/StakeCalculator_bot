@@ -210,13 +210,15 @@ async function isArmed(tabId) {
   return !!v && v > Date.now();
 }
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  // from the popup only (an extension page: no tab of its own)
-  if (msg && msg.type === 'armTrusted' && !sender.tab && sender.id === chrome.runtime.id && msg.tabId) {
+  // from the popup only (an extension page: no tab of its own), or «📥 Leer apuestas» (leer.html)
+  if (msg && msg.type === 'armTrusted' && sender.id === chrome.runtime.id && msg.tabId
+      && (!sender.tab || String(sender.url || '').startsWith(chrome.runtime.getURL('leer.html')))) {
     arm(msg.tabId).then(() => reply({ ok: true }), (e) => reply({ ok: false, error: String(e) }));
     return true;
   }
   const tabId = sender.tab && sender.tab.id;
   if (!msg || !tabId) return;
+  if (msg.type === 'histDone') { rememberHistory(sender.tab, msg); return; }
   if (msg.trustedDone) {
     // Always: if Chrome restarted this worker during the copy, the list of
     // attached tabs is empty but the "being debugged" bar is still there.
@@ -321,7 +323,9 @@ async function takeInbox() {
   const [url, token] = botCode.split('#');
   const res = await fetch(url.replace(/\/$/, '') + '/api/ext/inbox', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
   if (!res.ok) return [];
-  return ((await res.json()).alerts || []).filter((a) => a && typeof a.text === 'string');
+  const body = await res.json();
+  if (body.read) openLeer();                           // «Leer apuestas» pressed in the web
+  return (body.alerts || []).filter((a) => a && typeof a.text === 'string');
 }
 chrome.alarms.create('inbox', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(async (a) => {
@@ -338,6 +342,39 @@ async function whereIs(text) {
   await chrome.tabs.create({ url: 'donde.html?close=1&q=' + encodeURIComponent(String(text).slice(0, 1500)), active: false,
     windowId: oh ? oh.windowId : undefined });
 }
+
+// ---- «📥 Leer apuestas»: where each casa's bets are read. A copy you made
+// (Copiar / Descargar in the page's panel) says which page it was and how it
+// was read; that page is opened again to read the new ones. The address is
+// kept only here in the browser, without anything in it like a token.
+async function rememberHistory(tab, msg) {
+  const book = String(msg.book || '').slice(0, 40);
+  if (!book || !/^https:\/\//.test(tab.url || '')) return;
+  let url = tab.url;
+  try {
+    const u = new URL(tab.url);
+    for (const [k, v] of [...u.searchParams]) if (/tok|sess|auth|key|sig|code|jwt|pass|ticket/i.test(k) || v.length > 40) u.searchParams.delete(k);
+    url = u.toString();
+  } catch (_) { return; }
+  const { histSrc = {} } = await chrome.storage.local.get('histSrc');
+  const old = histSrc[book] || {};
+  histSrc[book] = { url, mode: String(msg.mode || old.mode || 'run'), at: Date.now(), off: !!old.off };
+  await chrome.storage.local.set({ histSrc });
+}
+// the reading page, once (pressed in the web, or in «📡 Alertas»)
+async function openLeer() {
+  const url = chrome.runtime.getURL('leer.html');
+  const [open] = await chrome.tabs.query({ url: url + '*' });
+  if (open) {
+    await chrome.tabs.update(open.id, { active: true });
+    chrome.runtime.sendMessage({ type: 'leerGo' }).catch(() => {});
+    return;
+  }
+  await chrome.tabs.create({ url: 'leer.html?auto=1', active: true });
+}
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg && msg.type === 'openLeer' && sender.id === chrome.runtime.id) { openLeer().then(() => reply({ ok: true })); return true; }
+});
 
 // a reloaded / updated extension: Telegram tabs already open get the reader again
 // (Chrome doesn't put content scripts back into open tabs)

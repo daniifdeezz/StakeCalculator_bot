@@ -135,10 +135,141 @@ async def ext_ping(request: Request):
 
 @router.post("/api/ext/inbox")
 async def ext_inbox(request: Request):
-    """Alerts sent to the alerts bot for the extension to look up (taken once)."""
+    """Alerts sent to the alerts bot for the extension to look up (taken once),
+    and «Leer apuestas» pressed in the web (`read`: the extension starts it)."""
     uid = _ext_user(request)
     from . import live_alerts
-    return {"alerts": live_alerts.take_inbox(uid)}
+    return {"alerts": live_alerts.take_inbox(uid), "read": _take_read_request(uid)}
+
+
+# ── «📥 Leer apuestas»: the extension reads every casa's new bets ─────────
+# Pressed in the web, it waits here until the extension asks (every 30 s at most,
+# a few seconds with «📡 Alertas» open); the extension then tells how it went.
+READ_REQ = "ext_read_req"          # when it was pressed (epoch seconds)
+READ_REPORT = "ext_read_report"    # {state, at, casas: [{book, state, text}]}
+READ_WAIT = 10 * 60                # pressed and not taken in this long: forgotten
+READ_STATES = {"wait", "run", "ok", "warn", "bad"}
+
+
+def _read_report(uid):
+    try:
+        return json.loads(db.setting(uid, READ_REPORT) or "null")
+    except ValueError:
+        return None
+
+
+def _set_read_report(uid, rep):
+    db.set_setting(uid, READ_REPORT, json.dumps(rep, ensure_ascii=False))
+
+
+def _take_read_request(uid):
+    at = db.setting(uid, READ_REQ)
+    if not at:
+        return False
+    db.set_setting(uid, READ_REQ, None)
+    try:
+        fresh = time.time() - float(at) < READ_WAIT
+    except ValueError:
+        fresh = False
+    if fresh:
+        _set_read_report(uid, {"state": "taken", "at": time.time(), "casas": []})
+    return fresh
+
+
+@router.post("/api/ext/known")
+async def ext_known(request: Request):
+    """The tickets the tracker has of a casa, newest first: reading its history
+    stops at them (pending ones are taken again once they are settled)."""
+    uid = _ext_user(request)
+    from . import books_fresh
+    from .betlogic import bet_book
+    body = await request.json()
+    name = books_fresh.book_name(str((body or {}).get("book") or "")[:40]) if isinstance(body, dict) else None
+    if not name:
+        raise HTTPException(400, "Falta la casa.")
+    want = name.lower()
+    out = []
+    for b in db.bets_where(uid, "COALESCE(ticket_id,'')!=''", order="id DESC"):
+        if (books_fresh.book_name(bet_book(b)) or "").lower() != want:
+            continue
+        out.append({"id": b["ticket_id"], "pending": b.get("status") == "pending"})
+        if len(out) >= 1500:
+            break
+    return {"book": name, "tickets": out}
+
+
+@router.post("/api/ext/history")
+async def ext_history(request: Request):
+    """A casa's new bets, read by «Leer apuestas»: saved as a history pasted in
+    the web. Nothing new and read down to the old ones: the casa is up to date."""
+    uid = _ext_user(request)
+    from . import books_fresh
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Falta el historial.")
+    book = str(body.get("book") or "")[:40]
+    text = str(body.get("text") or "")
+    if len(text) > 3_000_000:
+        raise HTTPException(413, "Demasiado texto de una vez.")
+    out = {"new": 0, "updated": 0, "dups": 0, "failed": 0, "ask_hcap": []}
+    if not text.strip():
+        if body.get("whole", True):
+            books_fresh.copied(uid, [book])
+        return out
+    if not service.BOOK_HEADER.search(text) and book:
+        text = "BETTRACKER_CASA: %s\n\n%s" % (book, text)
+    try:
+        res = await service.ingest(uid, text=text, source="web")
+    except ExtractError as e:
+        raise HTTPException(502, "No he podido leerlo: %s" % e)
+    out.update({"new": len(res["new"]), "updated": len(res["updated"]), "dups": res["dups"],
+                "failed": res["failed"], "ask_hcap": sorted(res.get("ask_hcap") or {})})
+    return out
+
+
+@router.post("/api/ext/read-report")
+async def ext_read_report(request: Request):
+    """How «Leer apuestas» goes, casa by casa (shown in the web)."""
+    uid = _ext_user(request)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400)
+    casas = []
+    for c in (body.get("casas") or [])[:40]:
+        if isinstance(c, dict):
+            casas.append({"book": str(c.get("book") or "")[:40],
+                          "state": c.get("state") if c.get("state") in READ_STATES else "wait",
+                          "text": str(c.get("text") or "")[:500]})
+    _set_read_report(uid, {"state": "running" if body.get("running") else "done", "at": time.time(), "casas": casas})
+    return {"ok": True}
+
+
+def login_link(user_id):
+    token = _sign("login:%d:%d:%s" % (user_id, time.time() + LOGIN_TTL, secrets.token_hex(4)))
+    return PUBLIC_URL.rstrip("/") + "/web/login?t=" + token
+
+
+def current_user(request: Request):
+    uid = _verify(request.cookies.get(COOKIE, ""), "session")
+    if uid is None or uid not in ALLOWED_USERS:
+        raise HTTPException(status_code=401, detail="Sesión caducada: pide un enlace nuevo con /web en el bot.")
+    # Mutations must come from the page's own fetch() (custom header), never
+    # from a cross-site form.
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-bt") != "1":
+        raise HTTPException(status_code=403)
+    return uid
+
+
+@router.post("/api/read/request")
+async def read_request(uid: int = Depends(current_user)):
+    db.set_setting(uid, READ_REQ, str(time.time()))
+    _set_read_report(uid, {"state": "requested", "at": time.time(), "casas": []})
+    return _read_report(uid)
+
+
+@router.get("/api/read/status")
+async def read_status(uid: int = Depends(current_user)):
+    return _read_report(uid) or {"state": "none"}
 
 
 @router.post("/api/ext/where")
@@ -165,22 +296,6 @@ async def ext_alert(request: Request):
         raise HTTPException(400, "Falta la alerta.")
     alerts = getattr(request.app.state, "alerts", None)          # the alerts bot, when there is one
     return await live_alerts.update((alerts or request.app.state.tg).bot, uid, body, separate=bool(alerts))
-
-
-def login_link(user_id):
-    token = _sign("login:%d:%d:%s" % (user_id, time.time() + LOGIN_TTL, secrets.token_hex(4)))
-    return PUBLIC_URL.rstrip("/") + "/web/login?t=" + token
-
-
-def current_user(request: Request):
-    uid = _verify(request.cookies.get(COOKIE, ""), "session")
-    if uid is None or uid not in ALLOWED_USERS:
-        raise HTTPException(status_code=401, detail="Sesión caducada: pide un enlace nuevo con /web en el bot.")
-    # Mutations must come from the page's own fetch() (custom header), never
-    # from a cross-site form.
-    if request.method not in ("GET", "HEAD") and request.headers.get("x-bt") != "1":
-        raise HTTPException(status_code=403)
-    return uid
 
 
 @router.get("/")

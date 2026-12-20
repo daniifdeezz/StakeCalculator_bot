@@ -434,7 +434,9 @@ async function inbox() {
   try {
     const res = await fetch(url.replace(/\/$/, '') + '/api/ext/inbox', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
     if (!res.ok) return;
-    for (const a of (await res.json()).alerts || []) {
+    const body = await res.json();
+    if (body.read) chrome.runtime.sendMessage({ type: 'openLeer' }).catch(() => {});   // «Leer apuestas» pressed in the web
+    for (const a of body.alerts || []) {
       if (!a || typeof a.text !== 'string') continue;
       if (a.follow === false) DONDE.run(a.text, books, notMine, botCode);     // another channel: where it is, once
       else add(a.text, +a.at || Date.now(), true);

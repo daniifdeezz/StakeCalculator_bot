@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leer apuestas</title>
+<style>
+  :root {
+    --bg: #0f1114; --card: #161a1f; --line: rgba(255,255,255,.06); --line2: rgba(255,255,255,.1);
+    --muted: #8b949e; --text: #e6e6e6; --accent: #3ec5e0; --good: #3ecf8e; --bad: #ff6b6b; --warn: #f5a623; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 2px; font-weight: 650; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 13px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 20px; margin-bottom: 16px; }
+  h2 { font-size: 15px; margin: 12px 0 4px; font-weight: 600; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; }
+  button { font: inherit; border-radius: 8px; padding: 8px 14px; cursor: pointer; border: 1px solid var(--line2); background: transparent; color: var(--text); }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.link { border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; text-decoration: underline; }
+  .casa { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .casa:first-of-type { border-top: 0; }
+  .casa input { margin-top: 4px; }
+  .casa b { font-weight: 600; }
+  .where { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .st { grid-column: 2; font-size: 13px; }
+  .st.run { color: var(--accent); } .st.ok { color: var(--good); } .st.bad { color: var(--bad); } .st.warn { color: var(--warn); }
+  .empty { color: var(--muted); padding: 12px 0; }
+  .add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 0 12px; }
+  select { background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 8px; font: inherit; max-width: 100%; flex: 1; min-width: 0; }
+  #sum { font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>📥 Leer apuestas</h1>
+  <p class="sub">Abre la página de «Mis apuestas» de cada casa, una tras otra, lee solo las apuestas nuevas (y las que se han resuelto) y las sube al tracker. Para en las que ya leíste antes o que el tracker ya tiene. No inicia sesión por ti: si una casa tiene la sesión cerrada, te deja su pestaña abierta y sigue con las demás.</p>
+  <div class="bar">
+    <button class="primary" id="go" type="button">📥 Leer apuestas</button>
+    <button id="stop" type="button" hidden>Parar</button>
+    <span id="sum"></span>
+  </div>
+  <section>
+    <h2>Casas</h2>
+    <p class="hint">Cada casa sale aquí cuando la copias a mano una vez (extensión → «Copiar apuestas nuevas» → Copiar). Desde entonces se lee sola desde esa misma página.</p>
+    <div id="list"></div>
+    <div class="add">
+      <select id="tabs"><option value="">Añadir la página de «Mis apuestas» abierta en otra pestaña…</option></select>
+      <button id="addTab" type="button">Añadir</button>
+    </div>
+  </section>
+</main>
+<script src="leer.js"></script>
+</body>
+</html>

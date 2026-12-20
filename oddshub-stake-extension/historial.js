@@ -82,6 +82,11 @@
   let runLog = [], runT0 = Date.now();
   const logLine = (text) => { runLog.push(((Date.now() - runT0) / 1000).toFixed(1) + "s " + text); if (runLog.length > 400) runLog.splice(0, 100); };
   const state = { stop: false };
+  // «📥 Leer apuestas» (leer.js): a reading started by the extension itself.
+  // It goes as «Copiar apuestas nuevas», but what it read is handed back
+  // (no Copiar button) and only remembered once the tracker has it (commit).
+  let auto = null, autoLast = null, flags = {};
+  let curMode = "";                                    // the copier used last on this page
 
   // ── on-page panel (shadow DOM: the site's CSS can't touch it, and its text
   //    never ends up in the collected history) ─────────────────────────────
@@ -236,14 +241,39 @@
     });
   }
   const markKey = "copied:" + host;
-  const loadMark = async () => (await storageGet(markKey)) || null;
+  // With «Leer apuestas», the tickets the tracker already has count as
+  // copied too (a new browser, or a copy pasted by hand, still knows where to stop).
+  const loadMark = async () => {
+    const m = (await storageGet(markKey)) || null;
+    if (!auto || !auto.server || !auto.server.length) return m;
+    return Object.assign({ keys: {}, order: [], pend: {}, ts: 0 }, m || {}, { server: auto.server });
+  };
+  // A reference's parts, as the tracker compares them ('O/14203801/0000123' ->
+  // 14203801, 0000123). A part in several of the tracker's tickets (Betfair's
+  // account number) says nothing about which bet it is: left out.
+  const partsOf = (t) => (String(t || "").toUpperCase().match(/[A-Z0-9]{5,}/g) || []);
+  function serverIndex(list) {
+    const n = new Map();
+    const rows = list.map((x) => ({ parts: [...new Set(partsOf(x.id))], v: x.pending ? 0 : 1 }));
+    for (const r of rows) for (const p of r.parts) n.set(p, (n.get(p) || 0) + 1);
+    const shared = new Set([...n].filter(([, c]) => c >= 2).map(([p]) => p));
+    for (const r of rows) r.parts = r.parts.filter((p) => !shared.has(p));
+    return { rows: rows.filter((r) => r.parts.length), shared };
+  }
+  function serverFind(idx, id) {
+    const a = [...new Set(partsOf(id))].filter((p) => !idx.shared.has(p));
+    if (!a.length) return null;
+    return idx.rows.find((r) => r.parts.every((p) => a.includes(p)) || a.every((p) => r.parts.includes(p))) || null;
+  }
   const PEND_DAYS = 30;                                 // a pending bet looked for this long, at most
   function walker(known) {
     const pend = (known && known.pend) || {};
     const waiting = new Set(Object.keys(pend).filter((k) => Date.now() - pend[k] < PEND_DAYS * 864e5));
+    const idx = known && known.server ? serverIndex(known.server) : null;
     let run = 0;
     return (key, settled) => {                          // -> "take" | "skip" | "stop"
-      const k = known ? known.keys[key] : undefined;
+      let k = known ? known.keys[key] : undefined;
+      if (idx && key.startsWith("id:")) { const s = serverFind(idx, key.slice(3)); if (s) k = s.v; }
       if (k === undefined) { run = 0; return "take"; }
       waiting.delete(key);
       if (k === 0) return settled ? "take" : "skip";    // pending last time
@@ -265,6 +295,8 @@
     m.ts = Date.now();
     m.last = entries.length;
     await storageSet(markKey, m);
+    // this page is where this casa's bets are read: «Leer apuestas» comes back here
+    try { await chrome.runtime.sendMessage({ type: "histDone", mode: curMode, book: BOOK }); } catch (_) {}
   }
   const markWhen = (m) => m && m.ts ? new Date(m.ts).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 
@@ -679,7 +711,7 @@
         idle = len === lastLen && !more.length ? idle + 1 : 0;
         logLine("cargar más: botones «más» " + more.length + " · apuestas vistas " + items.length + " · texto " + lastLen + "→" + len + " · sin cambios " + idle);
         lastLen = len;
-        if (idle >= 7) { logLine("la lista no da más"); break; }  // the list has no more bets
+        if (idle >= 7) { logLine("la lista no da más"); res.end = true; break; }  // the list has no more bets
         // the page grows but the bets read don't: stop rather than scroll forever
         stuck = items.length > mostItems ? 0 : stuck + 1;
         mostItems = Math.max(mostItems, items.length);
@@ -785,8 +817,25 @@
     }
   }];
 
+  // The reading handed to leer.js: complete = it got down to bets read
+  // before (or to the end of the list), so nothing new is left below.
+  function autoDone(res) {
+    const a = auto;
+    auto = null;
+    if (!a) return;
+    autoLast = res.entries || [];
+    msg(res.n ? "📥 Leídas " + res.n + ": las mando al tracker…" : "📥 Nada nuevo aquí.");
+    buttons([]);
+    a.resolve(Object.assign({}, res, { entries: undefined, keys: autoLast.length }));
+  }
   function finish(r, start, stopped, known) {
     window.__betTracker.lastText = r.text;
+    if (auto) {
+      autoDone({ text: r.done ? r.text : "", n: r.done, opened: r.opened, unique: r.unique, stopped,
+        reached: r.stopAt != null, ended: !!r.end, first: known === null, error: r.error || "",
+        none: !r.done && r.stopAt == null && !r.skipped, skipped: r.skipped || 0, entries: r.entries });
+      return;
+    }
     const end = start + r.done - 1;
     if (known !== undefined && !r.done && !stopped) {
       msg(known && (r.stopAt || r.skipped) ? "✅ No hay apuestas nuevas ni resueltas desde tu última copia (" + markWhen(known) + ")."
@@ -962,6 +1011,14 @@
   function finishPages(texts, stopped, reason, entries, extra = [], bets = false) {
     const text = withBook(texts.join("\n\n"));
     window.__betTracker.lastText = text;
+    if (auto) {
+      const f = flags;
+      flags = {};
+      autoDone({ text: texts.length ? text : "", n: entries.length || texts.length, opened: entries.length, stopped,
+        reached: !!f.reached, ended: !!f.ended, first: !!f.first, error: f.error || "", none: !!f.none,
+        reason, entries });
+      return;
+    }
     if (!texts.length) {
       const why = reason || "no hay nada que copiar";
       msg((stopped ? "Parado. " : "✅ ") + why.charAt(0).toUpperCase() + why.slice(1) + ".");
@@ -1009,7 +1066,36 @@
   window.__betTracker = {
     version: VERSION,
     dispose() { state.stop = true; clearBadges(); panelHost.remove(); },
+    // ── «📥 Leer apuestas» (leer.js) ──
+    info() { return { book: BOOK, host, top: topHost }; },
+    // the bets this page shows, the way `mode` reads them (0: not loaded yet, or none)
+    async probe(mode) {
+      if (mode === "flat") return flatCards().length;
+      if (mode === "pages") return segments(pageText()).length || ((listRoot().innerText || "").match(MONEY) || []).length;
+      return scan(await storageGet("sig:" + host)).length;
+    },
+    // «Copiar apuestas nuevas» on its own: the new and newly settled bets,
+    // down to those read before (here, or the tracker's `known` tickets)
+    auto(mode, opts = {}) {
+      if (auto) return Promise.resolve({ error: "ya estaba leyendo esta página" });
+      return new Promise((resolve) => {
+        auto = { resolve, server: Array.isArray(opts.known) ? opts.known : [] };
+        autoLast = null;
+        const fn = ["run", "pages", "openPages", "flat"].includes(mode) ? mode : "run";
+        Promise.resolve(window.__betTracker[fn]({ newOnly: true, count: 30, pages: 5 }))
+          .catch((e) => autoDone({ error: String((e && e.message) || e), entries: [] }));
+      });
+    },
+    // the tracker has them: remembered as copied, so next time it stops there
+    async commit() {
+      const e = autoLast;
+      autoLast = null;
+      if (e && e.length) await saveMark(e);
+      closePanel();
+      return e ? e.length : 0;
+    },
     async run(opts = {}) {
+      curMode = "run";
       const known = opts.newOnly ? await loadMark() : undefined;
       // new ones: from the top until one already copied (the first time,
       // without a mark, the usual "Cuántas")
@@ -1069,6 +1155,8 @@
     // PokerStars: each page's bets opened one by one (they don't open
     // together), copied, and then on to the next page with its button.
     async openPages(opts = {}) {
+      curMode = "openPages";
+      flags = {};
       const known = opts.newOnly ? await loadMark() : undefined;
       const total = known ? 30 : Math.max(1, parseInt(opts.pages, 10) || 5);
       state.stop = false;
@@ -1082,10 +1170,10 @@
       for (let i = 1; i <= total && !state.stop; i++) {
         await waitChange("", 600);                                    // let the page finish rendering
         const list = scan(sig), n = list.length;
-        if (!n) { reason = i === 1 ? "no encuentro apuestas que abrir: usa «🎯 Enseñar el botón de desplegar»" : "la página " + i + " no tiene apuestas"; break; }
+        if (!n) { if (i === 1) flags.none = true; else flags.ended = true; reason = i === 1 ? "no encuentro apuestas que abrir: usa «🎯 Enseñar el botón de desplegar»" : "la página " + i + " no tiene apuestas"; break; }
         // "Ver más" keeps the ones there and adds more below: only those are new
         const from = prev && list[0].key === prev.first && n > prev.n ? prev.n + 1 : 1;
-        if (prev && from === 1 && list[0].key === prev.first) { reason = "no han salido más apuestas: era la última"; break; }
+        if (prev && from === 1 && list[0].key === prev.first) { flags.ended = true; reason = "no han salido más apuestas: era la última"; break; }
         prev = { first: list[0].key, n };
         msg("Página " + i + (known ? "" : " de " + total) + ": abriendo sus " + (n - from + 1) + " apuestas…");
         const r = await harvest(sig, from, n - from + 1, t0, known || null);
@@ -1095,11 +1183,12 @@
         if (body) texts.push(body);
         entries.push(...(r.entries || []));
         if (r.error) { reason = r.error; break; }
-        if (known && r.stopAt != null) { reached = true; reason = "hasta las que ya copiaste"; break; }
+        if (known && r.stopAt != null) { reached = flags.reached = true; reason = "hasta las que ya copiaste"; break; }
         if (i === total) { if (known) reason = "⚠️ no he llegado a ninguna que ya copiaras en " + total + " páginas"; break; }
         const before = pageText();
         const next = await findNext();
         if (!next || isDisabled(next)) {
+          flags.ended = !!next || lastNumbered();
           reason = next || lastNumbered() ? "era la última página" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón «página siguiente»»";
           break;
         }
@@ -1124,6 +1213,8 @@
       try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {}
       if (opened < done) reason = (reason ? reason + "; " : "") + "⚠️ " + (done - opened) + " sin abrir";
       if (known === null && !reached) reason = (reason ? reason + "; " : "") + "primera copia en esta web: desde ahora me acuerdo de dónde llegué";
+      flags.first = known === null;
+      if (opened < done) flags.error = (done - opened) + " sin abrir";
       finishPages(texts, state.stop, reason, entries, [reportButton(lastSig)]);
     },
 
@@ -1132,6 +1223,8 @@
     // (only scrolling, no clicks). New only: from the top until one already
     // copied, as on the other casas.
     async flat(opts = {}) {
+      curMode = "flat";
+      flags = {};
       const known = opts.newOnly ? await loadMark() : undefined;
       state.stop = false;
       clearBadges();
@@ -1139,6 +1232,7 @@
       buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
       runLog = []; runT0 = Date.now();
       if (!flatCards().length) {
+        if (auto) { flags.none = true; finishPages([], false, "", []); return; }
         msg("No encuentro apuestas en esta página. Abre «Mis apuestas» (o «Historial de apuestas completo»), espera a que salgan y vuelve a pulsar.");
         buttons([reportButton(null), ["Cerrar", closePanel]]);
         return;
@@ -1171,17 +1265,21 @@
           await sleep(200);
           if (flatCards().length > n) { more = true; break; }
         }
-        if (!more) break;
+        if (!more) { flags.ended = true; break; }
       }
       window.scrollTo(0, 0);
       let reason = known === null ? "primera copia en esta web: desde ahora me acuerdo de dónde llegué"
         : known && !texts.length ? "no hay apuestas nuevas ni resueltas desde tu última copia (" + markWhen(known) + ")" : "";
       if (skipped) reason = (reason ? reason + "; " : "") + "me salto " + skipped + " que ya tenías";
       if (known && texts.length && !reached) reason = (reason ? reason + "; " : "") + "⚠️ no he llegado a las que ya copiaste: si hay más antiguas, ábrelas en «Historial de apuestas completo»";
+      flags.reached = reached;
+      flags.first = known === null;
       finishPages(texts.length ? [texts.join("\n\n")] : [], state.stop, reason, entries, [reportButton(null)], true);
     },
 
     async pages(opts = {}) {
+      curMode = "pages";
+      flags = {};
       const known = opts.newOnly ? await loadMark() : undefined;
       const total = known ? 30 : Math.max(1, parseInt(opts.pages, 10) || 5);
       state.stop = false;
@@ -1218,6 +1316,7 @@
         if (i === total) { if (known) reason = "⚠️ no he llegado a ninguna que ya copiaras en " + total + " páginas"; break; }
         const next = await findNext();
         if (!next || isDisabled(next)) {
+          flags.ended = !!next || lastNumbered();
           reason = next || lastNumbered() ? "era la última" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón siguiente»";
           break;
         }
@@ -1236,6 +1335,9 @@
       if (walk && !texts.length) reason = "no hay apuestas nuevas ni resueltas desde tu última copia (" + markWhen(known) + ")"
         + (skipped ? "; me salto " + skipped + " que ya tenías" : "");
       if (known === null && !reached) reason = (reason ? reason + "; " : "") + "primera copia en esta web: desde ahora me acuerdo de dónde llegué";
+      flags.reached = reached;
+      flags.first = known === null;
+      if (!texts.length && !segments(pageText()).length && !reached) flags.none = true;
       finishPages(texts, state.stop, reason, entries);
     },
   };

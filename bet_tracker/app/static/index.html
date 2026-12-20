@@ -213,6 +213,14 @@ th[data-sort].on { color: var(--ink); text-decoration: underline; text-underline
 .fb.mid, .fpill.mid { --fc: var(--amber); }
 .fb.old, .fpill.old { --fc: var(--neg); }
 .fb.none, .fpill.none { --fc: var(--muted); }
+/* «Leer apuestas»: how the extension's reading goes, casa by casa */
+.autoread .ar { display: grid; grid-template-columns: minmax(90px, auto) 1fr; gap: 2px 12px; padding: 7px 0; border-top: 1px solid var(--grid); font-size: 13.5px; }
+.autoread .ar:first-child { border-top: 0; }
+.autoread .ar span { min-width: 0; overflow-wrap: anywhere; }
+.autoread .ar.ok span { color: var(--won); }
+.autoread .ar.warn span, .autoread .ar.run span { color: var(--amber); }
+.autoread .ar.bad span { color: var(--neg); }
+.autoread .ar.wait span { color: var(--muted); }
 .ohfound { margin-top: 12px; font-size: 13.5px; }
 .ohtable { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .ohtable th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
@@ -712,6 +720,12 @@ input[type=date] { background: var(--surface); border: 1px solid var(--border); 
   <!-- SUBIR -->
   <section id="tab-upload" hidden>
     <h2>Subir apuestas</h2>
+    <div class="card" style="margin-bottom:16px">
+      <div class="row" style="margin-bottom:4px"><b>Leer las apuestas de todas las casas</b><span class="grow"></span><button class="btn primary" id="autoread-btn">📥 Leer apuestas</button></div>
+      <p class="muted small" style="margin:0">La extensión, en tu Chrome, abre «Mis apuestas» de cada casa, lee solo las nuevas y las resueltas y las sube aquí. Para en las que ya estaban. Tarda unos segundos en empezar.</p>
+      <div id="autoread-msg"></div>
+      <div class="autoread" id="autoread"></div>
+    </div>
     <div class="card" id="fresh-card" style="margin-bottom:16px" hidden>
       <div class="row" style="margin-bottom:4px"><b>Hasta dónde has leído cada casa</b></div>
       <p class="muted small" style="margin:0 0 10px">Cuándo copiaste por última vez el historial de cada casa, y su última apuesta (en el orden de su historial: lee desde ahí hacia delante). Las de OddsHub no cuentan. Toca «realización / finalización» si la casa las ordena de la otra forma.</p>
@@ -1423,7 +1437,39 @@ $("#oh-file").addEventListener("change", e => uploadOh(e.target.files));
   ["dragleave", "drop"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.remove("over"); }));
   d.addEventListener("drop", e => uploadOh(e.dataTransfer.files));
 }
-loaders.upload = async () => { loadFresh(); renderOh(await getJSON("/api/oddshub")); };
+loaders.upload = async () => { loadFresh(); readStatus(); renderOh(await getJSON("/api/oddshub")); };
+
+/* «📥 Leer apuestas»: asked here, done by the extension (it asks every few seconds) */
+let readTimer = null, readSince = 0;
+function renderRead(r) {
+  const st = (r && r.state) || "none";
+  const age = r && r.at ? Date.now() / 1000 - r.at : 0;
+  const msg = {
+    requested: age > 90 ? "⚠️ La extensión aún no lo ha recogido: ¿está Chrome abierto, con la extensión y el código del bot puesto?" : "Esperando a la extensión…",
+    taken: "La extensión ha empezado: abriendo las casas…",
+    running: "Leyendo…",
+    done: "Terminado el " + (r && r.at ? esc(new Date(r.at * 1000).toLocaleString("es-ES", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) : "") + ".",
+  }[st] || "";
+  flash($("#autoread-msg"), msg);
+  $("#autoread").innerHTML = ((r && r.casas) || []).map(c =>
+    `<div class="ar ${esc(c.state)}"><b>${esc(c.book)}</b><span>${esc(c.text)}</span></div>`).join("");
+  $("#autoread-btn").disabled = st === "requested" && age < 90 || st === "taken" || st === "running";
+  return st;
+}
+async function readStatus() {
+  let r;
+  try { r = await getJSON("/api/read/status"); } catch (e) { return; }
+  const st = renderRead(r);
+  clearTimeout(readTimer);
+  const live = st === "requested" || st === "taken" || st === "running";
+  if (live && !readSince) readSince = Date.now();
+  if (live && Date.now() - readSince < 30 * 60e3) readTimer = setTimeout(readStatus, 4000);
+  if (st === "done" && readSince) { readSince = 0; loadFresh(); loadDrafts(); }
+}
+$("#autoread-btn").addEventListener("click", async () => {
+  try { renderRead(await getJSON("/api/read/request", {method: "POST"})); readSince = Date.now(); readStatus(); }
+  catch (e) { if (e.message !== "401") flash($("#autoread-msg"), esc(e.message), true); }
+});
 
 /* how far each casa has been read: its last bet, in the order of its history */
 const FRESH_MODE = {placed: "realización", settled: "finalización"};
