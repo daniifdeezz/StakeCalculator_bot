@@ -284,6 +284,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     const { tgWatch } = await chrome.storage.local.get({ tgWatch: false });
     if (!tgWatch || typeof msg.text !== 'string') return 'interruptor apagado';
+    return routeAlert(msg.text, +msg.at || Date.now());
+  })().then((did) => reply({ did }), (e) => reply({ did: '⚠️ ' + (e.message || e) }));
+  return true;
+});
+
+// An alert (read in Telegram, or sent to the alerts bot): to «📡 Alertas» if open, else a search tab of its own
+async function routeAlert(text, at, manual) {
+  {
+    const msg = { text, at };
     const now = Date.now();
     const s = await chrome.storage.session.get({ tgSeen: {}, tgTabs: [] });
     for (const [k, at] of Object.entries(s.tgSeen)) if (now - at > 30 * 60e3) delete s.tgSeen[k];
@@ -291,18 +300,35 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (Object.keys(s.tgSeen).some((x) => sameAlert(x, k))) return 'repetida (ya abierta)';
     s.tgSeen[k] = now;
     // «📡 Alertas» open: the alert goes there (no tab of its own)
-    const page = await chrome.runtime.sendMessage({ type: 'tgAlertPage', text: msg.text, at: +msg.at || now }).catch(() => null);
+    const page = await chrome.runtime.sendMessage({ type: 'tgAlertPage', text: msg.text, at: +msg.at || now, manual: !!manual }).catch(() => null);
     if (page && page.ok) { await chrome.storage.session.set({ tgSeen: s.tgSeen }); return 'a la página de alertas'; }
     const alive = (await Promise.all(s.tgTabs.map((id) => chrome.tabs.get(id).then(() => id, () => null)))).filter((id) => id != null);
     if (alive.length >= MAX_AUTO) { await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive }); return 'ya hay ' + MAX_AUTO + ' pestañas de alertas abiertas'; }
     const [oh] = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
-    const tab = await chrome.tabs.create({ url: 'buscar.html?auto=1&follow=1&t=' + (+msg.at || now) + '&q=' + encodeURIComponent(msg.text.slice(0, 1500)),
+    const tab = await chrome.tabs.create({ url: 'buscar.html?auto=1&follow=1' + (manual ? '&manual=1' : '') + '&t=' + (+msg.at || now) + '&q=' + encodeURIComponent(msg.text.slice(0, 1500)),
       active: false, windowId: oh ? oh.windowId : undefined });
     alive.push(tab.id);
     await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive });
     return oh ? 'pestaña de búsqueda abierta' : 'pestaña abierta, pero no tienes OddsHub abierto';
-  })().then((did) => reply({ did }), (e) => reply({ did: '⚠️ ' + (e.message || e) }));
-  return true;
+  }
+}
+
+// ---- alerts you send to the alerts bot (forwarded or pasted): the tracker keeps them for us.
+//      «📡 Alertas» asks every few seconds while open; this, every 30 s otherwise.
+async function takeInbox() {
+  const { botCode } = await chrome.storage.local.get({ botCode: '' });
+  if (!String(botCode).includes('#')) return [];
+  const [url, token] = botCode.split('#');
+  const res = await fetch(url.replace(/\/$/, '') + '/api/ext/inbox', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+  if (!res.ok) return [];
+  return ((await res.json()).alerts || []).filter((a) => a && typeof a.text === 'string');
+}
+chrome.alarms.create('inbox', { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(async (a) => {
+  if (a.name !== 'inbox') return;
+  const page = await chrome.runtime.sendMessage({ type: 'inboxPing' }).catch(() => null);
+  if (page && page.ok) return;                         // «📡 Alertas» is open: it asks itself
+  try { for (const x of await takeInbox()) await routeAlert(x.text, x.at, true); } catch (_) {}
 });
 
 // a reloaded / updated extension: Telegram tabs already open get the reader again

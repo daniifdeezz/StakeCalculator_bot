@@ -199,6 +199,7 @@ function unfollow(why) {
 
 // ---- opened by an alert read in Telegram (?auto=1): closes itself when done
 const AUTO = new URLSearchParams(location.search).get('auto') === '1';
+const MANUAL = new URLSearchParams(location.search).get('manual') === '1';   // sent to the alerts bot by you: always answered
 let closing = null;
 function closeSoon(ms) {
   clearTimeout(closing);
@@ -232,7 +233,7 @@ async function toBot() {
     const res = await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ key: f.key, alert: f.alert, event: last.event, rows: rowsFor(last), live: last.event.status === 'live',
-        until: hhmm(f.until), final, gone: !!f.gone }),
+        until: hhmm(f.until), final, gone: !!f.gone, manual: MANUAL }),
     });
     if (res.status === 401) throw new Error('el bot no acepta el código: pide otro con /extension');
     if (!res.ok) throw new Error('el bot ha respondido ' + res.status);

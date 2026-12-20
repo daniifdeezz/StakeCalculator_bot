@@ -272,6 +272,45 @@ def keyboard(pick_id, stopped=False, separate=False):
     return InlineKeyboardMarkup([row]) if row else None
 
 
+INBOX = "ext_inbox"           # alerts sent to the alerts bot, waiting for the extension
+INBOX_MAX, INBOX_TTL = 20, 30 * 60
+
+
+def looks_like_alert(text):
+    """A match in it: 'A vs B', 'A v B', a score 'A 12:10 B' or a sport emoji with a market."""
+    t = text or ""
+    return bool(re.search(r"\S\s+(?:vs?\.?|-)\s+\S|\d{1,3}\s*:\s*\d{1,3}", t, re.I)) and \
+        bool(re.search(r"over|under|m[aá]s|menos|spread|h[aá]ndicap|total|\bml\b|win|drop|[+-]\d", t, re.I))
+
+
+def enqueue(user_id, text):
+    """An alert for the extension to look up (it asks with /api/ext/inbox)."""
+    import json
+    import time
+    try:
+        q = json.loads(db.setting(user_id, INBOX) or "[]")
+    except ValueError:
+        q = []
+    now = time.time()
+    q = [x for x in q if now - x.get("at", 0) < INBOX_TTL][-(INBOX_MAX - 1):]
+    q.append({"text": (text or "")[:1500], "at": now})
+    db.set_setting(user_id, INBOX, json.dumps(q))
+
+
+def take_inbox(user_id):
+    """The alerts waiting (and now taken): [{text, at (ms)}]."""
+    import json
+    import time
+    try:
+        q = json.loads(db.setting(user_id, INBOX) or "[]")
+    except ValueError:
+        q = []
+    if q:
+        db.set_setting(user_id, INBOX, None)
+    now = time.time()
+    return [{"text": x["text"], "at": int(x["at"] * 1000)} for x in q if now - x.get("at", 0) < INBOX_TTL]
+
+
 def pick_of_message(user_id, message_id):
     """The alert (pick id) of an alerts bot's message, or None."""
     v = db.setting(user_id, BY_MSG % message_id)
@@ -295,9 +334,10 @@ async def update(bot, user_id, body, separate=False):
     st = _load(user_id, key)
     if st.get("stopped"):
         return {"ok": True, "stop": True, "pick_id": st.get("pick_id")}
-    if not st.get("message_id") and not body.get("notfound"):
+    if not st.get("message_id") and not body.get("notfound") and not body.get("manual"):
         # nothing sent yet: none of your casas has the alert's line -> nothing, ever;
         # it has but without value -> wait (WAIT_VALUE) for value to show up, else nothing
+        # (an alert you sent to the alerts bot yourself is always answered)
         _, _, _, has_line, best = _select(body)
         if not has_line or not best:
             now = time.time()

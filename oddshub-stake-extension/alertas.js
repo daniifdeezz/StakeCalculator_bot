@@ -41,7 +41,7 @@ const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return
 const ICON = { basketball: '🏀', football: '⚽', tennis: '🎾', 'ice-hockey': '🏒', 'american-football': '🏈', handball: '🤾', volleyball: '🏐' };
 
 // ---- a new alert
-function add(text, at) {
+function add(text, at, manual) {
   text = String(text || '').trim();
   if (!text) return;
   const core = coreOf(text);
@@ -49,7 +49,8 @@ function add(text, at) {
   if (old) return;
   const parsed = parseAlert(text);
   const c = { id: Math.random().toString(36).slice(2), text, at: at || Date.now(), got: Date.now(), parsed, side: alertSide(text),
-    gone: !!parsed.gone, state: 'buscando', next: 0, r: null, pick: null, bot: '', botAt: 0, botSig: '', done: false, isNew: true };
+    gone: !!parsed.gone, state: 'buscando', next: 0, r: null, pick: null, bot: '', botAt: 0, botSig: '', done: false, isNew: true,
+    manual: !!manual };       // sent to the alerts bot by you: answered even without value
   cards.unshift(c);
   while (cards.length > MAX_CARDS) {
     const i = cards.map((x) => x.done).lastIndexOf(true);
@@ -185,7 +186,7 @@ async function toBot(c, extra) {
     const res = await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ key: ev.id + '|' + hash(c.text), alert: c.text, event: ev, rows: c.rows, live: ev.status === 'live',
-        until: hhmm(c.until), final, gone: c.gone }),
+        until: hhmm(c.until), final, gone: c.gone, manual: !!c.manual }),
     });
     if (res.status === 401) throw new Error('el bot no acepta el código (/extension)');
     if (!res.ok) throw new Error('el bot ha respondido ' + res.status);
@@ -425,12 +426,25 @@ async function state() {
   $('state').innerHTML = tg + ' · ' + (oh.length ? '🟢 OddsHub' : '⚠️ Abre OddsHub') + ' · ' + (botCode ? '🟢 Bot' : '⚪ Bot sin código') + bg;
 }
 setInterval(state, 3000);
+
+// ---- alerts you send to the alerts bot (forwarded or pasted): looked up as if read in Telegram
+async function inbox() {
+  if (!botCode) return;
+  const [url, token] = botCode.split('#');
+  try {
+    const res = await fetch(url.replace(/\/$/, '') + '/api/ext/inbox', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) return;
+    for (const a of (await res.json()).alerts || []) if (a && typeof a.text === 'string') add(a.text, +a.at || Date.now(), true);
+  } catch (_) {}
+}
+setInterval(inbox, 4000);
 document.addEventListener('visibilitychange', state);
 
 // ---- alerts from the reader (background.js), and red dots
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg) return;
-  if (msg.type === 'tgAlertPage') { add(msg.text, msg.at); reply({ ok: true }); return; }
+  if (msg.type === 'tgAlertPage') { add(msg.text, msg.at, msg.manual); reply({ ok: true }); return; }
+  if (msg.type === 'inboxPing') { reply({ ok: true }); return; }
   if (msg.type === 'tgGone') {
     const b = String(msg.core || '');
     for (const c of cards) {

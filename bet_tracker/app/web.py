@@ -133,6 +133,14 @@ async def ext_ping(request: Request):
     return {"ok": True}
 
 
+@router.post("/api/ext/inbox")
+async def ext_inbox(request: Request):
+    """Alerts sent to the alerts bot for the extension to look up (taken once)."""
+    uid = _ext_user(request)
+    from . import live_alerts
+    return {"alerts": live_alerts.take_inbox(uid)}
+
+
 @router.post("/api/ext/alert")
 async def ext_alert(request: Request):
     """The extension's reading of an alert's match in OddsHub: the bot posts or

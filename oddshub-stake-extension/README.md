@@ -823,3 +823,12 @@ marco donde están las apuestas: el historial de Speedybet viene de las páginas
 como «Paf». El bot, al volver a copiar una apuesta con el mismo número de boleto desde la casa
 que dice la extensión, le cambia la casa: copia otra vez el historial de Speedybet y las que
 estaban como PAF pasan a Speedybet.
+
+### 1.87.0 — Mandar una alerta al bot de alertas
+
+Una alerta que la extensión no ha leído (de otro canal, del móvil…): reenvíasela al bot de alertas
+(o pégala) y la busca en OddsHub como si la hubiera leído en Telegram. El bot la guarda y la
+extensión la recoge: con «📡 Alertas» abierta cada 4 s; si no, cada 30 s y abre su pestaña de
+búsqueda. Necesita Chrome abierto con OddsHub y el código del bot puesto (⚙️ → Bot). A una alerta
+que mandas tú el bot siempre te contesta, aunque ninguna casa tenga la línea o no haya valor.
+Permiso nuevo: `alarms` (para mirar cada 30 s).

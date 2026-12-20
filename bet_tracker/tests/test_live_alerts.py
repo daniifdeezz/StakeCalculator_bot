@@ -122,7 +122,7 @@ def test_separate_alerts_bot(fresh_db):
     # not an answer to an alert: how to do it
     msg.reply_to_message = None
     asyncio.run(alerts_bot.on_text(NS(message=msg), None))
-    assert "Responde a una alerta" in answers[-1]
+    assert "responde a una alerta" in answers[-1]
     # the alerts bot never started: the extension is told
     class Shut(Bot):
         async def send_message(self, chat_id, text, **kw):
@@ -213,3 +213,30 @@ def test_clock_like_the_alert():
     c = lambda d, p=None: live_alerts._clock({"clock": {"statusDetail": d, "period": p}})
     assert c("1st Quarter") == "1" and c("End of 2nd Quarter") == "Fin 2" and c("Halftime") == "Descanso"
     assert c("2nd Half") == "2" and c("67'") == "67'" and c(None, 3) == "3" and live_alerts._clock({}) == ""
+
+
+def test_an_alert_sent_to_the_alerts_bot(fresh_db):
+    """Forwarded to the alerts bot: queued for the extension (taken once); the
+    extension's reading, marked manual, is answered even with no line."""
+    assert live_alerts.looks_like_alert(ALERT) and not live_alerts.looks_like_alert("hola, ¿qué tal?")
+    live_alerts.enqueue(UID, "Divergence LIVE Hard\n" + ALERT)
+    got = live_alerts.take_inbox(UID)
+    assert len(got) == 1 and got[0]["text"].startswith("Divergence LIVE Hard\n🔴🏀") and got[0]["at"] > 1e12
+    assert live_alerts.take_inbox(UID) == []
+    bot = Bot()
+    other = [r for r in _body()["rows"] if r["market"] == "Totals"]      # none of your casas has the line
+    out = asyncio.run(live_alerts.update(bot, UID, dict(_body(), key="m", rows=other, manual=True)))
+    assert len(bot.sent) == 1 and not out.get("skipped")
+
+
+def test_alerts_bot_takes_a_forwarded_alert(fresh_db):
+    from app import alerts_bot
+    replies = []
+
+    async def reply_text(text, **kw):
+        replies.append(text)
+    msg = NS(from_user=NS(id=UID), reply_to_message=None, text=ALERT, caption=None,
+             forward_origin=NS(chat=NS(title="Divergence LIVE Hard")), reply_text=reply_text)
+    asyncio.run(alerts_bot.on_text(NS(message=msg), NS()))
+    assert "Recibida" in replies[0]
+    assert live_alerts.take_inbox(UID)[0]["text"].startswith("Divergence LIVE Hard\n")

@@ -6,6 +6,8 @@ tracker's chat. Same server, same data:
 - answering it with your bet ("40€ -12.5 @1.83 betfair") counts in the
   alert's cap (staking.note_bet); the bet itself is recorded by the tracker
   as always (the extension, or sending it to the tracker's bot);
+- an alert forwarded (or pasted) here is queued for the extension, which looks
+  its match up in OddsHub as if it had read it in Telegram (live_alerts.enqueue);
 - /start once, so the bot may write to you.
 Without ALERTS_BOT_TOKEN the alerts come from the tracker's bot as before.
 """
@@ -37,6 +39,7 @@ async def _gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 START = ("📡 Aquí te mando las alertas que sigas desde la extensión («Buscar en OddsHub» → «Mandar al bot y seguir»): "
          "dónde meterla, su EV y el stake, y voy editando el mensaje según se mueven las cuotas.\n\n"
+         "¿Una alerta que no ha leído la extensión? Reenvíamela (o pégala) y la busco en OddsHub igual.\n\n"
          "Responde a una alerta con lo que has metido (<code>40€ -12.5 @1.83 betfair</code>, una apuesta por línea) "
          "y cuenta en su tope. Las apuestas se siguen guardando en el tracker como siempre.")
 
@@ -61,13 +64,28 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                    reply_to_message_id=q.message.message_id)
 
 
+def _origin_title(msg):
+    o = getattr(msg, "forward_origin", None)
+    chat = getattr(o, "chat", None) or getattr(o, "sender_chat", None)
+    return (getattr(chat, "title", None) or getattr(o, "sender_user_name", None) or "").strip()
+
+
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     uid = msg.from_user.id
     r = msg.reply_to_message
     pid = live_alerts.pick_of_message(uid, r.message_id) if r else None
+    text = msg.text or msg.caption or ""
+    if not pid and (getattr(msg, "forward_origin", None) or live_alerts.looks_like_alert(text)):
+        # an alert sent here (forwarded from its channel, or pasted): the extension looks it up in OddsHub
+        title = _origin_title(msg)
+        live_alerts.enqueue(uid, (title + "\n" if title and title not in text else "") + text)
+        await msg.reply_text("🔎 Recibida. La busco en OddsHub en cuanto la recoja la extensión (Chrome abierto con "
+                             "OddsHub; con «📡 Alertas» abierta va al momento) y te mando aquí el mensaje de siempre.")
+        return
     if not pid:
-        await msg.reply_text("Responde a una alerta (mantén pulsado el mensaje → Responder) con lo que has metido: "
+        await msg.reply_text("Reenvíame una alerta (o pégala) y la busco en OddsHub. Para apuntar lo que has metido, "
+                             "responde a una alerta (mantén pulsado el mensaje → Responder): "
                              "<code>40€ -12.5 @1.83 betfair</code>.", parse_mode=ParseMode.HTML)
         return
     got = staking.note_bet(uid, pid, msg.text or "")
@@ -90,5 +108,5 @@ def build(token, updater=True):
     app.add_handler(TypeHandler(Update, _gate), group=-1)
     app.add_handler(CommandHandler(["start", "ayuda"], cmd_start))
     app.add_handler(CallbackQueryHandler(on_callback))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.add_handler(MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, on_text))
     return app
