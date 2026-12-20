@@ -245,9 +245,13 @@ function keepSlip(rows) {
   return rows.filter((r) => r.was != null || !moved.has(rowKeyOf(r)));
 }
 
+const isHome = (u) => { try { return new URL(u).pathname.replace(/\/+$/, '') === ''; } catch (e) { return true; } };
 function linkOf(r, rows) {
   const k = bookKey(r.book);
-  let href = r.link || null;
+  // «888Sport ES» / «Betfair ES» come with the casa's home page: the match is in «888Sport» / «Betfair Sportsbook»
+  const twin = { '888Sport ES': '888Sport', 'Betfair ES': 'Betfair Sportsbook' }[r.book];
+  const tw = twin && (!r.link || isHome(r.link)) && (rows || []).find((x) => x.book === twin && x.link && !isHome(x.link));
+  let href = (r.link && !(twin && isHome(r.link)) ? r.link : null) || (tw ? tw.link : null) || r.link || null;
   if (href) {
     let m = href.match(/^https?:\/\/(?:www\.)?leovegas\.com\/[^#]*(?:#event\/(\d+))?/i);
     if (m) href = 'https://www.leovegas.es/apuestas-deportivas' + (m[1] ? '#event/' + m[1] : '');
@@ -264,7 +268,7 @@ function linkOf(r, rows) {
     const kambi = (rows || []).map((x) => (x.link || '').match(/(?:paf|leovegas|unibet)\.[a-z.]+\/[^#]*#event\/(\d{6,})/i)).find(Boolean);
     if (kambi) href = 'https://www.speedybet.es/betting#event/' + kambi[1];
   }
-  return { href: href || HOME[k] || null, deep: !!href };
+  return { href: href || HOME[k] || null, deep: !!href && !isHome(href) };
 }
 const BOOKIE = [[/retabet/i, 'retabet'], [/pokerstars/i, 'pokerstars'], [/betfair/i, 'betfair'], [/luckia/i, 'luckia'], [/winamax/i, 'winamax'],
   [/(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, 'kambi'], [/(^|\.)888sport\.(es|com)$/i, 'sport888']];

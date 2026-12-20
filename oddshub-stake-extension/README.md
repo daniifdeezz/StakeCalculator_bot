@@ -942,3 +942,18 @@ busca también sin ese filtro.
 
 Si no sale nada por ninguno de los dos equipos, el aviso lo dice claro: «OddsHub no tiene ese
 partido».
+
+### 1.96.0 — 888Sport y Betfair, una fila por apuesta
+
+OddsHub sacaba cada apuesta de 888 y de Betfair dos veces:
+- «888Sport ES» / «Betfair ES», con un enlace a la portada de la casa;
+- «888Sport» / «Betfair Sportsbook», con un enlace al partido.
+
+Ahora en el terminal queda solo la fila «ES», y su enlace abre el partido de la otra:
+- **888:** 888sport.com pasa a 888sport.es, como ya se hacía.
+- **Betfair:** el enlace es el de betfair.com, tal cual. Si en España te lleva a la portada,
+  sigue copiando el nombre del equipo para pegarlo en el buscador.
+
+Si no hay fila «ES» de esa apuesta, la otra se sigue viendo. Las pestañas de alerta usan
+también ese enlace para «888Sport ES» / «Betfair ES», y marcan «(portada)» cuando el enlace
+solo lleva a la portada.

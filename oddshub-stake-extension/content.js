@@ -373,8 +373,43 @@
     return { ev: odds / f - 1, odds, fair, siteEv: ev, cardsFair: f };
   }
 
+  // OddsHub lists 888Sport and Betfair twice: «888Sport ES» / «Betfair ES» (their link: the
+  // casa's home page) and «888Sport» / «Betfair Sportsbook» (their link: the match). One row
+  // per bet: the ES one stays, the other is hidden, and the ES link opens the other's match.
+  const TWIN_OF = { '888Sport': '888Sport ES', 'Betfair Sportsbook': 'Betfair ES' };
+  const twinLinks = new Map();      // the ES row's data-row -> its twin's match link
+  function mergeTwins() {
+    const rows = document.querySelectorAll('tr[data-row]');
+    if (!rows.length) return;
+    const ids = new Set([...rows].map((tr) => tr.getAttribute('data-row')));
+    for (const tr of rows) {
+      const id = tr.getAttribute('data-row');
+      const cut = id.lastIndexOf('|');
+      const es = TWIN_OF[id.slice(cut + 1)];
+      let hide = false;
+      if (es) {
+        const twinId = id.slice(0, cut + 1) + es;
+        const a = tr.querySelector('a[data-testid="bet-at"]');
+        if (a && /^https?:/i.test(a.href)) twinLinks.set(twinId, a.href);
+        hide = ids.has(twinId);
+      }
+      if (hide !== tr.hasAttribute('data-osc-twin')) {
+        if (hide) tr.setAttribute('data-osc-twin', '1'); else tr.removeAttribute('data-osc-twin');
+      }
+    }
+    while (twinLinks.size > 2000) twinLinks.delete(twinLinks.keys().next().value);
+  }
+  // the ES row's link: its twin's match (888sport.com is then sent to 888sport.es)
+  function twinLink(el) {
+    if (!el.matches('a[data-testid="bet-at"]')) return;
+    const tr = el.closest('tr[data-row]');
+    const deep = tr && twinLinks.get(tr.getAttribute('data-row'));
+    if (deep) el.href = deep;
+  }
+
   function scan() {
     if (!cfg.enabled || !document.body) return;
+    try { mergeTwins(); } catch (e) { /* next time */ }
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) =>
         n.parentElement && /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(n.parentElement.tagName)
@@ -771,6 +806,7 @@
     const el = e.target.closest('a[href]');
     if (!el || !/^https?:/i.test(el.href) || el.host === location.host) return;
     try {
+      twinLink(el);
       fixLink(el); // before the browser follows it
       handleBetClick(el);
     } catch (err) {
@@ -1349,7 +1385,8 @@
       '[data-osc-fairps]::before{content:attr(data-osc-fairps);font-size:13px;font-weight:800;}' +
       'span[data-osc-fairps]::before{font-size:11px;}' +
       '[data-osc-fairtone=bad]::before{color:#ff4d4d;}' +
-      '[data-osc-fairtone=up]::before{color:#2ecc71;}';
+      '[data-osc-fairtone=up]::before{color:#2ecc71;}' +
+      'tr[data-osc-twin]{display:none !important;}';
     (document.head || document.documentElement).appendChild(style);
   }
 
