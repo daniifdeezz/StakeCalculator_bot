@@ -166,9 +166,9 @@ async def check(user_id, saving=None):
     async with _ctx(saving):
         saved = apply(user_id, found)
         picks.stamp(user_id, saved)
-    judged, joined, err2 = await judge(user_id, saving)
+    judged, joined, err2, said = await judge(user_id, saving)
     return {"asked": asked, "saved": saved, "left": len(find(user_id)), "error": error or err2,
-            "judged": judged, "joined": joined}
+            "judged": judged, "joined": joined, "joined_lines": said}
 
 
 # ── near misses: the same bet as the rules almost found it (a sign read the
@@ -280,19 +280,38 @@ def near(user_id, sugg=None):
     return out
 
 
+def _short(b):
+    """«AEK vs Olympiacos · Local +14.5 @1.85 · Bet365 · 12:20» (what the AI joined, for you to check)."""
+    ev = b.get("event") or " vs ".join(t for t in teams_of(b) if t)
+    when = (b.get("placed_at") or "")[11:16]
+    return " · ".join(str(x) for x in (ev, b.get("selection") or b.get("market_raw"),
+                                        "@%g" % b["odds"] if b.get("odds") else None, b.get("bookmaker"), when) if x)
+
+
+def _joined_line(f, why):
+    if f["kind"] == "oddshub":
+        o = f["other"]
+        other = "tu apuesta de OddsHub (%s)" % " ".join(
+            str(x) for x in (o.get("selection"), "@%g" % o["odds"] if o.get("odds") else None) if x)
+    else:
+        p = f["other"]
+        other = "el pick de %s (%s)" % (p.get("channel") or "tipster", (p.get("posted_at") or "")[:16])
+    return "#%d %s → con %s%s" % (f["bet"]["id"], _short(f["bet"]), other, (": " + why) if why else "")
+
+
 async def judge(user_id, saving=None):
-    """The AI on the near misses. Returns (asked, ids saved, error)."""
+    """The AI on the near misses. Returns (asked, ids saved, error, a line per bet joined)."""
     found = near(user_id)[:MAX_JUDGE]
     if not found:
-        return 0, [], None
+        return 0, [], None, []
     qs = [{"a": _bet_text(f["bet"]), "who": "OddsHub" if f["kind"] == "oddshub" else "pick",
            "b": _bet_text(f["other"]) if f["kind"] == "oddshub" else _pick_text(f["other"])} for f in found]
     try:
         answers = await extract.same_bets(qs)
     except extract.ExtractError as e:
         log.warning("same_bets: %s", e)
-        return 0, [], str(e)
-    verdicts, joined = {}, []
+        return 0, [], str(e), []
+    verdicts, joined, said = {}, [], []
     async with _ctx(saving):
         for i, f in enumerate(found):
             same, why = answers.get(i, (None, ""))
@@ -306,13 +325,15 @@ async def judge(user_id, saving=None):
                     note = "unida por la IA: " + (why or "es la misma apuesta")
                     db.update_bet(user_id, bid, review_reasons="; ".join(x for x in ((b or {}).get("review_reasons"), note) if x))
                 joined += ids
+                if ids:
+                    said.append(_joined_line(f, why))
         picks.stamp(user_id, joined)
         if joined:
             from . import undo
             undo.label("La IA ha unido %s que las reglas no veían (%s)" % (
                 "1 apuesta" if len(joined) == 1 else "%d apuestas" % len(joined), ", ".join("#%d" % i for i in joined)))
     _remember(user_id, verdicts)
-    return len(found), joined, None
+    return len(found), joined, None, said
 
 
 def answer(user_id, bet_id, kind, other_id, same):

@@ -102,3 +102,14 @@ def test_casa_from_the_note_or_first_line(fresh_db, monkeypatch):
     capture(monkeypatch, [[e]])
     run(service.ingest(UID, text="ID del cupón: 333333333", note="speedybet"))
     assert db.find_existing(UID, {"ticket_id": "333333333"})["bookmaker"] == "Speedybet"
+
+
+def test_note_just_paf_or_speedy(fresh_db, monkeypatch):
+    """«speedy» or «paf» alone in the note is enough to tell the Kambi twins apart."""
+    a = raw_bet(event="G vs H", home="G", away="H", ticket_id="444444444")
+    capture(monkeypatch, [[a]])
+    r = run(service.ingest(UID, text="ID del cupón: 444444444", note="speedy"))
+    assert db.get_bet(UID, r["new"][0])["bookmaker"] == "Speedybet"
+    capture(monkeypatch, [[a]])
+    run(service.ingest(UID, text="ID del cupón: 444444444", note="paf"))
+    assert db.find_existing(UID, {"ticket_id": "444444444"})["bookmaker"] == "Paf"

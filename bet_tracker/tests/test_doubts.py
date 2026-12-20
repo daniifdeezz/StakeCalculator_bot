@@ -297,12 +297,13 @@ def test_ai_joins_a_near_miss_the_rules_turn_down(fresh_db, monkeypatch):
     r = asyncio.run(doubts.check(UID, saving=lambda: undo.action(UID, "web")))   # a fresh undo action each time
     n, joined, err = r["judged"], r["joined"], r["error"]
     assert n == 1 and joined == [bid] and err is None
+    assert r["joined_lines"][0].startswith("#%d " % bid) and "OddsHub" in r["joined_lines"][0]
     last = undo.recent(UID, 1)[0]
     assert last["summary"].startswith("La IA ha unido 1 apuesta") and "#%d" % bid in last["summary"]
     got = db.get_bet(UID, bid)
     assert got["state"] == "oddshub" and "unida por la IA" in got["review_reasons"]
     assert "PAOK" in asked[0][0]["a"] and "away -11.5" in asked[0][0]["b"]
-    assert asyncio.run(doubts.judge(UID)) == (0, [], None)                   # nothing left to ask
+    assert asyncio.run(doubts.judge(UID))[:3] == (0, [], None)                   # nothing left to ask
 
 
 def test_ai_no_is_remembered(fresh_db, monkeypatch):

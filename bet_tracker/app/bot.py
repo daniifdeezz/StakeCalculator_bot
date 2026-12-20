@@ -204,9 +204,14 @@ async def _check_doubts(context, chat_id, user_id):
         return
     lines = []
     if r.get("joined"):
-        lines.append("🤖 La IA ha visto que eran la misma apuesta (un signo, una línea o un nombre distinto): %s %s. "
-                     "Lo tienes anotado en cada una." % ("unida" if len(r["joined"]) == 1 else "unidas",
-                                                         ", ".join("#%d" % i for i in r["joined"])))
+        # apuestas que ya tenías guardadas esperando tipster (no lo que acabas de mandar): cuáles y con qué
+        said = r.get("joined_lines") or ["#%d" % i for i in r["joined"]]
+        lines.append("🤖 Repasando las apuestas que tenías sin tipster, la IA ha visto que %s la misma que otra "
+                     "(un signo, una línea o un nombre distinto) y %s:\n%s\n"
+                     "Si alguna está mal: /web → Deshacer." % (
+                         "esta era" if len(said) == 1 else "estas eran",
+                         "la ha unido" if len(said) == 1 else "las ha unido",
+                         "\n".join("• " + s for s in said)))
     if r["saved"] and r["asked"]:
         lines.append("🔎 He buscado en internet nombres de equipos que no coincidían: %s %s." % (
             "guardada" if len(r["saved"]) == 1 else "guardadas", ", ".join("#%d" % i for i in r["saved"])))

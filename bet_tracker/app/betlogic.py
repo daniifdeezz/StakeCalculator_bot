@@ -126,11 +126,12 @@ BOOK_ALIASES = {
     "william hill": "William Hill", "wh": "William Hill", "888": "888sport", "888sport": "888sport",
     "marcaapuestas": "Marca Apuestas", "marca apuestas": "Marca Apuestas", "luckia": "Luckia",
     "betway": "Betway", "kirolbet": "Kirolbet", "interwetten": "Interwetten", "betsson": "Betsson",
-    "speedybet": "Speedybet", "speedy bet": "Speedybet",
+    "speedybet": "Speedybet", "speedy bet": "Speedybet", "speedy": "Speedybet",
     "leovegas": "LeoVegas", "betfair sportsbook": "Betfair", "paf": "Paf", "versus": "Versus", "tonybet": "TonyBet", "dafabet": "Dafabet",
 }
-# (not the short or ambiguous ones: "365", "bf", "reta", "versus" are also plain words)
-BOOK_IN_TEXT = re.compile(r"\b(" + "|".join(sorted((re.escape(k) for k in BOOK_ALIASES if len(k) > 3 and k not in (
+# (not the short or ambiguous ones: "365", "bf", "reta", "versus" are also plain words;
+# "paf" is short but no word: a note "paf" / "speedy" tells the Kambi twins apart)
+BOOK_IN_TEXT = re.compile(r"\b(" + "|".join(sorted((re.escape(k) for k in BOOK_ALIASES if (len(k) > 3 or k == "paf") and k not in (
     "reta", "versus")), key=len, reverse=True)) + r")\b", re.I)
 
 
