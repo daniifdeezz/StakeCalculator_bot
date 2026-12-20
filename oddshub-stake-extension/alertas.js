@@ -139,12 +139,13 @@ const slipKey = (r) => r.book + '|' + r.market + '|' + r.hdp + '|' + r.side;
 function applySlip(c, rows) {
   if (!c.slip) return rows;
   const now = Date.now();
-  return rows.flatMap((r) => {
+  return keepSlip(rows.flatMap((r) => {
     const k = slipKey(r), s = c.slip[k];
     if (!s) return [r];
     if (now - s.at > SLIP_KEEP || Math.abs(r.odds - s.oh) > 1e-9) { delete c.slip[k]; return [r]; }   // OddsHub has caught up
-    return s.odds == null ? [] : [{ ...r, odds: s.odds, oh: r.odds, slip: true }];
-  });
+    const m = slipRow(c.r, r, s);
+    return m ? [m] : [];
+  }));
 }
 function settle(c) {
   c.rows = applySlip(c, c.rawRows || []);
@@ -163,9 +164,8 @@ function onSlipReading(x) {
   const o = c.opened[x.pendingTs];
   const sameLine = x.slipHdp == null || Math.abs(x.slipHdp - o.hdp) < 1e-9;
   c.slip = c.slip || {};
-  if (sameLine) c.slip[o.key] = { odds: x.odds, oh: o.oh, at: Date.now() };
-  else if (!(x.ev * 100 > SHOW_EV)) c.slip[o.key] = { odds: null, oh: o.oh, at: Date.now() };
-  else delete c.slip[o.key];
+  // another line in the slip: that line, with Pinnacle's fair for it
+  c.slip[o.key] = sameLine ? { odds: x.odds, oh: o.oh, at: Date.now() } : { odds: x.odds, hdp: x.slipHdp, oh: o.oh, at: Date.now() };
   settle(c);
   render(c);
   toBot(c);
@@ -245,8 +245,10 @@ function onGo(e) {
   const a = e.target.closest('a.go');
   if (!a) return;
   const c = cards.find((x) => x.id === a.dataset.card);
-  const r = c && c.pick && c.pick.best[+a.dataset.i];
-  if (!r) return;
+  const shown = c && c.pick && c.pick.best[+a.dataset.i];
+  if (!shown) return;
+  // a line the casa moved: opened as OddsHub's (the casa's card reads the new line and its fair)
+  const r = (shown.from && (c.rawRows || []).find((x) => slipKey(x) === shown.from)) || shown;
   const p = openBet(r, c.r, a.href, a.dataset.deep === '1', unit);
   const ts = p.ts;
   // kept: its price and fair go on to the casa's card as this card is read again
@@ -299,7 +301,7 @@ function body(c) {
       const st = EVM.stake(r, r.odds, live, unit);
       const l = linkFor(c, r);
       return '<div class="bet"><span class="bk">' + esc(r.book.replace(/ ES$/, '')) + '</span>' +
-        '<span class="ln">' + esc(lineOf(r)) + ' <b>@' + n2(r.odds) + '</b></span>' +
+        '<span class="ln">' + esc(lineOf(r)) + ' <b>@' + n2(r.odds) + '</b>' + movedTxt(r) + '</span>' +
         '<span class="ev">' + (r.how === 'modelo' ? '≈' : '') + pctTxt(r.ev) + '</span>' +
         '<span class="st">' + (st ? st.eur + ' €' : unit > 0 ? '0 €' : '–') + '</span>' +
         (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-card="' + c.id + '" data-i="' + i + '" data-deep="' + (l.deep ? 1 : 0) + '">Apostar</a>' : '<span></span>') +
@@ -311,10 +313,15 @@ function body(c) {
   if (pk && pk.weak.length && c.state !== 'sinlinea') {
     h += '<details class="weak" data-card="' + c.id + '"' + (c.weakOpen ? ' open' : '') + '><summary>Sin valor (' + pk.weak.length + ')</summary>' + pk.weak.map((r) =>
       '<div><b>' + esc(r.book.replace(/ ES$/, '')) + '</b> ' + esc(lineOf(r)) + ' @' + n2(r.odds) + ' <span class="neg">' + pctTxt(r.ev) + '</span>' +
-      (r.slip ? ' <span class="muted">(cuota de la casa al abrirla; OddsHub decía ' + n2(r.oh) + ')</span>' : '') + '</div>').join('') + '</details>';
+      (r.was != null ? movedTxt(r) : r.slip ? ' <span class="muted">(cuota de la casa al abrirla; OddsHub decía ' + n2(r.oh) + ')</span>' : '') + '</div>').join('') + '</details>';
   }
   if (c.warn && c.r) h += '<div class="note warn">⚠️ ' + esc(c.warn) + '</div>';
   return h;
+}
+
+// a line the casa moved: what OddsHub (the alert) had
+function movedTxt(r) {
+  return r.was == null ? '' : ' <span class="muted">(línea del boleto; OddsHub: ' + esc(lineOf({ ...r, hdp: r.was })) + ' @' + n2(r.oh) + ')</span>';
 }
 
 function foot() { return ''; }

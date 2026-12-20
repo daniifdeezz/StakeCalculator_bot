@@ -180,12 +180,13 @@ const lineTxt = (r, ev) => (r.kind === 'spread'
 // the rows, with the casa's slip odds while OddsHub still shows the old ones (also for the bot)
 function liveRows(ans) {
   const now = Date.now();
-  return rowsFor(ans).flatMap((r) => {
+  return keepSlip(rowsFor(ans).flatMap((r) => {
     const k = rowKey(r), s = slip[k];
     if (!s) return [r];
     if (now - s.at > SLIP_KEEP || Math.abs(r.odds - s.oh) > 1e-9) { delete slip[k]; return [r]; }   // OddsHub has caught up
-    return s.odds == null ? [] : [{ ...r, odds: s.odds, oh: r.odds, slip: true }];
-  });
+    const m = slipRow(ans, r, s);
+    return m ? [m] : [];
+  }));
 }
 function wanted(ans) {
   const s = asked && asked.home ? alertSide($('q').value) : { market: null };
@@ -212,9 +213,10 @@ function casasBlock(ans) {
     const { r, c } = x;
     const f = fairOf(r);
     const l = linkOf(r, rows);
-    const s = slip[c.k];
+    const s = slip[r.from || c.k];
     const mine = edits[c.k] > 1;
-    return '<tr data-k="' + esc(c.k) + '"' + (lastOpen && lastOpen.key === c.k ? ' class="open"' : '') + '><td class="ln">' + esc(lineTxt(r, ev)) + '</td>' +
+    return '<tr data-k="' + esc(c.k) + '"' + (lastOpen && lastOpen.key === (r.from || c.k) ? ' class="open"' : '') + '><td class="ln">' + esc(lineTxt(r, ev)) +
+      (r.was != null ? ' <span class="small">(en el boleto; OddsHub ' + esc(lineTxt({ ...r, hdp: r.was }, ev)) + ')</span>' : '') + '</td>' +
       '<td>' + fmt(r.slip ? r.oh : r.odds) + '</td>' +
       '<td class="fair">' + fmt(f) + (r.how === 'modelo' ? '<span class="small">~</span>' : '') + '</td>' +
       '<td><input class="od' + (mine ? ' mine' : '') + '" data-k="' + esc(c.k) + '" inputmode="decimal" value="' + esc(mine ? String(edits[c.k]) : fmt(r.odds)) + '"></td>' +
@@ -254,8 +256,10 @@ document.addEventListener('input', (e) => {
 function onGo(e) {
   const a = e.target.closest && e.target.closest('a.go');
   if (!a || !last) return;
-  const r = liveRows(last).find((x) => rowKey(x) === a.dataset.k);
-  if (!r) return;
+  const shown = liveRows(last).find((x) => rowKey(x) === a.dataset.k);
+  if (!shown) return;
+  // a line the casa moved: opened as OddsHub's (the casa's card reads the new line and its fair)
+  const r = (shown.from && rowsFor(last).find((x) => rowKey(x) === shown.from)) || shown;
   const p = openBet(r, last, a.href, a.dataset.deep === '1', unit);
   opened[p.ts] = { key: rowKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   lastOpen = { key: rowKey(r), ts: p.ts, sig: '' };
@@ -291,8 +295,11 @@ chrome.storage.onChanged.addListener((ch, area) => {
   if (!o || !(x.odds > 1)) return;
   const sameLine = x.slipHdp == null || Math.abs(x.slipHdp - o.hdp) < 1e-9;
   const novalue = !(x.ev * 100 >= EVM.MIN_EV);
-  if (sameLine) { slip[o.key] = { odds: x.odds, oh: o.oh, at: Date.now(), euros: x.betEuros || x.euros, novalue }; edits[o.key] = x.odds; }
-  else if (novalue) slip[o.key] = { odds: null, oh: o.oh, at: Date.now() };
+  // another line in the slip: that line (Pinnacle's fair for it), its odds in its box
+  slip[o.key] = { odds: x.odds, oh: o.oh, at: Date.now(), euros: x.betEuros || x.euros, novalue };
+  const [bk, mk, , sd] = o.key.split('|');
+  if (sameLine) edits[o.key] = x.odds;
+  else { slip[o.key].hdp = x.slipHdp; delete edits[o.key]; edits[[bk, mk, x.slipHdp, sd].join('|')] = x.odds; }
   render(last);
   if (following && !busy) toBot();
 });

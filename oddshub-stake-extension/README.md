@@ -920,3 +920,16 @@ Además, todo se lee algo menos a menudo:
 - prepartido, cada 30 s;
 - pestañas de alerta, cada 20 s;
 - frescura de Pinnacle del terminal, una fila cada 3 s y cada fila cada 60 s.
+
+### 1.95.1 — Otra línea en el boleto, también en las alertas
+
+Si abres una apuesta desde una pestaña de alerta o desde «📡 Alertas» y la casa la tiene a otra
+línea (la alerta decía «Menos de 180,5» y el boleto pone «Menos de 181,5»), esas páginas ya no
+la descartan:
+- la fila pasa a la línea del boleto, con su cuota y la justa de Pinnacle para esa línea, su EV
+  y su stake;
+- debajo queda lo que decía OddsHub: «(en el boleto; OddsHub Menos de 180,5)»;
+- el bot recibe también esa línea.
+
+Si a esa línea no hay valor, la apuesta sale de la alerta como cuando la cuota baja. La tarjeta
+de la casa ya lo hacía («Línea aquí 181,5 … fair 1,68»).

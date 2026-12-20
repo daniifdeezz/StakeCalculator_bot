@@ -219,6 +219,32 @@ function fairsOf(r, b) {
   } catch (e) { return null; }
 }
 
+// a row at another line (the casa's slip shows 181,5 where OddsHub had 180,5): Pinnacle's chances there
+function atLine(ans, r, hdp) {
+  try {
+    const markets = lineMarkets(ans);
+    const ctx = ctxOf(ans, markets);
+    const mk = markets.find(([n]) => n === r.market);
+    if (!mk) return null;
+    const pr = EVM.prob(modelOf(r.market, r.kind, mk[1], ctx), r.side, hdp);
+    return pr && pr.win > 0 ? { ...r, hdp, win: pr.win, lose: pr.lose, push: pr.push, how: pr.how } : null;
+  } catch (e) { return null; }
+}
+const rowKeyOf = (r) => r.book + '|' + r.market + '|' + r.hdp + '|' + r.side;
+// a row as the casa's slip has it ({ odds, hdp? }): its odds, and its line if the casa moved it
+// (was = OddsHub's line, from = that row's key); null = not there
+function slipRow(ans, r, s) {
+  if (s.odds == null) return null;
+  if (s.hdp == null || Math.abs(s.hdp - r.hdp) < 1e-9) return { ...r, odds: s.odds, oh: r.odds, slip: true };
+  const m = atLine(ans, r, s.hdp);
+  return m ? { ...m, odds: s.odds, oh: r.odds, slip: true, was: r.hdp, from: rowKeyOf(r) } : null;
+}
+// a moved row and OddsHub's own row at that line: the slip's wins
+function keepSlip(rows) {
+  const moved = new Set(rows.filter((r) => r.was != null).map(rowKeyOf));
+  return rows.filter((r) => r.was != null || !moved.has(rowKeyOf(r)));
+}
+
 function linkOf(r, rows) {
   const k = bookKey(r.book);
   let href = r.link || null;
