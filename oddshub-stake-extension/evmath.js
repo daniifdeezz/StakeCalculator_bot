@@ -151,6 +151,9 @@ const EVM = (() => {
     const k = 100 * unit * KELLY[kind] * kelly(r, odds);
     return { eur: Math.round(Math.min(k, cap)), cap, capped: k >= cap };
   }
-  return { model, prob, ev, kelly, stake, kindOf, noVig, Phi, MIN_EV, settle };
+  // the rule as data, for the casa's card (bookie.js) of a bet opened from an alert's page
+  const rule = (live, unit, push) => ({ kelly: KELLY[live ? 'live' : 'pre'], tiers: TIERS[live ? 'live' : 'pre'], minEv: MIN_EV,
+    unit: unit > 0 ? unit : 0, push: push || 0 });
+  return { model, prob, ev, kelly, stake, rule, kindOf, noVig, Phi, MIN_EV, settle };
 })();
 if (typeof module !== 'undefined') module.exports = EVM;

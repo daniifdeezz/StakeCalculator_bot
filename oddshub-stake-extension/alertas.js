@@ -247,7 +247,7 @@ function onGo(e) {
   const c = cards.find((x) => x.id === a.dataset.card);
   const r = c && c.pick && c.pick.best[+a.dataset.i];
   if (!r) return;
-  const p = openBet(r, c.r, a.href, a.dataset.deep === '1');
+  const p = openBet(r, c.r, a.href, a.dataset.deep === '1', unit);
   const ts = p.ts;
   // kept: its price and fair go on to the casa's card as this card is read again
   c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts };

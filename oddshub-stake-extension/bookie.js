@@ -761,7 +761,34 @@
   }
   // "12" for whole euros, else "12,3" / "12.3" (the casa's decimal separator).
   const eurosText = (e) => Number.isInteger(e) ? String(e) : e.toFixed(1).replace('.', bookie.decimal || ',');
+  // A bet opened from the alerts' pages («Buscar en OddsHub», «📡 Alertas») carries their stake
+  // rule (pending.rule: the line alerts' one, as on that page): Kelly over 100 u capped by EV
+  // tiers, whole euros. From OddsHub, nothing changes: its plan below.
+  const evMinOf = (p) => (p && p.rule ? p.rule.minEv : cfg.evMin);
+  function alertStake(odds, R) {
+    const fair = fairFor(pending);
+    const push = slipLine && slipLine.ts === pending.ts && slipLine.hdp !== (pending.line && pending.line.hdp) ? 0 : (R.push || 0);
+    const win = (1 - push) / fair, lose = Math.max(0, 1 - push - win);
+    const ev = win * odds + push - 1, b = odds - 1;
+    const kel = b > 0 && win + lose > 0 ? Math.max(0, (win * b - lose) / (b * (win + lose))) : 0;
+    let capU = R.tiers[0][1];
+    for (const [at, u] of R.tiers) if (ev * 100 >= at) capU = u;
+    const uv = R.unit > 0 ? R.unit : plan.unitValue > 0 ? plan.unitValue : cfg.unitValue;
+    const k = 100 * uv * R.kelly * kel;
+    let euros = ev * 100 >= R.minEv - 1e-9 && uv > 0 ? Math.round(Math.min(k, capU * uv)) : 0;
+    let units = euros > 0 ? euros / uv : 0;
+    const done = pending.bet ? placedElsewhere(pending) : { units: 0, books: [] };
+    const full = parseFloat(units.toFixed(2));
+    const rest = Math.max(0, units - done.units);
+    const covered = done.units > 0 && full > 0 && rest < 0.005;
+    if (done.units > 0 && !covered) { units = rest; euros = Math.max(1, Math.round(rest * uv)); }
+    units = parseFloat(units.toFixed(2));
+    if (!(units > 0)) euros = null;
+    return { ev, units, euros, copyText: euros == null ? null : eurosText(euros), belowMin: ev > 0 && ev * 100 < R.minEv - 1e-9,
+      done, covered, full, rule: true };
+  }
   function computeStake(odds) {
+    if (pending && pending.rule && pending.rule.tiers) return alertStake(odds, pending.rule);
     const ev = odds / fairFor(pending) - 1;
     const evCap = cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
     const kellyUnits = (plan.bankroll * plan.kelly) / 100;
@@ -1626,14 +1653,14 @@
     if (!(s.units > 0)) {
       o.el.res.classList.add('no');
       o.el.res.innerHTML = s.belowMin
-        ? '<b>No apuestes:</b> EV +' + fmtN(s.ev * 100, 1) + '%, por debajo del ' + cfg.evMin + ' %'
+        ? '<b>No apuestes:</b> EV +' + fmtN(s.ev * 100, 1) + '%, por debajo del ' + evMinOf(pending) + ' %'
         : '<b>Sin valor</b> a esta cuota (EV ' + fmtN(s.ev * 100, 1) + '%)';
       o.el.copy.setAttribute('disabled', '');
       return;
     }
     o.el.res.innerHTML = '→ <b></b> <span></span>';
     o.el.res.querySelector('b').textContent = fmtN(s.units) + 'u' + moneyText(s);
-    o.el.res.querySelector('span').textContent = '(EV ' + (s.ev >= 0 ? '+' : '') + fmtN(s.ev * 100, 1) + '%)';
+    o.el.res.querySelector('span').textContent = '(EV ' + (s.ev >= 0 ? '+' : '') + fmtN(s.ev * 100, 1) + '%' + (s.rule ? ' · stake de alerta' : '') + ')';
     if (s.done && s.done.units > 0) {
       // only a note, never a block: what you have elsewhere, and a way to forget it
       const where = fmtN(s.done.units) + 'u en ' + s.done.books.join(' y ');
@@ -1740,9 +1767,11 @@
           ov.el.rule.append(d);
         }
       }
-      const minOdds = fairFor(p) * (1 + (cfg.evMin > 0 ? cfg.evMin / 100 : 0));
+      const evMin = evMinOf(p);
+      const minOdds = fairFor(p) * (1 + (evMin > 0 ? evMin / 100 : 0));
       ov.el.hint.textContent = 'Cuota mínima para apostar: ' + fmtN(minOdds) +
-        (cfg.evMin > 0 ? ' (EV ' + cfg.evMin + ' %)' : '') + '.';
+        (evMin > 0 ? ' (EV ' + evMin + ' %)' : '') + '.' + (p.rule ? ' Stake de la alerta (Kelly ' + Math.round(p.rule.kelly * 100) +
+        ' % sobre 100 u, tope por EV), no el plan de OddsHub.' : '');
     }
     // Odds field: the slip's odds if read, else OddsHub's price, until the user types.
     if (!ov.edited) {

@@ -890,3 +890,11 @@ el EV y el stake se recalculan al momento), y su botón «Apostar». Si el enlac
 de la casa, el botón lo dice. Al abrir la casa desde ahí y poner la apuesta en el boleto, el lector
 de stake devuelve la cuota del boleto: rellena la casilla, enseña el stake que ha copiado y se la
 pasa al mensaje del bot. Las tablas por mercado siguen debajo, plegadas.
+
+### 1.94.0 — El boleto usa el stake de la alerta
+
+Una apuesta abierta con «Apostar» desde la pestaña de una alerta o desde «📡 Alertas» lleva la regla
+de stake de esa página: Kelly del 25 % antes del partido y del 15 % en directo sobre 100 u, con topes
+por EV y EV mínimo del 8 %, en euros enteros. La tarjeta de la casa calcula y copia ese stake, el
+mismo que enseña la página, y lo indica («stake de alerta»). Lo que abres desde OddsHub sigue con el
+plan de OddsHub, sin cambios.

@@ -256,7 +256,7 @@ const betLabel = (r, ev) => {
 // A bet opened from one of the extension's pages: the casa's stake reader (bookie.js) gets
 // it as when you click it in OddsHub. r: the row (rowsFor), ans: the OddsHub answer,
 // href/deep: linkOf's. -> the pendingBet written (its ts identifies the casa's readings)
-function openBet(r, ans, href, deep) {
+function openBet(r, ans, href, deep, unit) {
   let host = '';
   try { host = new URL(href).host; } catch (err) { /* no link */ }
   const bookie = (BOOKIE.find(([re]) => re.test(host)) || [])[1] || null;
@@ -268,7 +268,9 @@ function openBet(r, ans, href, deep) {
   const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
   const line = fairsOf(ans, { book: r.book, market: r.market, hdp: r.hdp, side: r.side });
   const p = { bookie, fair: f3, price: r.oh != null ? r.oh : r.odds, eventId: evId,
-    href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betLabel(r, ev), searchTerms: terms, ts, line };
+    href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betLabel(r, ev), searchTerms: terms, ts, line,
+    // the page's stake rule (the line alerts' one): the casa's card uses it, not OddsHub's plan
+    rule: EVM.rule(ev.status === 'live', unit, r.push || 0) };
   chrome.storage.local.set({ pendingBet: p });
   return p;
 }

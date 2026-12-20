@@ -249,7 +249,7 @@ function onGo(e) {
   if (!a || !last) return;
   const r = liveRows(last).find((x) => rowKey(x) === a.dataset.k);
   if (!r) return;
-  const p = openBet(r, last, a.href, a.dataset.deep === '1');
+  const p = openBet(r, last, a.href, a.dataset.deep === '1', unit);
   opened[p.ts] = { key: rowKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   lastOpen = { key: rowKey(r), ts: p.ts, sig: '' };
   for (const tr of document.querySelectorAll('tr.open')) tr.classList.remove('open');
