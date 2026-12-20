@@ -7,16 +7,16 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SHOW_EV = 7;              // casas shown: more EV than this (%)
-const LIVE_MS = 5000;           // a live match read again every…
-const BET_MS = 3000;            // …the one whose bet you opened (its casa's card follows it)
-const PRE_MS = 15000;           // …and one not started
+const LIVE_MS = 8000;           // a live match read again every…
+const BET_MS = 4000;            // …the one whose bet you opened (its casa's card follows it)
+const PRE_MS = 30000;           // …and one not started
 const WAIT_VALUE = 120e3;       // a line without value: watched this long for it
 const GONE_MS = 5 * 60e3;       // after the channel turns it red
 const MAX_CARDS = 40;
 const BOT_EVERY = 15e3;
 const VALUE_KEEP = 120e3;       // in the feed this long after its value went         // the bot: when something changed, else this often
 const PARALLEL = 2;
-const SCORE_MS = 20e3;          // a live match's score asked again at most this often (the odds: every read)
+const SCORE_MS = 45e3;          // a live match's score asked again at most this often (the odds: every read)
 
 let unit = 0, books = MINE.slice(), notMine = NOT_MINE.concat(CLOSED), botCode = '';
 const cards = [];               // newest first

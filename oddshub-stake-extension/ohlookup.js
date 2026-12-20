@@ -10,16 +10,56 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 12) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 12;
+  if (window.__oscLookupV === 13) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 13;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
-  const get = async (url) => {
-    const r = await fetch(url, { credentials: 'include', cache: 'no-store', headers: window.__oscApiHdrs || undefined });   // always fresh, never the browser's copy
-    if (!r.ok) throw new Error(url.split('?')[0] + ' → ' + r.status);     // 429: OddsHub says too many requests
-    return r.json();
+  // ---- every request of every page of the extension goes through here (this runs in your one
+  // OddsHub tab), so together they stay under what OddsHub allows: one at a time, spaced, at
+  // most BUDGET a minute; the same answer shared for a few seconds (several cards or tabs on one
+  // match ask once); after a 429, nobody asks until OddsHub's wait is over (each time longer).
+  const GAP = 700, BUDGET = 40, MAX_WAIT = 20e3;
+  const TTL = (url) => (/^\/api\/odds\//.test(url) ? 4e3 : /status=live/.test(url) ? 10e3 : 20e3);
+  const net = window.__oscNet = window.__oscNet || { chain: Promise.resolve(), sent: [], pause: 0, backoff: 15e3, cache: new Map(), inflight: new Map() };
+  const limitedErr = (url) => new Error(url.split('?')[0] + ' → 429');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const get = (url) => {
+    const now = Date.now();
+    const hit = net.cache.get(url);
+    if (hit && now - hit.at < TTL(url)) return Promise.resolve(hit.data);
+    if (net.inflight.has(url)) return net.inflight.get(url);
+    if (now < net.pause) return Promise.reject(limitedErr(url));      // OddsHub asked us to wait: nobody asks
+    const p = (net.chain = net.chain.catch(() => {}).then(async () => {
+      for (;;) {
+        const t = Date.now();
+        net.sent = net.sent.filter((x) => t - x < 60e3);
+        const wait = Math.max(0, (net.sent[net.sent.length - 1] || 0) + GAP - t,
+          net.sent.length >= BUDGET ? net.sent[0] + 60e3 - t : 0, net.pause - t);
+        if (!wait) break;
+        if (wait > MAX_WAIT || t < net.pause) throw limitedErr(url);  // too long a queue: the page tries later
+        await sleep(wait);
+      }
+      net.sent.push(Date.now());
+      const r = await fetch(url, { credentials: 'include', cache: 'no-store', headers: window.__oscApiHdrs || undefined });   // always fresh, never the browser's copy
+      if (r.status === 429) {                                         // OddsHub says too many requests
+        const after = parseFloat(r.headers.get('retry-after')) * 1000;
+        net.pause = Date.now() + Math.max(after > 0 ? after : 0, net.backoff);
+        net.backoff = Math.min(net.backoff * 2, 120e3);
+        throw limitedErr(url);
+      }
+      if (!r.ok) throw new Error(url.split('?')[0] + ' → ' + r.status);
+      net.backoff = 15e3;
+      const data = await r.json();
+      net.cache.set(url, { at: Date.now(), data });
+      if (net.cache.size > 200) net.cache.delete(net.cache.keys().next().value);
+      return data;
+    }));
+    net.inflight.set(url, p);
+    p.finally(() => net.inflight.delete(url)).catch(() => {});
+    return p;
   };
+  window.__oscNetState = () => ({ pause: net.pause, perMin: net.sent.filter((x) => Date.now() - x < 60e3).length });
   // Names differ between the alert and OddsHub ("Debrecen" / "Debreceni EAC",
   // "Kormend" / "BC Körmend"): letters-pairs likeness, club words left out.
   const GENERIC = new Set(['fc', 'cf', 'bc', 'kk', 'bk', 'sc', 'ac', 'cd', 'ud', 'sd', 'club', 'de', 'the', 'w', 'women', 'u21', 'u23', 'u19', 'basket', 'basketball']);

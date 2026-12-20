@@ -3,7 +3,9 @@
 // it), with the EV of each against Pinnacle (evmath.js) and the stake.
 'use strict';
 const $ = (id) => document.getElementById(id);
-const REFRESH_MS = 15000;
+const REFRESH_MS = 20000;
+const SCORE_MS = 45e3;     // a live match's score (one more search) at most this often
+let scoreAt = 0;
 
 let last = null;        // the last answer
 let timer = null;
@@ -51,9 +53,14 @@ async function search(text, eventId, tries = 0) {
       if ($('sport').value) asked.sport = $('sport').value;
     }
     // a refresh of a live match asks its score again (searching its home team)
-    const again = eventId && last && last.event.status === 'live' && String(last.event.id) === String(eventId) ? { q: last.event.home } : null;
+    const again = eventId && last && last.event.status === 'live' && String(last.event.id) === String(eventId) && Date.now() - scoreAt >= SCORE_MS
+      ? { q: last.event.home } : null;
+    if (again) scoreAt = Date.now();
     const r = await lookup(eventId ? again : { words: asked.words, home: asked.home, away: asked.away, sport: asked.sport, live: asked.live }, eventId);
-    if (eventId && last) { r.others = last.others; r.searched = last.searched; r.fit = last.fit; }
+    if (eventId && last) {
+      r.others = last.others; r.searched = last.searched; r.fit = last.fit;
+      if (!again) { r.event.scores = r.event.scores || last.event.scores; r.event.clock = r.event.clock || last.event.clock; }   // the score asked less often
+    }
     if (following && String(following.id) !== String(r.event.id)) following = null;   // another match now
     last = r;
     render(r);

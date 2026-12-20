@@ -904,3 +904,19 @@ plan de OddsHub, sin cambios.
 Con una apuesta abierta desde una alerta, la tarjeta de la casa ya no habla de OddsHub. Pone
 «Alerta · Winamax ES» y «Alerta 1.8 · fair…», y el stake del boleto se muestra como «lo que has
 puesto tú» en vez de «esto es lo que pasará a OddsHub». Desde OddsHub sigue igual.
+
+### 1.95.0 — Menos «OddsHub nos frena»
+
+Todas las lecturas de la extensión en OddsHub («📡 Alertas», las pestañas de cada alerta, «¿Dónde
+está?» y la frescura de Pinnacle del terminal) pasan ahora por un solo control dentro de tu
+pestaña de OddsHub:
+- una petición cada vez, separadas 0,7 s, y como mucho 40 por minuto entre todas;
+- la misma respuesta se comparte unos segundos: varias tarjetas o pestañas del mismo partido
+  preguntan una sola vez;
+- tras un 429 nadie pregunta hasta que pasa la espera (15 s, y cada vez el doble, hasta 2 min).
+
+Además, todo se lee algo menos a menudo:
+- partido en directo, cada 8 s (antes 5), y su marcador cada 45 s;
+- prepartido, cada 30 s;
+- pestañas de alerta, cada 20 s;
+- frescura de Pinnacle del terminal, una fila cada 3 s y cada fila cada 60 s.

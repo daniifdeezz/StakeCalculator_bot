@@ -202,8 +202,9 @@
     if (ranked[0][0] > ranked[1][0] || tupleOf(ranked[0][1]) === tupleOf(ranked[1][1])) return ranked[0][1];
     return null;
   }
-  // One row at a time, every 1.5 s: never asked first, then the oldest
-  // (each again after 30 s). Only while the tab is in view.
+  // One row at a time, every 3 s: never asked first, then the oldest
+  // (each again after 60 s). Only while the tab is in view. (OddsHub limits how
+  // much is asked: this shares its budget with the alerts' readings.)
   setInterval(() => {
     if (!enabled || document.hidden || !hookSeen || !items.size) return;
     if (asking && Date.now() - asking.ts < 10000) return;
@@ -223,7 +224,7 @@
       }
       if (!tp) continue;
       const at = checked.get(tp) || 0;
-      if (now - at > 30000 && at < bestAt) { best = tp; bestAt = at; }
+      if (now - at > 60000 && at < bestAt) { best = tp; bestAt = at; }
     }
     if (!best) return;
     const [eventId, market, side, hdp] = best.split('|');
@@ -233,7 +234,7 @@
     asking = { id: Math.random().toString(36).slice(2), tuple: best, ts: now };
     checked.set(best, now);
     window.postMessage({ __oscPinn: 1, type: 'ask', id: asking.id, url: '/api/realtime/detail?' + q.toString() }, location.origin);
-  }, 1500);
+  }, 3000);
 
   const trackOf = (tr) => {
     const l = [...tr.querySelectorAll('[aria-label]')].map((b) => b.getAttribute('aria-label')).find((x) => /^track:/i.test(x));

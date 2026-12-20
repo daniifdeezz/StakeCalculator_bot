@@ -89,8 +89,20 @@
     if (m.type !== 'ask') return;
     // only a bet's detail, on this site
     if (typeof m.url !== 'string' || !/^\/api\/realtime\/detail\?[\w%=&.+,\-]*$/.test(m.url)) return;
+    // the alerts' readings (ohlookup.js) keep OddsHub's budget here: OddsHub asked us to
+    // wait, or most of the minute's requests are taken → this one waits for the next turn
+    const net = window.__oscNet;
+    if (net) {
+      const t = Date.now();
+      net.sent = net.sent.filter((x) => t - x < 60e3);
+      if (t < net.pause || net.sent.length >= 30) { post({ type: 'answer', id: m.id, error: 'pausa (OddsHub)' }); return; }
+      net.sent.push(t);
+    }
     ofetch(m.url, { credentials: 'include', headers: hdrs || undefined })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+      .then((r) => {
+        if (r.status === 429 && net) { net.pause = Date.now() + net.backoff; net.backoff = Math.min(net.backoff * 2, 120e3); }
+        return r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status));
+      })
       .then((data) => post({ type: 'answer', id: m.id, url: abs(m.url), data }))
       .catch((err) => post({ type: 'answer', id: m.id, error: String(err && err.message || err) }));
   });
