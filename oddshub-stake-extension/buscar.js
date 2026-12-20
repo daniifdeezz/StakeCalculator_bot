@@ -153,7 +153,8 @@ function asText(r) {
     'Marcador: ' + JSON.stringify(r.event.scores || null) + ' · reloj: ' + JSON.stringify(r.event.clock || null),
     'Búsquedas: ' + JSON.stringify(r.searched || []), 'Candidatos: ' + JSON.stringify(r.others || []),
     'Casas de: ' + (r.booksFrom || '?') + ' · listas en ajustes: ' + JSON.stringify(r.prefLists || []),
-    'Tuyas sin líneas en este partido: ' + (r.missing || []).join(', '), 'Formas: ' + JSON.stringify(r.shape || {}), ''];
+    'Tuyas sin líneas en este partido: ' + (r.missing || []).join(', '), 'Formas: ' + JSON.stringify(r.shape || {}),
+    'Claves de OddsHub: ' + JSON.stringify(r.rawKeys || {}), ''];
   for (const [book, markets] of Object.entries(r.books)) {
     lines.push(book + ':');
     for (const m of markets) lines.push('  ' + m.name + ' (' + ago(m.at) + '): ' + m.lines.map((l) => (l.hdp != null ? l.hdp + ' ' : '') + fmt(l.a) + '/' + fmt(l.b) + (l.d ? '/' + fmt(l.d) : '')).join(' · '));

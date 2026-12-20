@@ -114,9 +114,35 @@
     if (depth < 2) for (const v of vals) if (v && typeof v === 'object') { const x = linkIn(v, depth + 1); if (x) return x; }
     return null;
   };
-  const slim = (markets) => (Array.isArray(markets) ? markets : []).map((m) => ({
+  // where OddsHub's answer has links to casas: "path → host" (no query: nothing of yours), for the diagnostic
+  const linkPaths = (v, path = '', out = [], depth = 0) => {
+    if (out.length >= 12 || depth > 6 || v == null) return out;
+    if (typeof v === 'string') {
+      if (/^https?:\/\//.test(v) && !/oddshub/i.test(v)) { try { out.push(path + ' → ' + new URL(v).host); } catch (e) { /* not a URL */ } }
+      return out;
+    }
+    if (typeof v !== 'object') return out;
+    const entries = Array.isArray(v) ? v.slice(0, 3).map((x, i) => ['[' + i + ']', x]) : Object.entries(v).slice(0, 60);
+    for (const [k, x] of entries) linkPaths(x, path + (Array.isArray(v) ? k : '.' + k), out, depth + 1);
+    return out;
+  };
+  // the casa's link for the match when its lines and markets have none: anywhere in its own data,
+  // or in a top-level table by casa ({ links: { "PokerStars ES": … } })
+  const bookLink = (d, name, markets) => {
+    const deep = (v, depth) => {
+      if (v == null || depth > 5) return null;
+      if (typeof v === 'string') return /^https?:\/\//.test(v) && !/oddshub/i.test(v) ? v : null;
+      if (typeof v !== 'object') return null;
+      for (const x of Array.isArray(v) ? v : Object.values(v)) { const f = deep(x, depth + 1); if (f) return f; }
+      return null;
+    };
+    const top = Object.values(d || {}).filter((x) => x && typeof x === 'object' && !Array.isArray(x) && x !== d.bookmakers)
+      .map((x) => x[name]).find((x) => x != null);
+    return deep(markets, 0) || deep(top, 0);
+  };
+  const slim = (markets, fallback) => (Array.isArray(markets) ? markets : []).map((m) => ({
     name: m.name, at: m.updatedAt, lines: (m.odds || []).map((o) => ({ ...line(o), link: linkIn(o) })).filter((l) => l.a > 1 || l.b > 1),
-    link: linkIn(m),
+    link: linkIn(m) || fallback || null,
   }));
 
   // odds of an event: your bookmakers (by bookKey) and Pinnacle
@@ -138,7 +164,7 @@
       const k = bookKey(name);
       if (!keys.has(k)) continue;
       const into = (merged[names[k]] = merged[names[k]] || {});
-      for (const m of slim(markets)) {
+      for (const m of slim(markets, bookLink(d, name, markets))) {
         const was = into[m.name];
         if (!m.lines.length && was) continue;
         if (!was || !was.lines.length || Date.parse(m.at || 0) > Date.parse(was.at || 0)) into[m.name] = m;
@@ -153,7 +179,7 @@
     // what OddsHub's answer looks like (keys only), for the diagnostic
     const one = Object.entries(d.bookmakers || {}).find(([n, ms]) => bookKey(n) !== 'pinnacle' && Array.isArray(ms) && ms[0]);
     const rawKeys = { top: Object.keys(d).slice(0, 30), market: one ? Object.keys(one[1][0]) : [],
-      odd: one && one[1][0].odds && one[1][0].odds[0] ? Object.keys(one[1][0].odds[0]) : [] };
+      odd: one && one[1][0].odds && one[1][0].odds[0] ? Object.keys(one[1][0].odds[0]) : [], links: linkPaths(d) };
     const ev = { id: d.id, home: d.home, away: d.away, date: d.date, status: d.status,
       sport: d.sport && d.sport.slug, league: d.league && d.league.name,
       scores: d.scores || (hit && hit.scores) || null, clock: d.clock || (hit && hit.clock) || null };

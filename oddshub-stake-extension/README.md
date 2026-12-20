@@ -867,3 +867,10 @@ línea `BETTRACKER_APUESTA` entre apuesta y apuesta, y el tracker solo corta por
 quita). Si pegas un historial de Betfair a mano, corta donde empieza cada tarjeta («Simple @ …»
 con su estado encima). Además, los enlaces de «📡 Alertas» buscan el enlace de la casa también
 un nivel más dentro de lo que devuelve OddsHub.
+
+### 1.92.0 — «Apostar» siempre llevaba a la portada de la casa
+
+Si OddsHub ya no pone el enlace de la casa en cada línea ni en cada mercado, ahora se busca en
+cualquier parte de los datos de esa casa para el partido, o en una tabla por casa del partido. Si
+aun así sale en la portada, el «Copiar» de «🔎 Buscar en OddsHub» incluye «Claves de OddsHub»:
+dónde trae OddsHub enlaces a casas (solo la ruta y la web de la casa, nada de tu cuenta).
