@@ -964,3 +964,20 @@ Cuando la casa tiene otra línea, la tarjeta lo dice así:
 «**Tu boleto: -16,5 → fair 1,80 · EV +2,6 %** (la de la alerta era -15,5)».
 Antes ponía «Línea aquí -16.5 (Alerta -15.5) · fair 1.8», y no quedaba claro de qué línea era
 ese fair.
+
+### 1.97.0 — «Apostar» en «📡 Alertas» abre también la pestaña del partido
+
+Con «📡 Alertas» abierta, las alertas van a esa página y no abren pestaña propia. Ahora, al pulsar
+«Apostar» en una tarjeta:
+- se abre la casa, como siempre;
+- se abre al lado, en segundo plano, la pestaña del partido (la de «Buscar en OddsHub»), con:
+  - cada casa y sus líneas;
+  - la justa de cada línea;
+  - la casilla de la cuota que ves, con el stake;
+  - lo que lee el boleto de esa apuesta.
+
+Si vuelves a pulsar «Apostar» en la misma tarjeta, se usa la misma pestaña. La pestaña lee el
+partido directamente, sin buscarlo otra vez.
+
+**Otra línea** (nuevo, en cada casa de esa pestaña): escribe la línea que ves en la casa
+(«-16,5», «Más de 181,5») y su cuota, y sale la justa de Pinnacle para esa línea, el EV y el stake.

@@ -256,6 +256,19 @@ function onGo(e) {
   c.opened = c.opened || {};
   c.opened[ts] = { key: slipKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   c.bet.sig = JSON.stringify([r.odds, p.fair, p.line && p.line.fairs]);
+  matchTab(c, ts, r);
+}
+// «Apostar» also opens (in the background) the match's page: each casa's lines, a box for the
+// odds you see and another for the line, with the stake — and this bet's slip there too
+async function matchTab(c, ts, r) {
+  const url = 'buscar.html?auto=1&id=' + encodeURIComponent(c.r.event.id) + '&bet=' +
+    encodeURIComponent([ts, slipKey(r), r.hdp, r.oh != null ? r.oh : r.odds].join('~')) + '&q=' + encodeURIComponent(c.text.slice(0, 1500));
+  try {
+    if (c.tab && await chrome.tabs.get(c.tab).catch(() => null)) { await chrome.tabs.update(c.tab, { url }); return; }
+    const me = await chrome.tabs.getCurrent();
+    const t = await chrome.tabs.create({ url, active: false, index: me ? me.index + 1 : undefined, windowId: me ? me.windowId : undefined });
+    c.tab = t.id;
+  } catch (e) { /* the page still works without it */ }
 }
 
 // ---- drawing: big and short — the match, what to bet, and each casa with value as a row to bet

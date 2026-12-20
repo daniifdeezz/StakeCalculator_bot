@@ -150,11 +150,12 @@ function render(r) {
   html += '<p class="small">EV con la justa de Pinnacle; «~» = línea distinta de las de Pinnacle (modelo, aproximado). Stake: Kelly ' +
     (live ? '15 %' : '25 %') + ' sobre 100 u, tope por EV (8–15 %: ' + (live ? '2' : '3') + ' u, 15–30 %: ' + (live ? '3' : '5') + ' u, más de 30 %: ' +
     (live ? '5' : '10') + ' u)' + (unit > 0 ? ', 1 u = ' + unit + ' €.' : '. <span class="old">Sin valor de unidad: ponlo en Configuración para ver el stake.</span>') + '</p>';
-  const focus = document.activeElement && document.activeElement.classList.contains('od')
-    ? { k: document.activeElement.dataset.k, at: document.activeElement.selectionStart } : null;
+  const fe = document.activeElement;
+  const cls = fe && ['od', 'ol', 'oo'].find((c) => fe.classList.contains(c));
+  const focus = cls ? { cls, k: fe.dataset.k || fe.dataset.book, at: fe.selectionStart } : null;
   $('out').innerHTML = html;
   if (focus) {
-    const el = [...document.querySelectorAll('input.od')].find((x) => x.dataset.k === focus.k);
+    const el = [...document.querySelectorAll('input.' + focus.cls)].find((x) => (x.dataset.k || x.dataset.book) === focus.k);
     if (el) { el.focus(); try { el.setSelectionRange(focus.at, focus.at); } catch (e) { /* number field */ } }
   }
   pushBet();
@@ -233,10 +234,46 @@ function casasBlock(ans) {
     const top = k.list.slice(0, 4), more = k.list.slice(4);
     h += '<div class="casa' + (k.best * 100 >= EVM.MIN_EV ? ' val' : '') + '"><div class="cn">' + esc(k.book.replace(/ ES$/, '')) +
       ' <span class="' + (k.best > 0 ? 'pos' : 'neg') + '">' + pct(k.best) + '</span></div><div class="wrap"><table>' + head + top.map(one).join('') + '</table>' +
-      (more.length ? '<details><summary>' + more.length + ' líneas más</summary><table>' + more.map(one).join('') + '</table></details>' : '') + '</div></div>';
+      (more.length ? '<details><summary>' + more.length + ' líneas más</summary><table>' + more.map(one).join('') + '</table></details>' : '') +
+      otherLine(k.book, k.list[0].r, ev) + '</div></div>';
   }
   return h + '</section>';
 }
+// ---- the line the casa has now, typed with its odds («-16,5» @ «1,85»): Pinnacle's fair for it, EV and stake
+const otherIn = {};       // casa -> { line, odds } typed
+const numIn = (s) => parseFloat(String(s == null ? '' : s).replace(',', '.').replace(/[^\d.+-]/g, ''));
+function otherLine(book, base, ev) {
+  const o = otherIn[book] || {};
+  const what = base.kind === 'spread' ? (base.side === 'a' ? ev.home : ev.away) : base.side === 'a' ? 'Más de' : 'Menos de';
+  return '<div class="other" data-book="' + esc(book) + '">Otra línea: ' + esc(what) +
+    ' <input class="ol" data-book="' + esc(book) + '" inputmode="decimal" placeholder="' + esc(base.kind === 'spread' ? sgn(base.side === 'a' ? base.hdp : -base.hdp) : String(base.hdp)) +
+    '" value="' + esc(o.line || '') + '"> @ <input class="oo" data-book="' + esc(book) + '" inputmode="decimal" placeholder="cuota" value="' + esc(o.odds || '') + '">' +
+    ' <span class="res">' + otherCalc(book, base, ev) + '</span></div>';
+}
+function otherCalc(book, base, ev) {
+  const o = otherIn[book] || {};
+  const line = numIn(o.line), odds = numIn(o.odds);
+  if (!isFinite(line) || !last) return '';
+  const hdp = base.kind === 'spread' && base.side === 'b' ? -line : line;   // as you read it at the casa: your side's line
+  const r = atLine(last, base, hdp);
+  if (!r) return '<span class="old">sin modelo para esa línea</span>';
+  const fair = fairOf(r);
+  if (!(odds > 1)) return 'justa <b>' + fmt(fair) + '</b>';
+  const e = EVM.ev(r, odds), st = EVM.stake(r, odds, ev.status === 'live', unit);
+  return 'justa <b>' + fmt(fair) + '</b> · EV <b class="' + (e > 0 ? 'pos' : 'neg') + '">' + pct(e) + '</b> · ' +
+    (st && st.eur > 0 ? 'stake <b class="st">' + st.eur + ' €' + (st.capped ? ' tope' : '') + '</b>' : unit > 0 ? 'stake 0 €' : '');
+}
+document.addEventListener('input', (e) => {
+  const el = e.target.closest && e.target.closest('input.ol, input.oo');
+  if (!el || !last) return;
+  const book = el.dataset.book;
+  otherIn[book] = otherIn[book] || {};
+  otherIn[book][el.classList.contains('ol') ? 'line' : 'odds'] = el.value;
+  const base = (wanted(last).rows.filter((r) => r.book === book).map((r) => ({ r, c: rowCalc(r, last.event.status === 'live') }))
+    .sort((p, q) => q.c.e - p.c.e)[0] || {}).r;
+  const res = el.closest('.other') && el.closest('.other').querySelector('.res');
+  if (base && res) res.innerHTML = otherCalc(book, base, last.event);
+});
 // a box typed in: that row's EV and stake at once (the rest of the page stays)
 document.addEventListener('input', (e) => {
   const el = e.target.closest && e.target.closest('input.od');
@@ -271,7 +308,7 @@ document.addEventListener('auxclick', (e) => { if (e.button === 1) onGo(e); });
 document.addEventListener('toggle', (e) => { if (e.target.id === 'allm') allOpen = e.target.open; }, true);
 // the bet opened here, kept up to date for the casa's card as Pinnacle moves (as «📡 Alertas» does)
 function pushBet() {
-  if (!lastOpen || !last) return;
+  if (!lastOpen || !last || lastOpen.adopted) return;
   const r = rowsFor(last).find((x) => rowKey(x) === lastOpen.key);
   const [book, market, hdp, sideK] = lastOpen.key.split('|');
   const fair = r ? fairOf(r) : null;
@@ -467,10 +504,19 @@ chrome.storage.local.get(['ohPlan', 'bookFlags'], (o) => {
     notMine = NOT_MINE.concat([...off], CLOSED.filter((b) => !reopened.has(b)));
     const qs = new URLSearchParams(location.search);
     const q = qs.get('q');
+    // ?bet=ts~key~hdp~odds: a bet opened from «📡 Alertas» — its casa's slip is shown here too
+    const bet = (qs.get('bet') || '').split('~');
+    if (+bet[0] > 0 && bet[1]) {
+      opened[+bet[0]] = { key: bet[1], hdp: +bet[2], oh: +bet[3] };
+      lastOpen = { key: bet[1], ts: +bet[0], sig: '', adopted: true };   // «📡 Alertas» keeps the casa's card fresh
+    }
+    // ?id=: the match already found (by «📡 Alertas»): read straight away, no search
+    const id = qs.get('id');
     // ?follow=1: found, it goes straight to the bot (the alerts read in Telegram)
     if (q) {
       $('q').value = q;
-      search(q).then(() => {
+      if (id) asked = parseAlert(q);
+      search(q, id || undefined).then(() => {
         if (qs.get('follow') === '1' && last && !following) follow();
         else if (AUTO && !last) { notFound($('status').textContent.replace(/^❌\s*/, '')); closeSoon(120e3); }
       });
