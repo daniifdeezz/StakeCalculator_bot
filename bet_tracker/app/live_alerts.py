@@ -131,32 +131,74 @@ def _pct(x):
     return "%s%d %%" % ("+" if x > 0 else "−" if x < 0 else "", abs(round(x * 100)))
 
 
-def _line(row):
-    """The line alone, from the side's view: -14,5 · +3,5 · 176,5."""
+
+def _bet(market, side, line, ev):
+    """What to bet at that line, said plainly: «Más de 184,5» · «AEK +14,5»."""
+    if market == "totals":
+        return "%s de %s" % ("Más" if side == "a" else "Menos", _n(line, 2))
+    if market.startswith("team total"):
+        who = market[11:].strip()
+        who = {"home": ev.get("home"), "away": ev.get("away")}.get(who.lower()) or who.title()
+        return "%s: %s de %s" % (esc(who), "más" if side == "a" else "menos", _n(line, 2))
+    team = (ev.get("home") if side == "a" else ev.get("away")) or ("Local" if side == "a" else "Visitante")
+    return "%s %s%s" % (esc(team), "+" if line > 0 else "", _n(line, 2))
+
+
+def _row_line(row, market, ev):
+    """A casa's line from the side's view: «Más de 184,5» / «AEK +14,5»."""
     h = row.get("hdp")
     if row.get("kind") == "spread":
         h = h if row["side"] == "a" else -h
-        return ("+" if h > 0 else "") + _n(h, 2)
-    return _n(h, 2)
+    return _bet(market, row["side"], h, ev)
 
 
-def _target(alert_text, ev, market, side):
-    """«🎯 Breogan hándicap · Pinnacle +5» / «🎯 Más · Pinnacle 197,5» from the alert."""
+def _soft_book(alert_text):
+    """The casa the alert's line is at: «Total Over (179.5) Bet365» -> Bet365."""
+    for m in re.finditer(r"\(\s*[-+]?\d+(?:[.,]\d+)?\s*\)\s*([A-Za-z][\w ]{0,20}?)\s*$", alert_text or "", re.M):
+        if not re.match(r"pinnacle", m.group(1), re.I):
+            return m.group(1).strip()
+    return None
+
+
+def _pin_now(body, market, side):
+    """Pinnacle's main line now (the extension's reading), in the side's terms, or None."""
+    p = (body.get("pin") or {}).get({"totals": "Totals", "spread": "Spread"}.get(market or "", ""))
+    if not isinstance(p, dict) or p.get("hdp") is None:
+        return None
+    h = float(p["hdp"])
+    return h if market == "totals" or side == "a" else -h
+
+
+def _target(alert_text, ev, market, side, body=None):
+    """«📣 Alerta: Más de 179,5 (Bet365) · Pinnacle 183» and «📌 Pinnacle ahora: Más de 189,5»:
+    the line the alert came with, Pinnacle's then, and Pinnacle's now."""
     a = edge.alert(alert_text or "") if alert_text else None
     if market is None:
         return ""
-    if market == "totals":
-        what = "Más" if side == "a" else "Menos"
-    elif market.startswith("team total"):
-        what = "%s %s" % (esc(market[11:].title()), "más" if side == "a" else "menos")
-    else:
-        what = "%s hándicap" % esc((ev.get("home") if side == "a" else ev.get("away")) or ("Local" if side == "a" else "Visitante"))
     pin = a.get("pin") if a else None
     if pin is None:
         m = re.search(r"pinnacle\s*\(([-+]?\d+(?:[.,]\d+)?)\)", alert_text or "", re.I)
         pin = float(m.group(1).replace(",", ".")) if m else None
-    tail = " · Pinnacle <b>%s%s</b>" % ("+" if market == "spread" and pin > 0 else "", _n(pin, 2)) if pin is not None else ""
-    return "🎯 %s%s" % (what, tail)
+    soft = a.get("soft") if a else None
+    moved = re.search(r"\bfrom\s+[-+]?\d", alert_text or "", re.I)
+    pl = lambda x: ("+" if market == "spread" and x > 0 else "") + _n(x, 2)
+    if moved and soft is not None and pin is not None:            # Pinnacle's own move: «from +11 to +6»
+        head = "📣 Alerta: Pinnacle mueve %s → <b>%s</b>" % (_bet(market, side, soft, ev), pl(pin))
+    elif soft is not None:
+        book = _soft_book(alert_text)
+        head = "📣 Alerta: <b>%s</b>%s%s" % (_bet(market, side, soft, ev), " (%s)" % esc(book) if book else "",
+                                           " · Pinnacle <b>%s</b>" % pl(pin) if pin is not None else "")
+    elif pin is not None:
+        head = "📣 Alerta: %s · Pinnacle <b>%s</b>" % ("Más" if side == "a" else "Menos" if market == "totals" else
+                                                      _bet(market, side, pin, ev).rsplit(" ", 1)[0], pl(pin))
+    else:
+        head = ""
+    now = _pin_now(body or {}, market, side)
+    if now is not None and (pin is None or abs(now - pin) > 1e-9):
+        head += ("\n" if head else "") + "📌 Pinnacle ahora: <b>%s</b>" % pl(now)
+    elif now is not None:
+        head += " (sigue igual)"
+    return head
 
 
 def _league(alert_text, ev):
@@ -231,7 +273,7 @@ def compose(user_id, pick_id, body):
         head.append("⏱ %s<b>%s %s %s</b>" % (esc(clock) + " · " if clock else "", home, score, away))
     else:
         head.append("⏰ %s<b>%s vs %s</b>" % (_local(ev.get("date")) + " · " if ev.get("date") else "", home, away))
-    target = _target(alert_text, ev, market, side)
+    target = _target(alert_text, ev, market, side, body)
     if target:
         head.append(target)
     out = ["\n".join(head)]
@@ -246,7 +288,7 @@ def compose(user_id, pick_id, body):
         money = ("<b>%d €</b>" % s["eur"] if s["eur"] and not s["reason"] else
                  "<b>0 €</b> (tu mínimo es %s %%)" % _n(staking.plan(user_id)["min_ev"]) if s["reason"] == "low" else "<b>tope ✔️</b>")
         lines.append("🟢 %s · %s @%s · %s%s · %s" % (
-            esc(r["book"].replace(" ES", "")), _line(r) if market else esc(_label(r, ev)), _odds(r["odds"]),
+            esc(r["book"].replace(" ES", "")), _row_line(r, market, ev) if market else esc(_label(r, ev)), _odds(r["odds"]),
             "≈" if r.get("how") == "modelo" else "", _pct(r["ev"]), money))
     if lines:
         out.append("\n".join(lines))

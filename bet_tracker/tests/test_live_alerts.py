@@ -50,10 +50,11 @@ def test_alert_message_posted_edited_and_stopped(fresh_db):
     assert r["ok"] and not r["stop"] and len(bot.sent) == 1
     msg = bot.sent[0]
     # like the channel's: league, match with its score, Pinnacle's line (red = closed, not live)
-    assert msg.startswith("🟢🏀 Hungary NB I\n⏱ <b>Debreceni EAC 85:72 BC Kormend</b>\n🎯 Debreceni EAC hándicap · Pinnacle <b>-16,5</b>")
+    assert msg.startswith("🟢🏀 Hungary NB I\n⏱ <b>Debreceni EAC 85:72 BC Kormend</b>\n"
+                          "📣 Alerta: <b>Debreceni EAC -12,5</b> (Bet365) · Pinnacle <b>-16,5</b>\n")
     # the alert's side with value only: casa · line @odds · EV · stake
     e = {"ev": 0.58 * 1.90 - 1, "win": 0.58, "lose": 0.42, "odds": 1.90}
-    assert "Speedybet · -15,5 @1,90 · +10 %% · <b>%d €</b>" % staking.stake(UID, e, True)["eur"] in msg
+    assert "Speedybet · Debreceni EAC -15,5 @1,90 · +10 %% · <b>%d €</b>" % staking.stake(UID, e, True)["eur"] in msg
     assert "PokerStars" not in msg and "PAF" not in msg
     # the same reading again: no edit; other odds: the message is edited
     asyncio.run(live_alerts.update(bot, UID, _body()))
@@ -169,8 +170,8 @@ def test_one_line_per_casa_more_than_7(fresh_db):
     bot = Bot()
     asyncio.run(live_alerts.update(bot, UID, dict(_body(), rows=rows)))
     msg = bot.sent[0]
-    assert msg.count("Winamax") == 1 and "🟢 Winamax · -14,5 @1,95 · +11 %" in msg
-    assert "🟢 PAF · -15,5 @1,90 · +7 % · <b>0 €</b> (tu mínimo es 8 %)" in msg and "Luckia" not in msg
+    assert msg.count("Winamax") == 1 and "🟢 Winamax · Debreceni EAC -14,5 @1,95 · +11 %" in msg
+    assert "🟢 PAF · Debreceni EAC -15,5 @1,90 · +7 % · <b>0 €</b> (tu mínimo es 8 %)" in msg and "Luckia" not in msg
 
 
 def test_nothing_sent_without_line_or_value(fresh_db, monkeypatch):
@@ -281,3 +282,24 @@ def test_where_is_it_goes_from_the_alerts_bot(fresh_db, monkeypatch):
     r = c.post("/api/ext/where", json=body, headers={"Authorization": "Bearer " + token})
     assert r.json() == {"ok": True} and main.sent == [] and len(alerts.sent) == 1
     assert alerts.sent[0].startswith("<i>Gamester ⚽</i>\n🔎") and "&lt;b&gt;" in alerts.sent[0]
+
+
+def test_alert_says_its_line_pinnacles_then_and_now(fresh_db):
+    """The alert's line and casa, Pinnacle's when it came and now; each casa's line said plainly."""
+    staking.update(UID, "banca 800")
+    text = ("🟢🏀 Divergence LIVE Soft\n⏱ 3 - 05:00 Beijing Ducks 59:49 Liaoning Flying Leopards\n"
+            "Total Over (179.5) Bet365\nPinnacle (183.0)\nΔ 3.5 for 39s")
+    ev = {"id": "x", "home": "Beijing Ducks", "away": "Liaoning Flying Leopards", "sport": "basketball",
+          "status": "live", "scores": {"home": 59, "away": 49}}
+    rows = [{"book": "Speedybet ES", "market": "Totals", "kind": "total", "side": "a", "hdp": 184.5, "odds": 2.04,
+             "win": 0.54, "lose": 0.46}]
+    body = {"key": "t", "alert": text, "event": ev, "rows": rows, "live": True,
+            "pin": {"Totals": {"hdp": 189.5, "a": 1.87, "b": 1.93}}}
+    bot = Bot()
+    asyncio.run(live_alerts.update(bot, UID, body))
+    msg = bot.sent[0]
+    assert "📣 Alerta: <b>Más de 179,5</b> (Bet365) · Pinnacle <b>183</b>\n📌 Pinnacle ahora: <b>189,5</b>" in msg
+    assert "🟢 Speedybet · Más de 184,5 @2,04 · +10 %" in msg
+    bot = Bot()
+    asyncio.run(live_alerts.update(bot, UID, dict(body, key="u", pin={"Totals": {"hdp": 183, "a": 1.9, "b": 1.9}})))
+    assert "Pinnacle <b>183</b> (sigue igual)" in bot.sent[0]

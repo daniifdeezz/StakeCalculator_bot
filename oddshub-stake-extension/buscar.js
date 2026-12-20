@@ -232,7 +232,7 @@ async function toBot() {
     if (!token) throw new Error('falta el código del bot (⚙️ Configuración → Bot, con /extension)');
     const res = await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ key: f.key, alert: f.alert, event: last.event, rows: rowsFor(last), live: last.event.status === 'live',
+      body: JSON.stringify({ key: f.key, alert: f.alert, event: last.event, rows: rowsFor(last), pin: pinNow(last), live: last.event.status === 'live',
         until: hhmm(f.until), final, gone: !!f.gone, manual: MANUAL }),
     });
     if (res.status === 401) throw new Error('el bot no acepta el código: pide otro con /extension');

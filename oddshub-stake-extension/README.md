@@ -842,3 +842,10 @@ contesta con cada casa que tiene ese mercado, su línea más cercana, la cuota y
 Pinnacle sin margen, y te dice qué casas no lo tienen. Si no entiende el mercado, te pone las
 líneas principales de cada casa. Esas alertas no se siguen ni se editan: en directo solo se
 comparan las de los canales fijados. Archivos nuevos: donde.js, donde.html y donde_page.js.
+
+### 1.89.0 — La alerta del bot, más clara
+
+La extensión le manda también al bot la línea principal de Pinnacle en ese momento. El mensaje
+dice ahora la línea con la que vino la alerta y en qué casa («📣 Alerta: Más de 179,5 (Bet365) ·
+Pinnacle 183»), y la de Pinnacle ahora («📌 Pinnacle ahora: 189,5»), que es con la que se calcula
+el EV. Cada casa se escribe entera: «Speedybet · Más de 184,5 @2,04».

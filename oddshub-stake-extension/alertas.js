@@ -177,7 +177,9 @@ function pushBet(c) {
 async function toBot(c, extra) {
   if (!botCode || c.botStopped) return;
   const final = !!(extra && extra.final) || c.done;
-  const sig = JSON.stringify([c.pick && c.pick.best.map((r) => [r.book, r.hdp, r.odds]), c.gone, c.r && c.r.event.scores]);
+  const pin = c.r ? pinNow(c.r) : {};
+  const sig = JSON.stringify([c.pick && c.pick.best.map((r) => [r.book, r.hdp, r.odds]), c.gone, c.r && c.r.event.scores,
+    Object.values(pin).map((l) => l.hdp)]);
   if (!final && sig === c.botSig && Date.now() - c.botAt < BOT_EVERY) return;
   c.botSig = sig; c.botAt = Date.now();
   const [url, token] = botCode.split('#');
@@ -185,7 +187,7 @@ async function toBot(c, extra) {
   try {
     const res = await fetch(url.replace(/\/$/, '') + '/api/ext/alert', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ key: ev.id + '|' + hash(c.text), alert: c.text, event: ev, rows: c.rows, live: ev.status === 'live',
+      body: JSON.stringify({ key: ev.id + '|' + hash(c.text), alert: c.text, event: ev, rows: c.rows, pin, live: ev.status === 'live',
         until: hhmm(c.until), final, gone: c.gone, manual: !!c.manual }),
     });
     if (res.status === 401) throw new Error('el bot no acepta el código (/extension)');

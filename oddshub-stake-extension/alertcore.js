@@ -90,6 +90,18 @@ const modelOf = (name, kind, x, ctx) => {
   return EVM.model(kind, x.pin, { ...ctx, total: ctx.total && ctx.total / 2, lam: ctx.lam && ctx.lam * 0.45 });
 };
 
+// Pinnacle's main line now (the one with over and under closest), per market, for the
+// bot to show next to the alert's: { Totals: { hdp, a, b }, Spread: {…} }
+function pinNow(r) {
+  const out = {};
+  for (const [name, x] of lineMarkets(r)) {
+    if (!/^(Totals|Spread)$/.test(name)) continue;
+    const main = (x.pin || []).filter((l) => l.hdp != null && l.a > 1 && l.b > 1).sort((p, q) => Math.abs(p.a - p.b) - Math.abs(q.a - q.b))[0];
+    if (main) out[name] = { hdp: main.hdp, a: main.a, b: main.b };
+  }
+  return out;
+}
+
 // Every line of your casas with its chances, for the bot (it works out the stake)
 function rowsFor(r) {
   const markets = lineMarkets(r);
