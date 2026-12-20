@@ -1698,9 +1698,10 @@ async function checkDoubts(auto) {
   btn.disabled = true; msg.textContent = "Buscando en internet…";
   try {
     const r = await getJSON("/api/doubts/check", {method: "POST"});
-    msg.textContent = r.asked ? `Buscados ${pl(r.asked, "par de nombres", "pares de nombres")}${r.saved ? `; ${pl(r.saved, "apuesta guardada", "apuestas guardadas")} sola${r.saved === 1 ? "" : "s"}` : ""}.` : auto ? "" : "No había nombres nuevos que buscar.";
+    const ai = r.joined ? ` La IA ha unido ${pl(r.joined, "apuesta", "apuestas")} que las reglas no veían (anotado en cada una).` : "";
+    msg.textContent = (r.asked ? `Buscados ${pl(r.asked, "par de nombres", "pares de nombres")}${r.saved ? `; ${pl(r.saved, "apuesta guardada", "apuestas guardadas")} sola${r.saved === 1 ? "" : "s"}` : ""}.` : auto || r.joined ? "" : "No había nombres nuevos que buscar.") + ai;
     renderDoubts(r.doubts);
-    if (r.saved) loadDrafts().catch(() => {});
+    if (r.saved || r.joined) loadDrafts().catch(() => {});
   } catch (e) { if (e.message !== "401") msg.textContent = "No he podido buscar: " + e.message; }
   finally { btn.disabled = false; doubtsChecking = false; }
 }

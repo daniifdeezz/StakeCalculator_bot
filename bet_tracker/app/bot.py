@@ -200,10 +200,14 @@ async def _check_doubts(context, chat_id, user_id):
     except Exception:
         log.exception("doubts check failed")
         return
-    if not r["asked"]:
+    if not r["asked"] and not r.get("joined"):
         return
     lines = []
-    if r["saved"]:
+    if r.get("joined"):
+        lines.append("🤖 La IA ha visto que eran la misma apuesta (un signo, una línea o un nombre distinto): %s %s. "
+                     "Lo tienes anotado en cada una." % ("unida" if len(r["joined"]) == 1 else "unidas",
+                                                         ", ".join("#%d" % i for i in r["joined"])))
+    if r["saved"] and r["asked"]:
         lines.append("🔎 He buscado en internet nombres de equipos que no coincidían: %s %s." % (
             "guardada" if len(r["saved"]) == 1 else "guardadas", ", ".join("#%d" % i for i in r["saved"])))
     if r["left"]:

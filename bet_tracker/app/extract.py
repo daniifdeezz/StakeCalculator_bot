@@ -566,3 +566,46 @@ async def same_teams(pairs):
         if isinstance(i, int) and 0 <= i < len(pairs):
             out[i] = ({"yes": 1, "no": 0}.get(a.get("same")), (a.get("why") or "").strip()[:300])
     return out
+
+
+BETS_PROMPT = """You decide whether a bet the user placed at a bookmaker (A) is the SAME bet as \
+a candidate (B): the same bet tracked on OddsHub, or a tipster's pick the user followed. \
+A deterministic matcher already found them close (same day, similar match, similar odds) but \
+could not be sure. You see both as they were read.
+
+The same bet means: the same match, the same market (full match / a half / a team's count / \
+cards / corners...), the same side, and the same line, or a line the user could take for that \
+pick (a pick's line often moves a point or so before you place it; an alert for a line at one \
+bookmaker is taken at another with its own line; "Home -0.5 first half" is the 1st-half winner).
+
+Read the way each side writes things:
+- Team names change between sources: sponsors, city, "CB"/"FC", "(W)"/"Women", abbreviations \
+("Glint Korfez Basket" = "Korfez Basket", "Ravens de Geneve Women" = "Geneve Elite Basket (W)"). \
+Another club with a word in common is NOT the same team ("Real Madrid" / "Real Sociedad").
+- OddsHub writes a spread's line as the HOME team's handicap: "Spread · away -11.5" is the away \
+team +11.5. A sign read the other way round on one side, with everything else equal, is the same bet.
+- "Más de"/"Over", "Menos de"/"Under"; "Empate"/"Draw"; "Empate no válido"/"Draw No Bet"; \
+"Bookings Totals Away" = the away team's cards; "Total 2-Way" is the match's total.
+- Over is never under; one team is never the other; the 1st half is not the match; a team's \
+count is not the match's.
+
+- "yes" or "no" only when you are sure; otherwise "unsure".
+- why: one short sentence in Spanish."""
+
+
+async def same_bets(pairs):
+    """[{a: text, b: text}] -> {index: (1 / 0 / None, why)}: whether bet A and
+    candidate B are the same bet (no web search: everything is in the texts)."""
+    if not pairs:
+        return {}
+    lines = ["%d.\nA (tu apuesta): %s\nB (%s): %s" % (i, q["a"], q.get("who") or "candidata", q["b"])
+             for i, q in enumerate(pairs)]
+    content = [{"type": "text", "text": _intro("¿Es la misma apuesta?") + "\n\n" + "\n\n".join(lines)}]
+    async with httpx.AsyncClient() as client:
+        got = await _call(client, content, max_tokens=3000, system=BETS_PROMPT, schema=NAMES_RESPONSE, key="answers")
+    out = {}
+    for a in got:
+        i = a.get("i")
+        if isinstance(i, int) and 0 <= i < len(pairs):
+            out[i] = ({"yes": 1, "no": 0}.get(a.get("same")), (a.get("why") or "").strip()[:300])
+    return out

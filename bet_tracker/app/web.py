@@ -654,7 +654,7 @@ async def doubts_check(uid: int = Depends(current_user)):
     r = await doubts.check(uid, saving=undo.action(uid, "web"))
     if r["error"] and not r["saved"]:
         raise HTTPException(502, r["error"])
-    return {"asked": r["asked"], "saved": len(r["saved"]), "doubts": doubts.view(uid)}
+    return {"asked": r["asked"], "saved": len(r["saved"]), "joined": len(r.get("joined") or []), "doubts": doubts.view(uid)}
 
 
 @router.post("/api/doubts/answer")
