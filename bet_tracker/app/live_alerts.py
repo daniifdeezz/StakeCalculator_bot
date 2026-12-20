@@ -280,11 +280,26 @@ def looks_like_alert(text):
     """A match in it: 'A vs B', 'A v B', a score 'A 12:10 B' or a sport emoji with a market."""
     t = text or ""
     return bool(re.search(r"\S\s+(?:vs?\.?|-)\s+\S|\d{1,3}\s*:\s*\d{1,3}", t, re.I)) and \
-        bool(re.search(r"over|under|m[aá]s|menos|spread|h[aá]ndicap|total|\bml\b|win|drop|[+-]\d", t, re.I))
+        bool(re.search(r"over|under|m[aá]s|menos|spread|h[aá]ndicap|total|\bml\b|win|drop|[+-]\d|"
+                       r"gana|empate|draw|1x2|@\s*\d", t, re.I))
 
 
-def enqueue(user_id, text):
-    """An alert for the extension to look up (it asks with /api/ext/inbox)."""
+def followed(user_id, title, text):
+    """Is it from the channels the extension follows live (BetAlert's)? By the
+    forwarded channel's name (or what that channel is saved as), else, pasted,
+    by BetAlert's shape: «Pinnacle (164.0)», «Δ 4.5», «from +11.00 to +6.00»."""
+    if title:
+        tid = db.channel_tipster(user_id, title)
+        name = (db.tipster(tid) or {}).get("name", "") if tid else ""
+        return name.lower() == "betalert" or picks.guess_tipster(title) == "BetAlert"
+    t = text or ""
+    return picks.guess_tipster(t.split("\n", 1)[0]) == "BetAlert" or \
+        bool(re.search(r"pinnacle\s*\(|\u0394\s*[\d.]|\bfrom\s+[+-]?\d[\d.]*\s+to\s+[+-]?\d", t, re.I))
+
+
+def enqueue(user_id, text, follow=True):
+    """An alert for the extension to look up (it asks with /api/ext/inbox):
+    `follow`, followed live like the ones it reads; else only «where is it?»."""
     import json
     import time
     try:
@@ -293,12 +308,12 @@ def enqueue(user_id, text):
         q = []
     now = time.time()
     q = [x for x in q if now - x.get("at", 0) < INBOX_TTL][-(INBOX_MAX - 1):]
-    q.append({"text": (text or "")[:1500], "at": now})
+    q.append({"text": (text or "")[:1500], "at": now, "follow": bool(follow)})
     db.set_setting(user_id, INBOX, json.dumps(q))
 
 
 def take_inbox(user_id):
-    """The alerts waiting (and now taken): [{text, at (ms)}]."""
+    """The alerts waiting (and now taken): [{text, at (ms), follow}]."""
     import json
     import time
     try:
@@ -308,7 +323,25 @@ def take_inbox(user_id):
     if q:
         db.set_setting(user_id, INBOX, None)
     now = time.time()
-    return [{"text": x["text"], "at": int(x["at"] * 1000)} for x in q if now - x.get("at", 0) < INBOX_TTL]
+    return [{"text": x["text"], "at": int(x["at"] * 1000), "follow": x.get("follow", True)}
+            for x in q if now - x.get("at", 0) < INBOX_TTL]
+
+
+async def where(bot, user_id, text, alert=""):
+    """«Where is it?»: the extension's answer for an alert sent to the alerts bot
+    from a channel it doesn't follow (casas with it, odds, EV), sent once."""
+    text = (text or "").strip()[:3500]
+    if not text:
+        return {"ok": False, "error": "Sin texto."}
+    head = (alert or "").strip().splitlines()
+    full = (("<i>" + html.escape(head[0][:120]) + "</i>\n") if head else "") + html.escape(text)
+    try:
+        await bot.send_message(user_id, full, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    except Forbidden:
+        return {"ok": False, "error": "El bot de alertas no puede escribirte: mándale /start."}
+    except BadRequest as e:
+        return {"ok": False, "error": str(e)[:200]}
+    return {"ok": True}
 
 
 def pick_of_message(user_id, message_id):

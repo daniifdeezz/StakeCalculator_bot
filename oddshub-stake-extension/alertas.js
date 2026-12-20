@@ -434,7 +434,11 @@ async function inbox() {
   try {
     const res = await fetch(url.replace(/\/$/, '') + '/api/ext/inbox', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
     if (!res.ok) return;
-    for (const a of (await res.json()).alerts || []) if (a && typeof a.text === 'string') add(a.text, +a.at || Date.now(), true);
+    for (const a of (await res.json()).alerts || []) {
+      if (!a || typeof a.text !== 'string') continue;
+      if (a.follow === false) DONDE.run(a.text, books, notMine, botCode);     // another channel: where it is, once
+      else add(a.text, +a.at || Date.now(), true);
+    }
   } catch (_) {}
 }
 setInterval(inbox, 4000);
@@ -445,6 +449,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg) return;
   if (msg.type === 'tgAlertPage') { add(msg.text, msg.at, msg.manual); reply({ ok: true }); return; }
   if (msg.type === 'inboxPing') { reply({ ok: true }); return; }
+  if (msg.type === 'dondePage') { DONDE.run(msg.text, books, notMine, botCode); reply({ ok: true }); return; }
   if (msg.type === 'tgGone') {
     const b = String(msg.core || '');
     for (const c of cards) {

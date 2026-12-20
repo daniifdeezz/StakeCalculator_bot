@@ -832,3 +832,13 @@ extensión la recoge: con «📡 Alertas» abierta cada 4 s; si no, cada 30 s y 
 búsqueda. Necesita Chrome abierto con OddsHub y el código del bot puesto (⚙️ → Bot). A una alerta
 que mandas tú el bot siempre te contesta, aunque ninguna casa tenga la línea o no haya valor.
 Permiso nuevo: `alarms` (para mirar cada 30 s).
+
+### 1.88.0 — «¿Dónde está?»: cualquier alerta reenviada
+
+Ahora puedes reenviar al bot de alertas una alerta de cualquier canal (Gamester, Betinum, un
+pick suelto…) para saber en qué casas está. Las de BetAlert, que son los canales que ya sigue la
+extensión, se siguen en directo como hasta ahora. El resto se busca una sola vez: el bot te
+contesta con cada casa que tiene ese mercado, su línea más cercana, la cuota y el EV contra
+Pinnacle sin margen, y te dice qué casas no lo tienen. Si no entiende el mercado, te pone las
+líneas principales de cada casa. Esas alertas no se siguen ni se editan: en directo solo se
+comparan las de los canales fijados. Archivos nuevos: donde.js, donde.html y donde_page.js.

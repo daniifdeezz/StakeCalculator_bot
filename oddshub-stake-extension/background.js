@@ -328,8 +328,16 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name !== 'inbox') return;
   const page = await chrome.runtime.sendMessage({ type: 'inboxPing' }).catch(() => null);
   if (page && page.ok) return;                         // «📡 Alertas» is open: it asks itself
-  try { for (const x of await takeInbox()) await routeAlert(x.text, x.at, true); } catch (_) {}
+  try { for (const x of await takeInbox()) await (x.follow === false ? whereIs(x.text) : routeAlert(x.text, x.at, true)); } catch (_) {}
 });
+// an alert from another channel: «¿Dónde está?», once — in «📡 Alertas» if open, else a tab that closes itself
+async function whereIs(text) {
+  const page = await chrome.runtime.sendMessage({ type: 'dondePage', text }).catch(() => null);
+  if (page && page.ok) return;
+  const [oh] = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
+  await chrome.tabs.create({ url: 'donde.html?close=1&q=' + encodeURIComponent(String(text).slice(0, 1500)), active: false,
+    windowId: oh ? oh.windowId : undefined });
+}
 
 // a reloaded / updated extension: Telegram tabs already open get the reader again
 // (Chrome doesn't put content scripts back into open tabs)

@@ -7,7 +7,8 @@ tracker's chat. Same server, same data:
   alert's cap (staking.note_bet); the bet itself is recorded by the tracker
   as always (the extension, or sending it to the tracker's bot);
 - an alert forwarded (or pasted) here is queued for the extension, which looks
-  its match up in OddsHub as if it had read it in Telegram (live_alerts.enqueue);
+  its match up in OddsHub (live_alerts.enqueue): BetAlert's, followed live as
+  if read in Telegram; any other, once: in which casas it is and at what odds;
 - /start once, so the bot may write to you.
 Without ALERTS_BOT_TOKEN the alerts come from the tracker's bot as before.
 """
@@ -79,9 +80,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not pid and (getattr(msg, "forward_origin", None) or live_alerts.looks_like_alert(text)):
         # an alert sent here (forwarded from its channel, or pasted): the extension looks it up in OddsHub
         title = _origin_title(msg)
-        live_alerts.enqueue(uid, (title + "\n" if title and title not in text else "") + text)
-        await msg.reply_text("🔎 Recibida. La busco en OddsHub en cuanto la recoja la extensión (Chrome abierto con "
-                             "OddsHub; con «📡 Alertas» abierta va al momento) y te mando aquí el mensaje de siempre.")
+        follow = live_alerts.followed(uid, title, text)
+        live_alerts.enqueue(uid, (title + "\n" if title and title not in text else "") + text, follow)
+        when = "en cuanto la recoja la extensión (Chrome abierto con OddsHub; con «📡 Alertas» abierta va al momento)"
+        await msg.reply_text("🔎 Recibida. La busco en OddsHub " + when + (
+            " y te mando aquí el mensaje de siempre, en directo." if follow else
+            " y te digo en qué casas está y a qué cuota (una vez: en directo solo sigo los canales de BetAlert)."))
         return
     if not pid:
         await msg.reply_text("Reenvíame una alerta (o pégala) y la busco en OddsHub. Para apuntar lo que has metido, "

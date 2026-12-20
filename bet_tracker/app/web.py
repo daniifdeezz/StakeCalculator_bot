@@ -141,6 +141,19 @@ async def ext_inbox(request: Request):
     return {"alerts": live_alerts.take_inbox(uid)}
 
 
+@router.post("/api/ext/where")
+async def ext_where(request: Request):
+    """«Where is it?» for an alert from a channel the extension doesn't follow:
+    its answer (casas, odds, EV) goes to you once, from the alerts bot."""
+    uid = _ext_user(request)
+    from . import live_alerts
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Falta el texto.")
+    alerts = getattr(request.app.state, "alerts", None)
+    return await live_alerts.where((alerts or request.app.state.tg).bot, uid, body.get("text"), body.get("alert") or "")
+
+
 @router.post("/api/ext/alert")
 async def ext_alert(request: Request):
     """The extension's reading of an alert's match in OddsHub: the bot posts or

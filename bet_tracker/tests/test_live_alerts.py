@@ -240,3 +240,44 @@ def test_alerts_bot_takes_a_forwarded_alert(fresh_db):
     asyncio.run(alerts_bot.on_text(NS(message=msg), NS()))
     assert "Recibida" in replies[0]
     assert live_alerts.take_inbox(UID)[0]["text"].startswith("Divergence LIVE Hard\n")
+
+
+def test_only_betalert_alerts_are_followed_live(fresh_db):
+    """Any alert can be sent to the alerts bot; only BetAlert's (the channels the
+    extension follows) are followed live, the rest only «where is it?»."""
+    from app import alerts_bot
+    replies = []
+
+    async def reply_text(text, **kw):
+        replies.append(text)
+
+    def send(text, title):
+        o = NS(chat=NS(title=title)) if title else None
+        msg = NS(from_user=NS(id=UID), reply_to_message=None, text=text, caption=None,
+                 forward_origin=o, reply_text=reply_text)
+        asyncio.run(alerts_bot.on_text(NS(message=msg), NS()))
+    send(ALERT, "Divergence LIVE Hard")
+    send("Getafe vs Sevilla\nGetafe +1 @1.85", "Gamester ⚽")
+    send("Real Madrid - Barcelona\nMás de 165.5 @1.90", None)              # pasted
+    send(ALERT, None)                                                       # pasted, BetAlert's shape
+    got = live_alerts.take_inbox(UID)
+    assert [x["follow"] for x in got] == [True, False, False, True]
+    assert "en directo" in replies[0] and "en qué casas" in replies[1]
+
+
+def test_where_is_it_goes_from_the_alerts_bot(fresh_db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(web, "ALLOWED_USERS", {UID})
+    monkeypatch.setattr(web, "PUBLIC_URL", "https://bt.example")
+    app = FastAPI()
+    app.include_router(web.router)
+    main, alerts = Bot(), Bot()
+    app.state.tg, app.state.alerts = NS(bot=main), NS(bot=alerts)
+    c = TestClient(app)
+    token = web.ext_code(UID).split("#", 1)[1]
+    body = {"text": "🔎 ¿Dónde está? A vs B\n⚪ Winamax · Más de 165,5 @2,1 · +3 % <b>", "alert": "Gamester ⚽\nA vs B"}
+    assert c.post("/api/ext/where", json=body).status_code == 401
+    r = c.post("/api/ext/where", json=body, headers={"Authorization": "Bearer " + token})
+    assert r.json() == {"ok": True} and main.sent == [] and len(alerts.sent) == 1
+    assert alerts.sent[0].startswith("<i>Gamester ⚽</i>\n🔎") and "&lt;b&gt;" in alerts.sent[0]
