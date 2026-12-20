@@ -874,3 +874,9 @@ Si OddsHub ya no pone el enlace de la casa en cada línea ni en cada mercado, ah
 cualquier parte de los datos de esa casa para el partido, o en una tabla por casa del partido. Si
 aun así sale en la portada, el «Copiar» de «🔎 Buscar en OddsHub» incluye «Claves de OddsHub»:
 dónde trae OddsHub enlaces a casas (solo la ruta y la web de la casa, nada de tu cuenta).
+
+### 1.92.1 — El enlace de la casa, por su web
+
+OddsHub pone el enlace al partido en el nombre de la casa (p. ej. pokerstars.es/apuestas-deportivas/
+eventos-deportivos/…). Si no está en las líneas ni en los mercados, ahora vale cualquier enlace a la
+web de esa casa que venga en la respuesta de OddsHub para el partido.

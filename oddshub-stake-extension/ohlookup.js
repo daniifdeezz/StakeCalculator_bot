@@ -138,7 +138,25 @@
     };
     const top = Object.values(d || {}).filter((x) => x && typeof x === 'object' && !Array.isArray(x) && x !== d.bookmakers)
       .map((x) => x[name]).find((x) => x != null);
-    return deep(markets, 0) || deep(top, 0);
+    return deep(markets, 0) || deep(top, 0) || byHost(d, name);
+  };
+  // last: any link in the whole answer to that casa's own site («pokerstars.es» for PokerStars ES),
+  // as OddsHub's match window puts on the casa's name
+  const HOSTS = { '888sport': '888sport', 'betfair': 'betfair', 'pokerstars': 'pokerstars', 'winamax': 'winamax', 'retabet': 'retabet',
+    'paf': 'paf.', 'luckia': 'luckia', 'speedybet': 'speedybet', 'leovegas': 'leovegas', 'betano': 'betano', 'codere': 'codere' };
+  const byHost = (d, name) => {
+    const want = HOSTS[bookKey(name)] || bookKey(name).replace(/\s+/g, '');
+    let found = null;
+    const walk = (v, depth) => {
+      if (found || v == null || depth > 8) return;
+      if (typeof v === 'string') {
+        if (/^https?:\/\//.test(v)) { try { if (new URL(v).host.toLowerCase().includes(want)) found = v; } catch (e) { /* not a URL */ } }
+        return;
+      }
+      if (typeof v === 'object') for (const x of Array.isArray(v) ? v : Object.values(v)) walk(x, depth + 1);
+    };
+    walk(d, 0);
+    return found;
   };
   const slim = (markets, fallback) => (Array.isArray(markets) ? markets : []).map((m) => ({
     name: m.name, at: m.updatedAt, lines: (m.odds || []).map((o) => ({ ...line(o), link: linkIn(o) })).filter((l) => l.a > 1 || l.b > 1),
