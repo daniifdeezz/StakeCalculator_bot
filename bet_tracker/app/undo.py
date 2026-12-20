@@ -251,12 +251,150 @@ def describe(d):
     return s[0].upper() + s[1:]
 
 
+# ── what an action did, line by line (the Deshacer tab's log) ───────────
+
+STATES = {"draft": "por guardar", "saved": "guardada", "discarded": "eliminada", "oddshub": "de OddsHub"}
+RESULTS = {"pending": "pendiente", "won": "ganada", "lost": "perdida", "void": "nula", "half_won": "medio ganada",
+           "half_lost": "medio perdida", "cashout": "cash out"}
+BET_COLS = [("state", "estado"), ("tipster_id", "tipster"), ("status", "resultado"), ("bookmaker", "casa"),
+            ("event", "partido"), ("selection", "selección"), ("market_type", "tipo de mercado"),
+            ("team_side", "lado"), ("line", "línea"), ("odds", "cuota"), ("stake", "importe"), ("payout", "cobro"),
+            ("placed_at", "fecha"), ("kickoff", "inicio"), ("ticket_id", "boleto"), ("sport", "deporte"),
+            ("pick_id", "pick"), ("channel", "canal"), ("group_id", "unión"), ("closing_odds", "cuota de cierre"),
+            ("exported_at", "exportada"), ("is_freebet", "freebet"), ("review_reasons", "avisos")]
+PICK_COLS = [("tipster_id", "tipster"), ("event", "partido"), ("market", "mercado"), ("line", "línea"),
+             ("odds", "cuota"), ("posted_at", "fecha"), ("channel", "canal")]
+MAX_LINES = 60
+
+
+def _v(col, x, who):
+    if x is None or x == "":
+        return "—"
+    if col == "tipster_id":
+        return who(x)
+    if col == "state":
+        return STATES.get(x, x)
+    if col == "status":
+        return RESULTS.get(x, x)
+    if col == "pick_id":
+        return "#%s" % x
+    if col == "group_id":
+        return "#%s" % x
+    if col == "is_freebet":
+        return "sí" if x else "no"
+    if isinstance(x, float):
+        return ("%.2f" % x).rstrip("0").rstrip(".").replace(".", ",")
+    s = str(x)
+    return s if len(s) <= 90 else s[:87] + "…"
+
+
+def _bet_name(x):
+    bits = ["#%s" % x.get("id"), x.get("selection") or x.get("market_raw") or "¿?"]
+    if x.get("event"):
+        bits.append("(%s)" % x["event"])
+    if x.get("odds"):
+        bits.append("@ %s" % _v("odds", x["odds"], None))
+    if x.get("stake"):
+        bits.append("· %s €" % _v("stake", x["stake"], None))
+    if x.get("bookmaker"):
+        bits.append("· " + x["bookmaker"])
+    return " ".join(bits)
+
+
+def _pick_name(x, who):
+    bits = ["pick #%s" % x.get("id"), who(x.get("tipster_id")) if x.get("tipster_id") else "sin tipster"]
+    if x.get("event"):
+        bits.append("· " + x["event"])
+    if x.get("market"):
+        bits.append("· " + x["market"])
+    if x.get("odds"):
+        bits.append("@ %s" % _v("odds", x["odds"], None))
+    return " ".join(bits)
+
+
+def _changes(o, x, cols, who):
+    out = []
+    for col, label in cols:
+        if col in o and o.get(col) != x.get(col) and not (_v(col, o.get(col), who) == _v(col, x.get(col), who)):
+            if col == "review_reasons":
+                new = [r for r in (x.get(col) or "").split("; ") if r and r not in (o.get(col) or "").split("; ")]
+                if new:
+                    out.append("aviso: " + "; ".join(new))
+                continue
+            out.append("%s: %s → %s" % (label, _v(col, o.get(col), who), _v(col, x.get(col), who)))
+    return out
+
+
+def details(data):
+    """Every row the action touched, one line each, as a log: '#812 Hull City Menos
+    de 2.5 tarjetas (…) @ 2,4 · PokerStars: estado: por guardar → de OddsHub'."""
+    names = {}
+    with db.conn() as c:
+        names.update({r["id"]: r["name"] for r in c.execute("SELECT id, name FROM tipsters")})
+    t = data.get("tipsters")
+    for side in ("before", "after"):
+        if t:
+            names.update({r["id"]: r["name"] for r in _rows(t, side, t["cols"]).values()})
+    who = lambda tid: names.get(tid) or ("tipster #%s" % tid if tid else "—")
+    lines = []
+    for table, label in (("tipsters", "tipster"), ("bets", None), ("picks", None), ("groups", "unión"),
+                         ("cash_moves", "movimiento"), ("channels", "canal"), ("filters", "filtro"),
+                         ("book_rules", "regla de casa"), ("batches", None)):
+        part = data.get(table)
+        if not part:
+            continue
+        b, a = _rows(part, "before", part["cols"]), _rows(part, "after", part["cols"])
+        for r in sorted(set(b) | set(a)):
+            o, x = b.get(r), a.get(r)
+            if table == "bets":
+                name = _bet_name(x or o)
+                if o is None:
+                    extra = [] if x.get("state") == "draft" else ["como %s" % (STATES.get(x["state"], x["state"]) if x["state"] != "saved" else who(x.get("tipster_id")))]
+                    lines.append("➕ Apuesta nueva %s%s" % (name, (" · " + ", ".join(extra)) if extra else ""))
+                elif x is None:
+                    lines.append("🗑 Apuesta borrada %s" % name)
+                else:
+                    ch = _changes(o, x, BET_COLS, who)
+                    if ch:
+                        lines.append("✏️ %s: %s" % (name, "; ".join(ch)))
+            elif table == "picks":
+                if o is None:
+                    lines.append("➕ Nuevo %s" % _pick_name(x, who))
+                elif x is None:
+                    lines.append("🗑 Borrado %s" % _pick_name(o, who))
+                else:
+                    ch = _changes(o, x, PICK_COLS, who)
+                    if ch:
+                        lines.append("✏️ %s: %s" % (_pick_name(x, who), "; ".join(ch)))
+            elif table == "batches":
+                continue                                 # a reading's batch: its bets say it
+            else:
+                y = x or o
+                what = y.get("name") or y.get("title") or y.get("label") or y.get("text") or y.get("book") or ("#%s" % y.get("id", r))
+                if table == "cash_moves":
+                    what = "%s %s €%s" % ({"deposit": "Depósito", "withdrawal": "Retirada"}.get(y.get("kind"), y.get("kind") or ""), _v("amount", y.get("amount"), who),
+                                          (" · " + y["book"]) if y.get("book") else "")
+                if o is None:
+                    lines.append("➕ %s nuevo: %s" % (label.capitalize(), what))
+                elif x is None:
+                    lines.append("🗑 %s borrado: %s" % (label.capitalize(), what))
+                else:
+                    ch = ["%s: %s → %s" % (k, _v(k, o[k], who), _v(k, x[k], who)) for k in part["cols"]
+                          if k not in ("user_id", "id", "created_at", "updated_at") and o.get(k) != x.get(k)]
+                    if ch:
+                        lines.append("✏️ %s %s: %s" % (label.capitalize(), what, "; ".join(ch)))
+    if len(lines) > MAX_LINES:
+        lines = lines[:MAX_LINES] + ["… y %d cambios más" % (len(lines) - MAX_LINES)]
+    return lines
+
+
 # ── listing and undoing ─────────────────────────────────────────────────
 
-def recent(user_id, limit=15):
+def recent(user_id, limit=15, with_data=False):
     with db.conn() as c:
-        rows = c.execute("SELECT id, created, source, summary, undone_at, undoes FROM undo_log "
-                         "WHERE user_id=? ORDER BY id DESC LIMIT ?", (user_id, limit)).fetchall()
+        rows = c.execute("SELECT id, created, source, summary, undone_at, undoes%s FROM undo_log "
+                         "WHERE user_id=? ORDER BY id DESC LIMIT ?" % (", data" if with_data else ""),
+                         (user_id, limit)).fetchall()
     return [dict(r) for r in rows]
 
 

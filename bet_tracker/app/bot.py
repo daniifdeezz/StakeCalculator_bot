@@ -196,7 +196,7 @@ def _later_doubts(context, chat_id, user_id):
 async def _check_doubts(context, chat_id, user_id):
     from . import doubts
     try:
-        r = await doubts.check(user_id, saving=undo.action(user_id, "bot"))
+        r = await doubts.check(user_id, saving=lambda: undo.action(user_id, "bot"))
     except Exception:
         log.exception("doubts check failed")
         return

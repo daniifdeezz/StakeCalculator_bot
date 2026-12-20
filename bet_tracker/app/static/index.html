@@ -99,6 +99,9 @@ header { position: sticky; top: 0; z-index: 20; background: var(--surface); bord
 .iconbtn:hover { background: var(--surface-2); color: var(--ink); }
 /* on a wide screen, as in the proposal: brand and tabs on the left, the tools in words on the right */
 .iconbtn .lbl { display: none; }
+.ulog summary { cursor: pointer; }
+.ulog ul { margin: 6px 0 2px; padding-left: 18px; font-size: 12.5px; line-height: 1.5; }
+.ulog li { margin: 2px 0; overflow-wrap: anywhere; }
 @media (min-width: 761px) {
   .bar { gap: 16px; }
   .bar .sp1 { display: none; }
@@ -1098,7 +1101,12 @@ async function loadUndo() {
   const box = $("#undo-list");
   box.innerHTML = list.length ? `<div class="tablewrap" style="box-shadow:none;border:1px solid var(--border)"><table class="cards"><tbody>` + list.map(a => `<tr${a.undone ? ' class="muted"' : ""}>
       <td class="small muted" data-label="Cuándo">${esc(shortDate(a.when))} · ${a.source === "web" ? "web" : a.source === "undo" ? "deshacer" : "bot"}</td>
-      <td class="wide" data-label="Cambio">${a.undone ? `<s>${esc(a.summary.replace(/^(↩️|🔁) /, ""))}</s>` : esc(a.summary.replace(/^(↩️|🔁) /, ""))}</td>
+      <td class="wide" data-label="Cambio">${(() => {
+        const s = a.undone ? `<s>${esc(a.summary.replace(/^(↩️|🔁) /, ""))}</s>` : esc(a.summary.replace(/^(↩️|🔁) /, ""));
+        const ls = a.lines || [];
+        return ls.length ? `<details class="ulog"><summary>${s} <span class="muted small">· ${ls.length} ${ls.length === 1 ? "cambio" : "cambios"}</span></summary>`
+          + `<ul>${ls.map(l => `<li>${esc(l)}</li>`).join("")}</ul></details>` : s;
+      })()}</td>
       <td>${a.undone ? "" : `<button class="btn" data-undo="${a.id}">Deshacer</button>`}</td></tr>`).join("") + `</tbody></table></div>`
     : `<p class="muted">Aún no hay cambios.</p>`;
   $$("[data-undo]", box).forEach(b => b.addEventListener("click", async () => { b.disabled = true; await undoAction(+b.dataset.undo); loadUndo(); }));

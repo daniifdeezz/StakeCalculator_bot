@@ -163,7 +163,7 @@ async def check(user_id, saving=None):
     tell (judge). Returns {asked, saved, left, error, judged, joined}."""
     found = find(user_id)
     asked, error = await ask(found)
-    async with (saving or _nothing()):
+    async with _ctx(saving):
         saved = apply(user_id, found)
         picks.stamp(user_id, saved)
     judged, joined, err2 = await judge(user_id, saving)
@@ -174,6 +174,11 @@ async def check(user_id, saving=None):
 # ── near misses: the same bet as the rules almost found it (a sign read the
 #    other way round, a line a point away, a name a little different): the
 #    AI looks at both slips. Yes: saved as that (flagged); no: not asked again.
+
+def _ctx(saving):
+    """`saving`: a function giving a fresh context (an undo action) each time, or one context."""
+    return saving() if callable(saving) else (saving or _nothing())
+
 
 JUDGED = "ai_judged"            # setting: {"oddshub:bet:other": 1 / 0 / null}
 MAX_JUDGE = 15                  # pairs per AI call
@@ -288,7 +293,7 @@ async def judge(user_id, saving=None):
         log.warning("same_bets: %s", e)
         return 0, [], str(e)
     verdicts, joined = {}, []
-    async with (saving or _nothing()):
+    async with _ctx(saving):
         for i, f in enumerate(found):
             same, why = answers.get(i, (None, ""))
             verdicts[f["key"]] = same
@@ -302,6 +307,10 @@ async def judge(user_id, saving=None):
                     db.update_bet(user_id, bid, review_reasons="; ".join(x for x in ((b or {}).get("review_reasons"), note) if x))
                 joined += ids
         picks.stamp(user_id, joined)
+        if joined:
+            from . import undo
+            undo.label("La IA ha unido %s que las reglas no veían (%s)" % (
+                "1 apuesta" if len(joined) == 1 else "%d apuestas" % len(joined), ", ".join("#%d" % i for i in joined)))
     _remember(user_id, verdicts)
     return len(found), joined, None
 

@@ -293,8 +293,12 @@ def test_ai_joins_a_near_miss_the_rules_turn_down(fresh_db, monkeypatch):
         asked.append(pairs)
         return {0: (1, "OddsHub da la línea del local: es PAOK +11.5 leído con el signo al revés")}
     monkeypatch.setattr(extract, "same_bets", fake)
-    n, joined, err = asyncio.run(doubts.judge(UID))
+    from app import undo
+    r = asyncio.run(doubts.check(UID, saving=lambda: undo.action(UID, "web")))   # a fresh undo action each time
+    n, joined, err = r["judged"], r["joined"], r["error"]
     assert n == 1 and joined == [bid] and err is None
+    last = undo.recent(UID, 1)[0]
+    assert last["summary"].startswith("La IA ha unido 1 apuesta") and "#%d" % bid in last["summary"]
     got = db.get_bet(UID, bid)
     assert got["state"] == "oddshub" and "unida por la IA" in got["review_reasons"]
     assert "PAOK" in asked[0][0]["a"] and "away -11.5" in asked[0][0]["b"]

@@ -217,9 +217,15 @@ async def logout(uid: int = Depends(current_user)):
 @router.get("/api/undo")
 async def undo_list(uid: int = Depends(current_user)):
     """The latest changes, newest first, each with whether it can still be undone."""
-    return {"actions": [{"id": a["id"], "when": a["created"], "source": a["source"],
-                         "summary": a["summary"], "undone": bool(a["undone_at"])}
-                        for a in undo.recent(uid, 30)]}
+    out = []
+    for a in undo.recent(uid, undo.KEEP, with_data=True):
+        try:
+            lines = undo.details(json.loads(a["data"]))
+        except (ValueError, KeyError, TypeError):
+            lines = []
+        out.append({"id": a["id"], "when": a["created"], "source": a["source"], "summary": a["summary"],
+                    "undone": bool(a["undone_at"]), "lines": lines})
+    return {"actions": out}
 
 
 @router.post("/api/undo")
@@ -659,7 +665,7 @@ async def doubts_list(uid: int = Depends(current_user)):
 @router.post("/api/doubts/check")
 async def doubts_check(uid: int = Depends(current_user)):
     """Ask the AI (it searches the web) about the names in doubt."""
-    r = await doubts.check(uid, saving=undo.action(uid, "web"))
+    r = await doubts.check(uid, saving=lambda: undo.action(uid, "web"))
     if r["error"] and not r["saved"]:
         raise HTTPException(502, r["error"])
     return {"asked": r["asked"], "saved": len(r["saved"]), "joined": len(r.get("joined") or []), "doubts": doubts.view(uid)}
