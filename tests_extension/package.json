@@ -1,0 +1,7 @@
+{
+  "name": "tests-extension",
+  "private": true,
+  "description": "La extensión de verdad, en un Chromium, contra casas de mentira y el tracker de verdad (con la IA simulada).",
+  "scripts": { "test": "node --test --test-concurrency=1" },
+  "devDependencies": { "playwright": "1.63.0" }
+}

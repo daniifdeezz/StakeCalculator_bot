@@ -1,0 +1,171 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { start } = require('./rig.js');
+const { REF, PAGES } = require('./casas.js');
+
+let rig;
+before(async () => { rig = await start(); });
+after(async () => { if (rig) await rig.stop(); });
+
+// n settled bets, the newest first, one every `step` days
+const settled = (n, step = 0.5) => Array.from({ length: n }, (_, i) => ({ n: n - i, days: 0.2 + i * step, closed: 0.1 + i * step, won: i % 2 === 0 }));
+const nums = (bets) => bets.map((b) => +/Local(\d+)/.exec(b.event || '')?.[1]).sort((a, b) => a - b);
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+
+for (const casa of ['betfair', 'winamax', 'pokerstars', 'paf']) {
+  const book = PAGES[casa].book;
+  test(`${book}: todas entran con su referencia, y repetir no duplica`, async () => {
+    await rig.reset();
+    rig.bets[casa] = settled(24);
+    const a = (await rig.read(casa))[book];
+    assert.equal(a.state, 'ok', a.text);
+    const bets = await rig.tracker.bets();
+    assert.deepEqual(nums(bets), range(1, 24));
+    assert.deepEqual(new Set(bets.map((b) => b.ticket_id)), new Set(range(1, 24).map(REF[casa])));
+    assert.ok((await rig.tracker.state())[book.toLowerCase()], 'queda apuntada la lectura');
+    const b = (await rig.read(casa))[book];
+    assert.match(b.text, /Nada nuevo/);
+    assert.equal((await rig.tracker.bets()).length, 24);
+  });
+}
+
+for (const casa of ['winamax', 'pokerstars', 'paf']) {
+  const book = PAGES[casa].book;
+  test(`${book}: las abiertas entran como pendientes y se resuelven aunque estén muy abajo`, async () => {
+    await rig.reset();
+    const all = settled(24, 0.2);
+    const late = new Set([16, 4]);                       // puestos 9 y 21 de la lista
+    rig.bets[casa] = all.map((b) => ({ ...b, open: late.has(b.n) }));
+    const a = (await rig.read(casa))[book];
+    assert.equal(a.state, 'ok', a.text);
+    let bets = await rig.tracker.bets();
+    assert.equal(bets.length, 24);
+    assert.deepEqual(nums(bets.filter((b) => b.status === 'pending')), [4, 16]);
+    rig.bets[casa] = all;
+    const b = (await rig.read(casa))[book];
+    assert.match(b.text, /2 leídas · 2 resueltas/);
+    bets = await rig.tracker.bets();
+    assert.equal(bets.length, 24);
+    assert.equal(bets.filter((x) => x.status === 'pending').length, 0);
+  });
+}
+
+test('Betfair: dos desplegables en la misma apuesta es una sola apuesta', async () => {
+  await rig.reset();
+  rig.bets.betfair = settled(8).map((b) => ({ ...b, dup: b.n % 2 === 0 }));
+  const r = (await rig.read('betfair')).Betfair;
+  assert.match(r.text, /8 leídas · 8 nuevas/);
+  assert.equal((await rig.tracker.bets()).length, 8);
+});
+
+test('Betfair: la que no se abre no se guarda a medias, se avisa, y a la siguiente entra', async () => {
+  await rig.reset();
+  rig.bets.betfair = settled(8).map((b) => ({ ...b, noopen: b.n === 6 }));
+  const r = (await rig.read('betfair')).Betfair;
+  assert.equal(r.state, 'warn');
+  assert.match(r.text, /1 no se abrió/);
+  assert.deepEqual(nums(await rig.tracker.bets()), [1, 2, 3, 4, 5, 7, 8]);
+  assert.equal((await rig.tracker.state()).betfair, undefined, 'la casa no queda al día');
+  rig.bets.betfair = settled(8);
+  const again = (await rig.read('betfair')).Betfair;
+  assert.match(again.text, /1 leída · 1 nueva/);
+  assert.deepEqual(nums(await rig.tracker.bets()), range(1, 8));
+});
+
+test('Betfair: una pendiente que ya debería estar resuelta y no sale, se dice', async () => {
+  await rig.reset();
+  rig.bets.paf = [];
+  rig.bets.betfair = settled(5).map((b) => ({ ...b, word: b.n !== 1 }));       // la nº 1 no dice cómo acabó: queda pendiente
+  await rig.read('betfair');
+  assert.deepEqual(nums((await rig.tracker.bets()).filter((b) => b.status === 'pending')), [1]);
+  rig.bets.betfair = settled(5).filter((b) => b.n !== 1);
+  const r = (await rig.read('betfair')).Betfair;
+  assert.equal(r.state, 'warn');
+  assert.match(r.text, /1 pendiente que ya debería estar resuelta no sale en la casa: Local1/);
+});
+
+test('La IA se salta una entre varias: se relee sola', async () => {
+  await rig.reset({ skip: [3] });
+  rig.bets.winamax = settled(6);
+  const r = (await rig.read('winamax')).Winamax;
+  assert.equal(r.state, 'ok', r.text);
+  assert.deepEqual(nums(await rig.tracker.bets()), range(1, 6));
+});
+
+test('La que la IA no entiende queda en «Por guardar» y se dice', async () => {
+  await rig.reset({ never: [3] });
+  rig.bets.winamax = settled(6);
+  const r = (await rig.read('winamax')).Winamax;
+  assert.equal(r.state, 'warn');
+  assert.match(r.text, /1 sin leer/);
+  const bets = await rig.tracker.bets();
+  assert.equal(bets.length, 6);
+  assert.equal(bets.find((b) => b.ticket_id === REF.winamax(3)).state, 'draft');
+});
+
+test('Si la IA se cae, nada se pierde: a la siguiente entran todas', async () => {
+  await rig.reset({ down: 50 });
+  rig.bets.winamax = settled(6);
+  const r = (await rig.read('winamax')).Winamax;
+  assert.equal(r.state, 'warn');
+  assert.match(r.text, /6 no se guardaron/);
+  assert.equal((await rig.tracker.state()).winamax, undefined);
+  await fetch('http://127.0.0.1:' + new URL(rig.tracker.code.split('#')[0]).port + '/_test/reset', { method: 'POST', body: '{}' });
+  assert.match((await rig.read('winamax')).Winamax.text, /6 leídas · 6 nuevas/);
+});
+
+test('Sin apuestas abiertas ni resueltas nuevas no se queja', async () => {
+  await rig.reset();
+  rig.bets.pokerstars = settled(3);
+  const r = (await rig.read('pokerstars')).PokerStars;
+  assert.equal(r.state, 'ok', r.text);
+});
+
+test('Desde la extensión: lee la página en la que estás, la deja abierta y se acuerda', async () => {
+  await rig.reset();
+  rig.bets.winamax = settled(12).map((b) => ({ ...b, open: b.n === 12 }));
+  const casa = await rig.ctx.newPage();
+  await casa.goto(PAGES.winamax.url);
+  const tab = await rig.page.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, PAGES.winamax.url);
+  await rig.page.goto(rig.url('popup.html'));
+  const [leer] = await Promise.all([rig.ctx.waitForEvent('page'), rig.page.evaluate((t) => chrome.runtime.sendMessage({ type: 'openLeer', tab: t }), tab)]);
+  const r = (await rig.result(leer)).Winamax;
+  assert.equal(r.state, 'ok', r.text);
+  assert.equal((await rig.tracker.bets()).length, 12);
+  assert.ok(!casa.isClosed());
+  assert.match(await casa.evaluate(() => document.querySelector('[data-bt-panel]').shadowRoot.getElementById('msg').textContent), /12 nuevas/);
+  assert.equal((await rig.page.evaluate(() => chrome.storage.local.get('histSrc'))).histSrc.Winamax.mode, 'pages');
+  await casa.close();
+  await leer.close();
+  await rig.page.goto(rig.url('leer.html'));
+});
+
+test('Copiar a mano no marca nada hasta «Ya está pegado»', async () => {
+  await rig.reset();
+  rig.bets.betfair = settled(5);
+  const casa = await rig.ctx.newPage();
+  await casa.goto(PAGES.betfair.url);
+  const tab = await rig.page.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, PAGES.betfair.url);
+  const run = () => rig.page.evaluate(async (t) => {
+    await chrome.scripting.executeScript({ target: { tabId: t }, files: ['historial.js'] });
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: t }, func: async () => {
+      navigator.clipboard.writeText = async () => {};
+      await window.__betTracker.run({ newOnly: true, count: 20 });
+      return (window.__betTracker.lastText.match(/ID de Apuesta/g) || []).length;
+    } });
+    return r.result;
+  }, tab);
+  const press = (re) => casa.evaluate((src) => {
+    [...document.querySelector('[data-bt-panel]').shadowRoot.querySelectorAll('button')].find((b) => new RegExp(src).test(b.textContent)).click();
+  }, re);
+  assert.equal(await run(), 5);
+  await press('^Copiar$');
+  await casa.waitForTimeout(300);
+  assert.equal(await run(), 5, 'copiadas sin pegar: siguen siendo nuevas');
+  await press('^Copiar$');
+  await casa.waitForTimeout(300);
+  await press('Ya está pegado');
+  await casa.waitForTimeout(300);
+  assert.equal(await run(), 0);
+  await casa.close();
+});

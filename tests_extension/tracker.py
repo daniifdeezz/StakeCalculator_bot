@@ -1,0 +1,82 @@
+"""The real tracker (its web API and its database) for the extension's tests,
+with the AI replaced by a reader of the made-up bets of casas.js. No Telegram,
+nothing leaves this machine. Prints one JSON line: its port and the bot's code."""
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.update(DATA_DIR=tempfile.mkdtemp(prefix="bt_test_"), ALLOWED_USERS="42", BOT_TOKEN="1:test",
+                  OPENROUTER_API_KEY="", PUBLIC_URL="https://example.up.railway.app")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bet_tracker"))
+
+import uvicorn  # noqa: E402
+from fastapi import FastAPI, Request  # noqa: E402
+
+from app import db, extract, service, web  # noqa: E402
+
+UID = 42
+AI = {"skip": [], "never": [], "down": 0}      # bets it leaves out among others, always; calls that fail
+
+
+def read(card):
+    n = re.search(r"Local(\d+)", card)
+    if not n:
+        return None
+    n = int(n.group(1))
+    ref = re.search(r"[0-9A-Z]{8} / \d{9,}|\b[A-Z]/\d{6,}/\d+|(?:cup[oó]n|boleto|apuesta|PIN):?\s+([A-Z0-9]{8,})\b", card)
+    status = "lost" if re.search(r"Perdid[ao]", card) else "won" if re.search(r"Ganad[ao]", card) else "pending"
+    d = re.search(r"placed (\d{4}-\d\d-\d\d \d\d:\d\d)", card)
+    return {"ticket_id": ref and (ref.group(1) or ref.group(0)), "placed_at": d and d.group(1), "sport": "Football",
+            "competition": "LaLiga", "event": f"Local{n} vs Visitante{n}", "home": f"Local{n}", "away": f"Visitante{n}",
+            "kickoff": d and d.group(1), "is_live": False, "market_raw": "Total", "market_type": "TOTAL",
+            "selection": "Más de 2.5", "team_side": "over", "line": 2.5, "home_handicap": None, "odds": 1.8,
+            "stake": 10.0, "currency": "EUR", "is_freebet": False, "status": status,
+            "payout": {"won": 18.0, "lost": 0}.get(status), "is_parlay": False, "legs": [], "confidence": 0.95,
+            "doubts": None, "n": n}
+
+
+async def fake_ai(images=(), text="", note="", typed=False):
+    if AI["down"]:
+        AI["down"] -= 1
+        raise extract.ExtractError("caído")
+    cards = re.split(extract.CARD_MARK, text)
+    bets = [b for b in map(read, cards) if b]
+    out = [b for b in bets if b["n"] not in AI["never"] and not (len(bets) > 1 and b["n"] in AI["skip"])]
+    return [{k: v for k, v in b.items() if k != "n"} for b in out], 0
+
+
+service.extract = fake_ai
+db.init()
+app = FastAPI()
+app.include_router(web.router)
+
+
+@app.post("/_test/reset")
+async def reset(request: Request):
+    db.wipe_all(UID)
+    db.set_setting(UID, "read_state", "{}")
+    AI.update({"skip": [], "never": [], "down": 0}, **(await request.json()))
+    return {}
+
+
+@app.get("/_test/bets")
+async def bets():
+    keys = ("ticket_id", "event", "status", "state", "bookmaker", "placed_at")
+    return [{k: b.get(k) for k in keys} for b in db.bets_where(UID, order="id")]
+
+
+@app.get("/_test/state")
+async def state():
+    return json.loads(db.setting(UID, "read_state") or "{}")
+
+
+if __name__ == "__main__":
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    print(json.dumps({"port": port, "code": f"http://127.0.0.1:{port}#{web.ext_code(UID).split('#', 1)[1]}"}), flush=True)
+    uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[s])
