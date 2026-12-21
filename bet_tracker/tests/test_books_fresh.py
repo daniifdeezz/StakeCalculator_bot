@@ -77,9 +77,8 @@ def test_search_finds_oddshub_bets(client):
 def test_dups_say_oddshub():
     from app import bot
     assert bot.dups_note(2) == "2 ya estaban registradas."
-    assert bot.dups_note(1, 1) == ("1 ya estaba registrada. Está en OddsHub: no sale en la lista porque se lleva en "
-                                   "OddsHub, y cuenta en Estadísticas como OddsHub. En la web, búscala en Apuestas.")
-    assert bot.dups_note(3, 2).startswith("3 ya estaban registradas. 2 están en OddsHub: no salen")
+    assert bot.dups_note(1, 1) == "1 ya estaba registrada. Está en OddsHub (en la web, en Apuestas)."
+    assert bot.dups_note(3, 2).startswith("3 ya estaban registradas. 2 están en OddsHub")
 
 
 def test_oddshub_bets_in_euros(client, monkeypatch):

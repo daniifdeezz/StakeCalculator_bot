@@ -1009,6 +1009,11 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 1.99.1 — menos texto
+
+Fuera las explicaciones que repetían lo que ya dice cada título o botón en Configuración, Casas y saldos,
+Buscar y Alertas. Nada cambia en lo que hace.
+
 ### 1.99.0 — «📥 Leer y guardar»: el tracker dice qué falta y contesta por cada apuesta
 
 - **Un solo botón** en «Mis apuestas» de cada casa: «📥 Leer y guardar las nuevas». Lee la página

@@ -299,8 +299,7 @@ def join_view(user_id, bet_id):
     rows.append([InlineKeyboardButton("« Volver", callback_data=back)])
     what = ("la apuesta unida «%s»" % esc(db.get_group(user_id, b["group_id"])["label"])
             if b.get("group_id") else "la #%d" % bet_id)
-    return ("<b>¿Con cuál unes %s?</b>\nApuestas del mismo partido (%s). Al unirlas pasan a ser una sola "
-            "apuesta en Bet-Analytix, con el tipster de la que elijas." % (what, esc(b["event"])),
+    return ("<b>¿Con cuál unes %s?</b>\nApuestas del mismo partido (%s). Se queda el tipster de la que elijas." % (what, esc(b["event"])),
             InlineKeyboardMarkup(rows))
 
 

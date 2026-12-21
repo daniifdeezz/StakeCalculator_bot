@@ -80,28 +80,23 @@ def tracked(fn):
 
 
 HELP = (
-    "<b>Picks</b>: lo que publican tus tipsters. Reenvíame el mensaje del canal o, si no se puede, "
-    "la captura con el pie <code>pick Betinum</code>. O escríbelo sin más, con el tipster al final: "
-    "<code>asia lions -2.5 sus tg</code>.\n\n"
-    "<b>Apuestas</b>: lo que tú apuestas. Pega el historial o manda capturas; las que coinciden "
-    "con un pick se guardan con un toque. O escríbela con el importe y la casa: "
-    "<code>Betis over 2.5 a 1.90 10€ b365</code>.\n\n"
-    "¿Cogiste otro mercado que el del pick? Al reenviarlo, añade un comentario con lo que cogiste: "
-    "<code>over local</code>, <code>Real Madrid gana 1.70</code>…\n\n"
-    "Alertas de línea de BetAlert: tras reenviarla, manda lo que cogiste (<code>over 3.5 @1.6</code>) "
-    "y te calculo la ventaja estimada frente a la línea de Pinnacle; con su cuota sin margen, más fina: "
-    "<code>over 3.5 @1.6 pin 1.92</code>, o la de otra línea: <code>over 3.5 @1.6 pin o5.5 1.85</code>. "
-    "Si la alerta se ha quedado atrás, añade el marcador de cuando apostaste (local primero) y, si quieres, el reloj: "
-    "<code>away +30.5 @1.80 14:9 q2 5:00</code>, <code>over 2.5 @1.9 1-0 70'</code>: muevo la línea de Pinnacle "
-    "con lo que se ha marcado desde la alerta. Debajo te digo cuánto meter (Kelly, más en late prematch "
-    "que en directo, con tope según el EV): ajústalo con /stake. Respondiendo a la tarjeta solo con otra cuota "
-    "(<code>1.83</code>) lo recalculo. El tope es por alerta: lo que ya le has metido (respóndele con tu apuesta, "
-    "<code>40€ -12.5 @1.83 betfair</code>) cuenta, y otra línea u otra casa (<code>-13.5 @1.95</code>) "
-    "solo recibe lo que falta hasta el tope.\n\n"
-    "¿Lo he leído mal? Toca <b>✏️ Corregir</b> en la tarjeta (o respóndele) y escríbelo bien: "
-    "lo que escribas sustituye a lo leído.\n\n"
-    "Revisa y corrige en /web. Cualquier cambio se deshace con /deshacer.\n\n"
-    "/estadisticas · /picks · /exportar"
+    "<b>Picks</b> (lo que publican tus tipsters)\n"
+    "Reenvía el mensaje del canal, manda la captura con el pie <code>pick Betinum</code> o escríbelo: "
+    "<code>asia lions -2.5 sus tg</code>.\n"
+    "Si cogiste otro mercado, ponlo de comentario al reenviar: <code>over local</code>, "
+    "<code>Real Madrid gana 1.70</code>.\n\n"
+    "<b>Apuestas</b> (lo que apuestas tú)\n"
+    "Pega el historial, manda capturas o escríbela: <code>Betis over 2.5 a 1.90 10€ b365</code>.\n\n"
+    "<b>Alertas de línea de BetAlert</b>\n"
+    "Reenvía la alerta y manda lo que cogiste para ver la ventaja y el stake (se ajusta con /stake):\n"
+    "• <code>over 3.5 @1.6</code>\n"
+    "• con la cuota de Pinnacle: <code>over 3.5 @1.6 pin 1.92</code>, <code>over 3.5 @1.6 pin o5.5 1.85</code>\n"
+    "• con el marcador (local primero) y el reloj: <code>away +30.5 @1.80 14:9 q2 5:00</code>, "
+    "<code>over 2.5 @1.9 1-0 70'</code>\n"
+    "Respondiendo a la tarjeta: otra cuota (<code>1.83</code>) la recalcula, y tu apuesta "
+    "(<code>40€ -12.5 @1.83 betfair</code>) cuenta en el tope de la alerta.\n\n"
+    "<b>Corregir</b>: toca ✏️ Corregir o responde a la tarjeta.\n\n"
+    "/web · /deshacer · /estadisticas · /picks · /exportar"
 )
 
 
@@ -219,17 +214,15 @@ async def _check_doubts_now(context, chat_id, user_id):
     if r.get("joined"):
         # apuestas que ya tenías guardadas esperando tipster (no lo que acabas de mandar): cuáles y con qué
         said = r.get("joined_lines") or ["#%d" % i for i in r["joined"]]
-        lines.append("🤖 Repasando las apuestas que tenías sin tipster, la IA ha visto que %s la misma que otra "
-                     "(un signo, una línea o un nombre distinto) y %s:\n%s\n"
-                     "Si alguna está mal: /web → Deshacer." % (
+        lines.append("🤖 La IA ha visto que %s la misma que otra y %s:\n%s\nSi está mal: /deshacer." % (
                          "esta era" if len(said) == 1 else "estas eran",
                          "la ha unido" if len(said) == 1 else "las ha unido",
                          "\n".join("• " + s for s in said)))
     if r["saved"] and r["asked"]:
-        lines.append("🔎 He buscado en internet nombres de equipos que no coincidían: %s %s." % (
+        lines.append("🔎 Equipos comprobados en internet: %s %s." % (
             "guardada" if len(r["saved"]) == 1 else "guardadas", ", ".join("#%d" % i for i in r["saved"])))
     if r["left"]:
-        lines.append("❓ %s en la pestaña «Dudas» de /web: no tengo claro si son los mismos equipos." % (
+        lines.append("❓ %s en «Dudas» de /web." % (
             "Te dejo 1 duda" if r["left"] == 1 else "Te dejo %d dudas" % r["left"]))
     if lines:
         text = "\n".join(lines)
@@ -297,7 +290,7 @@ def hcap_question(book, example=""):
     return {"text": ("<b>%s</b>%s\n¿Cómo es su hándicap de línea entera?\n"
                      "• <b>3 opciones</b> (hay empate): «-1» gana solo por 2 o más, como -1.5\n"
                      "• <b>Asiático</b>: si gana por 1, se devuelve\n"
-                     "<i>Te lo pregunto solo esta vez para esta casa (cámbialo con /handicap).</i>") % (
+                     "<i>Se cambia con /handicap.</i>") % (
                          esc(book), ": «%s»" % esc(example) if example else ""),
             "reply_markup": InlineKeyboardMarkup([[
                 InlineKeyboardButton("3 opciones (-1 = -1.5)", callback_data=("hc:e:" + book)[:64]),
@@ -315,8 +308,7 @@ def handicap_view(user_id):
                                            else "asiático" if rule == "asian" else "sin decir"))
         kb.append([InlineKeyboardButton("%s: 3 opciones" % book[:20], callback_data=("hc:e:" + book)[:64]),
                    InlineKeyboardButton("%s: asiático" % book[:20], callback_data=("hc:a:" + book)[:64])])
-    lines.append("\n<i>Con «3 opciones», «Real Madrid -1» se guarda como -1.5 y «Empate (-1)» como el "
-                 "europeo: juntos son el asiático -1. Cambiar a asiático no deshace lo ya corregido.</i>")
+    lines.append("\n<i>Cambiar a asiático no deshace lo ya corregido.</i>")
     return {"text": "\n".join(lines), "reply_markup": InlineKeyboardMarkup(kb)}
 
 
@@ -610,11 +602,10 @@ def batch_message(user_id, res):
             " · %d con resultado actualizado" % len(res["updated"]) if res["updated"] else "",
             new_n, "" if new_n == 1 else "n"))
         if waiting:
-            parts.append("%s que ya había leído antes sigue%s sin tipster: van abajo con las demás." % (
+            parts.append("%s de antes sigue%s sin tipster." % (
                 plural(len(waiting), "apuesta"), "" if len(waiting) == 1 else "n"))
         if res.get("unreadable"):
-            parts.append("<i>%d plegada%s sin fecha ni partido: no se pueden comprobar. Si te falta alguna, "
-                         "vuelve a sacar el historial con la extensión.</i>" % (
+            parts.append("<i>%d plegada%s sin fecha ni partido: no se pueden comprobar.</i>" % (
                              res["unreadable"], "" if res["unreadable"] == 1 else "s"))
         if res.get("older"):
             one = res["older"] == 1
@@ -631,12 +622,10 @@ def batch_message(user_id, res):
         res = dict(res, updated=[], dups=0)            # already summarised above
         blind = sum(1 for b in bets if not b.get("event"))
         if blind:
-            parts.append("⚠️ <b>%d sin partido</b>: estaban plegadas en la página. Si ya las tenías por captura, "
-                         "despliégalas (o usa la extensión) y vuelve a pegar; si no, descártalas o "
-                         "complétalas después." % blind)
+            parts.append("⚠️ <b>%d sin partido</b> (plegadas en la página): despliégalas y vuelve a pegar, o complétalas." % blind)
         unpriced = sum(1 for b in bets if not b.get("odds"))
         if unpriced:
-            parts.append("<i>%s la cuota (el historial no la muestra): tras elegir el tipster te la pido.</i>"
+            parts.append("<i>%s la cuota: te la pido al elegir el tipster.</i>"
                          % ("%d no traen" % unpriced if unpriced > 1 else "1 no trae"))
     rec = []
     if bets:
@@ -650,7 +639,7 @@ def batch_message(user_id, res):
         else:
             head = "<b>%s</b>" % ("1 apuesta nueva" if len(bets) == 1 else "%d apuestas nuevas" % len(bets))
         if len(clusters) < len(bets):
-            head += " → <b>%s en Bet-Analytix</b>\n<i>Las del mismo partido, mercado y lado se unen en una.</i>" % (
+            head += " → <b>%s en Bet-Analytix</b>" % (
                 plural(len(clusters), "apuesta"))
         sure = [(cl, s) for cl, s in rec if s["sure"]]
         if rec:
@@ -1081,11 +1070,11 @@ async def _pin_pick(context, msg, user_id, pick, text):
         picks.edit(user_id, pick["id"], rest)
     db.update_pick(user_id, pick["id"], text=edge.with_pin_row(pick.get("text"), row))
     pick = db.get_pick(user_id, pick["id"])
-    out = "📌 Pinnacle ahora: <b>%s</b>. El pick no cambia." % esc(edge.pin_said(a, spec))
+    out = "📌 Pinnacle ahora: <b>%s</b>." % esc(edge.pin_said(a, spec))
     taken = _taken_of(pick)
     note = edge_note(pick, taken) if taken else None
     out += "\n\n" + note if note else (
-        "\nCuando me digas lo que cogiste (<code>-7.5 @1.85</code>) te calculo la ventaja con esta línea.")
+        "\n¿Qué cogiste? (<code>-7.5 @1.85</code>)")
     await reply(msg, out)
 
 
@@ -1111,14 +1100,12 @@ def dups_note(dups, oh=0):
     oh = min(oh, dups)
     if oh:
         who = ("Está" if one else "Están") if oh == dups else ("%d está" % oh if oh == 1 else "%d están" % oh)
-        n = "" if oh == 1 else "n"
-        text += (" %s en OddsHub: no sale%s en la lista porque se lleva%s en OddsHub, y cuenta%s en Estadísticas "
-                 "como OddsHub. En la web, búscala%s en Apuestas." % (who, n, n, n, "" if oh == 1 else "s"))
+        text += " %s en OddsHub (en la web, en Apuestas)." % who
     return text
 
 
 def pick_message(user_id, pick, extra=()):
-    what = picks.describe(pick) or "<i>no veo el partido: lo buscaré por el texto</i>"
+    what = picks.describe(pick) or "<i>partido no reconocido</i>"
     what = esc(what) if picks.describe(pick) else what
     for p in extra:                             # more picks in the same message (a ladder)
         what += "\n   " + esc(p.get("market") or picks.describe(p)) + (
@@ -1127,7 +1114,7 @@ def pick_message(user_id, pick, extra=()):
         return {"text": "<b>Pick</b>: %s\n\n¿De qué tipster es?" % what,
                 "reply_markup": _pick_keyboard(user_id, pick["id"])}
     if not pick.get("tipster_id"):
-        return {"text": "<b>Pick</b> de %s: %s\n\n¿De qué tipster es este canal? Solo te lo pregunto una vez."
+        return {"text": "<b>Pick</b> de %s: %s\n\n¿De qué tipster es este canal?"
                         % (esc(pick.get("channel") or "?"), what),
                 "reply_markup": _pick_keyboard(user_id, pick["id"])}
     name = (db.tipster(pick["tipster_id"], user_id) or {}).get("name", "?")
@@ -1496,7 +1483,7 @@ async def _note_pick(context, msg, line):
         new = [db.tipster(t, user_id)["name"] for t in groups if t and t not in before]
     m = pick_message(user_id, db.get_pick(user_id, ids[0]), extra=[db.get_pick(user_id, i) for i in ids[1:]])
     if new:
-        m["text"] += "\n<i>Tipster nuevo: %s. Si no es él, toca «No es de %s».</i>" % (esc(new[0]), esc(new[0][:24]))
+        m["text"] += "\n<i>Tipster nuevo: %s</i>" % esc(new[0])
     await reply(msg, **m)
     await _offer_waiting(context, msg.chat_id, user_id, ids)
     return True
@@ -1507,10 +1494,8 @@ async def _note_pick(context, msg, line):
 # write replaces what was read.
 
 FIX_BET_PROMPT = (
-    "<b>✏️ Escríbela bien</b>: partido, mercado, cuota, importe y casa, p. ej. "
-    "<code>Betis - Sevilla over 2.5 @1.90 10€ b365</code>. Sustituye a lo leído.\n"
-    "Si no era tu apuesta sino un pick, escríbelo con su tipster: <code>Betis over 2.5 betinum</code>.\n"
-    "<i>Más rápido: desliza la tarjeta para responderle y escríbelo ahí.</i>")
+    "✏️ Escríbela entera: <code>Betis - Sevilla over 2.5 @1.90 10€ b365</code>\n"
+    "Si era un pick, con su tipster: <code>Betis over 2.5 betinum</code>")
 
 
 def replied_batch(msg):
@@ -1869,7 +1854,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                         caption="Copia de seguridad antes de borrar")
         service.discard_bets(user_id, old)
         await q.edit_message_text("Borradas %s subidas antes del %s/%s %s:%s. Quedan %d.\n"
-                                  "<i>Están en la Papelera de la web (Importar → Papelera) por si necesitas alguna.</i>"
+                                  "<i>Están en la Papelera de la web (Por guardar → Papelera).</i>"
                                   % (plural(len(old), "apuesta"), c[6:8], c[4:6], c[8:10], c[10:12],
                                      db.count_live(user_id)), parse_mode=ParseMode.HTML)
         return
@@ -1886,7 +1871,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                         caption="Copia de seguridad antes de borrar absolutamente todo")
         n, gone = db.wipe_all(user_id)
         undo.label("Borrado todo (%d apuestas, %d tipsters)" % (n, gone))
-        await q.edit_message_text("Borrado todo: %s y %s. Quedan %s.\n<i>¿Te has equivocado? /deshacer</i>" % (
+        await q.edit_message_text("Borrado todo: %s y %s. Quedan %s.\n<i>/deshacer</i>" % (
             plural(n, "apuesta"), plural(gone, "tipster"), ", ".join(db.BUILT_IN_TIPSTERS)), parse_mode=ParseMode.HTML)
         return
     if op == "wipe":
@@ -1897,8 +1882,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                         caption="Copia de seguridad antes de borrar todo")
         n = db.wipe(user_id)
         undo.label("Borradas todas las apuestas (%d)" % n)
-        await q.edit_message_text("Borradas %s. Empiezas de cero (tipsters y filtros siguen ahí).\n"
-                                  "<i>¿Te has equivocado? /deshacer</i>" % plural(n, "apuesta"), parse_mode=ParseMode.HTML)
+        await q.edit_message_text("Borradas %s. Tipsters, filtros y picks siguen ahí.\n"
+                                  "<i>/deshacer</i>" % plural(n, "apuesta"), parse_mode=ParseMode.HTML)
         return
     if op == "bt":                       # whole batch -> tipster
         batch_id, tid = int(parts[1]), int(parts[2])
@@ -1998,7 +1983,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(
             ("<b>%s</b>: hándicap de 3 opciones. «-1» = -1.5%s." % (
                 esc(book), " · %s corregida%s" % (plural(n, "apuesta"), "" if n == 1 else "s") if n else "")
-             if rule == "euro" else "<b>%s</b>: hándicap asiático. No cambia nada." % esc(book)),
+             if rule == "euro" else "<b>%s</b>: hándicap asiático." % esc(book)),
             parse_mode=ParseMode.HTML)
     elif op == "bs":                     # the bets a pick explains -> that pick's tipster
         await _save_recognised(context, q, user_id, int(parts[1]))
@@ -2016,12 +2001,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif op == "pe":                     # edit: what you actually took
         context.user_data["await"] = ("pick_edit", int(parts[1]))
         await q.message.reply_text(
-            "<b>✏️ Escribe el pick bien</b>: partido, mercado y cuota (y el tipster si no es ese), p. ej. "
-            "<code>Asia Lions - Tokyo -2.5 @1.90 sus tg</code>. Lo que escribas sustituye a lo leído.\n"
-            "Si solo cambia lo que cogiste, basta la línea y la cuota: <code>Over 229.5 @ 1.85</code>.\n"
-            "Si lo que se ha movido es Pinnacle (alertas de BetAlert): <code>pin -10.5 1.95</code>.\n"
-            "Si no era un pick sino tu apuesta, escríbela con el importe: <code>… 10€ b365</code>.\n"
-            "<i>Más rápido: desliza la tarjeta para responderle y escríbelo ahí.</i>", parse_mode=ParseMode.HTML)
+            "✏️ Escríbelo entero: <code>Asia Lions - Tokyo -2.5 @1.90 sus tg</code>\n"
+            "• Solo la línea y la cuota: <code>Over 229.5 @ 1.85</code>\n"
+            "• Se ha movido Pinnacle: <code>pin -10.5 1.95</code>\n"
+            "• Era tu apuesta: añade importe y casa, <code>10€ b365</code>", parse_mode=ParseMode.HTML)
     elif op == "bfx":                    # ✏️ the bet read (alone in its read) written again
         context.user_data["await"] = ("bet_fix", int(parts[1]), None)
         await q.message.reply_text(FIX_BET_PROMPT, parse_mode=ParseMode.HTML)
@@ -2164,9 +2147,8 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE):
     unpriced = service.missing_odds(user_id)
     note = ""
     if unpriced:
-        note = ("\n\n⚠️ <b>%s sin cuota</b> no se exporta%s (el historial no la trae): %s.\n"
-                "Añádela con <code>/editar %d cuota 1.85</code>, desde /apuestas o en /web; "
-                "o manda su captura y se completa sola." % (
+        note = ("\n\n⚠️ <b>%s sin cuota</b> no se exporta%s: %s.\n"
+                "Añádela con <code>/editar %d cuota 1.85</code>, en /web o mandando su captura." % (
                     plural(len(unpriced), "apuesta"), "" if len(unpriced) == 1 else "n",
                     ", ".join("#%d" % b["id"] for b in unpriced[:20]) + ("…" if len(unpriced) > 20 else ""),
                     unpriced[0]["id"]))
@@ -2360,12 +2342,10 @@ async def cmd_extension(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply(update.message, "Necesita el dominio público de Railway (Settings → Networking → Generate Domain).")
         return
     await reply(update.message,
-                "Pega esto en la extensión (⚙️ Configuración → <b>Bot</b>). Solo sirve para mandarte alertas, "
-                "vale un año y no lo compartas:\n\n<code>%s</code>%s" % (
+                "Pega esto en la extensión (⚙️ Configuración → <b>Bot</b>). Vale un año; no lo compartas:\n\n<code>%s</code>%s" % (
                     esc(web.ext_code(update.message.from_user.id)),
-                    "\n\nLas alertas te llegan por el bot de alertas: ábrelo y pulsa Iniciar una vez." if ALERTS_BOT_TOKEN else
-                    "\n\nLlegan por este bot. Para que vayan a otro, crea uno con @BotFather y pon su token en Railway "
-                    "como <code>ALERTS_BOT_TOKEN</code>."))
+                    "\n\nAbre el bot de alertas y pulsa Iniciar una vez." if ALERTS_BOT_TOKEN else
+                    ""))
 
 
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2462,12 +2442,11 @@ async def cmd_wipe(update: Update, context: ContextTypes.DEFAULT_TYPE):
     kb.append([InlineKeyboardButton("Cancelar", callback_data="wipe:no")])
     await reply(update.message,
                 "⚠️ <b>Borrar apuestas</b> (%s en total, pendientes de guardar incluidas).\n"
-                "• <b>Las antiguas</b>: se quedan las que acabas de subir; las borradas van a la Papelera de la web "
-                "y se pueden recuperar.\n"
-                "• <b>Todas las apuestas</b>: empiezas de cero; tipsters, filtros y picks se quedan.\n"
+                "• <b>Las antiguas</b>: se quedan las que acabas de subir; las otras van a la Papelera de la web.\n"
+                "• <b>Todas las apuestas</b>: tipsters, filtros y picks se quedan.\n"
                 "• <b>Absolutamente todo</b>: apuestas, picks, lo recordado de OddsHub, la Papelera y todos los "
                 "tipsters menos %s.\n"
-                "Nada de esto se puede deshacer: antes de borrar te mando una copia de la base de datos.\n"
+                "Se deshace con /deshacer, y antes te mando una copia.\n"
                 "<i>Otra hora: <code>/borrartodo antes 02/12 22:30</code></i>" % (
                     plural(n, "apuesta"), ", ".join(db.BUILT_IN_TIPSTERS)),
                 reply_markup=InlineKeyboardMarkup(kb))

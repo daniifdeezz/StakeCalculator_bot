@@ -141,7 +141,7 @@
     <div class="wrap"><table id="books"></table></div>
     <div class="gone" id="gone"></div>
     <details class="help"><summary>Cómo funciona</summary>
-      "Efectivo" es lo que la casa te muestra como disponible y "En apuestas" lo que tienes apostado pendiente allí, de todas tus estrategias: la banca real es la suma. Nada se lee solo: "Leer" en una fila abre las apuestas abiertas de esa casa y "Leer todas" abre las de todas las activas; en cada una la extensión guarda el efectivo y lo que hay en juego en cuanto la página termina de cargar (en Betfair y Retabet desliza hasta el final para sumar todas). También puedes pulsar "Leer" en el cuadro de abajo a la izquierda de esas páginas, o escribir los valores a mano. "Aguanta" son los días que te dura el efectivo a tu ritmo de las últimas 2 semanas. Desactiva las casas limitadas (la propuesta no les envía dinero) y elimina con × las que ya no uses: dejan de salir aquí, en la gráfica y en la propuesta, y se pueden recuperar.
+      <b>Leer</b> abre las apuestas abiertas de la casa y guarda el efectivo y lo que hay en juego; también puedes escribirlos a mano. <b>Aguanta</b>: días que dura el efectivo a tu ritmo de las últimas 2 semanas. A las casas desactivadas no se les propone dinero; las eliminadas con × se pueden recuperar.
     </details>
   </section>
 
@@ -167,7 +167,7 @@
     <h3 class="sub2">Valor frente al cierre</h3>
     <div id="clv"></div>
     <details class="help"><summary>Qué es cada columna</summary>
-      Mismo periodo y unidad que la gráfica, solo apuestas resueltas con cuota de cierre ("Closing Fair" del CSV). <b>CLV</b>: cuánto mejor fue tu cuota que la de cierre sin margen, por unidad apostada (verde desde el 3 %, naranja entre 0 y 3 %, rojo si es negativo). Es la mejor señal de si en esa casa encuentras valor de verdad, porque no depende de la suerte. <b>Esperado</b>: lo que deberías llevar ganado según el cierre. <b>Real</b>: lo que llevas. <b>Suerte</b>: la diferencia; con pocas apuestas es normal que sea grande en uno u otro sentido.
+      Solo resueltas con cuota de cierre. <b>CLV</b>: cuánto mejor fue tu cuota que la de cierre sin margen (verde desde el 3 %). <b>Esperado</b>: lo que deberías llevar ganado según el cierre. <b>Suerte</b>: real menos esperado.
     </details>
   </section>
 
@@ -188,7 +188,7 @@
     </div>
     <div id="yTable"></div>
     <details class="help"><summary>Cómo leerlo</summary>
-      <b>Yield</b>: lo que ganas por cada unidad (o euro) que apuestas. +5 % es 0,05u de beneficio por cada 1u apostada; las apuestas nulas cuentan como apostadas. <b>Esperado (CLV)</b>: el yield que te tocaría según la cuota de cierre justa de Pinnacle, sin suerte; es la mejor señal de si lo haces bien. Si el real va por encima del esperado has tenido buena suerte, y si va por debajo, mala; con cientos de apuestas los dos se acercan. <b>Últimas 100</b>: cómo vas últimamente (con menos apuestas la línea es casi todo ruido). La línea empieza a las 15 apuestas porque antes no dice nada. En € cada apuesta cuenta con el valor de la unidad de su fecha. Las filas en gris tienen menos de 10 apuestas: ahí manda la suerte. Deporte y Mercado salen al volver a importar el CSV de OddsHub (las importaciones antiguas no los guardaban).
+      <b>Esperado (CLV)</b>: el yield que te tocaría según el cierre de Pinnacle, sin suerte. La línea empieza a las 15 apuestas. En gris, filas con menos de 10. Deporte y Mercado necesitan volver a importar el CSV si es antiguo.
     </details>
   </section>
 
@@ -220,14 +220,14 @@
     <div id="baMonths" style="margin-top:12px"></div>
     <p id="baInfo" style="margin:8px 0 0"></p>
     <details class="help"><summary>Cómo sale</summary>
-      Mismo formato que el bot: plantilla de importación de Bet-Analytix (separado por ";", 20 columnas). Apuesta "Simple", deporte con el nombre de Bet-Analytix (Football si no se conoce), selección legible ("Over 2.5 (Stoke City vs Millwall FC)", "Stoke City -1.5"), cuota, stake, estado (W ganada, L perdida, R devuelta, HW/HL medio ganada/perdida, P si incluyes pendientes), cuota de cierre justa (Pinnacle sin margen, la misma que usa OddsHub para el CLV) y probabilidad justa de OddsHub. Ojo: Bet-Analytix calcula el EV como prob × cuota − (1 − prob), que lo infla mucho (sale ~63 % del stake en vez del ~10 % real); el CLV y el beneficio sí cuadran. La casa y la liga van en el comentario, con el EV y la hora del partido; las columnas Bookmaker, Competition, Tipster y BetType quedan vacías porque Bet-Analytix rechaza la fila si el nombre no existe ya en tu cuenta. Fecha: "cuando la hiciste" es la de la apuesta; "la del partido" pone la fecha y hora de inicio del partido, que es como cuenta los días la tabla "Per day" de OddsHub (comprobado con noviembre: los 21 días coinciden en apuestas y beneficio), para que días y meses cuadren con ella. Los meses de los botones siguen la fecha elegida. Las pendientes no cuentan como exportadas: cuando se resuelvan saldrán en la siguiente conversión (en Bet-Analytix borra antes la pendiente, o no las incluyas).
+      La casa, la liga, el EV y la hora del partido van en el comentario: Bet-Analytix rechaza la fila si la casa, la competición o el tipster no existen ya en tu cuenta. El EV que calcula Bet-Analytix sale muy inflado; el CLV y el beneficio sí cuadran. Las pendientes no cuentan como exportadas: vuelven a salir al resolverse, así que borra antes la pendiente en Bet-Analytix.
     </details>
   </section>
 
   <section>
     <details class="fold" id="unitsFold">
       <summary><div class="sh" style="margin:0"><h2>Valor de la unidad por fechas</h2></div></summary>
-      <p class="muted" style="margin:0 0 10px">OddsHub solo guarda unidades: aquí queda cuánto valía la unidad en cada momento, para pasar cada apuesta a euros con el valor de su fecha. Los cambios de "1 unit is worth" en OddsHub se apuntan solos.</p>
+      <p class="muted" style="margin:0 0 10px">Los cambios que haces en OddsHub se apuntan solos.</p>
       <div id="units"></div>
       <div class="row" style="margin-top:12px">
         <span class="muted">Desde</span><input type="datetime-local" id="tlFrom">
@@ -236,7 +236,7 @@
       </div>
       <div class="row" style="margin-top:12px">
         <button type="button" id="tlCopy">📋 Copiar para BetTracker</button>
-        <span class="muted" id="tlCopyInfo">Pégalo en el bot de BetTracker: sus gráficas de OddsHub pasan cada apuesta a euros con esta misma tabla, como el CSV para Bet-Analytix.</span>
+        <span class="muted" id="tlCopyInfo"></span>
       </div>
     </details>
   </section>

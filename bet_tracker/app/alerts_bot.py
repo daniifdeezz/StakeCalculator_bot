@@ -38,11 +38,10 @@ async def _gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     raise ApplicationHandlerStop
 
 
-START = ("📡 Aquí te mando las alertas que sigas desde la extensión («Buscar en OddsHub» → «Mandar al bot y seguir»): "
-         "dónde meterla, su EV y el stake, y voy editando el mensaje según se mueven las cuotas.\n\n"
-         "¿Una alerta que no ha leído la extensión? Reenvíamela (o pégala) y la busco en OddsHub igual.\n\n"
-         "Responde a una alerta con lo que has metido (<code>40€ -12.5 @1.83 betfair</code>, una apuesta por línea) "
-         "y cuenta en su tope. Las apuestas se siguen guardando en el tracker como siempre.")
+START = ("📡 Aquí llegan las alertas, y se van actualizando con las cuotas.\n\n"
+         "• <b>Buscar una</b>: reenvíamela o pégala.\n"
+         "• <b>Apuntar lo que has metido</b>: responde a la alerta, una apuesta por línea: "
+         "<code>40€ -12.5 @1.83 betfair</code>")
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -82,15 +81,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         title = _origin_title(msg)
         follow = live_alerts.followed(uid, title, text)
         live_alerts.enqueue(uid, (title + "\n" if title and title not in text else "") + text, follow)
-        when = "en cuanto la recoja la extensión (Chrome abierto con OddsHub; con «📡 Alertas» abierta va al momento)"
-        await msg.reply_text("🔎 Recibida. La busco en OddsHub " + when + (
-            " y te mando aquí el mensaje de siempre, en directo." if follow else
-            " y te digo en qué casas está y a qué cuota (una vez: en directo solo sigo los canales de BetAlert)."))
+        await msg.reply_text("🔎 Recibida: la busco en OddsHub (con Chrome y OddsHub abiertos). " + (
+            "Te la mando aquí en directo." if follow else "Te digo en qué casas está y a qué cuota."))
         return
     if not pid:
-        await msg.reply_text("Reenvíame una alerta (o pégala) y la busco en OddsHub. Para apuntar lo que has metido, "
-                             "responde a una alerta (mantén pulsado el mensaje → Responder): "
-                             "<code>40€ -12.5 @1.83 betfair</code>.", parse_mode=ParseMode.HTML)
+        await msg.reply_text("Reenvíame una alerta para buscarla en OddsHub, o responde a una con lo que has metido: "
+                             "<code>40€ -12.5 @1.83 betfair</code>", parse_mode=ParseMode.HTML)
         return
     got = staking.note_bet(uid, pid, msg.text or "")
     if not got:
@@ -98,8 +94,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                              parse_mode=ParseMode.HTML)
         return
     total = sum(b["stake"] for b in staking.placed(uid, pid))
-    await msg.reply_text("✅ Apuntado: %s. Llevas <b>%s €</b> en esta alerta; el stake del mensaje lo descuenta "
-                         "en la próxima actualización." % (
+    await msg.reply_text("✅ Apuntado: %s. Llevas <b>%s €</b> en esta alerta." % (
                              ", ".join(html.escape(staking._bet(b)) for b in got), staking._n(round(total, 2))),
                          parse_mode=ParseMode.HTML)
 

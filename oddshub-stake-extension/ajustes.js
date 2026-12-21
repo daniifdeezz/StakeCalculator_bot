@@ -18,7 +18,7 @@ function toast(text, err) {
   toastTimer = setTimeout(() => (t.className = ''), 1400);
 }
 
-$('ver').textContent = 'OddsHub Stake Cap ' + chrome.runtime.getManifest().version + ' · los cambios se guardan solos';
+$('ver').textContent = 'OddsHub Stake Cap ' + chrome.runtime.getManifest().version;
 $('openCasas').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('casas.html') }));
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
@@ -106,7 +106,7 @@ for (const k of ['baUnit', 'baDate']) {
 }
 function showDone(done) {
   const n = (done || []).length;
-  $('baDoneInfo').textContent = n ? `${n} marcadas: «Solo las no exportadas» las salta.` : 'Ninguna marcada.';
+  $('baDoneInfo').textContent = n ? `${n} marcadas.` : 'Ninguna marcada.';
   $('baForget').disabled = !n;
 }
 $('baForget').addEventListener('click', () => {

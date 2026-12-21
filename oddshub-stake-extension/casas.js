@@ -510,7 +510,7 @@ function renderDeposit(books) {
   const d = depositSplit(books, depositAmt);
   if (d.error) { box.innerHTML = '<p class="empty">' + d.error + '</p>'; return books; }
   box.innerHTML = '<ul class="moves">' + d.parts.map((x) => '<li>Ingresa <b>' + fmtM(x.amt) + '</b> en <b>' + esc(x.name) + '</b></li>').join('') + '</ul>' +
-    '<p class="muted" style="margin:6px 0 0">Va a las casas que más por debajo están de su objetivo. ' +
+    '<p class="muted" style="margin:6px 0 0">' +
     '<button type="button" id="depDone" title="Suma estas cantidades al efectivo de cada casa">Ya lo he ingresado</button></p>';
   $('depDone').addEventListener('click', () => applyDeposit(d.parts));
   // The proposal below, as if the money were already in.
@@ -530,8 +530,8 @@ function renderPlan(books) {
   const kpi = (v, l) => '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + l + '</div></div>';
   const ib = p.total - p.cash;
   let html = '<div class="kpis">' +
-    kpi(fmtM(p.cash), 'Efectivo total (lo que se puede mover)') +
-    (ib > 0.005 ? kpi(fmtM(ib), 'En apuestas (vuelve a su casa al resolverse)') : '') +
+    kpi(fmtM(p.cash), 'Efectivo total') +
+    (ib > 0.005 ? kpi(fmtM(ib), 'En apuestas') : '') +
     kpi(fmtM(p.total), 'Total en casas') +
     (uv > 0 ? kpi(fmtM(p.buffer), 'Colchón mínimo por casa activa') : '') + '</div>';
   const explain = '<p class="muted" style="margin:0">Reparto del total en casas (efectivo + en apuestas) según ' + p.basis + ', con un colchón de ' +
@@ -903,10 +903,10 @@ function drawYield() { if (yData) drawChart($('yChart'), yData, yHidden); }
 
 // What the numbers say, in one line. Few bets: luck weighs more than anything.
 function yVerdict(n, y, ey) {
-  if (n < 50) return '<span class="muted">Con ' + n + ' apuestas el yield depende sobre todo de la suerte: fíjate más en el esperado (CLV).</span>';
+  if (n < 50) return '<span class="muted">Con ' + n + ' apuestas manda la suerte: mira el esperado (CLV).</span>';
   if (ey == null) return '';
   if (ey > 0.01 && y > 0) return '<span class="pos">Va bien:</span> ganas y el cierre dice que tus cuotas tienen valor.';
-  if (ey > 0.01) return '<span class="warn">Mala racha:</span> el cierre dice que tus cuotas tienen valor (' + pctTxt(ey * 100) + '), pero el resultado aún no acompaña. Con valor real, a la larga se acerca.';
+  if (ey > 0.01) return '<span class="warn">Mala racha:</span> el cierre dice que tus cuotas tienen valor (' + pctTxt(ey * 100) + ').';
   if (y > 0) return '<span class="warn">Ojo:</span> vas ganando, pero el cierre no ve valor en tus cuotas: puede ser suerte.';
   return '<span class="neg">No va bien:</span> pierdes y el cierre tampoco ve valor en tus cuotas.';
 }
@@ -1028,17 +1028,17 @@ function renderStake(books) {
     }
     html += '<p class="verdict ' + cls + '">' + verdict + '</p><p style="margin:0">' + why + '</p>';
     html += '<div class="kpis" style="margin-top:12px">' +
-      kpiBox(fmtM(bank), 'Banca real (efectivo + en apuestas)') + kpiBox(fmtM(uv), 'Unidad actual') +
+      kpiBox(fmtM(bank), 'Banca real') + kpiBox(fmtM(uv), 'Unidad actual') +
       kpiBox(fmtM(rec), '1 % de la banca') + kpiBox(fmtM(rec * plan.maxUnits), 'Máximo por apuesta con ' + fmtM(rec) + '/u') + '</div>';
     html += '<p class="muted">' + (ib.entered
-      ? 'Banca = efectivo + lo que tienes en apuestas en cada casa (todas tus estrategias).'
-      : '⚠ No has puesto "En apuestas": se usa solo lo pendiente de OddsHub. Si tienes otras apuestas abiertas (drops, etc.), rellénalo para que la banca sea la real.') +
+      ? ''
+      : '⚠ Falta «En apuestas»: solo cuento lo pendiente de OddsHub.') +
       (() => {
         const ts = withBal.map((b) => b.balanceTs).filter(Boolean);
         return ts.length ? ' El efectivo más antiguo es de ' + ago(Math.min(...ts)) + '.' : '';
       })() + '</p>';
     if (cls === 'up' || cls === 'down') {
-      html += '<p class="muted">Cámbialo en OddsHub → Staking plan → "1 unit is worth". La extensión lo recoge sola.</p>';
+      html += '<p class="muted">Cámbialo en OddsHub → Staking plan → "1 unit is worth".</p>';
     }
   }
   if (luck) {
@@ -1047,12 +1047,12 @@ function renderStake(books) {
       (luck.actual >= 0 ? '+' : '') + fmtU(luck.actual) + '</b>; según el cierre lo esperado era <b>' +
       (luck.expected >= 0 ? '+' : '') + fmtU(luck.expected) + '</b> (valor frente al cierre ' + (luck.clv * 100).toFixed(1) + ' %). ' +
       (Math.abs(luck.z) < 1 ? 'Vas en línea con lo esperado.'
-        : over > 0 ? 'Vas ' + fmtU(over) + ' por encima: eso es varianza a favor (' + luck.z.toFixed(1) + ' desviaciones) y tenderá a corregirse. No es motivo para subir; la banca sí lo es.'
-          : 'Vas ' + fmtU(-over) + ' por debajo: mala racha (' + luck.z.toFixed(1) + ' desviaciones). Si el valor frente al cierre sigue alto, la ventaja sigue ahí.') + '</div>';
+        : over > 0 ? 'Vas ' + fmtU(over) + ' por encima (' + luck.z.toFixed(1) + ' desviaciones): suerte a favor.'
+          : 'Vas ' + fmtU(-over) + ' por debajo (' + luck.z.toFixed(1) + ' desviaciones): mala racha.') + '</div>';
   } else {
     html += '<p class="muted" style="margin-top:10px">Importa el CSV de OddsHub para comparar tus resultados con lo que predice el cierre.</p>';
   }
-  html += '<details class="help"><summary>Reglas</summary><ul class="rules"><li>El stake sigue a la banca, no a la racha: subir porque vas ganando es la forma típica de devolverlo todo.</li>' +
+  html += '<details class="help"><summary>Reglas</summary><ul class="rules"><li>El stake sigue a la banca, no a la racha.</li>' +
     '<li>Sube solo cuando la banca esté un ' + Math.round((RISE_AT - 1) * 100) + ' % por encima, y como mucho una vez por semana.</li>' +
     '<li>Baja en cuanto caiga un ' + Math.round((1 - DROP_AT) * 100) + ' %, sin esperar.</li>' +
     '<li>Si sacas dinero de las casas, la banca baja: actualiza los saldos.</li></ul></details>';

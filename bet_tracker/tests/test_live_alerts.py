@@ -123,7 +123,7 @@ def test_separate_alerts_bot(fresh_db):
     # not an answer to an alert: how to do it
     msg.reply_to_message = None
     asyncio.run(alerts_bot.on_text(NS(message=msg), None))
-    assert "responde a una alerta" in answers[-1]
+    assert "responde a una con lo que has metido" in answers[-1]
     # the alerts bot never started: the extension is told
     class Shut(Bot):
         async def send_message(self, chat_id, text, **kw):
