@@ -1,6 +1,7 @@
 """Entry point: FastAPI serves /health and the Telegram webhook, and runs the
 bot in the same process. Without a public URL (local runs) the bot polls."""
 
+import asyncio
 import logging
 import secrets
 from contextlib import asynccontextmanager
@@ -10,7 +11,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from telegram import Update
 
 from . import db, repairs, web
-from .bot import build_application, publish_commands, tell_cut_readings
+from .bot import backups, build_application, publish_commands, tell_cut_readings
 from .config import ALERTS_BOT_TOKEN, BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -56,9 +57,11 @@ async def lifespan(app: FastAPI):
             await alerts.updater.start_polling(allowed_updates=Update.ALL_TYPES)
         app.state.alerts = alerts
         log.info("alerts bot on")
+    copies = asyncio.create_task(backups(tg))
     try:
         yield
     finally:
+        copies.cancel()
         if alerts:
             if alerts.updater and alerts.updater.running:
                 await alerts.updater.stop()

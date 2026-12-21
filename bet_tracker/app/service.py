@@ -267,6 +267,29 @@ def keep_unread(user_id, text):
     return ids
 
 
+# A card of a casa's history the AI could not read (reading.py): kept with its
+# text and reference, and read again the next time its history is.
+UNREAD = "no he podido leer esta apuesta: complétala, o se vuelve a intentar al leer la casa"
+
+
+def keep_unread_card(user_id, book, ref, text):
+    """The card as a draft in «Por guardar» (one per reference). -> its id"""
+    now = now_local()
+    words = " · ".join(l.strip() for l in (text or "").splitlines() if l.strip())[:300]
+    b = clean_extracted({"market_raw": words, "selection": words, "ticket_id": ref, "doubts": UNREAD,
+                         "placed_at": printed_placed(text).get(ref) if ref else None}, now=now)
+    b["bookmaker"] = book
+    old = db.find_existing(user_id, b) if ref else None
+    if old:
+        return old["id"]
+    return db.insert_bet(user_id, db.new_batch(user_id, "web"), b)
+
+
+def is_unread(b):
+    """Still as keep_unread_card left it (you have not completed it)."""
+    return b.get("state") == "draft" and b.get("doubts") == UNREAD and b.get("selection") == b.get("market_raw")
+
+
 MONTHS_ES = {m: i for i, m in enumerate(("enero febrero marzo abril mayo junio julio agosto septiembre octubre "
                                            "noviembre diciembre").split(), 1)}
 MONTHS_ES["setiembre"] = 9
@@ -397,6 +420,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     waiting, known = [], {}                            # drafts read again; tipsters of the bets already saved
     seen_tickets = []                                  # references already handled in this upload
     oh_dups = 0                                        # of the dups, OddsHub's (kept there, not listed here)
+    fates = [("dup", None)] * len(cleaned)             # what became of each one: (new | updated | dup | outside, bet id)
     for i in order:
         b = cleaned[i]
         # A reference is unique: the same one twice in one upload is the same
@@ -421,12 +445,19 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             twin = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched)
             if twin:                                   # an OddsHub bet (its export counts in units)
                 matched.add(twin["id"])
+                fates[i] = ("outside", twin["id"])
                 known[twin["tipster_id"]] = known.get(twin["tipster_id"], 0) + 1
                 dups += 1
                 oh_dups += 1
                 continue
         if old:
             matched.add(old["id"])
+            fates[i] = ("dup", old["id"])
+            if is_unread(old) and b.get("doubts") != UNREAD:   # now it is read: the bet instead of its text
+                db.update_bet(user_id, old["id"], **{f: b.get(f) for f in db.BET_FIELDS
+                                                     if f not in ("status", "payout", "closing_odds", "clv")})
+                old = db.get_bet(user_id, old["id"])
+                fates[i] = ("updated", old["id"])
             fill_gaps(user_id, old, b)
             # the same ticket copied again saying its casa (the extension, the note): that casa
             # (Speedybet's history reads like Paf's: its bets were saved as Paf's)
@@ -442,6 +473,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             if b["status"] != "pending" and b["status"] != old["status"] and not keep:
                 db.settle(user_id, old["id"], b["status"], b["payout"])
                 updated.append((old["id"], old["status"], b["status"]))
+                fates[i] = ("updated", old["id"])
             else:
                 dups += 1
                 oh_dups += old["state"] == db.OUTSIDE
@@ -454,8 +486,10 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             continue
         bid = db.insert_bet(user_id, batch_id, b)
         inserted_from[bid] = srcs[i]
+        fates[i] = ("new", bid)
         if not b.get("is_parlay") and db.find_split_sibling(user_id, db.get_bet(user_id, bid)):
             claim_oddshub(user_id, bid, None)          # the same pick at another casa (or topped up): OddsHub's
+            fates[i] = ("dup", bid)
             dups += 1
             oh_dups += 1
             continue
@@ -467,7 +501,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     names = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
-            "dups": dups, "oh_dups": oh_dups, "failed": failed,
+            "dups": dups, "oh_dups": oh_dups, "failed": failed, "fates": fates,
             "history": bool(text and text.strip()) and not images and source != TYPED,
             "since": since, "older": older, "unreadable": unreadable, "waiting": sorted(waiting),
             "ask_hcap": ask_hcap,

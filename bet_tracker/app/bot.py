@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import time
 import unicodedata
+import zipfile
 import difflib
 from datetime import datetime, timedelta
 
@@ -22,7 +23,7 @@ from telegram.ext import (
 
 from . import browse, db, edge, picks, service, staking, stats_view, undo, web
 from .betlogic import BOOK_IN_TEXT, BOOK_ALIASES, STATUS_ES, dedup_key, parse_date, split_reasons
-from .config import ALERTS_BOT_TOKEN, ALLOWED_USERS, LOCAL_TZ, PUBLIC_URL, now_local
+from .config import ALERTS_BOT_TOKEN, ALLOWED_USERS, BACKUP_HOUR, LOCAL_TZ, PUBLIC_URL, now_local
 from .db import DB_PATH
 from .equivalence import fit_label
 from .extract import BET_START, ExtractError, chunk_text, extract_picks
@@ -2369,6 +2370,54 @@ async def cmd_extension(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_document(document=_backup_doc(), caption="Copia de seguridad")
+
+
+BACKUP_DAY = "backup_day"            # settings of user 0: the day of the last daily copy
+BACKUP_MAX = 45 * 1024 * 1024        # Telegram takes files up to 50 MB: over this, zipped
+
+
+async def daily_backup(tg, now=None):
+    """A copy of the database to each user's chat, once a day from BACKUP_HOUR
+    on (kept in the database, so a restart neither repeats nor skips it).
+    Returns whether today's was sent now."""
+    now = now or now_local()
+    today = now.strftime("%Y-%m-%d")
+    if BACKUP_HOUR < 0 or now.hour < BACKUP_HOUR or db.setting(0, BACKUP_DAY) == today:
+        return False
+    sent = 0
+    for user_id in sorted(ALLOWED_USERS):
+        if not db.count_live(user_id):
+            continue
+        doc = await asyncio.to_thread(_backup_doc)
+        if doc.getbuffer().nbytes > BACKUP_MAX:
+            doc = await asyncio.to_thread(_zipped, doc)
+        try:
+            await tg.bot.send_document(user_id, document=doc, disable_notification=True,
+                                       caption="🗄 Copia de seguridad diaria")
+            sent += 1
+        except Exception:
+            log.exception("daily backup not sent")
+            return False                               # tried again in a while
+    db.set_setting(0, BACKUP_DAY, today)
+    return bool(sent)
+
+
+def _zipped(doc):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(doc.name, doc.getvalue())
+    out.seek(0)
+    out.name = doc.name + ".zip"
+    return out
+
+
+async def backups(tg, every=1800):
+    while True:
+        try:
+            await daily_backup(tg)
+        except Exception:
+            log.exception("daily backup failed")
+        await asyncio.sleep(every)
 
 
 def wipe_options(user_id, now=None):

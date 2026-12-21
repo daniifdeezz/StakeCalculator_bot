@@ -40,3 +40,11 @@ def now_local():
 
 def now_str():
     return now_local().strftime("%Y-%m-%d %H:%M")
+
+
+# The daily copy of the database goes to your chat from this hour on (0-23);
+# -1 turns it off.
+try:
+    BACKUP_HOUR = int(os.environ.get("BACKUP_HOUR", "5"))
+except ValueError:
+    BACKUP_HOUR = 5

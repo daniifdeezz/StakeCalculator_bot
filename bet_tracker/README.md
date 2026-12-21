@@ -30,6 +30,7 @@ El diseño completo y las fases están en [PLAN.md](PLAN.md).
      | `DATA_DIR` | `/data` |
      | `OPENROUTER_MODEL` | opcional; por defecto `anthropic/claude-sonnet-5.5` |
      | `BOT_TIMEZONE` | opcional; por defecto `Europe/Madrid` |
+     | `BACKUP_HOUR` | opcional; hora de la copia diaria por Telegram, por defecto `5` (`-1` la quita) |
      | `WEB_SECRET` | opcional; clave de las sesiones web (por defecto se deriva de `BOT_TOKEN`) |
 
 5. Railway arranca `uvicorn app.main:app` (ver `railway.json`) y comprueba
@@ -336,67 +337,41 @@ BOT_TOKEN=... OPENROUTER_API_KEY=... ALLOWED_USERS=... uvicorn app.main:app --po
 
 Sin `PUBLIC_URL`/`RAILWAY_PUBLIC_DOMAIN` el bot usa polling en vez de webhook.
 
-## Extensión para Brave/Chrome: copiar el historial completo
+## Subir las apuestas desde las casas (extensión)
 
-En la web de Betfair (y otras casas) cada apuesta hay que desplegarla a mano
-con «Mostrar información de selección». La extensión de `extension/` lo hace
-por ti: carga todas las apuestas («Mostrar más» / scroll), las despliega una a
-una y copia todo el texto (o lo descarga como `.txt`).
+La extensión del repo es [`oddshub-stake-extension/`](../oddshub-stake-extension/)
+(la que había aquí, en `extension/`, se quitó: estaba duplicada y vieja). En
+«Mis apuestas» de una casa, su icono → **📥 Leer y guardar las nuevas**; o
+**📥 Leer apuestas de todas las casas**.
 
-**Instalar (una vez):**
-1. Descarga el repo desde GitHub (Code → Download ZIP) y descomprímelo.
-2. En Brave abre `brave://extensions`, activa **Modo de desarrollador**
-   (arriba a la derecha) y pulsa **Cargar descomprimida**.
-3. Elige la carpeta `extension`. Fíjala en la barra (icono del puzle → chincheta).
+**El tracker decide qué falta** (`app/reading.py`), no la memoria del navegador:
+- le dice a la extensión qué boletos tiene, cuáles están pendientes y hasta qué
+  fecha hay que bajar. En las casas que ordenan por fecha de apuesta (Winamax,
+  PokerStars, Paf, Retabet, Luckia) es la pendiente más antigua: una que se
+  resuelve tarde sale en su sitio, debajo de otras ya leídas. En las que
+  ordenan por fecha de resolución (Betfair), la última lectura entera. La
+  primera vez, 30 días;
+- cada apuesta llega suelta, con su referencia, y vuelve con su respuesta:
+  **nueva**, **resuelta**, **ya estaba**, **sin leer** (la IA no la entiende:
+  queda en «Por guardar» con su texto) o **no guardada** (la IA no contestó: se
+  manda otra vez). La que la IA se salta entre varias se relee sola;
+- repetir una subida no duplica nada, y cada subida se deshace desde la web.
 
-**Usar:**
-1. Entra en la web de la casa y abre **Mis apuestas**.
-2. Pulsa el icono de BetTracker, pon **Desde la nº** (1 = la más reciente,
-   arriba del todo) y **Cuántas**, y pulsa **Empezar**. Con «🔢 Numerar las
-   apuestas» ves en la página el número de cada una para elegir desde cuál.
-3. Puedes cerrar la ventanita: el progreso, **Parar** y al final **Copiar /
-   Descargar .txt** salen en un panel dentro de la página. El texto contiene
-   solo esas apuestas, desplegadas.
-4. Pégalo en el bot o en `/web`, o manda el `.txt` al bot como archivo.
+`POST /api/ext/known` `{book, days?}` y `POST /api/ext/history`
+`{book, cards: [{ref, text, open}], done?, open_seen?}`. Una casa solo queda
+apuntada como leída con `done`, que la extensión manda si la lectura fue entera.
 
-**Winamax (apuestas finalizadas, por páginas):** ahí todo está a la vista; solo
-hay que pasar páginas. Ve a la página por la que quieras empezar, abre la
-extensión, pon **Cuántas páginas** y pulsa **Pasar páginas y copiar**: copia
-cada página, pulsa «siguiente», espera a que cambie y sigue; para sola en la
-última. Si no encuentra el botón «siguiente», usa **🎯 Enseñar el botón «página
-siguiente»** y haz clic en él una vez.
-
-**Si no despliega nada** (el botón de la casa es solo una flecha o tiene otro
-texto): pulsa **🎯 Enseñar el botón de desplegar** y haz clic en el desplegable
-de UNA apuesta. Lo recuerda para esa web.
-
-Si la web no hace caso a los clics simulados (Betfair), la extensión pasa sola
-a **clics reales** mediante la depuración del navegador: Brave muestra una barra
-«BetTracker ha empezado a depurar este navegador» mientras trabaja; es normal y
-se quita al acabar.
-Recuerda qué tipo de clic funciona en cada web, así que la segunda vez empieza
-directamente. Abre las apuestas de 8 en 8 (de abajo arriba, para que al
-desplegarse no muevan las siguientes) y espera a que carguen juntas: en
-pruebas, 40 apuestas pasan de ~30 s a ~6-8 s.
-**Marca la casa**: lo que copia empieza por `BETTRACKER_CASA: Betfair` (sale de
-la web en la que estás), y el tracker pone esa casa a cada apuesta del texto.
-Las que ya tenías por captura reciben la casa cuando el historial las reconoce;
-la misma apuesta en dos casas distintas nunca se toma por repetida. Se ve en
-el bot (🏦), en la web (editable, con filtro en «Apuestas» y tabla «Por casa»
-en Estadísticas) y se corrige con `/editar 12 casa Betfair`. En el CSV de
+**Marca la casa**: el texto que se copia a mano empieza por `BETTRACKER_CASA:
+Betfair` (sale de la web en la que estás), y el tracker pone esa casa a cada
+apuesta. Las que ya tenías por captura reciben la casa cuando el historial las
+reconoce; la misma apuesta en dos casas distintas nunca se toma por repetida. Se
+ve en el bot (🏦), en la web (editable, con filtro en «Apuestas» y tabla «Por
+casa» en Estadísticas) y se corrige con `/editar 12 casa Betfair`. En el CSV de
 Bet-Analytix la columna Bookmaker sigue en blanco: BA rechaza la fila si el
 nombre no coincide exactamente con uno de tu cuenta.
 
-Cuenta una apuesta por tarjeta aunque la casa repita el botón dentro (Betfair
-lo dibuja varias veces), y una tarjeta que ya muestra su ID se da por abierta.
-Al final repasa una a una las que sigan cerradas; si alguna no se deja, el
-panel dice cuál y por qué (p. ej. «tapada por div.betslip»).
-**2.8.0** vuelve a la forma de abrir de la 2.3.1 (la que funcionaba en Betfair);
-si la casa repite una tarjeta, en el texto copiado sale una vez (y el bot
-también cuenta una sola vez cada ID). **🩺 Copiar informe** (al terminar o tras
-«Parar») copia el registro paso a paso y cómo lee la página, para arreglar un
-fallo de una vez.
+## Copia de seguridad diaria
 
-Busca los botones por su texto, no por el código de la página: si la casa
-cambia el diseño suele seguir funcionando. Nunca pulsa enlaces que lleven a
-otra página.
+Cada día, a partir de las 5:00, el bot te manda por Telegram una copia de la base
+de datos (`bettracker_….db`; en `.zip` si pesa mucho), en silencio. Es la misma que
+`/backup`. La hora se cambia con la variable `BACKUP_HOUR` (0-23; `-1` la quita).

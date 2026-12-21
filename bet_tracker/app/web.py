@@ -178,24 +178,47 @@ def _take_read_request(uid):
 
 @router.post("/api/ext/known")
 async def ext_known(request: Request):
-    """The tickets the tracker has of a casa, newest first: reading its history
-    stops at them (pending ones are taken again once they are settled)."""
+    """What the tracker has of a casa and down to which date its history has to
+    be read (reading.known). {book, days?: read again that many days}."""
     uid = _ext_user(request)
-    from . import books_fresh
-    from .betlogic import bet_book
+    from . import reading
     body = await request.json()
-    name = books_fresh.book_name(str((body or {}).get("book") or "")[:40]) if isinstance(body, dict) else None
-    if not name:
+    body = body if isinstance(body, dict) else {}
+    try:
+        days = min(400, max(0, int(body.get("days") or 0)))
+    except (TypeError, ValueError):
+        days = 0
+    out = reading.known(uid, str(body.get("book") or "")[:40], days=days or None)
+    if not out:
         raise HTTPException(400, "Falta la casa.")
-    want = name.lower()
-    out = []
-    for b in db.bets_where(uid, "COALESCE(ticket_id,'')!=''", order="id DESC"):
-        if (books_fresh.book_name(bet_book(b)) or "").lower() != want:
-            continue
-        out.append({"id": b["ticket_id"], "pending": b.get("status") == "pending"})
-        if len(out) >= 1500:
-            break
-    return {"book": name, "tickets": out}
+    return out
+
+
+MAX_CARDS = 60               # bets in one upload (the extension sends them in batches)
+
+
+async def _ext_cards(uid, body):
+    """The bets of a casa one by one, each with its reference: every one gets
+    its own answer. `done` (after the last batch): the casa was read whole."""
+    from . import books_fresh, reading
+    book = books_fresh.book_name(str(body.get("book") or "")[:40])
+    if not book:
+        raise HTTPException(400, "Falta la casa.")
+    cards = []
+    for c in body.get("cards") or []:
+        text = str(c.get("text") or "").strip() if isinstance(c, dict) else ""
+        if not text:
+            raise HTTPException(400, "Falta el texto de una apuesta.")
+        cards.append({"ref": " ".join(str(c.get("ref") or "").split())[:60] or None,
+                      "text": text[:20_000], "open": bool(c.get("open"))})
+    if len(cards) > MAX_CARDS:
+        raise HTTPException(413, "Demasiadas apuestas de una vez.")
+    out = {"results": [], "new": 0, "updated": 0, "dups": 0, "unread": 0, "failed": 0, "ask_hcap": []}
+    if cards:
+        out = await reading.ingest(uid, book, cards)
+    if body.get("done"):
+        reading.finish(uid, book, body.get("open_seen"))
+    return out
 
 
 @router.post("/api/ext/history")
@@ -207,6 +230,8 @@ async def ext_history(request: Request):
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(400, "Falta el historial.")
+    if isinstance(body.get("cards"), list):
+        return await _ext_cards(uid, body)
     book = str(body.get("book") or "")[:40]
     text = str(body.get("text") or "")
     if len(text) > 3_000_000:

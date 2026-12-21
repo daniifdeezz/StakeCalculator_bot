@@ -26,7 +26,7 @@ def test_known_tickets_of_one_casa(client, monkeypatch):
     assert c.post("/api/ext/known", json={"book": "Betfair"}).status_code == 401
     r = c.post("/api/ext/known", json={"book": "Betfair"}, headers=auth).json()
     assert r["book"] == "Betfair"
-    assert r["tickets"] == [{"id": "O/14203801/0000122", "pending": True}, {"id": "O/14203801/0000121", "pending": False}]
+    assert [{k: t[k] for k in ("id", "pending")} for t in r["tickets"]] == [{"id": "O/14203801/0000122", "pending": True}, {"id": "O/14203801/0000121", "pending": False}]
     assert c.post("/api/ext/known", json={}, headers=auth).status_code == 400
 
 

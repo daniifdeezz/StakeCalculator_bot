@@ -156,6 +156,14 @@ CREATE TABLE IF NOT EXISTS settings (            -- one value per user and key (
     value TEXT,
     PRIMARY KEY (user_id, key)
 );
+CREATE TABLE IF NOT EXISTS read_refs (           -- references read in a casa's history that no bet row keeps
+    user_id INTEGER NOT NULL,                    -- (OddsHub's bets): not read again
+    book TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    settled INTEGER NOT NULL DEFAULT 0,
+    at TEXT NOT NULL,
+    PRIMARY KEY (user_id, book, ref)
+);
 """
 
 BET_FIELDS = (
@@ -210,6 +218,19 @@ def set_setting(user_id, key, value):
         else:
             c.execute("INSERT INTO settings (user_id, key, value) VALUES (?,?,?) "
                       "ON CONFLICT (user_id, key) DO UPDATE SET value=excluded.value", (user_id, key, str(value)))
+
+
+def add_read_ref(user_id, book, ref, settled):
+    with conn() as c:
+        c.execute("INSERT INTO read_refs (user_id, book, ref, settled, at) VALUES (?,?,?,?,?) "
+                  "ON CONFLICT (user_id, book, ref) DO UPDATE SET settled=excluded.settled, at=excluded.at",
+                  (user_id, book, ref, 1 if settled else 0, now_str()))
+
+
+def read_refs(user_id, book):
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT ref, settled FROM read_refs WHERE user_id=? AND book=?",
+                                           (user_id, book)).fetchall()]
 
 
 def init():
@@ -932,6 +953,7 @@ def wipe(user_id):
         c.execute("DELETE FROM bets WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM groups WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM batches WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM read_refs WHERE user_id=?", (user_id,))
     return n
 
 
@@ -948,6 +970,7 @@ def wipe_all(user_id, keep=BUILT_IN_TIPSTERS):
         c.execute("DELETE FROM bets WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM groups WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM batches WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM read_refs WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM picks WHERE user_id=?", (user_id,))
         low = [k.lower() for k in keep]
         marks = ",".join("?" * len(low)) or "''"
