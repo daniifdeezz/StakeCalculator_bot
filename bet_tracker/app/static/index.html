@@ -501,8 +501,7 @@ td.betcell { white-space: normal; min-width: 240px; }
 .cs-form .row input, .cs-form .row select { width: auto; }
 .cs-form input.amt { width: 110px; } .cs-form input.dt { width: 150px; }
 input[type=date] { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); color: inherit; font: inherit; padding: 7px 10px; }
-.cs-note { padding: 0 16px 14px; font-size: 13px; color: var(--muted); line-height: 1.5; margin: 0; }
-.cs-note .mono { font-family: var(--mono); }
+.cs-note { padding: 10px 14px; font-size: 13px; color: var(--muted); line-height: 1.5; margin: 0; }
 #cs-moves td .del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 4px; }
 #cs-moves td .del:hover { color: var(--neg); }
 #cs-moves .kin { font-size: 12px; padding: 2px 8px; border-radius: var(--r-sm); background: var(--fill); }
@@ -525,6 +524,9 @@ input[type=date] { background: var(--surface); border: 1px solid var(--border); 
 #login { max-width: 460px; margin: 14vh auto; text-align: center; padding: 32px; }
 
 /* ── terminal details ── */
+.tc-f:empty { display: none; }
+.fresh .fx.fl { white-space: normal; }
+@media (max-width: 1240px) { #undo-btn kbd { display: none; } }
 .btn.primary .muted, .chipbtn.primary .muted { color: inherit; opacity: .75; }
 td { padding-top: 5px; padding-bottom: 5px; }
 td.num { font-size: 13px; }
@@ -574,7 +576,6 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
   .ledger.solo > div:nth-child(2) { border-top: 1px solid var(--grid); }
   .cols { grid-template-columns: 1fr; }
   .ckey { margin-left: 0; margin-right: 12px; }
-  .panel-h .kt { display: block; margin-bottom: 2px; }
   .panel table td.ycol, .panel table th.ycol { width: 64px; min-width: 64px; padding-right: 14px; }
   /* bet tables become one card per bet */
   table.cards thead { display: none; }
@@ -712,31 +713,27 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
   <section id="tab-upload" hidden>
     <h2>Subir apuestas</h2>
     <div class="card" style="margin-bottom:16px">
-      <div class="row" style="margin-bottom:4px"><b>Leer las apuestas de todas las casas</b><span class="grow"></span><button class="btn primary" id="autoread-btn">📥 Leer apuestas</button></div>
-      <p class="muted small" style="margin:0">La extensión, en tu Chrome, abre «Mis apuestas» de cada casa, lee solo las nuevas y las resueltas y las sube aquí. Para en las que ya estaban. Tarda unos segundos en empezar.</p>
+      <div class="row" style="margin-bottom:4px"><b>Leer las apuestas de todas las casas</b><span class="grow"></span><button class="btn primary" id="autoread-btn">Leer apuestas</button></div>
       <div id="autoread-msg"></div>
       <div class="autoread" id="autoread"></div>
     </div>
     <div class="card" id="fresh-card" style="margin-bottom:16px" hidden>
       <div class="row" style="margin-bottom:4px"><b>Hasta dónde has leído cada casa</b></div>
-      <p class="muted small" style="margin:0 0 10px">Cuándo copiaste por última vez el historial de cada casa, y su última apuesta (en el orden de su historial: lee desde ahí hacia delante). Las de OddsHub no cuentan. Toca «realización / finalización» si la casa las ordena de la otra forma.</p>
       <div class="fresh" id="fresh"></div>
     </div>
     <div class="card" id="oh-card" style="margin-bottom:16px">
       <div class="row" style="margin-bottom:6px"><b>CSV de OddsHub</b><span class="grow"></span><span id="oh-state" class="ohstate" hidden></span></div>
       <p class="muted small" id="oh-info" style="margin:0 0 10px"></p>
-      <label class="drop slim" id="oh-drop">
+      <label class="drop slim" id="oh-drop" title="En OddsHub: My Bets → Export CSV">
         <input type="file" id="oh-file" multiple accept=".csv,text/csv">
-        <b>Arrastra aquí el CSV de OddsHub</b> o toca para elegirlo<br>
-        <span class="muted small">En OddsHub: My Bets → Export CSV. Las que esperan tipster y estén en él se guardan como OddsHub.</span>
+        <b>Arrastra aquí el CSV de OddsHub</b> o toca para elegirlo
       </label>
       <div id="oh-msg"></div>
     </div>
     <div class="card">
       <label class="drop" id="drop">
         <input type="file" id="files" multiple accept="image/*,.txt,.csv">
-        <b>Arrastra aquí capturas</b> o toca para elegirlas<br>
-        <span class="muted small">o un .txt / .csv con el historial</span>
+        <b>Arrastra aquí capturas, .txt o .csv</b> o toca para elegirlos
       </label>
       <div class="chips" id="file-chips"></div>
       <textarea id="paste" placeholder="…o pega aquí el historial copiado de la casa" style="margin-top:12px"></textarea>
@@ -748,7 +745,6 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
     </div>
     <details class="card fold" id="rt-card" style="margin-top:16px">
       <summary>Probar lectura (no guarda nada)</summary>
-      <p class="muted small" style="margin-top:0">Pega un historial (Paf, Retabet o cualquier casa): se lee igual que al subirlo, pero no se guarda. Marca las que salgan mal, escribe qué falla y copia el informe para pasárselo a Claude.</p>
       <textarea id="rt-text" placeholder="Pega aquí el historial copiado de la casa"></textarea>
       <div class="row" style="margin-top:10px">
         <input type="text" id="rt-note" class="grow" placeholder="Nota (opcional), como al subir">
@@ -789,10 +785,9 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
       <button class="link small neg" id="draft-discard" hidden>Eliminar marcadas</button>
       <button class="link small" id="trash-btn" hidden>Papelera</button>
       <button class="link small" id="dv-save" title="Crea un filtro con el deporte y el importe elegidos">Guardar como filtro</button>
-      <button class="btn" id="tip-filters-btn">Filtros</button>
+      <button class="btn" id="tip-filters-btn" title="Vistas para encontrar las apuestas de un tipster; no asignan nada solas">Filtros</button>
     </div>
     <div class="card" id="tip-filters" hidden style="margin-bottom:14px">
-      <p class="muted small" style="margin-top:0">Cada filtro es una vista para encontrar las apuestas que pueden ser de un tipster. Nunca asignan nada solos: una apuesta de 15 € de baloncesto saldrá en la vista del de 15 € y en la del de baloncesto, y tú eliges. Un tipster puede tener varios filtros. Se guarda al cambiar cada campo.</p>
       <div class="tablewrap"><table class="cards"></table></div>
       <div class="row" style="margin-top:12px"><button class="btn" id="tf-new">Nuevo filtro</button></div>
     </div>
@@ -801,7 +796,6 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
         <b>Papelera</b>
         <span class="row"><button class="btn primary" id="trash-all"></button><button class="btn" id="trash-close">Cerrar</button></span>
       </div>
-      <p class="muted small" style="margin-top:0">Apuestas eliminadas (las últimas arriba). Al recuperarlas vuelven a donde estaban: a «Por guardar» o, si ya tenían tipster, a «Apuestas».</p>
       <div class="tablewrap" style="box-shadow:none;border:1px solid var(--border)"><table class="cards"></table></div>
     </div>
     <div id="suggestions"></div>
@@ -812,14 +806,12 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
   <!-- PICKS -->
   <section id="tab-doubts" hidden>
     <h2>Dudas</h2>
-    <p class="muted" style="margin-top:0">Apuestas por guardar que serían de OddsHub o de un pick si dos nombres fueran el mismo equipo. Primero lo busca la IA en internet: lo que tiene claro se guarda solo; lo que no, te lo pregunta aquí. Lo que contestes se recuerda para las próximas.</p>
     <div class="row" style="margin-bottom:12px"><button class="btn" id="dq-check">Buscar en internet</button><span class="muted small" id="dq-msg"></span></div>
     <div id="doubts"></div>
   </section>
 
   <section id="tab-picks" hidden>
     <h2>Picks</h2>
-    <p class="muted" style="margin-top:0">Lo que publican los tipsters. Lo normal es reenviar sus mensajes al bot; aquí puedes verlos y corregirlos.</p>
     <details class="card fold" id="pk-add">
       <summary>Añadir picks a mano</summary>
       <div class="row" style="margin-bottom:10px"><select id="pk-tip" aria-label="Tipster"></select></div>
@@ -861,8 +853,7 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
     <div class="tablewrap"><table id="bets" class="cards"></table></div>
     <div class="pager" id="pager"></div>
     <details class="card fold ohfound" id="bets-oh" hidden>
-      <summary id="bets-oh-sum">Apuestas de OddsHub</summary>
-      <p class="muted small" style="margin:4px 0 8px">Se llevan en OddsHub: aquí no se editan, unen ni exportan, y cuentan en Estadísticas como el tipster OddsHub. Por eso al subirlas te dice que ya estaban. Siguen los filtros de arriba.</p>
+      <summary id="bets-oh-sum" title="Se llevan en OddsHub: aquí no se editan, unen ni exportan">Apuestas de OddsHub</summary>
       <div class="tablewrap"><table class="ohtable" id="bets-oh-table"></table></div>
       <div class="row" style="margin-top:8px"><button class="btn" id="bets-oh-more" hidden>Ver más</button></div>
     </details>
@@ -925,11 +916,11 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
       </div>
       <dl class="ledger solo" id="tp-ledger"></dl>
       <section class="panel" id="tp-chart-card">
-        <div class="panel-h"><h2 id="tp-ctitle"></h2><p><span class="kt">beneficio acumulado día a día</span></p></div>
+        <div class="panel-h"><h2 id="tp-ctitle"></h2></div>
         <div class="chart" id="tp-chart"></div>
       </section>
       <section class="panel" id="tp-bars-card">
-        <div class="panel-h"><h2 id="tp-btitle"></h2><p><span class="kt">beneficio de cada mes</span></p></div>
+        <div class="panel-h"><h2 id="tp-btitle"></h2></div>
         <div class="chart" id="tp-bars"></div>
       </section>
       <div class="cols" id="tp-cols">
@@ -959,23 +950,23 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
       <div id="cs-dnote"></div>
       <dl class="ledger solo" id="cs-ledger"></dl>
       <section class="panel" id="cs-money-card">
-        <div class="panel-h"><h2>Dinero en la casa</h2><p>lo que has metido, lo que has sacado y lo que hay</p></div>
+        <div class="panel-h"><h2>Dinero en la casa</h2></div>
         <dl class="ledger solo" id="cs-money" style="box-shadow:none;border-radius:0;border-bottom:1px solid var(--grid)"></dl>
         <p class="cs-note" id="cs-money-note"></p>
       </section>
       <section class="panel" id="cs-chart-card">
-        <div class="panel-h"><h2 id="cs-ctitle"></h2><p><span class="kt">beneficio de las apuestas, acumulado</span></p></div>
+        <div class="panel-h"><h2 id="cs-ctitle"></h2></div>
         <div class="chart" id="cs-chart"></div>
       </section>
       <section class="panel" id="cs-bars-card">
-        <div class="panel-h"><h2 id="cs-btitle"></h2><p><span class="kt">beneficio de cada mes</span></p></div>
+        <div class="panel-h"><h2 id="cs-btitle"></h2></div>
         <div class="chart" id="cs-bars"></div>
       </section>
       <div class="cols">
         <section class="panel"><div class="panel-h"><h2>Por mes</h2></div><div class="tscroll"><table id="cs-months"></table></div></section>
         <section class="panel"><div class="panel-h"><h2>Depósitos y retiradas</h2></div>
           <div class="cs-form">
-            <textarea id="cs-paste" placeholder="Pega aquí el historial de transacciones de la casa (depósitos y retiradas): leo los importes y las fechas. Solo se guarda importe, fecha, referencia y método, nunca números de tarjeta o cuenta."></textarea>
+            <textarea id="cs-paste" placeholder="Pega aquí los depósitos y retiradas de la casa" title="Solo se guarda importe, fecha, referencia y método, nunca números de tarjeta o cuenta"></textarea>
             <div class="row"><button class="btn primary" id="cs-read">Leer movimientos</button><span class="muted small" id="cs-read-msg"></span></div>
             <div class="row">
               <select id="cs-kind" aria-label="Tipo"><option value="deposit">Depósito</option><option value="withdrawal">Retirada</option></select>
@@ -988,7 +979,7 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
         </section>
       </div>
       <div class="cols">
-        <section class="panel"><div class="panel-h"><h2>Últimas apuestas</h2><p>también las de OddsHub</p></div><div class="tscroll"><table id="cs-last"></table></div><p style="padding:6px 16px 14px;margin:0"><button class="link" id="cs-last-more" hidden></button></p></section>
+        <section class="panel"><div class="panel-h"><h2>Últimas apuestas</h2></div><div class="tscroll"><table id="cs-last"></table></div><p style="padding:6px 16px 14px;margin:0"><button class="link" id="cs-last-more" hidden></button></p></section>
         <section class="panel" id="cs-tips-card"><div class="panel-h"><h2>Por tipster</h2></div><div class="tscroll"><table id="cs-tips"></table></div></section>
       </div>
     </div>
@@ -999,14 +990,13 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
     <h2>Exportar a Bet-Analytix</h2>
     <div class="card" id="ba-card">
       <div class="row" style="margin-bottom:6px"><b>Las nuevas, un CSV por tipster</b><span class="grow"></span><span id="ba-state" class="ohstate" hidden></span></div>
-      <p class="muted small" style="margin:0 0 6px">Cada CSV lleva solo las resueltas que aún no has pasado a Bet-Analytix. Al descargarlo quedan marcadas y no se repiten; las pendientes salen cuando se resuelvan.</p>
+      <p class="muted small" style="margin:0 0 6px">Al descargarlas quedan marcadas como exportadas.</p>
       <div class="ba-list" id="ba-list"></div>
       <div class="row" id="ba-allrow" hidden><button class="btn" id="ba-all">Todas las nuevas (ZIP)</button></div>
       <div id="export-msg"></div>
     </div>
     <div class="card" style="margin-top:16px">
       <div class="row" style="margin-bottom:6px"><b>Por mes</b></div>
-      <p class="muted small" style="margin:0 0 8px">Un CSV por tipster (un ZIP si son varios). Con «solo las nuevas», las descargadas quedan marcadas como exportadas, igual que arriba.</p>
       <div class="row" style="margin-bottom:10px">
         <select id="e-tip" aria-label="Tipster"><option value="0">Todos los tipsters</option></select>
         <label class="small"><input type="checkbox" id="e-new" checked> Solo las nuevas</label>
@@ -1016,7 +1006,6 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
     </div>
     <details class="card fold" style="margin-top:28px">
       <summary class="neg">Borrar datos…</summary>
-      <p class="muted small" style="margin-top:0">Para empezar de cero. Te pedirá escribir BORRAR.</p>
       <div class="btnrow">
         <button class="btn danger" id="wipe-btn">Borrar las apuestas…</button>
         <button class="btn danger" id="wipe-all-btn">Borrar todo…</button>
@@ -1396,10 +1385,9 @@ function renderOh(st) {
   for (const el of [chip, badge]) { el.hidden = false; el.className = "ohstate " + st.state; }
   chip.textContent = short;
   badge.textContent = {ok: "Al día", behind: "Desactualizado", none: "Sin subir"}[st.state];
-  $("#oh-info").innerHTML = st.state === "none" ? "Todavía no has subido ninguno."
-    : `Último subido <b>${esc(ago(st.imported))}</b> (${esc(shortDate(st.imported))}) · ${st.rows} apuestas, la última del ${esc(shortDate(st.newest))}.`
-      + (st.state === "behind" ? ` <span class="neg">${st.after === 1 ? "1 apuesta por guardar es posterior" : st.after + " apuestas por guardar son posteriores"}: si alguna es de OddsHub, sube el CSV nuevo.</span>`
-                               : " Cubre todo lo que tienes por guardar.");
+  $("#oh-info").innerHTML = st.state === "none" ? ""
+    : `Último <b>${esc(ago(st.imported))}</b> (${esc(shortDate(st.imported))}) · ${st.rows} apuestas, hasta el ${esc(shortDate(st.newest))}`
+      + (st.state === "behind" ? ` · <span class="neg">${st.after === 1 ? "1 por guardar es posterior" : st.after + " por guardar son posteriores"}</span>` : "");
   chip.title = st.state === "behind" ? `${st.after} por guardar son de después del último CSV (${ago(st.imported)}): toca para subir el nuevo`
     : st.state === "ok" ? `Último CSV ${ago(st.imported)}: cubre todo lo que tienes por guardar` : "Toca para subir el CSV de OddsHub";
 }
@@ -1470,13 +1458,11 @@ function renderFresh(books) {
   $("#fresh-card").hidden = !books.length;
   $("#fresh").innerHTML = books.map(b => {
     // bets still open in the tracker: read them again once they settle (the oldest one is how far back)
-    const pend = b.pending ? (b.pending === 1 ? "1 apuesta sin resolver aquí" : `${b.pending} apuestas sin resolver aquí`)
-      + (b.oldest_pending ? ` (${b.pending === 1 ? "hecha" : "la más antigua"} el ${esc(shortDate(b.oldest_pending))}): vuelve a leerla${b.pending === 1 ? "" : "s"} cuando acabe${b.pending === 1 ? "" : "n"}` : "") : "";
+    const pend = b.pending ? `${b.pending} sin resolver` + (b.oldest_pending ? `, ${b.pending === 1 ? "" : "la más antigua "}del ${esc(shortDate(b.oldest_pending))}` : "") : "";
     return `<div class="fb ${freshTone(b.copied_days)}" title="${esc(b.event || "")}">
       <b>${esc(b.book)}</b>
       <div class="fd">${b.copied ? "Copiado " + esc(shortDate(b.copied)) : "Sin copiar"}</div>
-      ${b.copied ? `<div class="fx">${esc(freshAgo(b.copied_days))}</div>` : ""}
-      <div class="fx">Última apuesta ${b.last ? esc(shortDate(b.last)) : "—"} · por <button class="fm" data-book="${esc(b.book)}" data-mode="${b.mode === "placed" ? "settled" : "placed"}" title="Cambiar a ${b.mode === "placed" ? "finalización" : "realización"}">${FRESH_MODE[b.mode]}</button></div>
+      <div class="fx fl">Última apuesta ${b.last ? esc(shortDate(b.last)) : "—"} · por <button class="fm" data-book="${esc(b.book)}" data-mode="${b.mode === "placed" ? "settled" : "placed"}" title="Cambiar a ${b.mode === "placed" ? "finalización" : "realización"}">${FRESH_MODE[b.mode]}</button></div>
       ${b.event ? `<div class="fx">${esc(b.event)}</div>` : ""}
       ${pend ? `<div class="fp">${pend}</div>` : ""}
       <div class="fa">
@@ -1593,9 +1579,9 @@ $("#dv-sort").addEventListener("change", () => {
 /* where a waiting bet stands: a pick explains it, it may be a pick's, or no pick at all */
 const DRAFT_KINDS = ["sure", "maybe", "none"];
 const DRAFT_HEAD = {
-  sure: n => `<b>Coinciden con un pick</b><span class="n">${n}</span><span class="muted">toca el tipster para guardarla; la (i) enseña el pick entero</span><span class="grow"></span><button class="btn primary" id="pick-save">Guardar ${n === 1 ? "la reconocida" : `las ${n} con su tipster`}</button>`,
-  maybe: n => `<b>${n === 1 ? "Dudosa" : "Dudosas"}</b><span class="n">${n}</span><span class="muted">se parecen a un pick, pero confírmalo tú</span>`,
-  none: n => `<b>Sin pick</b><span class="n">${n}</span><span class="muted">elige el tipster o ${n === 1 ? "déjala" : "déjalas"} para luego</span>`,
+  sure: n => `<b>Coinciden con un pick</b><span class="n">${n}</span><span class="grow"></span><button class="btn primary" id="pick-save">Guardar ${n === 1 ? "la reconocida" : `las ${n} con su tipster`}</button>`,
+  maybe: n => `<b>${n === 1 ? "Dudosa" : "Dudosas"}</b><span class="n">${n}</span>`,
+  none: n => `<b>Sin pick</b><span class="n">${n}</span>`,
 };
 function draftKind(b) {
   const from = (b.pick?.tipsters || []).filter(id => tipName(id));
@@ -1656,7 +1642,7 @@ async function loadPicks() {
   const waiting = {};
   drafts.forEach(b => { if (b.pick?.sure && b.pick.id) (waiting[b.pick.id] = waiting[b.pick.id] || []).push(b.id); });
   const t = $("#picks");
-  if (!list.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">Aún no hay picks. Reenvía al bot el mensaje de un canal, o sube una captura aquí.</td></tr>`; return; }
+  if (!list.length) { t.innerHTML = `<tr><td class="muted" style="padding:22px 18px">Aún no hay picks. Reenvía al bot el mensaje de un canal.</td></tr>`; return; }
   t.innerHTML = `<thead><tr><th>Fecha</th><th>Tipster</th><th>Pick</th><th>Apuesta</th><th></th></tr></thead><tbody>` +
     list.map(p => `<tr data-pk="${p.id}"><td data-label="Fecha">${fmtDate(p.date)}</td>
       <td data-label="Tipster">${esc(p.tipster || "¿?")}${p.channel && p.channel.toLowerCase() !== (p.tipster || "").toLowerCase() ? `<div class="muted small">${esc(p.channel)}</div>` : ""}</td>
@@ -1710,7 +1696,7 @@ function doubtCount(n) {
 function renderDoubts(list) {
   doubtCount(list.length);
   const box = $("#doubts");
-  if (!list.length) { box.innerHTML = `<p class="muted">No hay dudas: todo lo que podía emparejarse está emparejado.</p>`; return; }
+  if (!list.length) { box.innerHTML = `<p class="muted">No hay dudas.</p>`; return; }
   const side = (x, title) => `<div><div class="muted small">${title}</div><b>${esc(x.event || "")}</b><div>${esc(x.selection || "")}${x.odds ? ` @ ${String(x.odds).replace(".", ",")}` : ""}${x.stake != null && title.startsWith("Tu") ? ` · ${money(x.stake)}` : ""}</div><div class="muted small">${esc(shortDate(x.when))}${x.bookmaker ? " · " + esc(x.bookmaker) : ""}</div></div>`;
   box.innerHTML = list.map((d, i) => `<div class="card dq" data-i="${i}" style="margin-bottom:12px">
       <div class="small muted" style="margin-bottom:8px">#${d.bet.id} · ${d.kind === "oddshub" ? "¿Es esta apuesta de OddsHub?" : `¿Es del pick de ${esc(d.other.who || "¿?")}${d.other.channel && d.other.channel !== d.other.who ? " (" + esc(d.other.channel) + ")" : ""}?`}</div>
@@ -1843,7 +1829,7 @@ function renderTipFilters() {
       <td data-label="Tipster"><select class="tf-tip">${tipOpts(f.tipster_id)}</select></td>
       <td data-label="Deporte"><select class="tf-sport"><option value="">Cualquiera</option>${SPORT_LIST.map(s => `<option value="${s}" ${s === f.sport ? "selected" : ""}>${esc(sportName(s))}</option>`).join("")}</select></td>
       <td data-label="Importe"><input type="text" class="tf-stake" inputmode="decimal" placeholder="Cualquiera" style="width:7em" value="${f.stake ? String(f.stake).replace(".", ",") : ""}"></td>
-      <td data-label="Contiene"><input type="text" class="tf-text" placeholder="NBA, Premier, Lakers…" style="width:12em" value="${esc(f.text || "")}">${hasCrit(f) ? "" : `<div class="muted small">vacío: aún no filtra nada</div>`}</td>
+      <td data-label="Contiene"><input type="text" class="tf-text" placeholder="NBA, Premier, Lakers…" style="width:12em" value="${esc(f.text || "")}">${hasCrit(f) ? "" : `<div class="muted small">vacío</div>`}</td>
       <td><button class="link small neg" title="Borrar filtro">Borrar</button></td></tr>`).join("") + "</tbody>";
   $$("tbody tr", tbl).forEach(tr => {
     const save = async () => {
@@ -2352,16 +2338,16 @@ async function loadStats() {
   const mono = (v, c = "") => `<span class="mono ${c}">${v}</span>`;
   const cells = [
     [sel ? "Beneficio de " + monthLong(sel).toLowerCase() : tid ? "Beneficio" : "Beneficio total", `<dd class="${cls(s.profit)}">${signed(s.profit)}</dd>`,
-      s.n ? `sobre ${mono(money(s.staked))} · yield ${mono(pct(s.yield), cls(s.yield))}` : "nada resuelto", "big"],
+      s.n ? `sobre ${mono(money(s.staked))}${oh ? ` · yield ${mono(pct(s.yield), cls(s.yield))}` : ""}` : "", "big"],
     ...(oh ? [["De OddsHub", `<dd class="${cls(ohP)}">${signed(ohP)}</dd>`,
       `${share !== null && share <= 100 ? mono(share + " %") + " del total · " : ""}el resto, ${mono(signed(rest), cls(rest))}`,
       "big", share !== null ? `<div class="share"><span style="width:${Math.min(100, share)}%"></span></div>` : ""],
       ["Yield OddsHub", `<dd class="${cls(oh.yield)}">${oh.n ? pct(oh.yield) : "—"}</dd>`, `${mono(oh.n)} apuesta${oh.n === 1 ? "" : "s"}`]]
-      : [["Yield", `<dd class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</dd>`, "beneficio ÷ apostado"]]),
+      : [["Yield", `<dd class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</dd>`, ""]]),
     ["Acierto", `<dd>${s.n ? pct(s.hit_rate).replace("+", "") : "—"}</dd>`, s.n ? `${mono(s.wins)} G · ${mono(s.losses)} P${s.pushes ? ` · ${mono(s.pushes)} N` : ""}` : ""],
-    ["Máx. caída", `<dd class="${s.max_drawdown ? "neg" : ""}">${s.max_drawdown ? "−" + money(s.max_drawdown) : "—"}</dd>`, "desde un máximo"],
-    ["Apuestas", `<dd>${nf0.format(s.n)}</dd>`, r.pending && !sel ? `resueltas · ${mono(r.pending)} pendiente${r.pending === 1 ? "" : "s"}` : "resueltas"],
-    ...(oh ? [] : [["Pendientes", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} sin resolver` : "nada pendiente"]]),
+    ["Máx. caída", `<dd class="${s.max_drawdown ? "neg" : ""}">${s.max_drawdown ? "−" + money(s.max_drawdown) : "—"}</dd>`, ""],
+    ["Apuestas", `<dd>${nf0.format(s.n)}</dd>`, oh && r.pending && !sel ? `${mono(r.pending)} pendiente${r.pending === 1 ? "" : "s"}` : ""],
+    ...(oh ? [] : [["Pendientes", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} sin resolver` : ""]]),
   ];
   $("#tiles").className = "ledger" + (oh ? "" : " solo");
   $("#tiles").innerHTML = cells.map(([k, dd, sub, kind, extra]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}${extra || ""}</div>`).join("");
@@ -2375,7 +2361,7 @@ async function loadStats() {
     $("#m-title").textContent = tid ? `${r.name}${sel ? " en " + when : ""}: ${signed(s.profit)}`
       : oh ? (ohP > s.profit ? `En ${when}, OddsHub ${sgn0(ohP)} € y el resto ${sgn0(rest)} €` : `En ${when}, OddsHub aporta ${sgn0(ohP)} € de ${sgn0(s.profit)} €`)
       : `${sel ? monthLong(sel) : "Beneficio"}: ${signed(s.profit)}`;
-    $("#m-key").innerHTML = `<span class="kt">beneficio acumulado día a día</span>` + (tid ? "" : `<span class="ckey"><i></i>Total</span>${oh ? `<span class="ckey"><i class="dash"></i>OddsHub</span>` : ""}<span class="ckey"><i class="thin"></i>${oh ? "Resto de tipsters" : "Tipsters"}</span>`);
+    $("#m-key").innerHTML = (tid ? "" : `<span class="ckey"><i></i>Total</span>${oh ? `<span class="ckey"><i class="dash"></i>OddsHub</span>` : ""}<span class="ckey"><i class="thin"></i>${oh ? "Resto de tipsters" : "Tipsters"}</span>`);
     const series = [{name: tid ? r.name : "Total", kind: "total", pts: r.curve}];
     if (!tid) r.tipsters.filter(t => t.curve.length).forEach(t => series.push({name: t.name, kind: isOh(t) ? "oh" : "other", hue: tipHue(t.tipster_id), pts: t.curve}));
     drawMonthChart($("#mchart"), series, sel);
@@ -2387,7 +2373,7 @@ async function loadStats() {
     const nM = byMonth.length, won = ohAll ? byMonth.filter(m => (m.by[String(ohAll.id)] || 0) > 0).length : 0, up = byMonth.filter(m => m.profit > 0).length;
     const of = k => k === nM ? (nM === 2 ? "los 2 meses" : `los ${nM} meses`) : `${k} de ${nM} meses`;
     $("#bars-title").textContent = sel ? "Mes a mes" : ohAll ? `OddsHub gana ${of(won)}; el total, ${up} de ${nM}` : `En positivo ${of(up)}`;
-    $("#bars-key").innerHTML = `<span class="kt">beneficio de cada mes; toca un mes para abrir su gráfica</span><span class="ckey"><i class="box updown"></i>${tid ? esc(r.name) : "Total"}</span>` +
+    $("#bars-key").innerHTML = `<span class="ckey"><i class="box updown"></i>${tid ? esc(r.name) : "Total"}</span>` +
       (ohAll ? `<span class="ckey"><i class="box" style="background:var(--bar2)"></i>OddsHub</span>` : "");
     drawBars($("#bars"), byMonth.slice(-12), ohAll, sel);
   }
@@ -2559,7 +2545,7 @@ async function loadTipsters() {
       <div class="tc-v ${cls(t.profit)}">${empty ? "—" : signed(t.profit)}</div>
       <div class="tc-s">${empty ? "sin apuestas resueltas" : `yield <span class="mono ${cls(t.yield)}">${pct(t.yield)}</span> · ${t.n} apuesta${t.n === 1 ? "" : "s"} · ${Math.round(t.hit_rate)} % acierto`}</div>
       ${sparkline(t.curve)}
-      <div class="tc-f">${noUnit ? `<span class="neg">Falta el valor de su unidad</span>` : empty ? "<span>Toca para ver su página</span>" : `<span>30 días <span class="mono ${cls(l30)}">${signed(l30)}</span></span>` +
+      <div class="tc-f">${noUnit ? `<span class="neg">Falta el valor de su unidad</span>` : empty ? "" : `<span>30 días <span class="mono ${cls(l30)}">${signed(l30)}</span></span>` +
         (t.streak ? `<span>racha <span class="mono ${t.streak[0] === "W" ? "pos" : "neg"}">${t.streak[1]} ${t.streak[0] === "W" ? "G" : "P"}</span></span>` : "") +
         (t.avg_odds ? `<span>cuota <span class="mono">${t.avg_odds.toFixed(2)}</span></span>` : "")}</div>
     </button>`;
@@ -2595,12 +2581,12 @@ async function showTipster(tid) {
 
   const mono = (v, c = "") => `<span class="mono ${c}">${v}</span>`;
   const cells = [
-    ["Beneficio", `<dd class="${cls(s.profit)}">${signed(s.profit)}</dd>`, s.n ? `sobre ${mono(money(s.staked))} · 30 días ${mono(signed(r.last30.profit), cls(r.last30.profit))}` : "nada resuelto", "big"],
-    ["Yield", `<dd class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</dd>`, "beneficio ÷ apostado"],
+    ["Beneficio", `<dd class="${cls(s.profit)}">${signed(s.profit)}</dd>`, s.n ? `sobre ${mono(money(s.staked))} · 30 días ${mono(signed(r.last30.profit), cls(r.last30.profit))}` : "", "big"],
+    ["Yield", `<dd class="${cls(s.yield)}">${s.n ? pct(s.yield) : "—"}</dd>`, ""],
     ["Acierto", `<dd>${s.n ? pct(s.hit_rate).replace("+", "") : "—"}</dd>`, s.n ? `${mono(s.wins)} G · ${mono(s.losses)} P${s.pushes ? ` · ${mono(s.pushes)} N` : ""}` : ""],
     ["Cuota media", `<dd>${s.avg_odds ? s.avg_odds.toFixed(2) : "—"}</dd>`, s.streak ? `racha ${mono(s.streak[1] + " " + (s.streak[0] === "W" ? "G" : "P"), s.streak[0] === "W" ? "pos" : "neg")}` : ""],
-    ["Máx. caída", `<dd class="${s.max_drawdown ? "neg" : ""}">${s.max_drawdown ? "−" + money(s.max_drawdown) : "—"}</dd>`, "desde un máximo"],
-    ["Pendientes", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} sin resolver` : "nada pendiente"],
+    ["Máx. caída", `<dd class="${s.max_drawdown ? "neg" : ""}">${s.max_drawdown ? "−" + money(s.max_drawdown) : "—"}</dd>`, ""],
+    ["Pendientes", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} sin resolver` : ""],
   ];
   $("#tp-ledger").innerHTML = cells.map(([k, dd, sub, kind]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}</div>`).join("");
 
@@ -2651,7 +2637,7 @@ loaders.casas = async () => {
   csList = r.casas;
   $("#cs-ohnote").innerHTML = ohNotice(r);
   const n = r.casas.length;
-  $("#cs-sub").textContent = n ? `${n} casa${n === 1 ? "" : "s"} · toca una para ver su página` : "";
+  $("#cs-sub").textContent = n ? `${n} casa${n === 1 ? "" : "s"}` : "";
   $("#cs-grid").innerHTML = n ? r.casas.map(c => {
     const t = c.total, m = c.money, empty = !t.n;
     return `<button class="tcard${empty ? " empty" : ""}${c.closed ? " closed" : ""}" data-casa="${esc(c.name)}">
@@ -2661,7 +2647,7 @@ loaders.casas = async () => {
       <div class="cs-win">${csWin("Hoy", c.today)}${csWin("Semana", c.week)}${csWin("Mes", c.month)}</div>
       ${sparkline(c.curve)}
       <div class="tc-f">${m.n_deposits || m.n_withdrawals ? `<span>metido <span class="mono">${money(m.deposits)}</span></span><span>sacado <span class="mono">${money(m.withdrawals)}</span></span>` +
-        (m.real != null ? `<span>real <span class="mono ${cls(m.real)}">${signed(m.real)}</span></span>` : "") : "<span>sin depósitos ni retiradas</span>"}</div>
+        (m.real != null ? `<span>real <span class="mono ${cls(m.real)}">${signed(m.real)}</span></span>` : "") : ""}</div>
     </button>`;
   }).join("") : `<p class="muted">Aún no hay apuestas con casa. La casa la pone la extensión o el historial que subes.</p>`;
 };
@@ -2685,12 +2671,12 @@ async function showCasa(name, data = null) {
   $("#cs-dsub").textContent = [r.closed ? "cuenta cerrada" : "", `${nf0.format(s.n)} apuesta${s.n === 1 ? "" : "s"} resuelta${s.n === 1 ? "" : "s"}`,
     first ? "desde el " + shortDate(first).split(",")[0] : ""].filter(Boolean).join(" · ");
   $("#cs-dnote").innerHTML = ohNotice(r);
-  const win = (k, w, sub) => [k, `<dd class="${cls(w.profit)}">${w.n ? signed(w.profit) : "—"}</dd>`,
-    w.n ? `${mono(w.n)} apuesta${w.n === 1 ? "" : "s"} · ${mono(pct(w.yield), cls(w.yield))}` : sub || "sin apuestas"];
+  const win = (k, w) => [k, `<dd class="${cls(w.profit)}">${w.n ? signed(w.profit) : "—"}</dd>`,
+    w.n ? `${mono(w.n)} apuesta${w.n === 1 ? "" : "s"} · ${mono(pct(w.yield), cls(w.yield))}` : ""];
   const cells = [
-    ["Total", `<dd class="${cls(s.profit)}">${s.n ? signed(s.profit) : "—"}</dd>`, s.n ? `sobre ${mono(money(s.staked))} · yield ${mono(pct(s.yield), cls(s.yield))}` : "nada resuelto", "big"],
-    win("Hoy", r.today), win("Esta semana", r.week, "desde el lunes"), win("Este mes", r.month), win("30 días", r.last30),
-    ["En juego", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} pendiente${r.pending === 1 ? "" : "s"}` : "nada pendiente"],
+    ["Total", `<dd class="${cls(s.profit)}">${s.n ? signed(s.profit) : "—"}</dd>`, s.n ? `sobre ${mono(money(s.staked))} · yield ${mono(pct(s.yield), cls(s.yield))}` : "", "big"],
+    win("Hoy", r.today), win("Esta semana", r.week), win("Este mes", r.month), win("30 días", r.last30),
+    ["En juego", `<dd>${r.pending ? money(r.at_risk) : "—"}</dd>`, r.pending ? `${mono(r.pending)} pendiente${r.pending === 1 ? "" : "s"}` : ""],
   ];
   $("#cs-ledger").innerHTML = cells.map(([k, dd, sub, kind]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}</div>`).join("");
   renderCasaMoney(r);
@@ -2729,19 +2715,18 @@ function renderCasaMoney(r) {
   const cells = [
     ["Beneficio real", `<dd class="${m.real != null ? cls(m.real) : ""}">${m.real != null ? signed(m.real) : "—"}</dd>`,
       m.real != null ? "sacado + saldo + en juego − metido" : !m.n_deposits && !m.n_withdrawals ? "añade depósitos y retiradas" : "pon el saldo de ahora", "big"],
-    ["Metido", `<dd>${m.n_deposits ? money(m.deposits) : "—"}</dd>`, m.n_deposits ? `${mono(m.n_deposits)} depósito${m.n_deposits === 1 ? "" : "s"}` : "sin depósitos"],
-    ["Sacado", `<dd>${m.n_withdrawals ? money(m.withdrawals) : "—"}</dd>`, m.n_withdrawals ? `${mono(m.n_withdrawals)} retirada${m.n_withdrawals === 1 ? "" : "s"}${m.pending_out ? ` · ${mono(money(m.pending_out))} sin cobrar` : ""}` : "sin retiradas"],
+    ["Metido", `<dd>${m.n_deposits ? money(m.deposits) : "—"}</dd>`, m.n_deposits ? `${mono(m.n_deposits)} depósito${m.n_deposits === 1 ? "" : "s"}` : ""],
+    ["Sacado", `<dd>${m.n_withdrawals ? money(m.withdrawals) : "—"}</dd>`, m.n_withdrawals ? `${mono(m.n_withdrawals)} retirada${m.n_withdrawals === 1 ? "" : "s"}${m.pending_out ? ` · ${mono(money(m.pending_out))} sin cobrar` : ""}` : ""],
     ["Saldo ahora", `<div class="cs-bal"><input type="text" inputmode="decimal" id="cs-balance" value="${esc(bal)}" placeholder="—" aria-label="Saldo de la casa ahora"></div>`,
-      m.balance_at ? "puesto el " + shortDate(m.balance_at) : "el que te muestra la casa"],
+      m.balance_at ? "puesto el " + shortDate(m.balance_at) : ""],
     ["Diferencia", `<dd class="${m.gap != null ? cls(m.gap) : ""}">${m.gap != null ? signed(m.gap) : "—"}</dd>`, "real − apuestas"],
-    ["Metido − sacado", `<dd>${m.n_deposits || m.n_withdrawals ? signed(m.deposits - m.withdrawals).replace("+", "") : "—"}</dd>`, "lo que tienes aún dentro"],
+    ["Metido − sacado", `<dd>${m.n_deposits || m.n_withdrawals ? signed(m.deposits - m.withdrawals).replace("+", "") : "—"}</dd>`, ""],
   ];
   $("#cs-money").innerHTML = cells.map(([k, dd, sub, kind]) => `<div class="${kind || ""}"><dt>${k}</dt>${dd}${sub ? `<small>${sub}</small>` : ""}</div>`).join("");
-  $("#cs-money-note").innerHTML = m.real == null
-    ? "Para el beneficio real: pega aquí abajo los depósitos y retiradas de la casa (desde el primero) y escribe el saldo que tienes ahora."
-    : `Apuestas registradas: ${mono(signed(r.total.profit), cls(r.total.profit))}. ` + (Math.abs(m.gap) < 1 ? "Cuadra con el dinero de la casa." :
-      `La diferencia (${mono(signed(m.gap), cls(m.gap))}) es lo que no explican las apuestas que tienes aquí: bonos o freebets, apuestas sin subir, ` +
-      `depósitos o retiradas que faltan${m.since ? ` (el primero que tengo es del ${shortDate(m.since).split(",")[0]})` : ""}.`);
+  // only when the money doesn't square with the bets: what may be missing
+  const off = m.real != null && Math.abs(m.gap) >= 1;
+  $("#cs-money-note").hidden = !off;
+  $("#cs-money-note").textContent = off ? `La diferencia pueden ser bonos, apuestas sin subir o movimientos que faltan${m.since ? ` (el primero es del ${shortDate(m.since).split(",")[0]})` : ""}.` : "";
   $("#cs-balance").addEventListener("change", async e => {
     try {
       const x = await getJSON("/api/casa/balance", {method: "POST", json: {name: r.name, amount: e.target.value.trim()}});
