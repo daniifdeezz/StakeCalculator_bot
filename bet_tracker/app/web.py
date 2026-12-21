@@ -329,12 +329,12 @@ async def root():
     return RedirectResponse("/web", status_code=307)
 
 
-FONTS = {"IBMPlexSans-var.woff2", "IBMPlexMono-400.woff2", "IBMPlexMono-500.woff2", "IBMPlexMono-600.woff2"}
+FONTS = {"Inter-var.woff2"}
 
 
 @router.get("/web/fonts/{name}")
 async def font(name: str):
-    # the panel's own type (IBM Plex, OFL): served from here, nothing loaded from outside
+    # the panel's own type (Inter, OFL): served from here, nothing loaded from outside
     if name not in FONTS:
         raise HTTPException(404)
     return FileResponse(os.path.join(STATIC, "fonts", name), media_type="font/woff2",

@@ -136,7 +136,7 @@ def test_stats_month_by_month_ignores_the_chosen_month(client, monkeypatch):
 
 
 def test_fonts_are_served_and_nothing_else(client):
-    r = client.get("/web/fonts/IBMPlexMono-500.woff2")
+    r = client.get("/web/fonts/Inter-var.woff2")
     assert r.status_code == 200 and r.headers["content-type"] == "font/woff2" and "immutable" in r.headers["cache-control"]
     assert client.get("/web/fonts/..%2Fweb.py").status_code == 404
     assert client.get("/web/fonts/index.html").status_code == 404
