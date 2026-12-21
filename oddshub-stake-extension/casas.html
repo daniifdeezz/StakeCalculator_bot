@@ -5,17 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Casas y saldos</title>
 <style>
-  :root {
-    --bg: #0f1114; --card: #161a1f; --card2: #1b2026; --line: rgba(255,255,255,.06); --line2: rgba(255,255,255,.1);
-    --muted: #8b949e; --text: #e6e6e6; --accent: #3ec5e0; --good: #3ecf8e; --bad: #ff6b6b; --warn: #f5a623;
-    --field: #0c0e11; --radius: 12px;
-  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 Inter, system-ui, sans-serif; }
   main { max-width: 1100px; margin: 0 auto; padding: 28px 16px 64px; }
   header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; margin-bottom: 20px; }
   header .ttl { flex: 1; min-width: 240px; }
-  h1 { font-size: 22px; margin: 0 0 2px; font-weight: 650; }
+  h1 { font-size: 22px; margin: 0 0 2px; font-weight: 600; }
   .sub { color: var(--muted); margin: 0; font-size: 13px; }
   section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px; }
   .sh { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; }
@@ -32,24 +27,24 @@
   .small { font-size: 12px; color: var(--muted); }
   .bar { display: inline-block; height: 4px; border-radius: 2px; background: var(--accent); vertical-align: middle; margin-right: 8px; opacity: .8; }
   input[type=number], input[type=text], input[type=datetime-local], select {
-    background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 10px; font: inherit; }
-  input:focus, select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.2); }
+    background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 3px; padding: 7px 10px; font: inherit; }
+  input:focus, select:focus { outline: none; border-color: var(--accent);  }
   input.bal { width: 124px; padding: 9px 12px; font-size: 16px; text-align: right; font-variant-numeric: tabular-nums; }
   .cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
   .cell .small { font-size: 11px; }
-  button { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 13px; font: inherit; cursor: pointer; }
+  button { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 3px; padding: 7px 13px; font: inherit; cursor: pointer; }
   button:hover { border-color: rgba(255,255,255,.2); }
-  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on); }
   button.link { background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; }
-  button.use { padding: 0 7px; font-size: 11px; border-radius: 999px; margin-left: 4px; }
-  button.del { background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; padding: 4px 6px; border-radius: 6px; opacity: .5; }
+  button.use { padding: 0 7px; font-size: 11px; border-radius: 3px; margin-left: 4px; }
+  button.del { background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; padding: 4px 6px; border-radius: 3px; opacity: .5; }
   tr:hover button.del { opacity: 1; }
-  button.read { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
-  button.del:hover { color: var(--bad); background: rgba(255,107,107,.1); }
+  button.read { padding: 4px 10px; font-size: 12px; border-radius: 3px; }
+  button.del:hover { color: var(--bad); background: rgba(242,80,75,.1); }
   /* switch for "Activa" */
-  .sw-act { appearance: none; width: 34px; height: 20px; border-radius: 999px; background: #2a3038; position: relative; cursor: pointer; transition: background .15s; vertical-align: middle; margin: 0; }
-  .sw-act::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #9aa3ad; transition: transform .15s, background .15s; }
-  .sw-act:checked { background: rgba(62,207,142,.35); }
+  .sw-act { appearance: none; width: 34px; height: 20px; border-radius: 3px; background: #2a2c30; position: relative; cursor: pointer; transition: background .15s; vertical-align: middle; margin: 0; }
+  .sw-act::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 2px; background: #8b8f96; transition: transform .15s, background .15s; }
+  .sw-act:checked { background: rgba(47,201,180,.35); }
   .sw-act:checked::after { transform: translateX(14px); background: var(--good); }
   .muted { color: var(--muted); font-size: 12px; }
   .stale { margin: 0 0 10px; font-size: 13px; } .stale:empty { display: none; }
@@ -65,7 +60,7 @@
   details.fold[open] > summary h2::after { content: ' ▾'; }
   details.fold[open] > summary { margin-bottom: 14px; }
   .moves { list-style: none; padding: 0; margin: 0 0 4px; display: grid; gap: 8px; }
-  .moves li { background: var(--card2); border-radius: 10px; padding: 11px 14px; }
+  .moves li { background: var(--card2); border-radius: 3px; padding: 11px 14px; }
   .moves b { color: #fff; }
   .dep { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-weight: 600; }
   #depOut .moves { margin-bottom: 4px; }
@@ -77,30 +72,30 @@
   .verdict { font-size: 17px; font-weight: 600; margin: 0 0 6px; }
   .verdict.up { color: var(--good); } .verdict.down { color: var(--bad); } .verdict.hold { color: var(--accent); }
   .rules { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
-  .note { margin-top: 12px; padding: 11px 14px; border-radius: 10px; background: var(--card2); font-size: 13px; }
+  .note { margin-top: 12px; padding: 11px 14px; border-radius: 3px; background: var(--card2); font-size: 13px; }
   .gone { margin-top: 10px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
-  .gone button { padding: 2px 10px; font-size: 12px; border-radius: 999px; }
+  .gone button { padding: 2px 10px; font-size: 12px; border-radius: 3px; }
   /* chart */
   .chart { position: relative; height: 300px; }
   .chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
-  .chart .tip { position: absolute; pointer-events: none; background: #0c0e11; border: 1px solid var(--line2); border-radius: 10px; padding: 8px 11px; font-size: 12px; white-space: nowrap; display: none; z-index: 2; box-shadow: 0 6px 20px rgba(0,0,0,.45); }
+  .chart .tip { position: absolute; pointer-events: none; background: var(--field); border: 1px solid var(--line2); border-radius: 3px; padding: 8px 11px; font-size: 12px; white-space: nowrap; display: none; z-index: 2; box-shadow: 0 6px 20px rgba(0,0,0,.45); }
   .chart .tip .r { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
   .chart .tip .r span:last-child { font-variant-numeric: tabular-nums; }
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
   .legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; font-size: 13px; }
-  .legend button { display: inline-flex; gap: 7px; align-items: center; padding: 5px 11px; border-radius: 999px; background: var(--card2); border: 1px solid transparent; }
+  .legend button { display: inline-flex; gap: 7px; align-items: center; padding: 5px 11px; border-radius: 3px; background: var(--card2); border: 1px solid transparent; }
   .legend button.off { opacity: .4; background: none; border-color: var(--line2); }
   .legend button.off .sw { background: transparent !important; box-shadow: inset 0 0 0 1.5px var(--muted); }
   .sub2 { font-size: 14px; font-weight: 600; margin: 26px 0 10px; color: var(--text); }
   table.clv .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
   table.clv tr.tot td { border-top: 1px solid var(--line2); font-weight: 600; }
   .legend .v { font-variant-numeric: tabular-nums; color: var(--muted); }
-  .seg { display: inline-flex; background: var(--field); border: 1px solid var(--line2); border-radius: 8px; padding: 2px; }
-  .seg button { background: none; border: 0; padding: 5px 11px; border-radius: 6px; font-size: 13px; color: var(--muted); }
-  .seg button.on { background: var(--card2); color: var(--text); }
-  .ytab .ybar { position: relative; display: inline-block; width: 120px; height: 8px; background: var(--card2); border-radius: 4px; vertical-align: middle; }
+  .seg { display: inline-flex; background: var(--field); border: 1px solid var(--line2); border-radius: 3px; padding: 2px; }
+  .seg button { background: none; border: 0; padding: 5px 11px; border-radius: 3px; font-size: 13px; color: var(--muted); }
+  .seg button.on { background: rgba(59,158,234,.16); color: var(--text); }
+  .ytab .ybar { position: relative; display: inline-block; width: 120px; height: 8px; background: var(--card2); border-radius: 3px; vertical-align: middle; }
   .ytab .ybar::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--line2); }
-  .ytab .ybar span { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .ytab .ybar span { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
   .ytab .ybar .up { background: var(--good); } .ytab .ybar .dn { background: var(--bad); }
   .ytab tr.few td { opacity: .5; }
   @media (max-width: 640px) {
@@ -112,6 +107,7 @@
     #books th:nth-child(2), #books td:nth-child(2), #books th:nth-child(6), #books td:nth-child(6) { display: none; }
   }
 </style>
+<link rel="stylesheet" href="estilo.css">
 </head>
 <body>
 <main>
@@ -235,7 +231,7 @@
         <button type="button" id="tlAdd">Añadir</button>
       </div>
       <div class="row" style="margin-top:12px">
-        <button type="button" id="tlCopy">📋 Copiar para BetTracker</button>
+        <button type="button" id="tlCopy">Copiar para BetTracker</button>
         <span class="muted" id="tlCopyInfo"></span>
       </div>
     </details>

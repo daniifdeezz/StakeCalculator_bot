@@ -3,34 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>📡 Alertas</title>
+<title>Alertas</title>
 <style>
-  :root {
-    --bg: #0f1114; --card: #161a1f; --card2: #1b2026; --line: rgba(255,255,255,.07); --line2: rgba(255,255,255,.12);
-    --muted: #8b949e; --text: #e6e6e6; --good: #3ecf8e; --bad: #ff6b6b; --warn: #f5a623; --blue: #3b82f6;
-  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
-  header { position: sticky; top: 0; z-index: 2; background: rgba(15,17,20,.94); backdrop-filter: blur(6px);
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Inter, system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg);
     border-bottom: 1px solid var(--line); padding: 10px max(16px, 3vw); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  h1 { font-size: 17px; margin: 0; font-weight: 600; }
   #state { font-size: 12px; color: var(--muted); flex: 1; min-width: 200px; }
   #state b { color: var(--text); font-weight: 600; }
   header label { font-size: 12px; color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
-  button { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 7px; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
-  button:hover { border-color: var(--blue); }
+  button { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 3px; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
   main { max-width: 900px; margin: 0 auto; padding: 14px max(16px, 3vw) 60px; }
   #paste { display: none; gap: 8px; margin-bottom: 12px; }
   #paste.on { display: flex; }
-  #paste textarea { flex: 1; min-height: 70px; background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 8px; font: inherit; }
+  #paste textarea { flex: 1; min-height: 70px; background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 3px; padding: 8px; font: inherit; }
   .empty { color: var(--muted); text-align: center; padding: 48px 10px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--line2); border-radius: 14px; padding: 14px 18px 16px; margin-bottom: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-left: 2px solid var(--line2); border-radius: 3px; padding: 14px 18px 16px; margin-bottom: 14px; }
   .card.valor { border-left-color: var(--good); }
   .card.gone { border-left-color: var(--bad); }
   .card.notfound { border-left-color: var(--warn); }
   .card.dim { opacity: .5; padding-bottom: 12px; }
   .card.new { animation: pop .6s ease-out; }
-  @keyframes pop { from { background: #1f3a2c; } to { background: var(--card); } }
+  @keyframes pop { from { background: #10302c; } to { background: var(--card); } }
   @media (prefers-reduced-motion: reduce) { .card.new { animation: none; } }
   .top { display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 13px; }
   .clock { color: var(--text); font-weight: 600; }
@@ -43,16 +39,16 @@
   .target .pin { color: var(--muted); font-weight: 500; margin-left: 8px; }
   .target .pin b { color: var(--text); }
   .bet { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(120px, 1.2fr) 70px 80px auto; grid-template-areas: "bk ln ev st go";
-    align-items: center; gap: 12px; background: var(--card2); border: 1px solid var(--line); border-radius: 11px; padding: 10px 10px 10px 14px; margin-top: 10px;
+    align-items: center; gap: 12px; background: var(--card2); border: 1px solid var(--line); border-radius: 3px; padding: 10px 10px 10px 14px; margin-top: 10px;
     font-variant-numeric: tabular-nums; }
   .bet .bk { grid-area: bk; font-size: 18px; font-weight: 700; }
   .bet .ln { grid-area: ln; font-size: 18px; }
   .bet .ln b { font-size: 20px; }
   .bet .ev { grid-area: ev; font-size: 17px; font-weight: 700; color: var(--good); text-align: right; }
-  .bet .st { grid-area: st; font-size: 21px; font-weight: 800; text-align: right; }
+  .bet .st { grid-area: st; font-size: 21px; font-weight: 600; text-align: right; }
   .bet .go, .bet > span:last-child { grid-area: go; }
-  a.go { display: inline-block; background: #2563eb; color: #fff; text-decoration: none; border-radius: 9px; padding: 11px 22px; font-weight: 700; font-size: 16px; text-align: center; }
-  a.go:hover { background: #1d4ed8; }
+  a.go { display: inline-block; background: var(--accent); color: var(--on); text-decoration: none; border-radius: 3px; padding: 11px 22px; font-weight: 700; font-size: 16px; text-align: center; }
+  a.go:hover { background: #5fb1ef; }
   .note { margin-top: 8px; font-size: 14px; color: var(--muted); }
   .note.warn { color: var(--warn); }
   .weak { margin-top: 10px; font-size: 13px; color: var(--muted); }
@@ -77,12 +73,13 @@
     .bet .ev, .bet .st { text-align: right; }
   }
 </style>
+<link rel="stylesheet" href="estilo.css">
 </head>
 <body>
 <header>
-  <h1>📡 Alertas</h1>
+  <h1>Alertas</h1>
   <div id="state">Arrancando…</div>
-  <button type="button" id="addBtn">＋ Pegar alerta</button>
+  <button type="button" id="addBtn">Pegar alerta</button>
   <button type="button" id="clear">Limpiar terminadas</button>
 </header>
 <main>

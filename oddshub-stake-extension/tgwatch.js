@@ -255,7 +255,7 @@
       dot = document.createElement('div');
       dot.id = 'osc-tg-dot';
       dot.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:2147483647;pointer-events:none;' +
-        'font:600 11px/1 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.55);border-radius:9px;padding:3px 7px;';
+        'font:600 11px/1 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.55);border-radius:3px;padding:3px 7px;';
       document.body.append(dot);
     }
     const reading = on && state.inFolder;
