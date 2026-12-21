@@ -481,26 +481,21 @@ manera**: el icono mira la dirección de la pestaña y enseña solo lo de esa ca
   fecha): no hay que abrir nada, la copia tal cual, con su número de apuesta
   («ID de la apuesta», que en la página solo está en el código). Si la lista
   carga más al bajar, baja sola (solo desplaza, no pulsa). Para las antiguas,
-  abre «Historial de apuestas completo» y vuelve a pulsar. **📥 Copiar apuestas
-  nuevas** coge solo las que no copiaste (1.61.0).
+  abre «Historial de apuestas completo» y vuelve a pulsar.
 - Cualquier otra casa: todas las herramientas, y en el icono el orden en que
-  probarlas: «Copiar apuestas nuevas»; si salen plegadas, «Empezar» (o
+  probarlas: «Leer y guardar las nuevas»; si salen plegadas, «Empezar» (o
   «Enseñar el botón de desplegar»); si van por páginas, «Pasar páginas y
   copiar»; si nada va, «Guardar la página» para Claude.
 
 Las herramientas:
-- **📥 Copiar apuestas nuevas** — copia solo lo que no copiaste antes en esa
-  casa. Al pulsar **Copiar** o **Descargar .txt** la extensión apunta la
-  referencia de cada apuesta copiada (Betfair «O/…/…», Winamax «6KTB7WAW /
-  2967…», o cualquier «ID de la apuesta» / «Ref:»). La siguiente vez baja
-  desde arriba: coge las que no tiene, vuelve a coger las que copió
-  **pendientes** y ya están resueltas (el tracker las actualiza), se salta las
-  ya copiadas y para tras 5 ya copiadas seguidas sin pendientes por encontrar
-  (15 como mucho). En Betfair despliega tarjetas; en Winamax pasa páginas
-  (hasta 30). La primera vez en una casa copia lo de «Cuántas» (o las páginas)
-  y desde ahí se acuerda. Bajo el botón pone la fecha de la última copia en
-  esa casa, con «olvidar» para empezar de cero. Si una apuesta se cuela dos
-  veces no pasa nada: el tracker no la duplica.
+- **📥 Leer y guardar las nuevas** — le pregunta al tracker qué le falta de esa
+  casa, lo lee en la página en la que estás y lo guarda, sin copiar ni pegar
+  (hace falta el código del bot en Configuración → BetTracker). Ver 1.99.0.
+- **📋 Copiar el texto de las nuevas** — lo mismo a mano: copia las que no
+  tenías desde la última vez, para pegarlas en el bot o en /web. Al copiarlas no
+  las da por guardadas: cuando las hayas pegado, pulsa **✓ Ya está pegado** en el
+  panel. Si no llegas a pegarlas, la próxima vez vuelven a salir. Bajo el botón
+  pone la fecha de la última copia pegada, con «olvidar» para empezar de cero.
 - **Abrir apuestas una a una (Betfair, Luckia, PokerStars, Retabet…)** — «Desde la nº» y «Cuántas» (la nº 1 es la
   más reciente) → **Empezar**. Despliega cada apuesta y copia su texto.
   «🔢 Numerar» pone el número a cada una; si el desplegable es una flecha,
@@ -1013,3 +1008,28 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 1.99.0 — «📥 Leer y guardar»: el tracker dice qué falta y contesta por cada apuesta
+
+- **Un solo botón** en «Mis apuestas» de cada casa: «📥 Leer y guardar las nuevas». Lee la página
+  en la que estás, la deja abierta y su panel dice cómo ha ido: «12 leídas · 8 nuevas · 2 resueltas ·
+  1 ya estaba · 1 sin leer». «📥 Leer apuestas de todas las casas» hace lo mismo con todas, y enseña
+  las apuestas una a una con lo que pasó con cada una.
+- **Lo que falta lo decide el tracker**, no el navegador. Copiar sin pegar ya no pierde apuestas.
+- **Winamax, PokerStars, Paf, Retabet y Luckia** (ordenan por la fecha en que apostaste): lee primero
+  las abiertas y luego baja por las resueltas hasta la pendiente más antigua. Así encuentra las que
+  se resuelven tarde y salen debajo de otras ya leídas.
+- **Betfair** (ordena por la fecha en que se resuelven): baja hasta la última lectura. Si una
+  pendiente ya tendría que estar resuelta y no sale, te lo dice. Una apuesta con dos desplegables se
+  pulsa una vez (antes la abría y la cerraba, y se copiaba sin partido ni referencia). La que no se
+  abre no se guarda a medias: se avisa y sale la próxima vez.
+- **Cada casa con su referencia**: Betfair «O/…/…», Winamax «6KTB… / 29…», PokerStars «código de la
+  hoja de apuesta», Paf «ID del cupón», Retabet «Nº de boleto», Luckia «PIN». Dos apuestas del mismo
+  importe ya no se confunden.
+- **La primera vez** lee los últimos 30 días y los compara con lo que tienes. Con «releer 30 días»
+  lo repites cuando quieras.
+- Necesita el tracker de esta misma versión: con uno anterior lo dice y no lee nada.
+- PokerStars: una página siguiente con apuestas iguales por fuera ya no se toma por el final.
+
+Pruebas: en `tests_extension/`, la extensión de verdad en un Chromium contra casas de mentira y el
+tracker de verdad (con la IA simulada). `npm install && npm test`.

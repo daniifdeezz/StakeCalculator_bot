@@ -362,9 +362,15 @@ async function rememberHistory(tab, msg) {
   await chrome.storage.local.set({ histSrc });
 }
 // the reading page, once (pressed in the web, or in «📡 Alertas»)
-async function openLeer() {
+// or `tab`: only the casa in that tab, where it is (the popup's «Leer y guardar»)
+async function openLeer(tab) {
   const url = chrome.runtime.getURL('leer.html');
   const [open] = await chrome.tabs.query({ url: url + '*' });
+  if (tab) {                                           // that tab stays in front: its panel tells how it goes
+    if (open) chrome.runtime.sendMessage({ type: 'leerGo', tab }).catch(() => {});
+    else await chrome.tabs.create({ url: 'leer.html?tab=' + tab, active: false });
+    return;
+  }
   if (open) {
     await chrome.tabs.update(open.id, { active: true });
     chrome.runtime.sendMessage({ type: 'leerGo' }).catch(() => {});
@@ -373,7 +379,7 @@ async function openLeer() {
   await chrome.tabs.create({ url: 'leer.html?auto=1', active: true });
 }
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg && msg.type === 'openLeer' && sender.id === chrome.runtime.id) { openLeer().then(() => reply({ ok: true })); return true; }
+  if (msg && msg.type === 'openLeer' && sender.id === chrome.runtime.id) { openLeer(msg.tab || 0).then(() => reply({ ok: true })); return true; }
 });
 
 // a reloaded / updated extension: Telegram tabs already open get the reader again

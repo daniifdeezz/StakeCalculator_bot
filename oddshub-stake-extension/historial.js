@@ -1,4 +1,4 @@
-// Copiar historial, from BetTracker's extension (bet_tracker/extension/collector.js).
+// Copiar historial (BetTracker).
 // Runs inside the bookmaker's page (injected by the popup on demand).
 // Opens "Mis apuestas" bets one by one — from bet number `start` (1 = the
 // most recent, at the top), `count` of them — and hands over their text.
@@ -184,17 +184,21 @@
   const storageGet = (k) => new Promise((r) => chrome.storage.local.get(k, (v) => r(v[k])));
   const storageSet = (k, v) => new Promise((r) => chrome.storage.local.set({ [k]: v }, r));
 
-  // ── "Copiar apuestas nuevas": the bets copied before, by their reference
-  //    (Betfair "O/12345678/0001234", Winamax "6KTB7WAW / 2967746184", any
-  //    "ID de la apuesta: …" / "Ref: …"), remembered per site when you copy.
-  //    Lists are newest first: going down, the bets not copied yet are
-  //    taken, those copied while pending are taken again once settled (the
-  //    tracker updates them), and the walk ends after 5 copied ones in a row
-  //    with no pending one left to find (15 at most). ────────────────────
+  // ── which bet is which: its reference, as each casa prints it ─────────
+  // (Betfair "O/12345678/0001234", Winamax "6KTB7WAW / 2967746184", Paf "ID
+  // del cupón", Retabet "Nº de boleto", PokerStars "Código de la hoja de
+  // apuesta", Luckia "PIN", any "ID de la apuesta: …" / "Ref: …").
   const ID_RES = [/\b[0-9A-Z]{8} ?\/ ?\d{9,}\b/g, /\b[A-Z]\/\d{6,}\/\d+\b/g,
+    /ID\s+del\s+cup[oó]n\s*[.:]?\s*(\d{5,})/gi, /\bN\s*[º°o]\.?\s*de\s+boleto\s*[.:]?\s*(\d{5,})/gi,
+    /(?:C[oó]digo|Detalle)\s+de\s+la\s+hoja\s+de\s+apuesta\s*[.:]?\s*([A-Z0-9]{8,40})/gi, /\bPIN\s*[.:]\s*(\d{10,})/g,
     /(?:ID de (?:la )?apuesta|Ref(?:erencia)?)\s*[.:]\s*([A-Z0-9][A-Z0-9\/\-]{5,40})/gi];
+  // Casas that print a reference in every bet: a card without one is a bet
+  // that did not open, never one to hand over half read.
+  const HAS_REF = /(^|\.)(betfair|winamax|paf|speedybet|retabet|pokerstars|luckia|versus)\./;
+  const needsRef = () => HAS_REF.test(topHost) || HAS_REF.test(host);
   // not "open" ("US Open") nor "en juego" (live markets): words of a status only
-  const PENDING_RE = /\b(pendientes?|abiert[ao]s?|en curso|sin resolver|pending|unsettled|en cours)\b/i;
+  const PENDING_RE = /\b(pendientes?|abiert[ao]s?|activ[ao]|en curso|sin resolver|pending|unsettled|en cours)\b/i;
+  const SETTLED_RE = /\b(ganad[ao]s?|perdid[ao]s?|no has ganado|has ganado|(?:no )?premiad[ao]|anulad[ao]s?|nul[ao]s?|reembolsad[ao]s?|won|lost|void|perdue|gagn[ée])\b/i;
   const MONEYISH = /\d+[.,]\d{2}\b|€/;
   function idsIn(text) {
     const out = [];
@@ -203,19 +207,81 @@
       for (let m; (m = re.exec(text));) {
         const id = (m[1] || m[0]).replace(/\s+/g, "");
         if (!/\d/.test(id)) continue;                  // a word ("Referencia"), not a reference
-        const index = m.index + (m[1] ? m[0].indexOf(m[1]) : 0);
+        const index = m.index + (m[1] ? m[0].lastIndexOf(m[1]) : 0);
         if (!out.some((o) => index < o.end && o.index < index + id.length + 2)) out.push({ id, index, end: m.index + m[0].length });
       }
     }
     return out.sort((a, b) => a.index - b.index);
   }
-  // A bet card's key: its reference, or (none shown) its first lines.
+  // A bet card's key: its reference, or (none shown) its own words but the
+  // result's: two bets at the same odds or stake are not the same one.
   function cardKey(text) {
     const ids = idsIn(text);
     if (ids.length) return "id:" + ids[0].id;
-    const lines = text.split("\n").map((l) => plain(l)).filter((l) => l && !PENDING_RE.test(l)
-      && !/^(ganad|perdid|nul|anulad|reembols|cobrad|won|lost|void)/i.test(l));
-    return "tx:" + lines.slice(0, 3).join(" | ").toLowerCase().slice(0, 140);
+    const lines = text.split("\n").map((l) => plain(l)).filter((l) => l && !PENDING_RE.test(l) && !SETTLED_RE.test(l)
+      && !/^(ganancias?|devoluciones|pago|ver detalle|cobrad)/i.test(l));
+    return "tx:" + lines.slice(0, 14).join(" | ").toLowerCase().slice(0, 600);
+  }
+  const MONTHS = "ene feb mar abr may jun jul ago sep oct nov dic".split(" ");
+  const p2 = (n) => String(n).padStart(2, "0");
+  // The dates with their time printed in a text: [{ at: "YYYY-MM-DD HH:MM", index }]
+  function datesIn(text) {
+    const out = [];
+    const put = (m, y, mo, d, h, mi) => {
+      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) out.push({ at: `${y}-${p2(mo)}-${p2(d)} ${p2(h || 0)}:${p2(mi || 0)}`, index: m.index });
+    };
+    const mon = (w) => MONTHS.indexOf(w.toLowerCase().slice(0, 3).replace("set", "sep")) + 1;
+    for (const m of text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})(?:[\s,-]+(\d{1,2}):(\d{2}))?/g)) put(m, m[3], +m[2], +m[1], m[4], m[5]);
+    // "5 dic 2026 • 15:13", "19 de diciembre de 2026 a las 14:05"
+    for (const m of text.matchAll(/\b(\d{1,2})\s+(?:de\s+)?([a-záéíóú]{3,10})\.?\s+(?:de\s+)?(20\d{2})(?:[\s•·,\-]*(?:a\s+las\s+)?(\d{1,2}):(\d{2}))?/gi)) {
+      // Winamax: the time comes first ("18:29 - 1 noviembre 2026")
+      const t = m[4] ? null : /(\d{1,2}):(\d{2})\s*-\s*$/.exec(text.slice(Math.max(0, m.index - 12), m.index));
+      put(m, m[3], mon(m[2]), +m[1], t ? t[1] : m[4], t ? t[2] : m[5]);
+    }
+    return out.sort((a, b) => a.index - b.index);
+  }
+  // When it was placed and (Betfair says so) settled. The match's own date may
+  // be on the card too: a labelled date first, else the first one (these
+  // casas print the bet's before the match's), never one still to come.
+  function datesOf(text) {
+    const all = datesIn(text), now = Date.now() + 864e5;
+    const after = (re) => { const m = re.exec(text); return m ? (all.find((d) => d.index >= m.index && d.index < m.index + 60) || {}).at : null; };
+    const first = all.find((d) => Date.parse(d.at.replace(" ", "T")) < now);
+    return { placed: after(/\bRealizada\b/i) || after(/Fecha de (venta|realizaci[oó]n|la apuesta)/i) || (first ? first.at : null),
+      closed: after(/\b(Asentadas?|Liquidadas?|Fecha de liquidaci[oó]n)\b/i) || null };
+  }
+  // A bet as it is read: its reference, whether it is settled (null: the card
+  // doesn't say), its dates and its text. `inOpen`: from the open bets' list.
+  function describe(text, inOpen) {
+    const ids = idsIn(text);
+    return { key: cardKey(text), ref: ids.length ? refText(text, ids[0]) : null, text,
+      settled: inOpen ? stateLine(text) === true : stateOf(text), ...datesOf(text) };
+  }
+  // A line that is only the state says it best; else the words anywhere.
+  function stateLine(text) {
+    for (const l of text.split("\n").map(plain)) {
+      if (l.length > 25) continue;
+      if (PENDING_RE.test(l) && l.replace(PENDING_RE, "").trim().length < 3) return false;
+      if (SETTLED_RE.test(l) && l.replace(SETTLED_RE, "").trim().length < 3) return true;
+    }
+    return null;
+  }
+  function stateOf(text) {
+    const line = stateLine(text);
+    return line !== null ? line : PENDING_RE.test(text) ? false : SETTLED_RE.test(text) ? true : null;
+  }
+  // as printed ("6KTB7WAW / 2967746184"): the tracker keeps it so
+  const refText = (text, x) => {
+    const raw = text.slice(x.index, x.end).trim();
+    return raw.replace(/\s+/g, "") === x.id ? raw.replace(/\s+/g, " ") : x.id;
+  };
+  // Luckia and Retabet keep the bet's number on its card too: put in its text
+  // when the words don't have it.
+  function withNumber(text, card) {
+    if (idsIn(text).length || !card || !card.closest) return text;
+    const c = card.closest(".userbets.jbet[data-id], [data-pin]");
+    const n = c && (c.getAttribute("data-pin") || c.getAttribute("data-id"));
+    return n && /^\d{5,}$/.test(n) ? text + "\n" + (c.hasAttribute("data-pin") ? "PIN: " : "Nº de boleto: ") + n : text;
   }
   // A page of bets (no cards): one stretch of text per reference. The
   // reference opens each bet (Winamax's table) or closes it ("Ref: …" at the
@@ -234,19 +300,26 @@
       if (/\b\d{1,2}:\d{2}\b/.test(next) && !MONEYISH.test(next) && next.length < 60) e = lineEnd(e + 1);
       return e;
     };
+    // the page's own words above the first bet ("En curso | Finalizadas", its
+    // tabs) are not that bet's: it starts at its type line, when there is one
+    const top = () => {
+      let at = 0;
+      for (const m of text.slice(0, ids[0].index).matchAll(/^[ \t]*(simple|combinada|m[uú]ltiple|sistema)[ \t]*$/gim)) at = m.index;
+      return at;
+    };
     return ids.map((x, k) => {
-      const start = refAtEnd ? (k ? Math.min(text.length, blockEnd(ids[k - 1].end) + 1) : 0) : lineStart(x.index);
+      const start = refAtEnd ? (k ? Math.min(text.length, blockEnd(ids[k - 1].end) + 1) : top()) : lineStart(x.index);
       const end = refAtEnd ? blockEnd(x.end) : (k + 1 < ids.length ? lineStart(ids[k + 1].index) : text.length);
-      return { key: "id:" + x.id, start, end, settled: !PENDING_RE.test(text.slice(start, end)) };
+      return { start, end, ...describe(text.slice(start, end).trim()), key: "id:" + x.id, ref: refText(text, x) };
     });
   }
+  // What is known already. «📥 Leer y guardar»: only what the TRACKER has
+  // (`auto.server`, from /api/ext/known). A copy by hand, which the tracker
+  // can't confirm: what you said you had pasted, kept in this browser.
   const markKey = "copied:" + host;
-  // With «Leer apuestas», the tickets the tracker already has count as
-  // copied too (a new browser, or a copy pasted by hand, still knows where to stop).
   const loadMark = async () => {
     const m = (await storageGet(markKey)) || null;
-    if (!auto || !auto.server || !auto.server.length) return m;
-    return Object.assign({ keys: {}, order: [], pend: {}, ts: 0 }, m || {}, { server: auto.server });
+    return auto ? { server: auto.server, keys: (m && m.keys) || {} } : m;
   };
   // A reference's parts, as the tracker compares them ('O/14203801/0000123' ->
   // 14203801, 0000123). A part in several of the tracker's tickets (Betfair's
@@ -266,29 +339,67 @@
     return idx.rows.find((r) => r.parts.every((p) => a.includes(p)) || a.every((p) => r.parts.includes(p))) || null;
   }
   const PEND_DAYS = 30;                                 // a pending bet looked for this long, at most
+  // Going down a list, what to do with each bet -> "take" | "skip" | "stop".
   function walker(known) {
-    const pend = (known && known.pend) || {};
-    const waiting = new Set(Object.keys(pend).filter((k) => Date.now() - pend[k] < PEND_DAYS * 864e5));
-    const idx = known && known.server ? serverIndex(known.server) : null;
+    if (!known || !known.server) return localWalker(known);
+    const walk = serverWalker(known.server, known.keys || {});
+    return (c) => { if (c.ref && auto) auto.seen.add(c.ref); return walk(c); };
+  }
+  // The tracker says which tickets it has, which are pending, and down to which
+  // date anything can have changed (`floor`). A list by the date the bets were
+  // placed (Winamax) shows a bet that settled today where it was placed, below
+  // others already read: having seen some known ones is no reason to stop.
+  const BACK_DAYS = 7;                                  // below the floor, never further than this
+  function serverWalker(sv, keys) {
+    const idx = serverIndex(sv.tickets || []);
+    const bottom = sv.floor ? shiftDay(sv.floor, -BACK_DAYS) : null;
     let run = 0;
-    return (key, settled) => {                          // -> "take" | "skip" | "stop"
-      let k = known ? known.keys[key] : undefined;
-      if (idx && key.startsWith("id:")) { const s = serverFind(idx, key.slice(3)); if (s) k = s.v; }
-      if (k === undefined) { run = 0; return "take"; }
-      waiting.delete(key);
-      if (k === 0) return settled ? "take" : "skip";    // pending last time
-      run++;
-      return (run >= 5 && !waiting.size) || run >= 15 ? "stop" : "skip";
+    return (c) => {
+      if (sv.all) {                                     // the open bets: all of them, down to the end
+        const s = c.ref && serverFind(idx, c.ref);
+        return s ? "skip" : "take";
+      }
+      const s = c.ref ? serverFind(idx, c.ref) : null;
+      // no reference (a casa that prints none): what this browser handed over before
+      const v = s ? s.v : c.ref ? undefined : keys[c.key];
+      const skip = v === 1 || (v === 0 && c.settled === false);
+      run = skip ? run + 1 : 0;
+      const when = sv.order === "settled" ? c.closed || c.placed : c.placed;
+      if (when && sv.floor ? (when < bottom || (when < sv.floor && run >= 3)) : run >= (c.ref ? 60 : 15)) return "stop";
+      return skip ? "skip" : "take";
     };
   }
-  async function saveMark(entries) {
+  function shiftDay(at, days) {
+    const d = new Date(at.replace(" ", "T") + ":00Z");
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 16).replace("T", " ");
+  }
+  function localWalker(known) {
+    const pend = (known && known.pend) || {};
+    const waiting = new Set(Object.keys(pend).filter((k) => Date.now() - pend[k] < PEND_DAYS * 864e5));
+    let run = 0;
+    return ({ key, settled }) => {
+      const k = known ? known.keys[key] : undefined;
+      if (k === undefined) { run = 0; return "take"; }
+      if (k === 0) {                                    // pending last time
+        if (settled === false) { waiting.delete(key); return "skip"; }
+        waiting.delete(key);
+        return "take";
+      }
+      run++;
+      // one copied while pending may have settled further down: looked for
+      return (run >= 5 && !waiting.size) || run >= 150 ? "stop" : "skip";
+    };
+  }
+  async function saveMark(entries, quiet) {
     if (!entries || !entries.length) return;
-    const m = (await loadMark()) || { keys: {}, order: [] };
+    const m = (await storageGet(markKey)) || { keys: {}, order: [] };
     m.pend = m.pend || {};
     for (const e of entries) {
       if (!(e.key in m.keys)) m.order.push(e.key);
-      m.keys[e.key] = e.settled ? 1 : 0;
-      if (e.settled) delete m.pend[e.key];
+      const done = e.settled !== false;
+      m.keys[e.key] = done ? 1 : 0;
+      if (done) delete m.pend[e.key];
       else m.pend[e.key] = m.pend[e.key] || Date.now();
     }
     while (m.order.length > 1000) { const k = m.order.shift(); delete m.keys[k]; delete m.pend[k]; }
@@ -296,8 +407,9 @@
     m.last = entries.length;
     await storageSet(markKey, m);
     // this page is where this casa's bets are read: «Leer apuestas» comes back here
-    try { await chrome.runtime.sendMessage({ type: "histDone", mode: curMode, book: BOOK }); } catch (_) {}
+    if (!quiet) try { await chrome.runtime.sendMessage({ type: "histDone", mode: curMode, book: BOOK }); } catch (_) {}
   }
+  const since = (m) => m && m.ts ? " desde tu última copia (" + markWhen(m) + ")" : "";
   const markWhen = (m) => m && m.ts ? new Date(m.ts).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 
   // ── each bet: its block and a key from its own text before the toggle
@@ -313,7 +425,12 @@
   // The nearest ancestor with odds or money BEFORE the toggle. (On Betfair the
   // toggle sits in a section that, once open, also holds the details with
   // "@ odds": that section isn't the bet.)
+  // The casas whose markup is known (bookie.js reads their open bets by it):
+  // one element per bet.
+  const NATIVE = '[data-testid="my-bets-view-item"], .userbets.jbet, .KambiBC-my-bets-summary__coupon, [data-qa="mybets-card"]';
   function cardOf(t) {
+    const own = t.closest(NATIVE);
+    if (own) return own;
     let n = t;
     for (let up = 0; up < 10 && n.parentElement && n.parentElement !== document.body; up++) {
       n = n.parentElement;
@@ -357,13 +474,29 @@
     let els = byText(CLOSED).concat(byText(OPENED));
     if (!els.length && sig) els = bySignature(sig);
     els = [...new Set(els)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-    const seen = {};
-    return els.map((el) => {
+    // A bet may have more than one toggle (Betfair draws it twice): one item
+    // per bet. Clicking both opened it and shut it again, and it was copied
+    // closed: no match, no reference.
+    const seen = {}, last = new Map(), items = [];
+    for (const el of els) {
       const { card, head: h } = cardAndHead(el);
+      const before = last.get(card);
+      if (before && (card.matches(NATIVE) || !MONEYISH.test(textBefore(card, el).slice(textBefore(card, before.els[0]).length)))) {
+        before.els.push(el);
+        continue;
+      }
       seen[h] = (seen[h] || 0) + 1;
-      const key = h + "#" + seen[h];                   // two identical bets: #1 and #2
-      return { el, card, key, open: isOpen(el, sig, card, (lens && lens.get(key)) || 0) };
-    });
+      const it = { els: [el], card, key: h + "#" + seen[h] };                   // two identical bets: #1 and #2
+      last.set(card, it);
+      items.push(it);
+    }
+    for (const it of items) {
+      const len = (lens && lens.get(it.key)) || 0;
+      const shut = it.els.filter((el) => !isOpen(el, sig, it.card, len));
+      it.el = shut[0] || it.els[0];
+      it.open = !shut.length || (shut.length < it.els.length && idsIn(it.card.innerText || "").length > 0);
+    }
+    return items;
   }
 
   // Small numbers next to each bet, so "empezar en la nº" is easy to pick.
@@ -530,10 +663,13 @@
     const mode = await storageGet("click2:" + host);           // what worked here last time
     const res = { done: 0, opened: 0, trusted: mode === "trusted", error: "", decide: new Map() };
     const walk = known ? walker(known) : null;
+    const inOpen = !!(known && known.server && known.server.all);
     let walkAt = start - 1;
     runLog = []; runT0 = Date.now();
     logLine("inicio: nº " + start + "–" + last + " · clics guardados: " + (mode || "ninguno") + " · botón enseñado: " + (sig ? sig.tag + "." + sig.classes.join(".") : "no"));
     const tried = new Map();            // key -> tries
+    const maxTries = (it) => (it.els ? it.els.length : 1) + 2;
+    const again = (it) => (tried.get(it.key) || 0) < maxTries(it);
     const lens = new Map();             // key -> card text length while closed (taught toggles)
     const got = new Map();              // key -> its text, copied while it was open (one-at-a-time sites)
     let one = !!(SITE && SITE.one) || (await storageGet("one:" + host)) === true;
@@ -546,6 +682,13 @@
     // Open = the toggle says so AND the card has grown (some sites flip the
     // label at once and fetch the details afterwards). If a card never grows
     // (details shown elsewhere) the label alone counts once time is up.
+    // the last attempt at a bet that ignores script clicks: a real one
+    async function lastTry(it) {
+      if ((tried.get(it.key) || 0) < maxTries(it)) return false;
+      try { if (await trustedClick(it.el)) { usedReal = true; logLine("último intento con un clic real"); return true; } } catch (_) { /* a script click then */ }
+      return false;
+    }
+    let usedReal = false;
     async function waitOpen(batch, ms) {
       const deadline = Date.now() + ms;
       const opened = (it) => it.el.isConnected && isOpen(it.el, sig, it.card, lens.get(it.key) || 0);
@@ -569,9 +712,9 @@
           // opened from the top down: each bet, once open, is new, updated or copied already
           for (; walkAt < Math.min(items.length, last); walkAt++) {
             const it = items[walkAt];
-            if (!it.open && !got.has(it.key) && (tried.get(it.key) || 0) < 2) break;
+            if (!it.open && !got.has(it.key) && again(it)) break;
             const t = got.get(it.key) || it.card.innerText || "";
-            const d = walk(cardKey(t), !PENDING_RE.test(t));
+            const d = walk(describe(withNumber(t, it.card), inOpen));
             res.decide.set(it.key, d);
             if (d === "stop") {
               res.stopAt = walkAt + 1;
@@ -582,7 +725,11 @@
           }
         }
         const range = items.slice(start - 1, last);
-        const batch = range.filter((it) => !it.open && !got.has(it.key) && (tried.get(it.key) || 0) < 2).slice(0, one ? 1 : BATCH);
+        const batch = [];
+        for (const it of range) {                         // one toggle of each card at a time
+          if (batch.length >= (one ? 1 : BATCH)) break;
+          if (!it.open && !got.has(it.key) && again(it) && !batch.some((x) => x.card === it.card)) batch.push(it);
+        }
         res.opened = range.filter((it) => it.open || got.has(it.key)).length;
         if (one) {
           // the open one (if the site leaves it open): copied now
@@ -594,7 +741,7 @@
           tried.set(it.key, (tried.get(it.key) || 0) + 1);
           lens.set(it.key, (it.card.innerText || "").length);
           const before = dialogSnapshot();
-          if (res.trusted) await trustedClick(it.el); else synthClick(it.el);
+          if (res.trusted || !(await lastTry(it))) { if (res.trusted) await trustedClick(it.el); else synthClick(it.el); }
           // open in place (the card grows) or in a window over the page
           let dlg = null, cur = it, view = false;
           const listBefore = pageText();
@@ -658,6 +805,7 @@
           for (const it of batch.slice().reverse()) {
             if (state.stop) break;
             if (res.trusted) { if (await trustedClick(it.el)) clicked.push(it); }
+            else if (await lastTry(it)) clicked.push(it);
             else { synthClick(it.el); clicked.push(it); }    // no scrolling for script clicks
           }
           const ok = clicked.length ? await waitOpen(clicked, res.trusted ? 4000 : 1500) : 0;
@@ -713,7 +861,7 @@
         lastLen = len;
         if (idle >= 7) { logLine("la lista no da más"); res.end = true; break; }  // the list has no more bets
         // the page grows but the bets read don't: stop rather than scroll forever
-        stuck = items.length > mostItems ? 0 : stuck + 1;
+        stuck = items.length > mostItems ? 0 : idle ? stuck : stuck + 1;
         mostItems = Math.max(mostItems, items.length);
         if (stuck >= 6) {
           res.error = "la página carga más pero sigo leyendo " + items.length + " apuestas";
@@ -729,7 +877,7 @@
     if (state.stop) logLine("parado por el usuario");
     if (Date.now() - t0 >= MAX_MS) logLine("tiempo máximo agotado");
     clearRooms();
-    if (res.trusted) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
+    if (res.trusted || usedReal) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
     for (let k = 0, prev = -1; k < 20; k++) {                // let the last details finish loading
       const len = document.body.innerText.length;
       if (len === prev) break;
@@ -737,24 +885,38 @@
       await sleep(150);
     }
     let range = last >= start ? scan(sig, lens).slice(start - 1, last) : [];
+    res.refs = range.map((it) => describe(withNumber(got.get(it.key) || it.card.innerText || "", it.card), inOpen).ref).filter(Boolean);
     if (walk) {
       res.skipped = range.filter((it) => res.decide.get(it.key) === "skip").length;
       range = range.filter((it) => res.decide.get(it.key) !== "skip");
     }
     res.done = range.length;
     res.opened = range.filter((it) => it.open || got.has(it.key)).length;
-    const texts = [], seenTexts = new Set();
+    // One per bet: a card drawn twice (the same reference), once, the fuller one.
+    // Identical bets WITHOUT a reference may be twins: kept.
+    const byRef = new Map(), seenCards = new Set();
     res.entries = [];
+    res.shut = [];                                      // did not open: not handed over, said so
     for (const it of range) {
       const now = it.card.innerText || "", kept = got.get(it.key) || "";
       const t = ((SITE && kept) || kept.length > now.length ? kept : now).replace(/\n{3,}/g, "\n\n").trim();   // Luckia: its window, the whole ticket
-      res.entries.push({ key: cardKey(t), settled: !PENDING_RE.test(t) });
-      // the same card drawn several times (Betfair repeats its toggle): once.
-      // Identical cards WITHOUT a reference may be twin bets: kept.
-      if (/ID de (la )?apuesta|\bRef(erencia)?\.?:/i.test(t) && seenTexts.has(t)) continue;
-      seenTexts.add(t);
-      texts.push(t);
+      if (seenCards.has(it.card) && !kept) continue;    // two toggles, one card: its text is in already
+      seenCards.add(it.card);
+      const e = describe(withNumber(t, it.card), inOpen);
+      if (!e.ref && needsRef()) { res.shut.push(t); continue; }
+      const same = e.ref && byRef.get(e.key);
+      if (same) { if (t.length > same.text.length) Object.assign(same, e); continue; }
+      if (e.ref) byRef.set(e.key, e);
+      res.entries.push(e);
     }
+    const texts = res.entries.map((e) => e.text);
+    // closed, but the same as one that did open: the casa may draw it twice, or
+    // it is the same bet placed twice. Not told apart: said on its own.
+    const heads = res.entries.map((e) => plain(e.text));
+    const twin = (t) => { const h = plain(t).slice(0, 60); return h.length > 20 && heads.some((x) => x.startsWith(h)); };
+    res.twins = res.shut.filter(twin);
+    res.shut = res.shut.filter((t) => !twin(t));
+    if (res.shut.length + res.twins.length) logLine("sin abrir: " + res.shut.concat(res.twins).map((t) => plain(t).slice(0, 80)).join(" / "));
     res.unique = texts.length;
     // a line between two bets: the tracker cuts a long history only there (never inside a ticket)
     res.text = withBook(texts.join("\n\nBETTRACKER_APUESTA\n\n"));
@@ -824,31 +986,40 @@
     auto = null;
     if (!a) return;
     autoLast = res.entries || [];
-    msg(res.n ? "📥 Leídas " + res.n + ": las mando al tracker…" : "📥 Nada nuevo aquí.");
+    msg(autoLast.length ? "📥 Leídas " + autoLast.length + ": las mando al tracker…" : "📥 Nada nuevo aquí.");
     buttons([]);
-    a.resolve(Object.assign({}, res, { entries: undefined, keys: autoLast.length }));
+    a.resolve(Object.assign({}, res, { entries: undefined, seen: [...a.seen],
+      cards: autoLast.map((e) => ({ key: e.key, ref: e.ref, text: private_(e.text), open: e.settled === false })) }));
+  }
+  // Copied is not saved: the bets count as read only once you say they are
+  // pasted (or with «Leer y guardar», when the tracker answers).
+  function copied(entries, say) {
+    msg(say + " Pégalo en el bot o en /web y, cuando esté, pulsa «Ya está pegado»: hasta entonces no las doy por copiadas.");
+    buttons([["✓ Ya está pegado", async () => { await saveMark(entries); msg("✅ Apuntadas. La próxima vez, solo las nuevas."); buttons([["Cerrar", closePanel]]); }, true],
+      ["Aún no", closePanel]]);
   }
   function finish(r, start, stopped, known) {
     window.__betTracker.lastText = r.text;
     if (auto) {
-      autoDone({ text: r.done ? r.text : "", n: r.done, opened: r.opened, unique: r.unique, stopped,
-        reached: r.stopAt != null, ended: !!r.end, first: known === null, error: r.error || "",
+      autoDone({ stopped, reached: r.stopAt != null, ended: !!r.end, error: r.error || "", shut: r.shut, twins: r.twins,
         none: !r.done && r.stopAt == null && !r.skipped, skipped: r.skipped || 0, entries: r.entries });
       return;
     }
     const end = start + r.done - 1;
     if (known !== undefined && !r.done && !stopped) {
-      msg(known && (r.stopAt || r.skipped) ? "✅ No hay apuestas nuevas ni resueltas desde tu última copia (" + markWhen(known) + ")."
+      msg(known && (r.stopAt || r.skipped) ? "✅ No hay apuestas nuevas ni resueltas" + since(known) + "."
                    : "No encuentro apuestas que abrir.");
       buttons([reportButton(r.sig), ["Cerrar", closePanel]]);
       return;
     }
     const newOnly = known === null ? " Era la primera copia en esta web: he copiado las " + r.done + " más recientes y desde ahora me acuerdo."
         + " Si había más sin copiar debajo, cópialas una vez con «Empezar» (Desde la nº " + (end + 1) + ")."
-      : !known ? "" : " Nuevas o resueltas desde tu última copia (" + markWhen(known) + ")"
+      : !known ? "" : " Nuevas o resueltas" + since(known)
       + (r.skipped ? "; me salto " + r.skipped + " que ya tenías" : "") + "."
       + (r.stopAt ? "" : " ⚠️ No he llegado a las que ya copiaste: puede haber más abajo.");
-    const warn = r.opened < r.done ? " ⚠️ " + (r.done - r.opened) + " sin abrir" + (r.error ? " (" + r.error + ")" : "") + "."
+    const closed = (r.shut || []).length + (r.twins || []).length;
+    const warn = closed ? " ⚠️ " + closed + " sin abrir: no " + (closed === 1 ? "va" : "van") + " en el texto" + (r.error ? " (" + r.error + ")" : "") + "."
+      : r.opened < r.done ? " ⚠️ " + (r.done - r.opened) + " sin abrir" + (r.error ? " (" + r.error + ")" : "") + "."
       : r.error ? " ⚠️ Paré: " + r.error + "." : "";
     const uniq = r.unique != null && r.unique < r.done ? " (" + r.unique + " apuestas distintas: la casa repite tarjetas)" : "";
     msg((stopped ? "Parado. " : r.opened ? "✅ Listo. " : "⚠️ ")
@@ -858,11 +1029,11 @@
         + newOnly + warn + " Copia el texto y pégalo en el bot o en /web (o descárgalo y mándalo al bot). Si algo va mal: 🩺 Copiar informe.");
     buttons([
       ["Copiar", async () => {
-        try { await copyText(r.text); await saveMark(r.entries); msg("✅ Copiado. Ya puedes pegarlo en el bot o en /web."); }
+        try { await copyText(r.text); copied(r.entries, "✅ Copiado."); }
         catch (_) { msg("No se pudo copiar: usa Descargar .txt."); }
       }, true],
       ["Descargar .txt", () => {
-        saveMark(r.entries);
+        copied(r.entries, "✅ Descargado.");
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([r.text], { type: "text/plain;charset=utf-8" }));
         a.download = "apuestas_" + host.split(".")[0] + "_" + start + "-" + end + ".txt";
@@ -945,6 +1116,8 @@
     const row = pageRow(), cur = currentPage();
     return !!(row.length && cur && cur >= +(row[row.length - 1].innerText || "").trim());
   }                             // the page we went to last, when the page doesn't say
+  // One page only, with no buttons to turn it: the open bets, or a handful.
+  const shortList = (known, page, n) => page === 1 && !pageRow().length && (n < 8 || !!(known && known.server && known.server.all));
   async function findNext() {
     const taught = await storageGet("next:" + host);
     if (taught) {
@@ -1014,9 +1187,8 @@
     if (auto) {
       const f = flags;
       flags = {};
-      autoDone({ text: texts.length ? text : "", n: entries.length || texts.length, opened: entries.length, stopped,
-        reached: !!f.reached, ended: !!f.ended, first: !!f.first, error: f.error || "", none: !!f.none,
-        reason, entries });
+      autoDone({ loose: texts.length && !entries.length ? text : "", stopped, reached: !!f.reached, ended: !!f.ended,
+        error: f.error || "", none: !!f.none, shut: f.shut || [], twins: f.twins || [], reason, entries });
       return;
     }
     if (!texts.length) {
@@ -1033,11 +1205,11 @@
         + "Pégalo en el bot o en /web, o descárgalo y mándalo al bot.");
     buttons([
       ["Copiar", async () => {
-        try { await copyText(text); await saveMark(entries); msg("✅ Copiado. Ya puedes pegarlo en el bot o en /web."); }
+        try { await copyText(text); copied(entries, "✅ Copiado."); }
         catch (_) { msg("No se pudo copiar: usa Descargar .txt."); }
       }, true],
       ["Descargar .txt", () => {
-        saveMark(entries);
+        copied(entries, "✅ Descargado.");
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
         a.download = "apuestas_" + host.split(".")[0] + "_" + (bets ? entries.length + "ap" : texts.length + "pag") + ".txt";
@@ -1063,6 +1235,40 @@
     document.addEventListener("click", onClick, true);
   }
 
+  // Two tabs side by side, "Abiertas | Resueltas" as each casa calls them. Both,
+  // together, or it isn't the tabs (a bet's own state also reads "En curso").
+  const TAB_OPEN = /^(mis\s+)?(apuestas\s+)?(abiertas|en curso|pendientes|activas)(\s+apuestas)?\s*\(?\d*\)?$/i;
+  const TAB_DONE = /^(mis\s+)?(apuestas\s+)?(finalizadas|liquidadas|resueltas|cerradas|asentadas|terminadas)(\s+apuestas)?\s*\(?\d*\)?$/i;
+  function listTabs() {
+    const els = [];
+    for (const el of document.body.getElementsByTagName("*")) {
+      if (SKIP_TAGS.test(el.tagName) || el.childElementCount > 3 || panelHost.contains(el)) continue;
+      const raw = el.textContent;
+      if (!raw || raw.length > 60) continue;
+      const t = plain(el.innerText);
+      const which = TAB_OPEN.test(t) ? "open" : TAB_DONE.test(t) ? "done" : null;
+      if (which && visible(el) && !el.closest(NATIVE)) els.push({ el, which });
+    }
+    for (const o of els) {
+      if (o.which !== "open") continue;
+      for (let box = o.el.parentElement, up = 0; box && up < 6 && (box.innerText || "").length < 200; box = box.parentElement, up++) {
+        const d = els.find((x) => x.which === "done" && box.contains(x.el));
+        if (d) return { open: o.el, done: d.el };
+      }
+    }
+    return null;
+  }
+
+  // the tab we are on, when the page marks it
+  function tabOn(el) {
+    for (let n = el, k = 0; n && k < 3; n = n.parentElement, k++) {
+      if (n.getAttribute("aria-selected") === "true" || n.getAttribute("data-active-tab") === "true" || n.getAttribute("aria-current")) return true;
+      if (/(^|[\s_-])(active|selected|current)([\s_-]|$)/i.test(typeof n.className === "string" ? n.className : "")) return true;
+      if (n.parentElement && n.parentElement.childElementCount > 1) break;
+    }
+    return false;
+  }
+
   window.__betTracker = {
     version: VERSION,
     dispose() { state.stop = true; clearBadges(); panelHost.remove(); },
@@ -1074,38 +1280,56 @@
       if (mode === "pages") return segments(pageText()).length || ((listRoot().innerText || "").match(MONEY) || []).length;
       return scan(await storageGet("sig:" + host)).length;
     },
-    // «Copiar apuestas nuevas» on its own: the new and newly settled bets,
-    // down to those read before (here, or the tracker's `known` tickets)
+    // The list says there is nothing in it (no open bets now).
+    empty() { return /no (tienes|hay|se han encontrado|has realizado)[^.\n]{0,40}apuestas|sin apuestas|ninguna apuesta/i.test(document.body.innerText || ""); },
+    // The tabs of the bets' list: goes to the open ones or to the settled ones.
+    async tab(which) {
+      const t = listTabs();
+      if (!t) return { found: false };
+      const el = t[which], before = pageText();
+      if (tabOn(el) && !tabOn(t[which === "open" ? "done" : "open"])) return { found: true, moved: false };
+      synthClick(clickable(el));
+      let moved = await waitChange(before, 4000);
+      if (!moved && await realClick(el)) moved = await waitChange(before, 6000);
+      return { found: true, moved };
+    },
+    // the panel, spoken from «📥 Leer apuestas»
+    say(text, last) { showPanel(); msg(text); buttons(last ? [["Cerrar", closePanel]] : []); },
+    // «📥 Leer y guardar»: the bets the tracker lacks and the ones that settled,
+    // down to where nothing can have changed. `known`: the tracker's answer
+    // (/api/ext/known); `all`: the open bets' list, read whole.
     auto(mode, opts = {}) {
       if (auto) return Promise.resolve({ error: "ya estaba leyendo esta página" });
       return new Promise((resolve) => {
-        auto = { resolve, server: Array.isArray(opts.known) ? opts.known : [] };
+        auto = { resolve, seen: new Set(), server: Object.assign({ tickets: [] }, opts.known, { all: !!opts.all }) };
         autoLast = null;
         const fn = ["run", "pages", "openPages", "flat"].includes(mode) ? mode : "run";
-        Promise.resolve(window.__betTracker[fn]({ newOnly: true, count: 30, pages: 5 }))
+        Promise.resolve(window.__betTracker[fn]({ newOnly: true, count: 300, pages: 60 }))
           .catch((e) => autoDone({ error: String((e && e.message) || e), entries: [] }));
       });
     },
-    // the tracker has them: remembered as copied, so next time it stops there
-    async commit() {
-      const e = autoLast;
-      autoLast = null;
-      if (e && e.length) await saveMark(e);
-      closePanel();
-      return e ? e.length : 0;
+    // The tracker answered for these: remembered here too, only for the casas
+    // that print no reference (it can't recognise them).
+    async commit(keys) {
+      if (needsRef()) return 0;
+      const ok = new Set(keys || []), e = (autoLast || []).filter((x) => ok.has(x.key));
+      if (e.length) await saveMark(e, true);
+      return e.length;
     },
     async run(opts = {}) {
       curMode = "run";
       const known = opts.newOnly ? await loadMark() : undefined;
       // new ones: from the top until one already copied (the first time,
       // without a mark, the usual "Cuántas")
+      const srv = known && known.server;
       const start = known !== undefined ? 1 : Math.max(1, parseInt(opts.start, 10) || 1);
       const count = known ? 300 : Math.max(1, parseInt(opts.count, 10) || 20);
       state.stop = false;
       clearBadges();
       showPanel();
       buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
-      if (known !== undefined) msg(known ? "Buscando las apuestas nuevas desde tu última copia (" + markWhen(known) + ")…"
+      if (srv) msg(srv.all ? "Leyendo tus apuestas abiertas…" : "Buscando las que le faltan al tracker…");
+      else if (known !== undefined) msg(known ? "Buscando las apuestas nuevas" + since(known) + "…"
                                          : "Primera copia en esta web: copio las " + count + " más recientes y me acuerdo de dónde llegué.");
       const sig = await storageGet("sig:" + host);
       const r = await harvest(sig, start, count, Date.now(), known || null);
@@ -1158,7 +1382,8 @@
       curMode = "openPages";
       flags = {};
       const known = opts.newOnly ? await loadMark() : undefined;
-      const total = known ? 30 : Math.max(1, parseInt(opts.pages, 10) || 5);
+      const total = known ? (known.server ? 60 : 30) : Math.max(1, parseInt(opts.pages, 10) || 5);
+      const shut = flags.shut = [], twins = flags.twins = [];
       state.stop = false;
       clearBadges();
       showPanel();
@@ -1166,6 +1391,7 @@
       const sig = await storageGet("sig:" + host);
       const t0 = Date.now();
       const texts = [], entries = [];
+      const met = new Set();                                          // references seen
       let reason = "", done = 0, opened = 0, reached = false, lastSig = null, prev = null;
       for (let i = 1; i <= total && !state.stop; i++) {
         await waitChange("", 600);                                    // let the page finish rendering
@@ -1173,30 +1399,39 @@
         if (!n) { if (i === 1) flags.none = true; else flags.ended = true; reason = i === 1 ? "no encuentro apuestas que abrir: usa «🎯 Enseñar el botón de desplegar»" : "la página " + i + " no tiene apuestas"; break; }
         // "Ver más" keeps the ones there and adds more below: only those are new
         const from = prev && list[0].key === prev.first && n > prev.n ? prev.n + 1 : 1;
-        if (prev && from === 1 && list[0].key === prev.first) { flags.ended = true; reason = "no han salido más apuestas: era la última"; break; }
-        prev = { first: list[0].key, n };
+        prev = { first: list[0].key, n, keys: list.map((x) => x.key).join("\n") };
         msg("Página " + i + (known ? "" : " de " + total) + ": abriendo sus " + (n - from + 1) + " apuestas…");
         const r = await harvest(sig, from, n - from + 1, t0, known || null);
         lastSig = r.sig = sig;
+        // The next page's cards may look like this one's until they are opened (the
+        // same stakes): what tells whether it is another page is their references.
+        const refs = r.refs || [], again = i > 1 && refs.length && refs.every((x) => met.has(x));
+        refs.forEach((x) => met.add(x));
+        if (again) { flags.ended = true; reason = "no han salido más apuestas: era la última"; break; }
         done += r.done; opened += r.opened;
         const body = (r.text || "").replace(/^BETTRACKER_CASA:.*\n\n/, "").trim();
         if (body) texts.push(body);
         entries.push(...(r.entries || []));
-        if (r.error) { reason = r.error; break; }
+        shut.push(...(r.shut || []));
+        twins.push(...(r.twins || []));
+        if (r.error) { reason = flags.error = r.error; break; }
         if (known && r.stopAt != null) { reached = flags.reached = true; reason = "hasta las que ya copiaste"; break; }
         if (i === total) { if (known) reason = "⚠️ no he llegado a ninguna que ya copiaras en " + total + " páginas"; break; }
         const before = pageText();
         const next = await findNext();
         if (!next || isDisabled(next)) {
-          flags.ended = !!next || lastNumbered();
-          reason = next || lastNumbered() ? "era la última página" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón «página siguiente»»";
+          flags.ended = !!next || lastNumbered() || shortList(known, i, n);
+          reason = flags.ended ? "era la última página" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón «página siguiente»»";
           break;
         }
         if (next.__btPage) pageHint = next.__btPage;
         logLine("paso de página: pulso «" + ((next.innerText || next.getAttribute("aria-label") || "").trim().slice(0, 20)) + "»"
                 + (next.__btPage ? " (la " + next.__btPage + ")" : ""));
+        // two pages of closed cards can read the same word for word: also turned
+        // when the cards are others, or the page's number is
+        const cards = list.map((x) => x.card), num = currentPage();
         next.click();
-        if (!(await waitChange(before, 5000))) {
+        if (!(await waitChange(before, 5000)) && !cards.some((c) => !c.isConnected) && currentPage() === num) {
           if (!(await realClick(next)) || !(await waitChange(before, 8000))) { reason = "la página no cambió al pasar: puede que fuera la última"; break; }
         }
         // the list may hide while the next page loads: wait for its bets, the
@@ -1204,17 +1439,18 @@
         let fresh = false;
         for (let w = 0; w < 60 && !state.stop; w++) {
           const l = scan(sig);
-          if (l.length && (l[0].key !== prev.first || l.length > prev.n)) { fresh = true; break; }
+          if (l.length && (l.map((x) => x.key).join("\n") !== prev.keys || l.length > prev.n)) { fresh = true; break; }
+          if (l.length && w >= 10) break;              // there, and all alike: the references will tell
           await sleep(200);
         }
         logLine(fresh ? "página nueva con " + scan(sig).length + " apuestas" : "tras pasar, siguen las mismas apuestas");
         window.scrollTo(0, 0);
       }
       try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {}
-      if (opened < done) reason = (reason ? reason + "; " : "") + "⚠️ " + (done - opened) + " sin abrir";
+      if (shut.length + twins.length) reason = (reason ? reason + "; " : "") + "⚠️ " + (shut.length + twins.length) + " sin abrir, fuera del texto";
+      else if (opened < done) reason = (reason ? reason + "; " : "") + "⚠️ " + (done - opened) + " sin abrir";
       if (known === null && !reached) reason = (reason ? reason + "; " : "") + "primera copia en esta web: desde ahora me acuerdo de dónde llegué";
       flags.first = known === null;
-      if (opened < done) flags.error = (done - opened) + " sin abrir";
       finishPages(texts, state.stop, reason, entries, [reportButton(lastSig)]);
     },
 
@@ -1237,23 +1473,24 @@
         buttons([reportButton(null), ["Cerrar", closePanel]]);
         return;
       }
-      msg(known ? "Buscando las apuestas nuevas desde tu última copia (" + markWhen(known) + ")…" : "Copiando las apuestas de la lista…");
+      msg(known ? "Buscando las apuestas nuevas" + since(known) + "…" : "Copiando las apuestas de la lista…");
       const walk = known ? walker(known) : null;
+      const inOpen = !!(known && known.server && known.server.all);
       const texts = [], entries = [], seen = new Set();
       let reached = false, skipped = 0;
       for (let round = 0; round < 40 && !state.stop; round++) {
         const cards = flatCards();
         for (const card of cards) {
-          const t = flatText(card), key = cardKey(t), settled = !PENDING_RE.test(t);
+          const t = flatText(card), e = describe(t, inOpen), key = e.key;
           if (seen.has(key)) continue;                 // the same card again (the list redrawn)
           seen.add(key);
           if (walk) {
-            const d = walk(key, settled);
+            const d = walk(e);
             if (d === "stop") { reached = true; break; }
             if (d === "skip") { skipped++; continue; }
           }
           texts.push(t);
-          entries.push({ key, settled });
+          entries.push(e);
         }
         logLine("vuelta " + (round + 1) + ": " + cards.length + " tarjetas, " + texts.length + " copiadas");
         if (reached) break;
@@ -1269,7 +1506,7 @@
       }
       window.scrollTo(0, 0);
       let reason = known === null ? "primera copia en esta web: desde ahora me acuerdo de dónde llegué"
-        : known && !texts.length ? "no hay apuestas nuevas ni resueltas desde tu última copia (" + markWhen(known) + ")" : "";
+        : known && !texts.length ? "no hay apuestas nuevas ni resueltas" + since(known) : "";
       if (skipped) reason = (reason ? reason + "; " : "") + "me salto " + skipped + " que ya tenías";
       if (known && texts.length && !reached) reason = (reason ? reason + "; " : "") + "⚠️ no he llegado a las que ya copiaste: si hay más antiguas, ábrelas en «Historial de apuestas completo»";
       flags.reached = reached;
@@ -1281,7 +1518,8 @@
       curMode = "pages";
       flags = {};
       const known = opts.newOnly ? await loadMark() : undefined;
-      const total = known ? 30 : Math.max(1, parseInt(opts.pages, 10) || 5);
+      const total = known ? (known.server ? 60 : 30) : Math.max(1, parseInt(opts.pages, 10) || 5);
+      const inOpen = !!(known && known.server && known.server.all);
       state.stop = false;
       showPanel();
       buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
@@ -1290,7 +1528,7 @@
       let reason = "", reached = false, skipped = 0;
       let before = pageText();
       for (let i = 1; i <= total && !state.stop; i++) {
-        msg((known ? "Buscando las nuevas desde tu última copia (" + markWhen(known) + "): página " : "Copiando la página ") + i
+        msg((known ? "Buscando las nuevas" + since(known) + ": página " : "Copiando la página ") + i
             + (known ? "…" : " de " + total + "…"));
         await waitChange("", 600);                                    // let it finish rendering
         before = pageText();
@@ -1298,9 +1536,10 @@
         if (walk && segs.length) {                                    // only the new and the newly settled
           const part = [];
           for (const x of segs) {
-            const d = walk(x.key, x.settled);
+            if (inOpen) x.settled = stateLine(x.text) === true;
+            const d = walk(x);
             if (d === "stop") { reached = true; break; }
-            if (d === "take") { part.push(before.slice(x.start, x.end).trim()); entries.push(x); }
+            if (d === "take") { part.push(before.slice(x.start, x.end).trim()); if (!entries.some((e) => e.key === x.key)) entries.push(x); }
             else skipped++;
           }
           if (part.length) texts.push(part.join("\n"));
@@ -1309,15 +1548,19 @@
               + (skipped ? "; me salto " + skipped + " que ya tenías" : "");
             break;
           }
+        } else if (known && known.server && needsRef()) {   // no bets here, or not loaded: nothing to hand over
+          if (i === 1) flags.none = true; else flags.ended = true;
+          break;
         } else {
           texts.push(before);
           entries.push(...segs);
+          if (known && known.server && i >= 5) break;       // no references to know where to stop
         }
         if (i === total) { if (known) reason = "⚠️ no he llegado a ninguna que ya copiaras en " + total + " páginas"; break; }
         const next = await findNext();
         if (!next || isDisabled(next)) {
-          flags.ended = !!next || lastNumbered();
-          reason = next || lastNumbered() ? "era la última" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón siguiente»";
+          flags.ended = !!next || lastNumbered() || shortList(known, i, segs.length);
+          reason = flags.ended ? "era la última" : "no encuentro el botón de página siguiente: usa «🎯 Enseñar el botón siguiente»";
           break;
         }
         if (next.__btPage) pageHint = next.__btPage;
@@ -1332,7 +1575,7 @@
         window.scrollTo(0, 0);
       }
       try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {}
-      if (walk && !texts.length) reason = "no hay apuestas nuevas ni resueltas desde tu última copia (" + markWhen(known) + ")"
+      if (walk && !texts.length) reason = "no hay apuestas nuevas ni resueltas" + since(known)
         + (skipped ? "; me salto " + skipped + " que ya tenías" : "");
       if (known === null && !reached) reason = (reason ? reason + "; " : "") + "primera copia en esta web: desde ahora me acuerdo de dónde llegué";
       flags.reached = reached;

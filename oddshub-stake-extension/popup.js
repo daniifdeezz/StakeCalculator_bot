@@ -118,32 +118,22 @@ async function call(name, args = []) {
 // Each casa copies its own way: the tab's address says which, and only its
 // tools are shown. Any other casa gets them all.
 const CASAS = [
-  { re: /betfair\./, name: 'Betfair', show: ['secNew', 'secOpen', 'secTeachOpen', 'secHtml'], newOnly: 'run',
-    how: 'Mis apuestas → Liquidadas. Despliega cada apuesta («Mostrar información de selección») y copia su texto.' },
-  { re: /winamax\./, name: 'Winamax', show: ['secNew', 'secPages', 'secTeachNext', 'secHtml'], newOnly: 'pages',
-    how: 'Mis apuestas → Finalizadas. Copia cada página y pasa a la siguiente.' },
-  { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages',
-    how: 'Mis apuestas → Resueltas. Abre las apuestas de la página una a una (solo se abre una a la vez), las copia y pasa a la página siguiente.' },
-  { re: /versus\./, name: 'Versus', show: ['secFlat', 'secNew', 'secHtml'], newOnly: 'flat',
-    how: 'Mis apuestas (o «Historial de apuestas completo» para las antiguas). Cada tarjeta ya enseña todo, no hay que abrir nada: «Copiar la lista» copia las que salen (y baja si cargan más); «Copiar apuestas nuevas», solo las que no copiaste.' },
-  { re: /luckia\./, name: 'Luckia', show: ['secPage', 'secNew', 'secOpen', 'secHtml'], newOnly: 'run',
-    how: 'Mis apuestas → Cerradas. «Copiar esta página» abre cada tarjeta (una a una), copia su detalle y la cierra. Para la siguiente, pasa tú de página y vuelve a pulsar.' },
+  { re: /betfair\./, name: 'Betfair', show: ['secNew', 'secOpen', 'secTeachOpen', 'secHtml'], newOnly: 'run', how: 'Mis apuestas → Liquidadas' },
+  { re: /winamax\./, name: 'Winamax', show: ['secNew', 'secPages', 'secTeachNext', 'secHtml'], newOnly: 'pages', how: 'Mis apuestas → Finalizadas' },
+  { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages', how: 'Mis apuestas → Resueltas' },
+  { re: /versus\./, name: 'Versus', show: ['secFlat', 'secNew', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas. Las antiguas, en «Historial de apuestas completo»' },
+  { re: /luckia\./, name: 'Luckia', show: ['secPage', 'secNew', 'secOpen', 'secHtml'], newOnly: 'run', how: 'Mis apuestas → Cerradas' },
 ];
-// Any other casa: how to try it, in order.
-const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run',
-  how: 'Abre «Mis apuestas» (las resueltas). Prueba primero «Copiar apuestas nuevas». Si las apuestas salen plegadas, sin cuota, ' +
-    '«Empezar» las abre una a una («Enseñar el botón de desplegar» si es una flecha); si van por páginas, «Pasar páginas y copiar». ' +
-    'Si nada va, «Guardar la página» y pásasela a Claude.' };
+const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run', how: 'Mis apuestas, en las resueltas' };
 const hostName = (host) => (host.replace(/^www\./, '').split('.').slice(-2, -1)[0] || '').replace(/^./, (c) => c.toUpperCase());
 let casa = OTHER;
 (async () => {
   let host = '';
   try { host = new URL((await activeTab()).url).hostname; } catch (_) {}
   casa = CASAS.find((c) => c.re.test(host)) || { ...OTHER, name: hostName(host) };
-  $('histCasa').textContent = casa.name ? 'En ' + casa.name + ':' : '';
+  $('histCasa').textContent = casa.name ? 'Mis apuestas en ' + casa.name : 'Mis apuestas';
   $('histHow').textContent = casa.how;
   for (const id of casa.show) $(id).hidden = false;
-  if (casa.htmlFirst) { $('htmlTitle').textContent = 'Guardar la página para Claude'; $('histHtml').className = 'primary'; }
 })();
 
 // The last numbers used.
@@ -167,9 +157,22 @@ $('histOpenPages').addEventListener('click', () => {
   call('openPages', [{ pages: $('histOPages').value }]);
 });
 $('histLearnNext').addEventListener('click', () => call('learnNext'));
-// "Copiar apuestas nuevas": from the top until the first bet already copied
-// on this site (historial.js remembers them when you press Copiar/Descargar),
-// the casa's own way.
+// «📥 Leer y guardar las nuevas»: leer.js reads this very tab and the tracker
+// answers for each bet. Without the bot's code, only the copy by hand is left.
+chrome.storage.local.get({ botCode: '' }, ({ botCode }) => {
+  if (String(botCode).includes('#')) return;
+  $('histSave').hidden = true;
+  $('histMore').open = true;
+});
+$('histSave').addEventListener('click', async () => {
+  try {
+    const tab = await activeTab();
+    await chrome.runtime.sendMessage({ type: 'openLeer', tab: tab.id });
+    window.close();
+  } catch (e) { $('hstatus').textContent = '❌ ' + (e.message || e); }
+});
+// "Copiar el texto de las nuevas": from the top until the first bet you said
+// you had pasted on this site (historial.js, «Ya está pegado»), the casa's own way.
 $('histNew').addEventListener('click', () => {
   if (casa.newOnly === 'flat') call('flat', [{ newOnly: true }]);
   else if (casa.newOnly === 'pages') call('pages', [{ newOnly: true, pages: $('histPages').value }]);
@@ -214,11 +217,11 @@ $('histHtml').addEventListener('click', async () => {
     chrome.storage.local.get(mk, (v) => {
       const m = v[mk], el = $('histMark');
       if (!m || !m.ts) {
-        el.textContent = 'Aún no has copiado en ' + host + ': la primera vez copia las de «Cuántas» (o las páginas) y desde ahí se acuerda.';
+        el.textContent = '';
         return;
       }
       const when = new Date(m.ts).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-      el.textContent = 'Última copia en ' + host + ': ' + when + ' (' + m.last + ' apuesta' + (m.last === 1 ? '' : 's') + '). ';
+      el.textContent = 'Última copia pegada de ' + host + ': ' + when + ' (' + m.last + ' apuesta' + (m.last === 1 ? '' : 's') + '). ';
       const forget = document.createElement('button');
       forget.type = 'button';
       forget.className = 'link';
