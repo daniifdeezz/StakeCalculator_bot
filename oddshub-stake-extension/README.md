@@ -1009,6 +1009,11 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 1.99.4 — la página vuelve a bajar
+
+Si una casa bloquea la página al sacar un aviso de juego responsable, ocultar el aviso la dejaba sin poder
+bajar. Ahora se desbloquea, salvo que haya otra ventana de la casa abierta.
+
 ### 1.99.3 — vuelve el aspecto de siempre
 
 Se quita el estilo terminal de la 1.99.2. Lo demás no cambia.

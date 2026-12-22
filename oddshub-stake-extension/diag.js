@@ -176,6 +176,20 @@
 
   // ---- OddsHub (or any other site) ----
   const out = [];
+  // Why a page may not scroll: who hides what does not fit, and whether a
+  // notice was hidden by the extension. Sizes and classes only.
+  const box = (el) => {
+    const cs = getComputedStyle(el);
+    const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 4) : [];
+    return el.tagName.toLowerCase() + (cls.length ? '.' + cls.join('.') : '') + ' · ' + el.clientHeight + ' de ' + el.scrollHeight +
+      ' px · overflow ' + cs.overflowY + ' · ' + cs.position + ' · alto ' + cs.height + ' · max ' + cs.maxHeight;
+  };
+  const clip = [...document.querySelectorAll('body *')].filter((el) => el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 100 &&
+    getComputedStyle(el).overflowY !== 'visible').slice(0, 12);
+  out.push('=== Desplazamiento ===', 'Ventana ' + innerWidth + '×' + innerHeight + ' · zoom ' + devicePixelRatio + ' · bajada ' + Math.round(scrollY) + ' px',
+    box(document.documentElement), box(document.body), ...clip.map((el) => '  ' + box(el)),
+    'Avisos ocultados: ' + document.querySelectorAll('[data-oh-reg]').length +
+      (document.documentElement.hasAttribute('data-oh-unlock') ? ' · página desbloqueada' : ''), '');
   const log = window.__oscApiLog;
   if (log && log.size) {
     out.push('=== Datos que ha pedido la página (' + log.size + ') ===');

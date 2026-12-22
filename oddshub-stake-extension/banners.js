@@ -97,7 +97,7 @@
   const BD_RICH = 'img,video,canvas,iframe,svg,input,button,select,textarea,a[href],form,[role=button]';
   const backdrops = new Map(); // hidden block -> the empty layers hidden with it
   const unhide = (el) => {
-    el.style.removeProperty('display'); el.removeAttribute('data-oh-reg');
+    el.style.removeProperty('display'); el.removeAttribute('data-oh-reg'); popups.delete(el);
     if (gaps.has(el)) { gaps.get(el).forEach((g) => g.removeAttribute('data-oh-gap')); gaps.delete(el); refreshGaps(); }
   };
   // A notice laid over the top of the page (888sport's, position absolute)
@@ -161,12 +161,39 @@
     gaps.set(el, list);
     refreshGaps();
   }
+  // A site locks the page (no scrolling) while its pop-up is open. With the
+  // notice hidden nobody closes it, and the page would stay locked: the lock
+  // goes too, unless another window of the site is on screen.
+  const popups = new Set();  // hidden blocks that were a pop-up
+  function otherPopup() {
+    for (const d of document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true],.modal')) {
+      if (d.closest('[data-oh-reg]')) continue;
+      const r = d.getBoundingClientRect(), cs = getComputedStyle(d);
+      if (r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.opacity !== '0') return true;
+    }
+    for (let a = document.elementFromPoint(innerWidth / 2, innerHeight / 2); a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      if (isPopup(a)) return true;
+    }
+    return false;
+  }
+  function unlock() {
+    const html = document.documentElement, body = document.body;
+    if (!html || !body) return;
+    const was = html.hasAttribute('data-oh-unlock');
+    // only a page with more below than what fits: one that scrolls inside a
+    // box of its own is left as it is
+    const want = popups.size > 0 && !otherPopup() &&
+      (was || Math.max(html.scrollHeight, body.scrollHeight) > innerHeight + 50);
+    if (want !== was) html.toggleAttribute('data-oh-unlock', want);
+  }
   function hide(el) {
     if (!el || el.closest('[data-oh-reg]')) return;
+    const popup = isPopup(el);
     const room = el.getBoundingClientRect();              // measured while it is still there
     el.setAttribute('data-oh-reg', '1');
     el.style.setProperty('display', 'none', 'important');
     closeGap(el, room);
+    if (popup) popups.add(el);
     if (el.matches('.modal, .modal *') || el.querySelector('.modal-dialog')) document.documentElement.setAttribute('data-oh-regmodal', '1');
     const bds = [];
     backdrops.set(el, bds);
@@ -221,6 +248,7 @@
     again.forEach(scan);
     if (![...backdrops.keys()].some((el) => el.matches('.modal, .modal *') || el.querySelector('.modal-dialog')))
       document.documentElement.removeAttribute('data-oh-regmodal');
+    unlock();
   }
   function apply() {
     if (on && !style && document.documentElement) {
@@ -234,6 +262,8 @@
         '[data-oh-gap^=m]{margin-top:0!important}[data-oh-gap^=p]{padding-top:0!important}[data-oh-gap$=h]{height:100vh!important}' +
         // a hidden Bootstrap modal (PokerStars' pop-up) must not keep the page
         // locked, nor leave the dark layer it adds when it opens
+        'html[data-oh-unlock],html[data-oh-unlock] body{overflow:visible!important;touch-action:auto!important}' +
+        'html[data-oh-unlock] body{position:static!important}' +
         'html[data-oh-regmodal] body.modal-open{overflow:auto!important;padding-right:0!important}' +
         'html[data-oh-regmodal] .modal-backdrop{display:none!important}';
       (document.head || document.documentElement).appendChild(style);
@@ -242,16 +272,18 @@
       document.querySelectorAll('[data-oh-reg]').forEach(unhide);
       backdrops.clear();
       document.documentElement.removeAttribute('data-oh-regmodal');
+      unlock();
       return;
     }
     recheck();
     if (document.body) scan(document.body);
     if (gaps.size) refreshGaps();
+    unlock();
   }
   // New nodes are checked right away (a pop-up that lasts 4 s is hidden
   // before it is painted, or within a frame of it).
   let queue = [], queued = false;
-  const flush = () => { queued = false; const q = queue; queue = []; if (backdrops.size) recheck(); q.forEach((n) => n.isConnected && scan(n)); };
+  const flush = () => { queued = false; const q = queue; queue = []; if (backdrops.size) recheck(); q.forEach((n) => n.isConnected && scan(n)); if (popups.size) unlock(); };
   new MutationObserver((ms) => {
     if (!on) return;
     for (const m of ms) {
