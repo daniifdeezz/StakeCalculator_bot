@@ -30,6 +30,8 @@
   .add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 0 12px; }
   select { background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 8px; font: inherit; max-width: 100%; flex: 1; min-width: 0; }
   #sum { font-size: 13px; }
+  .since { font-size: 13px; color: var(--muted); }
+  .since input { background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 6px 8px; font: inherit; color-scheme: dark; }
   details { grid-column: 2; font-size: 12px; margin-top: 4px; }
   summary { cursor: pointer; color: var(--accent); }
   .bet { display: grid; grid-template-columns: 84px 1fr; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
@@ -43,6 +45,7 @@
   <div class="bar">
     <button class="primary" id="go" type="button">📥 Leer apuestas</button>
     <button id="stop" type="button" hidden>Parar</button>
+    <label class="since">No leer antes de <input type="date" id="since"></label>
     <span id="sum"></span>
   </div>
   <section>
@@ -53,6 +56,7 @@
     </div>
   </section>
 </main>
+<script src="since.js"></script>
 <script src="leer.js"></script>
 </body>
 </html>

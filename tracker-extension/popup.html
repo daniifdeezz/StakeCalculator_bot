@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; margin: 0; padding: 14px; width: 260px; background: #161616; color: #eee; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  h1 { font-size: 14px; margin: 0; }
+  .sw { position: relative; width: 40px; height: 22px; flex: none; }
+  .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .sw i { position: absolute; inset: 0; background: #3a4049; border-radius: 999px; cursor: pointer; transition: background .15s; }
+  .sw i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .sw input:checked + i { background: #2563eb; }
+  .sw input:checked + i::after { transform: translateX(18px); }
+  .plan, .last { font-size: 12px; color: #bbb; margin: 0 0 10px; line-height: 1.4; }
+  .last { color: #9fd8e6; }
+  button { width: 100%; margin: 0 0 8px; border-radius: 6px; padding: 8px; cursor: pointer; font: inherit; border: 1px solid #444; background: #222; color: #eee; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  #status { color: #3ec5e0; font-size: 12px; min-height: 16px; }
+  #hstatus { color: #ff8a8a; font-size: 12px; }
+  h2 { font-size: 13px; margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid #333; }
+  h3 { font-size: 12px; margin: 10px 0 6px; color: #ccc; font-weight: 600; }
+  .row { display: flex; gap: 8px; }
+  .row label { flex: 1; display: flex; flex-direction: column; gap: 3px; color: #aaa; font-size: 12px; }
+  .row input { background: #222; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 5px 6px; font: inherit; width: 100%; box-sizing: border-box; }
+  .small { font-size: 11px; color: #999; margin: 0 0 8px; line-height: 1.4; }
+  button.mini { padding: 6px; font-size: 12px; }
+  .learned { font-size: 11px; color: #9fd8e6; margin: -2px 0 8px; }
+  .small button.link { width: auto; margin: 0; padding: 0; border: 0; background: none; color: #3ec5e0; font-size: 11px; text-decoration: underline; }
+  .casa { font-size: 12px; color: #fff; font-weight: 600; margin: 0 0 4px; }
+  .casa:empty { display: none; }
+  .learned button { width: auto; margin: 0 0 0 4px; padding: 0; border: 0; background: none; color: #3ec5e0; font-size: 11px; text-decoration: underline; }
+  summary { cursor: pointer; font-size: 12px; opacity: .75; margin: 8px 0; }
+  .since { margin-bottom: 8px; } .since input { color-scheme: dark; }
+  h2.first { margin-top: 0; padding-top: 0; border-top: 0; }
+</style>
+</head>
+<body>
+  <div class="top"><h1>Tracker</h1></div>
+  <p class="small" id="noCode" hidden>Pega el código del bot en Configuración para guardar en el tracker.</p>
+  <h2 id="histCasa" class="first">Mis apuestas</h2>
+  <button class="primary" id="histSave" type="button">📥 Leer y guardar las nuevas</button>
+  <div class="row since"><label>No leer antes de <input type="date" id="since"></label></div>
+  <button id="openLeer" type="button" title="Abre «Mis apuestas» de cada casa, lee las nuevas y las sube al tracker">📥 Leer apuestas de todas las casas</button>
+  <button id="openAjustes" type="button">⚙️ Configuración</button>
+  <details id="histMore"><summary>Copiar a mano</summary>
+  <p class="small" id="histHow"></p>
+  <div id="secPage" hidden>
+    <button class="primary" id="histPage" type="button">📋 Copiar esta página</button>
+  </div>
+  <div id="secFlat" hidden>
+    <button class="primary" id="histFlat" type="button">📋 Copiar la lista</button>
+  </div>
+  <div id="secNew" hidden>
+    <button class="primary" id="histNew" type="button">📋 Copiar el texto de las nuevas</button>
+    <p class="small" id="histMark"></p>
+  </div>
+  <div id="secOpen" hidden>
+    <h3>Abrir apuestas una a una</h3>
+    <div class="row">
+      <label>Desde la nº <input type="number" id="histStart" min="1" value="1"></label>
+      <label>Cuántas <input type="number" id="histCount" min="1" value="20"></label>
+    </div>
+    <button class="primary" id="histRun" type="button">Empezar</button>
+    <button class="mini" id="histNumber" type="button">🔢 Numerar las apuestas en la página</button>
+  </div>
+  <div id="secOpenPages" hidden>
+    <h3>Abrir las apuestas de cada página y pasar a la siguiente</h3>
+    <div class="row"><label>Cuántas páginas <input type="number" id="histOPages" min="1" value="3"></label></div>
+    <button class="primary" id="histOpenPages" type="button">Abrir y pasar páginas</button>
+  </div>
+  <div id="secPages" hidden>
+    <h3>Copiar cada página y pasar a la siguiente</h3>
+    <div class="row"><label>Cuántas páginas <input type="number" id="histPages" min="1" value="5"></label></div>
+    <button class="primary" id="histPaginate" type="button">Pasar páginas y copiar</button>
+  </div>
+  <div id="secTeachOpen" hidden>
+    <button class="mini" id="histLearn" type="button">🎯 Enseñar el botón de desplegar</button>
+    <div class="learned" id="learnedSig"></div>
+  </div>
+  <div id="secTeachNext" hidden>
+    <button class="mini" id="histLearnNext" type="button">🎯 Enseñar el botón «página siguiente»</button>
+    <div class="learned" id="learnedNext"></div>
+  </div>
+  <div id="secHtml" hidden>
+    <button class="mini" id="histHtml" type="button">💾 Guardar la página para Claude</button>
+  </div>
+  </details>
+  <div id="hstatus"></div>
+  <script src="since.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

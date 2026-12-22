@@ -357,11 +357,14 @@
     const waiting = new Map((sv.waiting || []).map((t) => [t.id, t.placed]));
     const floorNow = () => (sv.waiting ? [...waiting.values()].map((p) => shiftDay(p, -1)).concat(sv.base).sort()[0] : sv.floor);
     let floor = floorNow(), bottom = floor ? shiftDay(floor, -BACK_DAYS) : null;
-    let run = 0;
+    let run = 0, old = 0;
+    // «No leer antes de»: a bet placed before isn't read, unless the tracker has
+    // it waiting for its result; three in a row that old end the list.
+    const early = (at) => !!(sv.since && at && at < sv.since);
     return (c) => {
       if (sv.all) {                                     // the open bets: all of them, down to the end
         const s = c.ref && serverFind(idx, c.ref);
-        return s ? "skip" : "take";
+        return s || early(c.placed) ? "skip" : "take";
       }
       const s = c.ref ? serverFind(idx, c.ref) : null;
       if (s && waiting.delete(s.id)) { floor = floorNow(); bottom = shiftDay(floor, -BACK_DAYS); }
@@ -370,8 +373,10 @@
       const skip = v === 1 || (v === 0 && c.settled === false);
       run = skip ? run + 1 : 0;
       const when = sv.order === "settled" ? c.closed || c.placed : c.placed;
+      old = early(when) ? old + 1 : 0;
+      if (old >= 3) return "stop";
       if (when && floor ? (when < bottom || (when < floor && run >= 3)) : run >= (c.ref ? 60 : 15)) return "stop";
-      return skip ? "skip" : "take";
+      return skip || (!s && early(c.placed)) ? "skip" : "take";
     };
   }
   function shiftDay(at, days) {

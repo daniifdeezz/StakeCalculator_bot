@@ -9,7 +9,7 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { PAGES } = require('./casas.js');
 
-const SRC = path.join(__dirname, '..', 'oddshub-stake-extension');
+const SRC = path.join(__dirname, '..', 'tracker-extension');
 
 async function start() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_ext_'));

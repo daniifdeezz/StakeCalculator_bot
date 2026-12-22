@@ -66,24 +66,25 @@
     <button type="button" id="openCasas">Casas y saldos →</button>
   </header>
   <nav>
-    <a href="#general">General</a><a href="#stake">Stake</a><a href="#casas">En las casas</a>
-    <a href="#reglas">Reglas de las casas</a><a href="#saldos">Casas y saldos</a><a href="#bot">Bot</a><a href="#historial">Copiar historial</a><a href="#diag">Diagnóstico</a>
+    <a href="#general">General</a><a href="#oddshub">OddsHub</a><a href="#casas">En las casas</a>
+    <a href="#reglas">Reglas de las casas</a><a href="#alertas">Alertas</a><a href="#saldos">Casas y saldos</a><a href="#bot">Bot</a><a href="#diag">Diagnóstico</a>
   </nav>
 
   <section id="general">
     <h2>General</h2>
     <div class="opt"><div class="lbl"><b>Extensión activada</b></div>
       <label class="sw"><input type="checkbox" id="enabled"><i></i></label></div>
+  </section>
+
+  <section id="oddshub">
+    <h2>OddsHub</h2>
     <div class="opt"><div class="lbl"><b>Abrir «Track bet» al pulsar el enlace</b></div>
       <label class="sw"><input type="checkbox" id="autoTrack"><i></i></label></div>
     <div class="opt"><div class="lbl"><b>Cuánto lleva Pinnacle sin moverse</b><span>En cada fila del terminal; si va con un fair viejo, también el fair y el EV nuevos.</span></div>
       <label class="sw"><input type="checkbox" id="pinnFresh"><i></i></label></div>
     <div class="opt"><div class="lbl"><b>Ocultar filas repetidas del terminal</b><span>Deja la primera y pone cuántas ha ocultado («+3 rep.»).</span></div>
       <label class="sw"><input type="checkbox" id="hideDupRows"><i></i></label></div>
-  </section>
-
-  <section id="stake">
-    <h2>Stake</h2>
+    <h2 style="margin-top:14px">Stake</h2>
     <p class="hint" id="plan"></p>
     <div class="opt"><div class="lbl"><b>Valor de 1 unidad</b><span>0 = el de OddsHub.</span></div>
       <input type="number" id="unitValue" min="0" step="0.5" placeholder="0"></div>
@@ -126,6 +127,17 @@
     <table class="rules"><thead><tr><th>Casa</th><th>Si contiene</th><th>Aviso</th><th></th></tr></thead><tbody id="rulesBody"></tbody></table>
     <div class="opt"><div class="lbl"></div><button type="button" id="ruleAdd">Añadir aviso</button></div>
   </section>
+
+  <section id="alertas">
+    <h2>Alertas</h2>
+    <div class="opt"><div class="lbl"><b>Leer alertas de Telegram</b><span>Con Telegram Web y OddsHub abiertos.</span></div>
+      <label class="sw"><input type="checkbox" id="tgWatch"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Carpeta de Telegram con tus canales de alertas</b><span>Solo se leen sus chats, y con ella seleccionada en Telegram Web.</span></div>
+      <input type="text" id="tgFolder" placeholder="Drops" autocomplete="off" style="width:160px"></div>
+    <div class="opt"><div class="lbl"><b>Abrir el canal para leer la alerta entera</b><span>Marca el canal como leído y vuelve al chat que tenías. Nunca mientras usas Telegram.</span></div>
+      <label class="sw"><input type="checkbox" id="tgOpen"><i></i></label></div>
+  </section>
+
   <section id="saldos">
     <h2>Casas y saldos</h2>
     <div class="opt"><div class="lbl"><b>Saldos en</b></div>
@@ -144,17 +156,9 @@
     <div class="opt"><div class="lbl"><b>Código del bot</b></div>
       <input type="password" id="botCode" placeholder="https://…railway.app#ext:…" autocomplete="off" style="flex:1;min-width:200px">
       <button type="button" id="botTest">Probar</button></div>
-    <div class="opt"><div class="lbl"><b>Carpeta de Telegram con tus canales de alertas</b><span>Solo se leen sus chats, y con ella seleccionada en Telegram Web.</span></div>
-      <input type="text" id="tgFolder" placeholder="Drops" autocomplete="off" style="width:160px"></div>
-    <div class="opt"><div class="lbl"><b>Abrir el canal para leer la alerta entera</b><span>Marca el canal como leído y vuelve al chat que tenías. Nunca mientras usas Telegram.</span></div>
-      <label class="sw"><input type="checkbox" id="tgOpen"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Extensión Tracker</b><span>Le pasa el código, tus casas y lo aprendido en cada una. No lo compartas.</span></div>
+      <button type="button" id="toTracker">Copiar para Tracker</button></div>
     <p class="hint" id="botState"></p>
-  </section>
-
-  <section id="historial">
-    <h2>Copiar historial</h2>
-    <p class="hint">Lo aprendido en cada casa. Olvídalo si deja de funcionar.</p>
-    <ul class="learned" id="learned"></ul>
   </section>
 
   <section id="diag">

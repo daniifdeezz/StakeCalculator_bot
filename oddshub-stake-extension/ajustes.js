@@ -18,7 +18,7 @@ function toast(text, err) {
   toastTimer = setTimeout(() => (t.className = ''), 1400);
 }
 
-$('ver').textContent = 'OddsHub Stake Cap ' + chrome.runtime.getManifest().version;
+$('ver').textContent = 'Apostar ' + chrome.runtime.getManifest().version;
 $('openCasas').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('casas.html') }));
 
 chrome.storage.sync.get(DEFAULTS, (cfg) => {
@@ -114,33 +114,6 @@ $('baForget').addEventListener('click', () => {
   chrome.storage.local.set({ baDone: [] }, () => { showDone([]); toast('Olvidadas'); });
 });
 
-// Copiar historial: what historial.js learned on each site (the expand
-// toggle, the "next page" button, and how clicks work there).
-const LEARNED = { 'sig:': 'botón de desplegar', 'next:': 'botón «página siguiente»', 'click2:': 'tipo de clic' };
-function showLearned() {
-  chrome.storage.local.get(null, (all) => {
-    const ul = $('learned');
-    ul.innerHTML = '';
-    const keys = Object.keys(all).filter((k) => Object.keys(LEARNED).some((p) => k.startsWith(p))).sort((x, y) =>
-      x.slice(x.indexOf(':') + 1).localeCompare(y.slice(y.indexOf(':') + 1)));
-    if (!keys.length) { ul.innerHTML = '<li><span class="hint" style="margin:0">Nada aprendido todavía.</span></li>'; return; }
-    for (const k of keys) {
-      const prefix = k.slice(0, k.indexOf(':') + 1);
-      const li = document.createElement('li');
-      const label = document.createElement('span');
-      label.textContent = k.slice(prefix.length) + ' · ' + LEARNED[prefix];
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'link';
-      btn.textContent = 'olvidar';
-      btn.addEventListener('click', () => chrome.storage.local.remove(k, () => { toast('Olvidado'); showLearned(); }));
-      li.append(label, btn);
-      ul.appendChild(li);
-    }
-  });
-}
-showLearned();
-
 // Diagnostics: what each step of the bookmaker flow last did.
 function ago(ts) {
   if (!ts) return '';
@@ -190,6 +163,20 @@ $('botTest').addEventListener('click', async () => {
     $('botState').textContent = '❌ ' + (e.message || e) + (e instanceof TypeError ? ' (no llego al bot: ¿está desplegado?)' : '');
   }
 });
+
+// For the Tracker extension: what it needs of what this one kept when they were one.
+$('toTracker').addEventListener('click', () => {
+  chrome.storage.local.get(null, (all) => {
+    if (!all.botCode) { toast('Pon antes el código del bot', true); return; }
+    const pack = { tracker: 1 };
+    for (const [k, v] of Object.entries(all)) if (k === 'botCode' || k === 'histSrc' || /^(sig|next|click2|one|copied):/.test(k)) pack[k] = v;
+    navigator.clipboard.writeText(JSON.stringify(pack))
+      .then(() => toast('Copiado: pégalo en Tracker → Configuración'), () => toast('No se pudo copiar', true));
+  });
+});
+
+chrome.storage.local.get({ tgWatch: false }, (o) => { $('tgWatch').checked = o.tgWatch; });
+$('tgWatch').addEventListener('change', () => chrome.storage.local.set({ tgWatch: $('tgWatch').checked }, () => toast('Guardado')));
 
 // Telegram: the folder with the alert channels (the only one read)
 chrome.storage.local.get({ tgFolder: 'Drops' }, (o) => { $('tgFolder').value = o.tgFolder; });

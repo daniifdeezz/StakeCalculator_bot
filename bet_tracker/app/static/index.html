@@ -1424,7 +1424,7 @@ function renderRead(r) {
   const st = (r && r.state) || "none";
   const age = r && r.at ? Date.now() / 1000 - r.at : 0;
   const msg = {
-    requested: age > 90 ? "⚠️ La extensión aún no lo ha recogido: ¿está Chrome abierto, con la extensión y el código del bot puesto?" : "Esperando a la extensión…",
+    requested: age > 90 ? "⚠️ La extensión aún no lo ha recogido: ¿está Chrome abierto, con la extensión Tracker y el código del bot puesto?" : "Esperando a la extensión…",
     taken: "La extensión ha empezado: abriendo las casas…",
     running: "Leyendo…",
     done: "Terminado el " + (r && r.at ? esc(new Date(r.at * 1000).toLocaleString("es-ES", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})) : "") + ".",
@@ -2500,7 +2500,7 @@ function drawMonthChart(box, series, month) {
 /* OddsHub's bets are in its export, in units: without the unit's value they can't be added */
 const ohMissing = r => r.oddshub && !r.oddshub.unit && r.oddshub.rows > 0;
 const OH_UNIT_HELP = `Faltan los euros de la unidad de OddsHub: tiene <b>${"{n}"}</b> apuestas en su export, pero en unidades. ` +
-  `En la extensión, <b>Casas y saldos → Valor de la unidad por fechas → 📋 Copiar para BetTracker</b>, y pégalo en <b>Subir</b>.`;
+  `En la extensión Apostar, <b>Casas y saldos → Valor de la unidad por fechas → 📋 Copiar para BetTracker</b>, y pégalo en <b>Subir</b>.`;
 const ohNotice = r => ohMissing(r) ? `<div class="ohnote">${OH_UNIT_HELP.replace("{n}", r.oddshub.rows)}</div>` : "";
 let tpSel = 0, tpData = null;
 const tpDay = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 864e5 : null; };

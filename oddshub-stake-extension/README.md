@@ -1,4 +1,7 @@
-# OddsHub Stake Cap (extensión de Chrome/Edge/Brave)
+# Apostar (extensión de Chrome/Edge/Brave; antes OddsHub Stake Cap)
+
+**Desde la 2.0.0, leer y copiar el historial de las casas está en otra extensión,
+[Tracker](../tracker-extension/).** Lo que se cuenta aquí de «Leer apuestas» y «Copiar historial» vale para ella.
 
 Vigilante sobre el plan de stake de OddsHub. Todo lo que OddsHub ya sabe hacer
 (tope por apuesta, valor de la unidad, fracción de Kelly) se configura en
@@ -1008,6 +1011,12 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.0.0 — Apostar y Tracker
+
+- La lectura del historial pasa a Tracker, y con ella el permiso de clics reales.
+- Configuración → Bot → «Copiar para Tracker» le pasa el código, tus casas y lo aprendido en cada una.
+- «Copiar diagnóstico de esta página» también vale en una casa: solo copia cómo se desplaza la página.
 
 ### 1.99.5 — Winamax para donde debe
 

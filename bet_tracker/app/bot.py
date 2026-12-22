@@ -2342,7 +2342,7 @@ async def cmd_extension(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply(update.message, "Necesita el dominio público de Railway (Settings → Networking → Generate Domain).")
         return
     await reply(update.message,
-                "Pega esto en la extensión (⚙️ Configuración → <b>Bot</b>). Vale un año; no lo compartas:\n\n<code>%s</code>%s" % (
+                "Pega esto en las extensiones Apostar y Tracker (⚙️ Configuración → <b>Bot</b>). Vale un año; no lo compartas:\n\n<code>%s</code>%s" % (
                     esc(web.ext_code(update.message.from_user.id)),
                     "\n\nAbre el bot de alertas y pulsa Iniciar una vez." if ALERTS_BOT_TOKEN else
                     ""))

@@ -1,4 +1,4 @@
-// OddsHub Stake Cap — a watchdog on top of OddsHub's own staking plan.
+// Apostar (OddsHub Stake Cap) — a watchdog on top of OddsHub's own staking plan.
 //
 // Everything OddsHub can do itself (max per bet, unit value, Kelly fraction)
 // is left to OddsHub, so the site behaves the same on the phone without the
@@ -1310,7 +1310,7 @@
     dead = true;
     try { restoreAll(); } catch (e) { /* best effort */ }
     const bar = document.createElement('div');
-    bar.textContent = 'OddsHub Stake Cap se ha actualizado: recarga la página (F5).';
+    bar.textContent = 'La extensión Apostar se ha actualizado: recarga la página (F5).';
     bar.style.cssText = 'position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);' +
       'background:#f5a623;color:#111;font:600 13px sans-serif;padding:8px 14px;border-radius:6px;cursor:pointer;';
     bar.onclick = () => location.reload();

@@ -339,7 +339,7 @@ Sin `PUBLIC_URL`/`RAILWAY_PUBLIC_DOMAIN` el bot usa polling en vez de webhook.
 
 ## Subir las apuestas desde las casas (extensión)
 
-La extensión del repo es [`oddshub-stake-extension/`](../oddshub-stake-extension/)
+Las lee la extensión Tracker, [`tracker-extension/`](../tracker-extension/)
 (la que había aquí, en `extension/`, se quitó: estaba duplicada y vieja). En
 «Mis apuestas» de una casa, su icono → **📥 Leer y guardar las nuevas**; o
 **📥 Leer apuestas de todas las casas**.

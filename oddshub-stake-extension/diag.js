@@ -190,6 +190,8 @@
     box(document.documentElement), box(document.body), ...clip.map((el) => '  ' + box(el)),
     'Avisos ocultados: ' + document.querySelectorAll('[data-oh-reg]').length +
       (document.documentElement.hasAttribute('data-oh-unlock') ? ' · página desbloqueada' : ''), '');
+  // A casa: only this. Its bets and your balance are on screen: never copied.
+  if (!/(^|\.)oddshub\.io$/.test(location.hostname)) return head.join('\n') + out.join('\n');
   const log = window.__oscApiLog;
   if (log && log.size) {
     out.push('=== Datos que ha pedido la página (' + log.size + ') ===');

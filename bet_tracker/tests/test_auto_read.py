@@ -58,7 +58,8 @@ def test_web_asks_and_the_extension_takes_it_once(client, monkeypatch):
     c, auth = _client(client)
     assert c.get("/api/read/status").json() == {"state": "none"}
     assert c.post("/api/read/request", headers=H).json()["state"] == "requested"
-    assert c.post("/api/ext/inbox", headers=auth).json()["read"] is True
+    assert c.post("/api/ext/inbox", headers=auth, json={"for": "alerts"}).json()["read"] is False   # Apostar leaves it for Tracker
+    assert c.post("/api/ext/inbox", headers=auth, json={"for": "read"}).json() == {"alerts": [], "read": True}
     assert c.post("/api/ext/inbox", headers=auth).json()["read"] is False
     assert c.get("/api/read/status").json()["state"] == "taken"
     c.post("/api/ext/read-report", json={"running": False, "casas": [

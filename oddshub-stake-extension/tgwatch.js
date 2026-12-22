@@ -261,7 +261,7 @@
     const reading = on && state.inFolder;
     dot.hidden = !on;
     dot.textContent = (Date.now() - flash < 4000 ? '📨' : reading ? '🟢' : '⚪') + ' ' + (reading ? 'leyendo ' + folder : folder + ' no seleccionada');
-    dot.title = reading ? 'OddsHub Stake Cap lee las alertas nuevas de esta carpeta' : '';
+    dot.title = reading ? 'Apostar lee las alertas nuevas de esta carpeta' : '';
   };
   // the popup's status line: background keeps it (a beat every 20 s while reading)
   let told = null;

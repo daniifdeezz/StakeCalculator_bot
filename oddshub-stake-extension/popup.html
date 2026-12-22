@@ -35,15 +35,14 @@
 </head>
 <body>
   <div class="top">
-    <h1>OddsHub Stake Cap</h1>
+    <h1>Apostar</h1>
     <label class="sw" title="Activar o apagar la extensión"><input type="checkbox" id="enabled"><i></i></label>
   </div>
   <div id="plan" class="plan"></div>
   <div id="last" class="last"></div>
-  <button id="openCasas" class="primary" type="button">Casas y saldos</button>
-  <button id="openAlertas" type="button">📡 Alertas en directo</button>
+  <button id="openAlertas" class="primary" type="button">📡 Alertas en directo</button>
   <button id="openBuscar" type="button">🔎 Buscar partido en OddsHub</button>
-  <button id="openLeer" type="button" title="Abre «Mis apuestas» de cada casa, lee las nuevas y las sube al tracker">📥 Leer apuestas de todas las casas</button>
+  <button id="openCasas" type="button">Casas y saldos</button>
   <div class="top" style="margin:2px 0 8px" title="Con Telegram Web y OddsHub abiertos en este navegador: cada alerta nueva de tus canales se busca en OddsHub y te llega al bot con dónde meterla. Solo lee.">
     <span style="font-size:12px">📡 Leer alertas de Telegram</span>
     <label class="sw"><input type="checkbox" id="tgWatch"><i></i></label>
@@ -51,55 +50,9 @@
   <div id="tgState" style="font-size:11px;margin:-6px 0 8px;opacity:.8"></div>
   <button id="openAjustes" type="button">⚙️ Configuración</button>
   <div id="status"></div>
-  <button class="mini" id="diagCopy" type="button" title="En OddsHub (con un partido buscado y sus casas a la vista) o en Telegram Web (con un canal de alertas abierto). Sin datos personales.">🔬 Copiar diagnóstico de esta página</button>
+  <button class="mini" id="diagCopy" type="button" title="En OddsHub (con un partido buscado y sus casas a la vista), en Telegram Web (con un canal de alertas abierto) o en una casa que no deja bajar. Sin datos personales.">🔬 Copiar diagnóstico de esta página</button>
   <div id="dstatus" class="small"></div>
 
-  <h2 id="histCasa">Mis apuestas</h2>
-  <button class="primary" id="histSave" type="button">📥 Leer y guardar las nuevas</button>
-  <details id="histMore"><summary>Copiar a mano</summary>
-  <p class="small" id="histHow"></p>
-  <div id="secPage" hidden>
-    <button class="primary" id="histPage" type="button">📋 Copiar esta página</button>
-  </div>
-  <div id="secFlat" hidden>
-    <button class="primary" id="histFlat" type="button">📋 Copiar la lista</button>
-  </div>
-  <div id="secNew" hidden>
-    <button class="primary" id="histNew" type="button">📋 Copiar el texto de las nuevas</button>
-    <p class="small" id="histMark"></p>
-  </div>
-  <div id="secOpen" hidden>
-    <h3>Abrir apuestas una a una</h3>
-    <div class="row">
-      <label>Desde la nº <input type="number" id="histStart" min="1" value="1"></label>
-      <label>Cuántas <input type="number" id="histCount" min="1" value="20"></label>
-    </div>
-    <button class="primary" id="histRun" type="button">Empezar</button>
-    <button class="mini" id="histNumber" type="button">🔢 Numerar las apuestas en la página</button>
-  </div>
-  <div id="secOpenPages" hidden>
-    <h3>Abrir las apuestas de cada página y pasar a la siguiente</h3>
-    <div class="row"><label>Cuántas páginas <input type="number" id="histOPages" min="1" value="3"></label></div>
-    <button class="primary" id="histOpenPages" type="button">Abrir y pasar páginas</button>
-  </div>
-  <div id="secPages" hidden>
-    <h3>Copiar cada página y pasar a la siguiente</h3>
-    <div class="row"><label>Cuántas páginas <input type="number" id="histPages" min="1" value="5"></label></div>
-    <button class="primary" id="histPaginate" type="button">Pasar páginas y copiar</button>
-  </div>
-  <div id="secTeachOpen" hidden>
-    <button class="mini" id="histLearn" type="button">🎯 Enseñar el botón de desplegar</button>
-    <div class="learned" id="learnedSig"></div>
-  </div>
-  <div id="secTeachNext" hidden>
-    <button class="mini" id="histLearnNext" type="button">🎯 Enseñar el botón «página siguiente»</button>
-    <div class="learned" id="learnedNext"></div>
-  </div>
-  <div id="secHtml" hidden>
-    <button class="mini" id="histHtml" type="button">💾 Guardar la página para Claude</button>
-  </div>
-  </details>
-  <div id="hstatus"></div>
   <script src="popup.js"></script>
 </body>
 </html>

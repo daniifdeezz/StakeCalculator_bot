@@ -205,3 +205,35 @@ test('Winamax, dónde para: si «En curso» enseña las finalizadas, no las lee 
   assert.equal((await rig.tracker.bets()).filter((b) => b.status === 'pending').length, 0);
   assert.match(r.Winamax.text, /no he visto todas las abiertas/);
 });
+
+const ymd = (days) => { const d = new Date(Date.now() - days * 864e5); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+for (const casa of ['winamax', 'betfair']) {
+  test(`No leer antes de: ${casa} no guarda las de antes, y repetir no trae nada`, async () => {
+    await rig.reset();
+    const all = settled(40, 1);                        // one a day
+    rig.bets[casa] = all;
+    await rig.store({ histSince: ymd(5) });
+    const [r, n] = await turns(() => rig.read(casa));
+    const a = r[PAGES[casa].book];
+    assert.equal(a.state, 'ok', a.text);
+    const got = nums(await rig.tracker.bets());
+    assert.ok(got.length >= 5 && got.length <= 6 && got[0] >= 35, 'leídas: ' + got);
+    if (casa === 'winamax') assert.ok(n <= 4, 'páginas: ' + n);
+    assert.match((await rig.read(casa))[PAGES[casa].book].text, /Nada nuevo/);
+  });
+}
+
+test('Tracker: lo que copia Apostar trae el código, las casas y nada más', async () => {
+  await rig.reset();
+  await rig.page.evaluate(() => chrome.storage.local.clear());
+  await rig.page.goto(rig.url('ajustes.html'));
+  const pack = { tracker: 1, botCode: 'https://x.up.railway.app#ext:1', histSrc: { Paf: { url: 'https://www.paf.es/a', mode: 'run', at: 1 }, Malo: { url: 'javascript:1' } }, 'sig:paf.es': { tag: 'div' }, otra: 1 };
+  await rig.page.fill('#botCode', JSON.stringify(pack));
+  await rig.page.dispatchEvent('#botCode', 'change');
+  await rig.page.waitForFunction(() => /con 1 casa/.test(document.getElementById('botState').textContent));
+  const all = await rig.page.evaluate(() => chrome.storage.local.get(null));
+  assert.deepEqual(Object.keys(all).sort(), ['botCode', 'histSrc', 'sig:paf.es']);
+  assert.deepEqual(Object.keys(all.histSrc), ['Paf']);
+  assert.equal(all.botCode, pack.botCode);
+  await rig.page.goto(rig.url('leer.html'));
+});

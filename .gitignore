@@ -3,6 +3,7 @@ __pycache__/
 
 # Chrome writes this into an unpacked extension it loads
 oddshub-stake-extension/_metadata/
+tracker-extension/_metadata/
 
 # The extension's tests
 tests_extension/node_modules/

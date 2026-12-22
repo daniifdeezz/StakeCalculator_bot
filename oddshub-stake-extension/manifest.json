@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "OddsHub Stake Cap",
-  "version": "1.99.5",
-  "description": "Vigilante para el terminal de oddshub.io: recalcula el stake con EV de más del 20 %, avisa de cuotas altas, copia el importe en las casas, lleva Retabet a madrid.retabet.es y copia el historial de Betfair y Winamax para BetTracker.",
+  "name": "Apostar",
+  "version": "2.0.0",
+  "description": "OddsHub, el cuadro del stake en las casas, alertas de Telegram y casas y saldos.",
   "permissions": [
     "storage",
     "declarativeNetRequest",
@@ -10,7 +10,6 @@
     "clipboardWrite",
     "activeTab",
     "scripting",
-    "debugger",
     "alarms"
   ],
   "content_scripts": [
@@ -112,8 +111,12 @@
     }
   ],
   "action": {
-    "default_title": "OddsHub Stake Cap",
-    "default_popup": "popup.html"
+    "default_title": "Apostar",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png"
+    }
   },
   "host_permissions": [
     "https://*.up.railway.app/*",
@@ -165,5 +168,11 @@
   "options_ui": {
     "page": "ajustes.html",
     "open_in_tab": true
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
   }
 }

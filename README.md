@@ -1,12 +1,13 @@
-# Apuestas: tracker y extensión
+# Apuestas: tracker y extensiones
 
 Todo en un solo repo, cada parte en su carpeta:
 
 | Carpeta | Qué es | Se despliega |
 |---|---|---|
 | [`bet_tracker/`](bet_tracker/) | **BetTracker**: bot de Telegram y web que lee tus picks y apuestas (capturas o historial), las une y exporta a Bet-Analytix. | Railway, servicio con *Root Directory* `/bet_tracker` |
-| [`tests_extension/`](tests_extension/) | Pruebas de la extensión contra casas simuladas y el tracker. GitHub las pasa solas, con las del tracker, en cada cambio. | No |
-| [`oddshub-stake-extension/`](oddshub-stake-extension/) | **Extensión de Chrome** para OddsHub y las casas (stake, avisos, copiar historial, «Copiar para BetTracker»). | Se carga en Chrome (carpeta descomprimida) |
+| [`tests_extension/`](tests_extension/) | Pruebas de las extensiones contra casas simuladas y el tracker. GitHub las pasa solas, con las del tracker, en cada cambio. | No |
+| [`oddshub-stake-extension/`](oddshub-stake-extension/) | **Apostar**, extensión de Chrome: OddsHub, el cuadro del stake en las casas, alertas y casas y saldos. | Se carga en Chrome (carpeta descomprimida) |
+| [`tracker-extension/`](tracker-extension/) | **Tracker**, extensión de Chrome: lee tus apuestas en las casas y las guarda en BetTracker. | Se carga en Chrome (carpeta descomprimida) |
 
 El tracker venía del repo `daniifdeezz/bet_tracker`; su historial está aquí entero
 (`git log --follow bet_tracker/app/bot.py`).

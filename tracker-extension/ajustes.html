@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuración</title>
+<style>
+  :root {
+    --bg: #0f1114; --card: #161a1f; --card2: #1b2026; --line: rgba(255,255,255,.06); --line2: rgba(255,255,255,.1);
+    --muted: #8b949e; --text: #e6e6e6; --accent: #3ec5e0; --good: #3ecf8e; --bad: #ff6b6b; --field: #0c0e11; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; }
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; margin-bottom: 18px; }
+  header .ttl { flex: 1; min-width: 220px; }
+  h1 { font-size: 22px; margin: 0 0 2px; font-weight: 650; }
+  .sub { color: var(--muted); margin: 0; font-size: 13px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 13px; padding: 4px 10px; border: 1px solid var(--line2); border-radius: 999px; }
+  nav a:hover { color: var(--text); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 20px; margin-bottom: 16px; scroll-margin-top: 12px; }
+  h2 { font-size: 15px; margin: 12px 0 2px; font-weight: 600; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid var(--line); }
+  .opt:first-of-type { border-top: 0; }
+  .opt .lbl { flex: 1; min-width: 0; }
+  .opt .lbl b { font-weight: 500; display: block; }
+  .opt .lbl span { color: var(--muted); font-size: 12px; }
+  input[type=number], input[type=text], input[type=password], select {
+    background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 10px; font: inherit; width: 120px; text-align: right; }
+  select { text-align: left; width: auto; max-width: 260px; }
+  input:focus, select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.2); }
+  .sw { position: relative; width: 40px; height: 22px; flex: none; }
+  .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .sw i { position: absolute; inset: 0; background: #3a4049; border-radius: 999px; transition: background .15s; cursor: pointer; }
+  .sw i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .sw input:checked + i { background: #2563eb; }
+  .sw input:checked + i::after { transform: translateX(18px); }
+  .sw input:focus-visible + i { box-shadow: 0 0 0 3px rgba(59,130,246,.35); }
+  button { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 13px; font: inherit; cursor: pointer; }
+  button.link { background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; }
+  ul.learned { list-style: none; margin: 0; padding: 0; }
+  ul.learned li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  ul.learned li:first-child { border-top: 0; }
+  #diagText { white-space: pre-wrap; color: #c9d1d9; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--field); border-radius: 8px; padding: 10px 12px; margin: 8px 0; overflow-x: auto; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #1f6f43; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+  #toast.err { background: #8b2d2d; }
+  table.rules { width: 100%; border-collapse: collapse; margin: 4px 0; }
+  table.rules th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 4px 6px 4px 0; }
+  table.rules td { padding: 4px 6px 4px 0; vertical-align: top; }
+  table.rules input { width: 100%; text-align: left; }
+  table.rules td:nth-child(1) { width: 18%; } table.rules td:nth-child(2) { width: 26%; } table.rules td:last-child { width: 1%; }
+  table.rules:has(tbody:empty) thead { display: none; }
+  @media (max-width: 520px) { .opt { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="ttl">
+      <h1>Configuración</h1>
+      <p class="sub" id="ver"></p>
+    </div>
+  </header>
+
+  <section id="bot">
+    <h2>Bot</h2>
+    <p class="hint">Pega el código de <b>/extension</b> del bot, o lo que copia Apostar en Configuración → Bot → «Copiar para Tracker». No lo compartas.</p>
+    <div class="opt"><div class="lbl"><b>Código del bot</b></div>
+      <input type="password" id="botCode" placeholder="https://…railway.app#ext:…" autocomplete="off" style="flex:1;min-width:200px">
+      <button type="button" id="botTest">Probar</button></div>
+    <p class="hint" id="botState"></p>
+  </section>
+
+  <section id="historial">
+    <h2>Aprendido en cada casa</h2>
+    <p class="hint">Olvídalo si deja de funcionar.</p>
+    <ul class="learned" id="learned"></ul>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+<script src="ajustes.js"></script>
+</body>
+</html>

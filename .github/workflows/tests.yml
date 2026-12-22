@@ -46,5 +46,5 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - name: Sintaxis
-        run: for f in ../oddshub-stake-extension/*.js; do node --check "$f"; done
+        run: for f in ../oddshub-stake-extension/*.js ../tracker-extension/*.js; do node --check "$f"; done
       - run: npm test

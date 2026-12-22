@@ -136,10 +136,18 @@ async def ext_ping(request: Request):
 @router.post("/api/ext/inbox")
 async def ext_inbox(request: Request):
     """Alerts sent to the alerts bot for the extension to look up (taken once),
-    and «Leer apuestas» pressed in the web (`read`: the extension starts it)."""
+    and «Leer apuestas» pressed in the web (`read`: the extension starts it).
+    Two extensions ask: {for: "alerts"} (Apostar) and {for: "read"} (Tracker),
+    each taking only its own; without it (up to 1.99, when it was one), both."""
     uid = _ext_user(request)
     from . import live_alerts
-    return {"alerts": live_alerts.take_inbox(uid), "read": _take_read_request(uid)}
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    who = body.get("for") if isinstance(body, dict) else None
+    return {"alerts": [] if who == "read" else live_alerts.take_inbox(uid),
+            "read": False if who == "alerts" else _take_read_request(uid)}
 
 
 # ── «📥 Leer apuestas»: the extension reads every casa's new bets ─────────

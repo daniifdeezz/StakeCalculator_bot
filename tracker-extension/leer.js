@@ -31,7 +31,7 @@ const leftOpen = {};                                   // casa -> the tab left o
 
 async function api(path, body) {
   const { botCode } = await chrome.storage.local.get({ botCode: '' });
-  if (!String(botCode).includes('#')) throw new Error('falta el código del bot (⚙️ Configuración → BetTracker)');
+  if (!String(botCode).includes('#')) throw new Error('falta el código del bot (Configuración de Tracker)');
   const [url, token] = botCode.split('#');
   let res;
   try {
@@ -190,11 +190,20 @@ async function goUrl(tabId, url) {
 // one placed longer ago than this is said (`overdue`), not looked for.
 const WAIT_DAYS = 45;
 function narrowed(known, openSeen) {
-  if (!known.base) return known;                       // a tracker of an earlier version, or a list by settlement
-  const since = new Date(Date.now() - WAIT_DAYS * 864e5).toISOString().slice(0, 10);
+  if (!known.base) return known;                      // a tracker of an earlier version, or a list by settlement
+  const since = [new Date(Date.now() - WAIT_DAYS * 864e5).toISOString().slice(0, 10), known.since || ''].sort()[1];
   const waiting = (known.tickets || []).filter((t) => t.pending && t.placed && t.placed >= since && !openSeen.some((x) => sameRef(x, t.id)))
     .map((t) => ({ id: t.id, placed: (t.placed + ' 00:00').slice(0, 16) }));
   return { ...known, waiting };
+}
+
+// «No leer antes de»: nothing goes below that date.
+const later = (a, b) => (a && a > b ? a : b);
+async function limited(known) {
+  const { histSince } = await chrome.storage.local.get({ histSince: '' });
+  if (!/^\d{4}-\d\d-\d\d$/.test(histSince)) return known;
+  const at = histSince + ' 00:00';
+  return { ...known, since: at, floor: later(known.floor, at), base: known.base && later(known.base, at) };
 }
 
 // The bets of one casa. `here`: the tab you are on, read where it is.
@@ -255,8 +264,9 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     const info = await inPage(tab.id, frame, () => window.__betTracker.info());
     const name = (info && info.book) || book;
     set('Preguntando al tracker cuáles le faltan…');
-    const known = await apiAgain('/api/ext/known', { book: name, days: days || undefined });
+    let known = await apiAgain('/api/ext/known', { book: name, days: days || undefined });
     if (!known.floor) throw new Error('el tracker al que apunta el código del bot es de una versión anterior: actualízalo (Railway) y vuelve a probar');
+    known = await limited(known);
     const seen = [];
     const read = async (opts) => {
       const r = await withTimeout(inPage(tab.id, frame, (m, o) => window.__betTracker.auto(m, o), [s.mode, opts]), READ_MS);
@@ -432,6 +442,7 @@ $('addTab').addEventListener('click', async () => {
   }
 });
 
+bindSince($('since'));
 load().then(() => {
   const q = new URLSearchParams(location.search);
   if (!q.get('tab') && q.get('auto') !== '1') return;
