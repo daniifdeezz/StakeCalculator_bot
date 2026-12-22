@@ -416,7 +416,7 @@ async function notFound(why) {
   } catch (e) { /* the bot unreachable: nothing more to do */ }
 }
 function showFollow(why) {
-  $('follow').textContent = following ? 'Dejar de seguir (hasta las ' + hhmm(following.until) + ')' : 'Mandar al bot y seguir';
+  $('follow').textContent = following ? '⏹ Dejar de seguir (hasta las ' + hhmm(following.until) + ')' : '📨 Mandar al bot y seguir';
   if (why) status(why);
 }
 

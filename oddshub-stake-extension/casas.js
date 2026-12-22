@@ -595,7 +595,7 @@ function renderChart() {
   if (!bets.length) return none('Sin apuestas resueltas en este periodo.');
   const t0 = bets[0].date.getTime(), t1 = Math.max(bets[bets.length - 1].date.getTime(), t0 + 3600e3);
   for (const sr of series.values()) sr.pts.push([t0, 0]);
-  const total = { key: 'total', name: 'Total', color: '#b9bcc1', pts: [[t0, 0]], sum: 0, n: 0 };
+  const total = { key: 'total', name: 'Total', color: '#c9ced6', pts: [[t0, 0]], sum: 0, n: 0 };
   for (const b of bets) {
     const sr = series.get(keyOf(bookKey(b.book)));
     const v = val(b);
@@ -737,7 +737,7 @@ function drawChart(box = $('chart'), d = chartData, hidden = chartHidden) {
   for (let v = lo; v <= hi + 1e-9; v += stepY) {
     const zero = Math.abs(v) < 1e-9;
     g += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="' + (zero ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.05)') + '" stroke-width="1"/>' +
-      '<text x="' + (m.l - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end" fill="#8b8f96" font-size="11">' + fmtAxis(v) + '</text>';
+      '<text x="' + (m.l - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end" fill="#6e7681" font-size="11">' + fmtAxis(v) + '</text>';
   }
   const days = Math.max(1, Math.ceil((d.t1 - d.t0) / DAY));
   const every = Math.ceil(days / Math.max(2, Math.floor((W - m.l - m.r) / 70)));
@@ -745,7 +745,7 @@ function drawChart(box = $('chart'), d = chartData, hidden = chartHidden) {
   for (let t = first.getTime() + DAY, i = 0; t <= d.t1; t += DAY, i++) {
     if (i % every) continue;
     const dt = new Date(t);
-    g += '<text x="' + X(t) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#8b8f96" font-size="11">' + dt.getDate() + '/' + (dt.getMonth() + 1) + '</text>';
+    g += '<text x="' + X(t) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#6e7681" font-size="11">' + dt.getDate() + '/' + (dt.getMonth() + 1) + '</text>';
   }
   const lines = curves.map(({ x, pts }) => {
     const path = smoothPath(pts.map((q) => [X(q[0]), Y(q[1])]));
@@ -767,7 +767,7 @@ function drawChart(box = $('chart'), d = chartData, hidden = chartHidden) {
     const t = d.t0 + (x - m.l) / (W - m.l - m.r) * (d.t1 - d.t0);
     xh.setAttribute('x1', x); xh.setAttribute('x2', x); xh.setAttribute('visibility', 'visible');
     const rows = vis.map((s) => ({ s, v: at(s, t) })).filter((x) => x.v != null).sort((a, b) => b.v - a.v);
-    dots.innerHTML = rows.map(({ s, v }) => '<circle cx="' + x + '" cy="' + Math.min(Math.max(Y(v), m.t), H - m.b) + '" r="4" fill="' + s.color + '" stroke="#0b0b0c" stroke-width="2"/>').join('');
+    dots.innerHTML = rows.map(({ s, v }) => '<circle cx="' + x + '" cy="' + Math.min(Math.max(Y(v), m.t), H - m.b) + '" r="4" fill="' + s.color + '" stroke="#161a1f" stroke-width="2"/>').join('');
     const dt = new Date(t);
     tip.innerHTML = '<div class="muted" style="margin-bottom:4px">' + dt.getDate() + '/' + (dt.getMonth() + 1) + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()) + '</div>' +
       rows.map(({ s, v }) => '<div class="r"><span style="display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:' + s.color + '"></span>' + esc(s.name) + '</span><span>' + fmt(v) + '</span></div>').join('');
@@ -835,8 +835,8 @@ function renderYield() {
   const money = (v) => yUnit === 'eur' ? fmtM(v) : fmtU(v);
   // Totals for the boxes, and the three lines as they go.
   let staked = 0, pl = 0, n = 0, won = 0, decided = 0, oddsSum = 0, stC = 0, exp = 0;
-  const real = { key: 'total', name: 'Yield real', color: '#b9bcc1', pts: [] };
-  const expd = { key: 'exp', name: 'Esperado (CLV)', color: '#3b9eea', pts: [] };
+  const real = { key: 'total', name: 'Yield real', color: '#c9ced6', pts: [] };
+  const expd = { key: 'exp', name: 'Esperado (CLV)', color: '#3ec5e0', pts: [] };
   const roll = { key: 'roll', name: 'Últimas ' + Y_ROLL, color: '#d28e05', pts: [] };
   const win = [];
   for (const b of bets) {

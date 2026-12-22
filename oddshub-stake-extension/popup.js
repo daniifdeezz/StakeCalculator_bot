@@ -46,7 +46,7 @@ chrome.storage.local.get({ tgWatch: false }, (o) => { $('tgWatch').checked = o.t
 $('tgWatch').addEventListener('change', () => {
   const on = $('tgWatch').checked;
   chrome.storage.local.set({ tgWatch: on }, () => {
-    $('status').textContent = on ? 'Leyendo alertas: deja abiertos Telegram Web y OddsHub.' : 'Ya no leo alertas.';
+    $('status').textContent = on ? '📡 Leyendo alertas: deja abiertos Telegram Web y OddsHub.' : 'Ya no leo alertas.';
     setTimeout(() => ($('status').textContent = ''), 2500);
     setTimeout(tgState, 600);
   });
@@ -65,7 +65,7 @@ $('diagCopy').addEventListener('click', async () => {
     const text = (res && res.result) || '';
     if (!text) throw new Error('No he podido leer la página.');
     await navigator.clipboard.writeText('Extensión ' + chrome.runtime.getManifest().version + '\n' + text);
-    st.style.color = '#2fc9b4';
+    st.style.color = '#3ecf8e';
     st.textContent = '✓ Copiado (' + Math.round(text.length / 1000) + ' mil letras): pégaselo a Claude.';
   } catch (e) {
     st.style.color = '';
@@ -202,7 +202,7 @@ $('histHtml').addEventListener('click', async () => {
         document.body.append(a); a.click(); a.remove();
       },
     });
-    $('hstatus').style.color = '#2fc9b4';
+    $('hstatus').style.color = '#3ecf8e';
     $('hstatus').textContent = '✓ Descargada: súbesela a Claude.';
   } catch (e) {
     $('hstatus').textContent = '❌ ' + (e.message || e);

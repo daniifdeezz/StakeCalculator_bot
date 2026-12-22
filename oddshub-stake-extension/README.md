@@ -1009,10 +1009,9 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
-### 1.99.2 — estilo terminal
+### 1.99.3 — vuelve el aspecto de siempre
 
-El mismo aspecto que la web de BetTracker en todas las páginas de la extensión, en el menú del icono y en
-los cuadros que salen en las casas. Los colores y la letra están en `estilo.css`.
+Se quita el estilo terminal de la 1.99.2. Lo demás no cambia.
 
 ### 1.99.1 — menos texto
 

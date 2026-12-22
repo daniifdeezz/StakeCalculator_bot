@@ -97,11 +97,11 @@
   panelHost.style.cssText = "position:fixed;right:16px;top:16px;z-index:2147483647";
   const shadow = panelHost.attachShadow({ mode: "open" });
   shadow.innerHTML = `<style>
-    .p{width:300px;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:#0b0b0c;color:#f1f2f3;
-       border:1px solid rgba(255,255,255,.15);border-radius:3px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
-    b{font-size:13px} .m{margin:6px 0 8px;color:#b9bcc1} .row{display:flex;gap:6px;flex-wrap:wrap}
-    button{flex:1;padding:7px 8px;border-radius:3px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#f1f2f3;font:inherit;cursor:pointer}
-    button.pri{background:#3b9eea;color:#06131d;border-color:transparent;font-weight:600}
+    .p{width:300px;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:#1a1a19;color:#f0efec;
+       border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+    b{font-size:13px} .m{margin:6px 0 8px;color:#c3c2b7} .row{display:flex;gap:6px;flex-wrap:wrap}
+    button{flex:1;padding:7px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#f0efec;font:inherit;cursor:pointer}
+    button.pri{background:#3987e5;border-color:transparent;font-weight:600}
   </style><div class="p"><b>BetTracker</b><div class="m" id="msg"></div><div class="row" id="btns"></div></div>`;
   const msg = (t) => { shadow.getElementById("msg").textContent = t; };
   function buttons(list) {
@@ -508,8 +508,8 @@
     scan(sig).forEach((it, i) => {
       const b = document.createElement("span");
       b.textContent = "nº " + (i + 1);
-      b.style.cssText = "display:inline-block;margin-left:8px;padding:1px 7px;border-radius:3px;background:#3b9eea;"
-        + "color: #06131d;font:600 11px system-ui,sans-serif;vertical-align:middle";
+      b.style.cssText = "display:inline-block;margin-left:8px;padding:1px 7px;border-radius:9px;background:#3987e5;"
+        + "color:#fff;font:600 11px system-ui,sans-serif;vertical-align:middle";
       it.el.after(b);
       badges.push(b);
     });
