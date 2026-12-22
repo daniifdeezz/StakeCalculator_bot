@@ -1009,6 +1009,13 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 1.99.5 — Winamax para donde debe
+
+- Una pendiente antigua que sigue abierta en la casa ya no hace bajar hasta el día en que se apostó, y en
+  cuanto aparecen todas las que faltaban por resolver, para.
+- Si la página no cambia al pasar, o «En curso» enseña las finalizadas, para en vez de seguir.
+- «Parar» en la casa para toda la lectura. El panel dice por qué fecha va.
+
 ### 1.99.4 — la página vuelve a bajar
 
 Si una casa bloquea la página al sacar un aviso de juego responsable, ocultar el aviso la dejaba sin poder

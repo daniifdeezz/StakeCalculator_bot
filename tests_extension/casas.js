@@ -41,18 +41,22 @@ function betfair(bets) {
 }
 
 // Winamax: two tabs; both lists by the date the bets were PLACED; pages of ten
-// with their numbers; the reference closes each bet.
+// with their numbers; the reference closes each bet. `bets.loop`: no numbers, a
+// «Siguiente» that stays on the last page; `bets.stuckTab`: «En curso» shows the settled ones.
 function winamax(bets) {
   const text = (b) => `Simple\n${b.open ? 'En curso' : status(b)}\nLocal${b.n} - Visitante${b.n}\nMás de 2,5\nCuota 1,80\nApuesta 10,00 €\nplaced ${iso(at(b.days))}\n`
     + `Ref: ${REF.winamax(b.n)}\n${p2(at(b.days).getHours())}:${p2(at(b.days).getMinutes())} - ${at(b.days).getDate()} ${MONTHS[at(b.days).getMonth()]} ${at(b.days).getFullYear()}`;
   const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days).map(text);
   return shell(`<nav><button id="t0">En curso</button><button id="t1">Finalizadas</button></nav><div data-testid="history-content" id="l"></div><div id="pg"></div>`, `
     const L = { 0: ${JSON.stringify(by(true))}, 1: ${JSON.stringify(by(false))} };
-    let tab = 1, page = 1;
+    let tab = 1, page = 1, turns = 0;
+    const LOOP = ${!!bets.loop}, STUCK = ${!!bets.stuckTab};
     function draw() {
-      const all = L[tab], n = Math.ceil(all.length / 10);
+      window.turns = ++turns;
+      const all = L[STUCK ? 1 : tab], n = Math.ceil(all.length / 10);
       l.innerHTML = all.length ? all.slice((page - 1) * 10, page * 10).map((t) => '<div style="white-space:pre-line">' + t + '</div>').join('') : '<p>No tienes apuestas en curso</p>';
       pg.innerHTML = n > 1 ? Array.from({ length: n }, (_, i) => '<button ' + (i + 1 === page ? 'aria-current="page"' : '') + ' class="p">' + (i + 1) + '</button>').join('') : '';
+      if (LOOP) { pg.innerHTML = '<button id="nx">Siguiente</button><i>' + turns + '</i>'; nx.onclick = () => { page = Math.min(n, page + 1); setTimeout(draw, 60); }; }
       t0.setAttribute('aria-selected', tab === 0); t1.setAttribute('aria-selected', tab === 1);
       document.querySelectorAll('.p').forEach((b) => (b.onclick = () => { page = +b.textContent; setTimeout(draw, 60); }));
     }

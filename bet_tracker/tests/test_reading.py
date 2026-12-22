@@ -181,6 +181,16 @@ def test_down_to_the_oldest_bet_still_open(fresh_db):
     assert floor(days=60) == "2026-10-22 20:00"
 
 
+def test_base_leaves_out_the_pending_it_can_recognise(fresh_db):
+    _read("Winamax", "2026-12-20 10:00")
+    bet("6KTB7WAW / 2967746184", "2026-10-20 12:00", "pending")
+    k = reading.known(UID, "Winamax", now=NOW)
+    assert k["floor"].startswith("2026-10-19") and k["base"].startswith("2026-12-19")
+    bet(None, "2026-12-10 12:00", "pending")                      # no reference: only its date
+    bet(None, "2026-10-10 12:00", "pending")                      # and not for ever
+    assert reading.known(UID, "Winamax", now=NOW)["base"].startswith("2026-12-09")
+
+
 def test_open_bets_not_seen_more_margin(fresh_db):
     _read("Winamax", "2026-12-20 22:00", open_=False)
     assert floor() == "2026-12-10 22:00"

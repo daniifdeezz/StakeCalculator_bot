@@ -185,6 +185,18 @@ async function goUrl(tabId, url) {
   await loaded(tabId, 45e3);
 }
 
+// Down to where the settled ones are read. A pending bet of the tracker still
+// open in the casa (seen in its open list) is no reason to go down to it, and
+// one placed longer ago than this is said (`overdue`), not looked for.
+const WAIT_DAYS = 45;
+function narrowed(known, openSeen) {
+  if (!known.base) return known;                       // a tracker of an earlier version, or a list by settlement
+  const since = new Date(Date.now() - WAIT_DAYS * 864e5).toISOString().slice(0, 10);
+  const waiting = (known.tickets || []).filter((t) => t.pending && t.placed && t.placed >= since && !openSeen.some((x) => sameRef(x, t.id)))
+    .map((t) => ({ id: t.id, placed: (t.placed + ' 00:00').slice(0, 16) }));
+  return { ...known, waiting };
+}
+
 // The bets of one casa. `here`: the tab you are on, read where it is.
 async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
   const set = (text) => { results[book] = { state: 'run', text }; render(); };
@@ -254,7 +266,7 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     };
 
     // 1) the open bets, in the casas where a bet that settles stays where it was placed
-    let openSeen = false, moved = false;
+    let openSeen = false, moved = false, stillOpen = [];
     if (known.order === 'placed') {
       set('Leyendo sus apuestas abiertas…');
       const home = (await chrome.tabs.get(tab.id)).url;
@@ -267,8 +279,9 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
         if (o.n) {
           const r = await read({ known, all: true });
           await send(name, r.cards || []);
-          openSeen = !r.stopped && !r.error && !r.none && (r.ended || r.reached) && !(r.shut || []).length && !(r.twins || []).length;
-          // only the open ones on the page: its settled ones are somewhere else
+          openSeen = !r.stopped && !r.error && !r.none && !r.wrong && (r.ended || r.reached) && !(r.shut || []).length && !(r.twins || []).length;
+          if (!r.wrong) stillOpen = r.seen || [];
+          if (r.stopped) return Object.assign(finalText(sum, ['la has parado']), { state: 'warn' });   // «Parar» on the page stops it all
         } else openSeen = o.empty;
         if (stopAll) return Object.assign(finalText(sum, []), { state: 'warn' });
         moved = true;
@@ -285,7 +298,7 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     }
     set('Leyendo las resueltas que le faltan…');
     let r = { cards: [], ended: true };
-    if (w.n) r = await read({ known });
+    if (w.n) r = await read({ known: narrowed(known, stillOpen) });
     else if (!w.empty) r = { cards: [], error: 'no veo sus apuestas resueltas' };
     if (r.loose) {                                     // a casa that prints no references: its text, as before
       set('📤 Subiendo su texto al tracker…');

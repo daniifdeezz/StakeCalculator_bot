@@ -169,3 +169,39 @@ test('Copiar a mano no marca nada hasta «Ya está pegado»', async () => {
   assert.equal(await run(), 0);
   await casa.close();
 });
+
+// How many times the made-up Winamax drew a page (each page turn is one).
+async function turns(run) {
+  let last = 0;
+  const on = async (p) => { const t = setInterval(async () => { try { last = Math.max(last, (await p.evaluate(() => window.turns)) || 0); } catch (_) { clearInterval(t); } }, 100); };
+  rig.ctx.on('page', on);
+  try { return [await run(), last]; } finally { rig.ctx.off('page', on); }
+}
+
+test('Winamax, dónde para: una antigua que sigue abierta no hace bajar hasta su fecha', async () => {
+  await rig.reset();
+  const all = settled(100, 1);                         // one a day
+  rig.bets.winamax = all.map((b) => ({ ...b, open: b.n === 60 }));   // placed 40 days ago
+  await rig.read('winamax');
+  const [r, n] = await turns(() => rig.read('winamax'));
+  assert.equal(r.Winamax.state, 'ok', r.Winamax.text);
+  assert.ok(n <= 6, 'páginas: ' + n);
+});
+
+test('Winamax, dónde para: la última página repetida es el final', async () => {
+  await rig.reset();
+  rig.bets.winamax = Object.assign(settled(14, 0.5), { loop: true });
+  const [r, n] = await turns(() => rig.read('winamax'));
+  assert.equal(r.Winamax.state, 'ok', r.Winamax.text);
+  assert.match(r.Winamax.text, /14 leídas · 14 nuevas/);
+  assert.ok(n <= 10, 'páginas: ' + n);
+});
+
+test('Winamax, dónde para: si «En curso» enseña las finalizadas, no las lee como abiertas', async () => {
+  await rig.reset();
+  rig.bets.winamax = Object.assign(settled(100, 1), { stuckTab: true });
+  const [r, n] = await turns(() => rig.read('winamax'));
+  assert.ok(n <= 9, 'páginas: ' + n);
+  assert.equal((await rig.tracker.bets()).filter((b) => b.status === 'pending').length, 0);
+  assert.match(r.Winamax.text, /no he visto todas las abiertas/);
+});

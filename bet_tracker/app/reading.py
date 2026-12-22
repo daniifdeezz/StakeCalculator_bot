@@ -61,7 +61,9 @@ def order_of(user_id, book):
 
 def known(user_id, book, days=None, now=None):
     """{book, order, first, floor, tickets: [{id, pending, placed}], overdue: [{id, label}],
-    noref}. `overdue`: pending here with the match played: should be settled there.
+    noref, base}. `base`: the floor leaving out the pending ones it can recognise by
+    their reference (in a list by the date placed; the extension stops there once it
+    has seen them all). `overdue`: pending here with the match played: should be settled there.
     `days`: read again this many days, whatever was read before."""
     now = now or now_local()
     name = books_fresh.book_name(book)
@@ -89,6 +91,7 @@ def known(user_id, book, days=None, now=None):
     else:
         # bets open then and not seen (its open bets could not be read) may be days older
         floor = last - timedelta(days=1 if st.get("open") or order == "settled" else 10)
+    base = floor
     for b in pending:
         placed = _dt(b.get("placed_at"))
         played = _dt(b.get("kickoff"))
@@ -97,11 +100,14 @@ def known(user_id, book, days=None, now=None):
         if order == "placed":
             if placed and now - placed <= timedelta(days=PENDING_DAYS):
                 floor = min(floor, placed - timedelta(days=1))
+            if placed and not b.get("ticket_id") and now - placed <= timedelta(days=FIRST_DAYS):
+                base = min(base, placed - timedelta(days=1))
         else:
             played = _dt(b.get("kickoff")) or placed    # should be settled by now, and isn't here
             if played and timedelta(days=1) < now - played <= timedelta(days=OVERDUE_DAYS):
                 floor = min(floor, played - timedelta(days=1))
     return {"book": name, "order": order, "first": not last, "floor": floor.strftime(FMT),
+            "base": base.strftime(FMT) if order == "placed" else None,
             "tickets": tickets, "overdue": overdue, "noref": noref}
 
 

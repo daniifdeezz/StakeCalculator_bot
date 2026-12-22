@@ -259,7 +259,7 @@
   }
   // A line that is only the state says it best; else the words anywhere.
   function stateLine(text) {
-    for (const l of text.split("\n").map(plain)) {
+    for (const l of text.split(/[\n\t]/).map(plain)) {     // a table's cells too
       if (l.length > 25) continue;
       if (PENDING_RE.test(l) && l.replace(PENDING_RE, "").trim().length < 3) return false;
       if (SETTLED_RE.test(l) && l.replace(SETTLED_RE, "").trim().length < 3) return true;
@@ -327,7 +327,7 @@
   const partsOf = (t) => (String(t || "").toUpperCase().match(/[A-Z0-9]{5,}/g) || []);
   function serverIndex(list) {
     const n = new Map();
-    const rows = list.map((x) => ({ parts: [...new Set(partsOf(x.id))], v: x.pending ? 0 : 1 }));
+    const rows = list.map((x) => ({ id: x.id, parts: [...new Set(partsOf(x.id))], v: x.pending ? 0 : 1 }));
     for (const r of rows) for (const p of r.parts) n.set(p, (n.get(p) || 0) + 1);
     const shared = new Set([...n].filter(([, c]) => c >= 2).map(([p]) => p));
     for (const r of rows) r.parts = r.parts.filter((p) => !shared.has(p));
@@ -352,7 +352,11 @@
   const BACK_DAYS = 7;                                  // below the floor, never further than this
   function serverWalker(sv, keys) {
     const idx = serverIndex(sv.tickets || []);
-    const bottom = sv.floor ? shiftDay(sv.floor, -BACK_DAYS) : null;
+    // The pending ones still to be found hold the floor down to where they were
+    // placed; once found, only down to `base`.
+    const waiting = new Map((sv.waiting || []).map((t) => [t.id, t.placed]));
+    const floorNow = () => (sv.waiting ? [...waiting.values()].map((p) => shiftDay(p, -1)).concat(sv.base).sort()[0] : sv.floor);
+    let floor = floorNow(), bottom = floor ? shiftDay(floor, -BACK_DAYS) : null;
     let run = 0;
     return (c) => {
       if (sv.all) {                                     // the open bets: all of them, down to the end
@@ -360,12 +364,13 @@
         return s ? "skip" : "take";
       }
       const s = c.ref ? serverFind(idx, c.ref) : null;
+      if (s && waiting.delete(s.id)) { floor = floorNow(); bottom = shiftDay(floor, -BACK_DAYS); }
       // no reference (a casa that prints none): what this browser handed over before
       const v = s ? s.v : c.ref ? undefined : keys[c.key];
       const skip = v === 1 || (v === 0 && c.settled === false);
       run = skip ? run + 1 : 0;
       const when = sv.order === "settled" ? c.closed || c.placed : c.placed;
-      if (when && sv.floor ? (when < bottom || (when < sv.floor && run >= 3)) : run >= (c.ref ? 60 : 15)) return "stop";
+      if (when && floor ? (when < bottom || (when < floor && run >= 3)) : run >= (c.ref ? 60 : 15)) return "stop";
       return skip ? "skip" : "take";
     };
   }
@@ -1188,7 +1193,7 @@
       const f = flags;
       flags = {};
       autoDone({ loose: texts.length && !entries.length ? text : "", stopped, reached: !!f.reached, ended: !!f.ended,
-        error: f.error || "", none: !!f.none, shut: f.shut || [], twins: f.twins || [], reason, entries });
+        error: f.error || "", none: !!f.none, wrong: !!f.wrong, shut: f.shut || [], twins: f.twins || [], reason, entries });
       return;
     }
     if (!texts.length) {
@@ -1525,17 +1530,49 @@
       buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
       const texts = [], entries = [];
       const walk = known ? walker(known) : null;
+      const met = new Set();                                         // references seen on the pages before
+      const day = (at) => at.slice(8, 10) + "/" + at.slice(5, 7);
+      let voy = "";                                                  // how far down it is
       let reason = "", reached = false, skipped = 0;
       let before = pageText();
       for (let i = 1; i <= total && !state.stop; i++) {
-        msg((known ? "Buscando las nuevas" + since(known) + ": página " : "Copiando la página ") + i
+        msg((known ? "Buscando las nuevas" + since(known) + ": página " : "Copiando la página ") + i + voy
             + (known ? "…" : " de " + total + "…"));
         await waitChange("", 600);                                    // let it finish rendering
         before = pageText();
-        const segs = segments(before);
+        let segs = segments(before);
+        // A page with nothing but bets already seen: it didn't turn, or this is
+        // the last one with its button still there.
+        if (i > 1 && segs.length && segs.every((x) => met.has(x.key))) {
+          let turned = false;                                         // still loading, perhaps
+          for (let w = 0; w < 15 && !turned && !state.stop; w++) {
+            await sleep(200);
+            before = pageText();
+            segs = segments(before);
+            turned = segs.length > 0 && !segs.every((x) => met.has(x.key));
+          }
+          if (!turned) {
+            flags.ended = lastNumbered() || !pageRow().length;
+            reason = flags.ended ? "no salen más apuestas: era la última" : "la página no cambia al pasar";
+            logLine("página repetida: paro");
+            break;
+          }
+        }
+        const fresh = segs.filter((x) => !met.has(x.key));            // «Ver más» leaves the ones above
+        segs.forEach((x) => met.add(x.key));
+        // Asked for the open bets and a whole page is settled: it is the other list
+        if (inOpen && segs.length >= 3 && segs.every((x) => stateLine(x.text) === true)) {
+          flags.wrong = true;
+          reason = "esta lista no es la de abiertas";
+          logLine("lista equivocada: todas resueltas");
+          break;
+        }
+        if (known && known.server && fresh.length && fresh[fresh.length - 1].placed) {
+          voy = " (voy por el " + day(fresh[fresh.length - 1].placed) + ")";
+        }
         if (walk && segs.length) {                                    // only the new and the newly settled
           const part = [];
-          for (const x of segs) {
+          for (const x of fresh) {
             if (inOpen) x.settled = stateLine(x.text) === true;
             const d = walk(x);
             if (d === "stop") { reached = true; break; }
@@ -1553,7 +1590,7 @@
           break;
         } else {
           texts.push(before);
-          entries.push(...segs);
+          entries.push(...fresh);
           if (known && known.server && i >= 5) break;       // no references to know where to stop
         }
         if (i === total) { if (known) reason = "⚠️ no he llegado a ninguna que ya copiaras en " + total + " páginas"; break; }
@@ -1568,6 +1605,7 @@
         if (!(await waitChange(before, 5000))) {
           // …and a real one if the site ignored it
           if (!(await realClick(next)) || !(await waitChange(before, 8000))) {
+            flags.ended = lastNumbered() || !pageRow().length;
             reason = "la página no cambió al pasar: puede que fuera la última";
             break;
           }
