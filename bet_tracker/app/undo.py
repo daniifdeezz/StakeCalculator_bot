@@ -61,6 +61,7 @@ class Action:
 
 
 _CURRENT = contextvars.ContextVar("undo_current", default=None)
+MADE = contextvars.ContextVar("undo_made", default=None)       # a list that wants the ids recorded from here on
 
 
 def label(text):
@@ -85,6 +86,8 @@ def recording(user_id, source="bot", undoes=None, summary=None):
         if d:
             act.summary = summary or act.label or describe(d)
             act.id = _store(user_id, source, act.summary, d, undoes)
+            if MADE.get() is not None:
+                MADE.get().append(act.id)
 
 
 @asynccontextmanager

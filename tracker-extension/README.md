@@ -15,9 +15,19 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 - **Leer apuestas de todas las casas:** abre cada una, lee y la cierra.
 - **No leer antes de:** lo apostado antes de esa fecha no se lee ni se guarda. Una pendiente más antigua que
   ya está en el tracker solo se resuelve si la casa la enseña antes de llegar a esa fecha.
+- **Parar:** en «Leer apuestas» y en el cuadro que sale en la casa. Para todas las casas, y lo que se estaba
+  leyendo no se guarda.
+- **Deshacer la última lectura:** en cada casa de «Leer apuestas». Quita todo lo que guardó esa lectura y la
+  siguiente lo vuelve a leer. También se puede rehacer desde «Deshacer» en la web.
 - **Copiar a mano:** si no quieres usar el código del bot.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
+
+### 1.0.1
+
+- PokerStars: antes de leer las abiertas comprueba que la lista es esa; si no cambia, no la lee y lo dice.
+- PokerStars: «Has ganado…» y «Ganancia:» cuentan como resuelta aunque la lista sea la de abiertas.
+- «Parar» y «Deshacer la última lectura».
 
 ### 1.0.0
 

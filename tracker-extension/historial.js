@@ -115,6 +115,13 @@
       box.appendChild(b);
     }
   }
+  // Stops here and, if «Leer apuestas» started it, the whole reading.
+  function stopNow() {
+    state.stop = true;
+    msg("Parando…");
+    try { chrome.runtime.sendMessage({ type: "leerStop" }).catch(() => {}); } catch (_) { /* nobody there */ }
+  }
+  const STOP = ["Parar", stopNow, true];
   const showPanel = () => { if (!panelHost.isConnected) document.documentElement.appendChild(panelHost); };
   const closePanel = () => { panelHost.remove(); clearBadges(); };
 
@@ -255,7 +262,7 @@
   function describe(text, inOpen) {
     const ids = idsIn(text);
     return { key: cardKey(text), ref: ids.length ? refText(text, ids[0]) : null, text,
-      settled: inOpen ? stateLine(text) === true : stateOf(text), ...datesOf(text) };
+      settled: inOpen ? cardState(text) === true : cardState(text) ?? stateOf(text), ...datesOf(text) };
   }
   // A line that is only the state says it best; else the words anywhere.
   function stateLine(text) {
@@ -265,6 +272,16 @@
       if (SETTLED_RE.test(l) && l.replace(SETTLED_RE, "").trim().length < 3) return true;
     }
     return null;
+  }
+  // PokerStars says it with the money: «Has ganado 19,63€» or «Ganancia: 19,63€»,
+  // and «Ganancias potenciales» while it is open (and on a lost one, once unfolded).
+  function cardState(text) {
+    if (/(^|\.)pokerstars\./.test(host)) {
+      if (/^\s*(no )?has ganado\b/im.test(text)) return true;
+      if (/ganancias? potencial/i.test(text)) return false;
+      if (/^\s*ganancias?\s*:/im.test(text)) return true;
+    }
+    return stateLine(text);
   }
   function stateOf(text) {
     const line = stateLine(text);
@@ -997,7 +1014,7 @@
     if (!a) return;
     autoLast = res.entries || [];
     msg(autoLast.length ? "📥 Leídas " + autoLast.length + ": las mando al tracker…" : "📥 Nada nuevo aquí.");
-    buttons([]);
+    buttons([STOP]);
     a.resolve(Object.assign({}, res, { entries: undefined, seen: [...a.seen],
       cards: autoLast.map((e) => ({ key: e.key, ref: e.ref, text: private_(e.text), open: e.settled === false })) }));
   }
@@ -1269,8 +1286,18 @@
     return null;
   }
 
+  // the page says this tab is NOT the one it shows
+  const offTab = (el) => { const n = el.closest("[data-active-tab],[aria-selected]"); return !!n && (n.getAttribute("data-active-tab") || n.getAttribute("aria-selected")) === "false"; };
+  // The list on the page is the other one: its cards say so, or its tabs do.
+  function otherList(which, sig) {
+    const st = scan(sig).map((it) => cardState(it.card.innerText || ""));
+    if (st.length && st.every((x) => x === (which === "open"))) return true;
+    const t = listTabs();
+    return !!t && offTab(t[which]) && !offTab(t[which === "open" ? "done" : "open"]);
+  }
   // the tab we are on, when the page marks it
   function tabOn(el) {
+    if (offTab(el)) return false;
     for (let n = el, k = 0; n && k < 3; n = n.parentElement, k++) {
       if (n.getAttribute("aria-selected") === "true" || n.getAttribute("data-active-tab") === "true" || n.getAttribute("aria-current")) return true;
       if (/(^|[\s_-])(active|selected|current)([\s_-]|$)/i.test(typeof n.className === "string" ? n.className : "")) return true;
@@ -1296,20 +1323,44 @@
     async tab(which) {
       const t = listTabs();
       if (!t) return { found: false };
-      const el = t[which], before = pageText();
-      if (tabOn(el) && !tabOn(t[which === "open" ? "done" : "open"])) return { found: true, moved: false };
+      const el = t[which], sig = await storageGet("sig:" + host);
+      let before = pageText();
+      const other = () => otherList(which, sig);
+      // the old list may stay a while after the click
+      const gone = async (ms) => { for (let w = 0; w < ms && other(); w += 250) await sleep(250); return !other(); };
+      if (tabOn(el) && !tabOn(t[which === "open" ? "done" : "open"]) && !other()) return { found: true, moved: false };
       synthClick(clickable(el));
       let moved = await waitChange(before, 4000);
-      if (!moved && await realClick(el)) moved = await waitChange(before, 6000);
-      return { found: true, moved };
+      if (!(await gone(4000)) || !moved) {
+        before = pageText();
+        if (await realClick((listTabs() || t)[which])) moved = (await waitChange(before, 5000)) || moved;
+        await gone(4000);
+      }
+      return { found: true, moved, wrong: other() };
     },
     // the panel, spoken from «📥 Leer apuestas»
-    say(text, last) { showPanel(); msg(text); buttons(last ? [["Cerrar", closePanel]] : []); },
+    say(text, last, undo) {
+      showPanel();
+      msg(text);
+      const back = ["Deshacer", async () => {
+        msg("Deshaciendo…");
+        buttons([]);
+        const r = await Promise.resolve(chrome.runtime.sendMessage({ type: "leerUndo", book: undo })).catch(() => null);
+        msg((r && r.text) || "Ábrelo en Tracker → «Leer apuestas de todas las casas» y pulsa ahí «deshacer la última lectura».");
+        buttons([["Cerrar", closePanel]]);
+      }];
+      buttons(last ? [["Cerrar", closePanel], ...(undo ? [back] : [])] : [STOP]);
+    },
+    stop() { state.stop = true; },
     // «📥 Leer y guardar»: the bets the tracker lacks and the ones that settled,
     // down to where nothing can have changed. `known`: the tracker's answer
     // (/api/ext/known); `all`: the open bets' list, read whole.
-    auto(mode, opts = {}) {
-      if (auto) return Promise.resolve({ error: "ya estaba leyendo esta página" });
+    async auto(mode, opts = {}) {
+      if (auto) return { error: "ya estaba leyendo esta página" };
+      // asked for the open ones and this is the list of the settled ones: not read
+      if (opts.all && mode !== "pages" && mode !== "flat" && otherList("open", await storageGet("sig:" + host))) {
+        return { cards: [], seen: [], shut: [], twins: [], wrong: true };
+      }
       return new Promise((resolve) => {
         auto = { resolve, seen: new Set(), server: Object.assign({ tickets: [] }, opts.known, { all: !!opts.all }) };
         autoLast = null;
@@ -1337,7 +1388,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
+      buttons([STOP]);
       if (srv) msg(srv.all ? "Leyendo tus apuestas abiertas…" : "Buscando las que le faltan al tracker…");
       else if (known !== undefined) msg(known ? "Buscando las apuestas nuevas" + since(known) + "…"
                                          : "Primera copia en esta web: copio las " + count + " más recientes y me acuerdo de dónde llegué.");
@@ -1397,7 +1448,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
+      buttons([STOP]);
       const sig = await storageGet("sig:" + host);
       const t0 = Date.now();
       const texts = [], entries = [];
@@ -1475,7 +1526,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
+      buttons([STOP]);
       runLog = []; runT0 = Date.now();
       if (!flatCards().length) {
         if (auto) { flags.none = true; finishPages([], false, "", []); return; }
@@ -1532,7 +1583,7 @@
       const inOpen = !!(known && known.server && known.server.all);
       state.stop = false;
       showPanel();
-      buttons([["Parar", () => { state.stop = true; msg("Parando…"); }]]);
+      buttons([STOP]);
       const texts = [], entries = [];
       const walk = known ? walker(known) : null;
       const met = new Set();                                         // references seen on the pages before

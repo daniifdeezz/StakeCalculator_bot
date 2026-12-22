@@ -237,3 +237,66 @@ test('Tracker: lo que copia Apostar trae el código, las casas y nada más', asy
   assert.equal(all.botCode, pack.botCode);
   await rig.page.goto(rig.url('leer.html'));
 });
+
+// PokerStars, the tab «Abiertas»: slow, deaf to script clicks, or showing the settled ones
+for (const [tab, what] of [['late', 'tarda en cambiar'], ['real', 'solo hace caso a clics reales']]) {
+  test(`PokerStars, pestañas: ${what}, y cada lista se lee como lo que es`, async () => {
+    await rig.reset();
+    rig.bets.pokerstars = Object.assign(settled(8).map((b) => ({ ...b, open: b.n > 6 })), { tab });
+    const r = (await rig.read('pokerstars')).PokerStars;
+    assert.equal(r.state, 'ok', r.text);
+    const bets = await rig.tracker.bets();
+    assert.deepEqual(nums(bets), range(1, 8));
+    assert.deepEqual(nums(bets.filter((b) => b.status === 'pending')), [7, 8]);
+  });
+}
+test('PokerStars, pestañas: si «Abiertas» enseña las cerradas, ninguna entra como pendiente', async () => {
+  await rig.reset();
+  rig.bets.pokerstars = Object.assign(settled(6), { tab: 'stuck' });
+  const r = (await rig.read('pokerstars')).PokerStars;
+  assert.match(r.text, /no he visto todas las abiertas/);
+  const bets = await rig.tracker.bets();
+  assert.deepEqual(nums(bets), range(1, 6));
+  assert.equal(bets.filter((b) => b.status === 'pending').length, 0);
+});
+
+for (const where of ['Leer apuestas', 'la casa']) {
+  test(`Parar desde ${where}: para enseguida y no guarda lo que leía`, async () => {
+    await rig.reset();
+    rig.bets.pokerstars = Object.assign(settled(10), { slow: 700 });
+    await rig.store({ histSrc: { PokerStars: { url: PAGES.pokerstars.url, mode: 'openPages', at: 1 } } });
+    const wait = rig.ctx.waitForEvent('page');
+    await rig.page.goto('about:blank');
+    await rig.page.goto(rig.url('leer.html?auto=1'));
+    const casa = await wait;
+    await casa.waitForFunction(() => window.clicks >= 2, null, { timeout: 40e3 });
+    const t = Date.now();
+    if (where === 'la casa') {
+      const box = await casa.evaluate(() => { const r = document.querySelector('[data-bt-panel]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+      await casa.mouse.click(box.x + box.w / 2, box.y + box.h - 28);
+    } else await rig.page.evaluate(() => document.getElementById('stop').click());
+    const r = (await rig.result()).PokerStars;
+    assert.ok(Date.now() - t < 12e3, 'tarda ' + (Date.now() - t));
+    assert.match(r.text, /Parada\. No se ha guardado nada/);
+    assert.equal((await rig.tracker.bets()).length, 0);
+    assert.deepEqual(await rig.tracker.state(), {});
+  });
+}
+
+test('Deshacer: quita lo de la última lectura, y la siguiente lo vuelve a leer', async () => {
+  await rig.reset();
+  const all = settled(30, 0.2);
+  rig.bets.winamax = all.filter((b) => b.n <= 4).map((b) => ({ ...b, open: b.n === 4 }));
+  await rig.read('winamax');
+  const was = await rig.tracker.state();
+  rig.bets.winamax = all;
+  assert.match((await rig.read('winamax')).Winamax.text, /26 nuevas · 1 resuelta/);
+  await rig.page.click('[data-undo="Winamax"]');
+  await rig.page.waitForFunction(() => /Deshecha/.test(document.querySelector('.st').textContent));
+  const bets = await rig.tracker.bets();
+  assert.deepEqual(nums(bets), range(1, 4));
+  assert.deepEqual(nums(bets.filter((b) => b.status === 'pending')), [4]);
+  assert.deepEqual(await rig.tracker.state(), was);
+  assert.equal(await rig.page.locator('[data-undo]').count(), 0);
+  assert.match((await rig.read('winamax')).Winamax.text, /26 nuevas · 1 resuelta/);
+});

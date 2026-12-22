@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from . import books_fresh, db, service, undo
@@ -29,6 +30,7 @@ from .extract import CARD_MARK, ExtractError
 
 log = logging.getLogger("bettracker")
 
+RUNS = "read_runs"            # {casa: its last reading that saved something}, to undo it whole
 STATE = "read_state"          # {casa: {"at": "YYYY-MM-DD HH:MM", "open": bool}}: its last whole reading
 FIRST_DAYS = 30               # the first time: this far back, compared with what the tracker has
 PENDING_DAYS = 120            # a bet pending for longer doesn't hold the reading back
@@ -120,6 +122,92 @@ def finish(user_id, book, open_seen):
     st[name.lower()] = {"at": now_local().strftime(FMT), "open": bool(open_seen)}
     db.set_setting(user_id, STATE, json.dumps(st))
     books_fresh.copied(user_id, [name])
+
+
+def _runs(user_id):
+    try:
+        return json.loads(db.setting(user_id, RUNS) or "{}")
+    except ValueError:
+        return {}
+
+
+def _matters(data):
+    """More than which upload a bet came in."""
+    for t, part in data.items():
+        if t == "batches":
+            continue
+        b, a = part["before"], part["after"]
+        if set(b) != set(a) or any(c != "batch_id" and x != y for r in a for c, x, y in zip(part["cols"], b[r], a[r])):
+            return True
+    return False
+
+
+@contextmanager
+def run(user_id, book, name):
+    """What the block saves belongs to the reading `name` of this casa. Yields a
+    dict whose "undo" says, at the end, whether it saved anything."""
+    key, out = (books_fresh.book_name(book) or "").lower(), {}
+    if not key or not name:
+        yield out
+        return
+    was = {"run": name, "ids": [], "refs": [], "state": _states(user_id).get(key),
+           "copied": books_fresh.copied_at(user_id, key)}
+    refs = {r["ref"] for r in db.read_refs(user_id, key)}
+    made = []
+    token = undo.MADE.set(made)
+    try:
+        yield out
+    finally:
+        undo.MADE.reset(token)
+        new = sorted({r["ref"] for r in db.read_refs(user_id, key)} - refs)
+        # a batch with nothing new only says it came again: not a reading to undo
+        # (it would take the place of the one that did save something)
+        made = [i for i in made if _matters(json.loads(undo.get(user_id, i)["data"]))]
+        if made or new:
+            all_ = _runs(user_id)
+            r = all_[key] if (all_.get(key) or {}).get("run") == name else was
+            r["ids"] += made
+            r["refs"] += new
+            all_[key] = r
+            db.set_setting(user_id, RUNS, json.dumps(all_))
+            out["undo"] = True
+
+
+async def undo_run(user_id, book, name):
+    """Undo everything that reading saved, newest first, and forget it was read:
+    the next one goes down as far as it did. -> what was undone, in words."""
+    key = (books_fresh.book_name(book) or "").lower()
+    r = _runs(user_id).get(key)
+    if not r or r["run"] != name:
+        raise undo.UndoError("esa lectura ya no se puede deshacer")
+    said = []
+
+    def keep(rest):
+        all_ = _runs(user_id)
+        if rest is None:
+            all_.pop(key, None)
+        else:
+            all_[key] = rest
+        db.set_setting(user_id, RUNS, json.dumps(all_))
+    while r["ids"]:
+        a = undo.get(user_id, r["ids"][-1])
+        if a and not a["undone_at"]:                    # (undone by hand in the web: done already)
+            await undo.undo_locked(user_id, a["id"])
+            said.append(a["summary"])
+        elif not a:
+            raise undo.UndoError("ha habido demasiados cambios después")
+        r["ids"].pop()
+        keep(r)
+    db.drop_read_refs(user_id, key, r["refs"])
+    st = _states(user_id)
+    if r["state"]:
+        st[key] = r["state"]
+    else:
+        st.pop(key, None)
+    db.set_setting(user_id, STATE, json.dumps(st))
+    books_fresh.put_copied(user_id, key, r["copied"])
+    keep(None)
+    return " · ".join(reversed(said)) or "ya estaba"
 
 
 def _card_of(ticket, cards):

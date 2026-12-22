@@ -68,22 +68,25 @@ function winamax(bets) {
 // same stake look the same until they are opened.
 function pokerstars(bets) {
   const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days);
-  const head = (b) => `<div>Apuesta total: 10,00€</div><div>${b.open ? 'Ganancias potenciales: 18,00€' : status(b)}</div>`;
-  const body = (b) => `<div>Local${b.n} - Visitante${b.n}</div><div>Más de 2,5 @ 1.80</div><div>placed ${iso(at(b.days))}</div><div>Código de la hoja de apuesta ${REF.pokerstars(b.n)}</div>`;
+  const head = (b) => `<div>Apuesta total: 10,00€</div><div>${b.open ? 'Ganancias potenciales: 18,00€' : b.won === false ? 'No has ganado' : 'Ganancia: 18,00€'}</div>`;
+  const body = (b) => `<div>Local${b.n} - Visitante${b.n}</div><div>Más de 2,5 @ 1.80</div>${b.open ? '' : b.won === false ? '<div>Ganancia potencial: 18,00€</div>' : '<div>Has ganado 18,00€</div>'}<div>placed ${iso(at(b.days))}</div><div>Código de la hoja de apuesta ${REF.pokerstars(b.n)}</div>`;
   const data = (l) => l.map((b) => ({ head: head(b), body: body(b) }));
   return shell(`<nav><button data-active-tab="true" id="t0">Abiertas</button><button data-active-tab="false" id="t1">Resueltas</button></nav><div id="l"></div><button id="nx">Siguiente</button>`, `
     const L = { 0: ${JSON.stringify(data(by(true)))}, 1: ${JSON.stringify(data(by(false)))} };
-    let tab = 0, page = 1, opened = -1;
+    let tab = ${bets.tab ? 1 : 0}, page = 1, opened = -1, clicks = 0;
+    const HOW = '${bets.tab || ''}', SLOW = ${bets.slow || 40};
     function draw() {
-      const all = L[tab], n = Math.max(1, Math.ceil(all.length / 10));
+      const all = L[HOW === 'stuck' ? 1 : tab], n = Math.max(1, Math.ceil(all.length / 10));
       l.innerHTML = all.length ? all.slice((page - 1) * 10, page * 10).map((b, i) => '<div data-qa="mybets-card">' + b.head
         + '<button class="d" data-i="' + i + '">' + (i === opened ? 'Ocultar detalle' : 'Ver detalle') + '</button>' + (i === opened ? '<section>' + b.body + '</section>' : '') + '</div>').join('') : '<p>No tienes apuestas abiertas</p>';
       nx.hidden = n < 2; nx.disabled = page >= n;
       t0.dataset.activeTab = tab === 0; t1.dataset.activeTab = tab === 1;
-      document.querySelectorAll('.d').forEach((b) => (b.onclick = () => { const i = +b.dataset.i; opened = opened === i ? -1 : i; setTimeout(draw, 40); }));
+      document.querySelectorAll('.d').forEach((b) => (b.onclick = () => { const i = +b.dataset.i; opened = opened === i ? -1 : i; window.clicks = ++clicks; setTimeout(draw, SLOW); }));
     }
     nx.onclick = () => { page++; opened = -1; setTimeout(draw, 60); };
-    t0.onclick = () => { tab = 0; page = 1; opened = -1; setTimeout(draw, 60); }; t1.onclick = () => { tab = 1; page = 1; opened = -1; setTimeout(draw, 60); };
+    t0.onclick = (e) => { if (HOW === 'real' && !e.isTrusted) return; tab = 0; page = 1; opened = -1;
+      if (HOW === 'late') { document.querySelector('header').textContent = 'Cargando…'; t0.dataset.activeTab = true; t1.dataset.activeTab = false; }
+      setTimeout(draw, HOW === 'late' ? 2500 : 60); }; t1.onclick = () => { tab = 1; page = 1; opened = -1; setTimeout(draw, 60); };
     draw();`);
 }
 

@@ -87,6 +87,26 @@ def copied(user_id, books, at=None):
     return when
 
 
+def copied_at(user_id, key):
+    try:
+        return json.loads(db.setting(user_id, COPIED) or "{}").get(key)
+    except ValueError:
+        return None
+
+
+def put_copied(user_id, key, when):
+    """Back to what it was before a reading (None: never copied)."""
+    try:
+        o = json.loads(db.setting(user_id, COPIED) or "{}")
+    except ValueError:
+        o = {}
+    if when:
+        o[key] = when
+    else:
+        o.pop(key, None)
+    db.set_setting(user_id, COPIED, json.dumps(o))
+
+
 def _copied_all(user_id, bets_by_book):
     """{casa: when its history was copied last}: kept since uploads say so, else the
     newest upload (batch) with a bet of it."""

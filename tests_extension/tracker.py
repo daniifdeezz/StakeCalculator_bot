@@ -28,7 +28,7 @@ def read(card):
         return None
     n = int(n.group(1))
     ref = re.search(r"[0-9A-Z]{8} / \d{9,}|\b[A-Z]/\d{6,}/\d+|(?:cup[oó]n|boleto|apuesta|PIN):?\s+([A-Z0-9]{8,})\b", card)
-    status = "lost" if re.search(r"Perdid[ao]", card) else "won" if re.search(r"Ganad[ao]", card) else "pending"
+    status = "lost" if re.search(r"Perdid[ao]|No has ganado", card) else "won" if re.search(r"Ganad[ao]|Has ganado", card) else "pending"
     d = re.search(r"placed (\d{4}-\d\d-\d\d \d\d:\d\d)", card)
     return {"ticket_id": ref and (ref.group(1) or ref.group(0)), "placed_at": d and d.group(1), "sport": "Football",
             "competition": "LaLiga", "event": f"Local{n} vs Visitante{n}", "home": f"Local{n}", "away": f"Visitante{n}",
@@ -59,6 +59,7 @@ app.include_router(web.router)
 async def reset(request: Request):
     db.wipe_all(UID)
     db.set_setting(UID, "read_state", "{}")
+    db.set_setting(UID, "read_runs", "{}")
     AI.update({"skip": [], "never": [], "down": 0}, **(await request.json()))
     return {}
 

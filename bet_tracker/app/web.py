@@ -223,7 +223,9 @@ async def _ext_cards(uid, body):
         raise HTTPException(413, "Demasiadas apuestas de una vez.")
     out = {"results": [], "new": 0, "updated": 0, "dups": 0, "unread": 0, "failed": 0, "ask_hcap": []}
     if cards:
-        out = await reading.ingest(uid, book, cards)
+        with reading.run(uid, book, str(body.get("run") or "")[:60]) as saved:
+            out = await reading.ingest(uid, book, cards)
+        out.update(saved)
     if body.get("done"):
         reading.finish(uid, book, body.get("open_seen"))
     return out
@@ -234,7 +236,7 @@ async def ext_history(request: Request):
     """A casa's new bets, read by «Leer apuestas»: saved as a history pasted in
     the web. Nothing new and read down to the old ones: the casa is up to date."""
     uid = _ext_user(request)
-    from . import books_fresh
+    from . import books_fresh, reading
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(400, "Falta el historial.")
@@ -252,12 +254,27 @@ async def ext_history(request: Request):
     if not service.BOOK_HEADER.search(text) and book:
         text = "BETTRACKER_CASA: %s\n\n%s" % (book, text)
     try:
-        res = await service.ingest(uid, text=text, source="web")
+        with reading.run(uid, book, str(body.get("run") or "")[:60]) as saved:
+            res = await service.ingest(uid, text=text, source="web")
     except ExtractError as e:
         raise HTTPException(502, "No he podido leerlo: %s" % e)
-    out.update({"new": len(res["new"]), "updated": len(res["updated"]), "dups": res["dups"],
+    out.update({**saved, "new": len(res["new"]), "updated": len(res["updated"]), "dups": res["dups"],
                 "failed": res["failed"], "ask_hcap": sorted(res.get("ask_hcap") or {})})
     return out
+
+
+@router.post("/api/ext/undo")
+async def ext_undo(request: Request):
+    """Take back all that the last reading of a casa saved."""
+    uid = _ext_user(request)
+    from . import reading
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400)
+    try:
+        return {"what": await reading.undo_run(uid, str(body.get("book") or "")[:40], str(body.get("run") or "")[:60])}
+    except undo.UndoError as e:
+        raise HTTPException(409, str(e))
 
 
 @router.post("/api/ext/read-report")

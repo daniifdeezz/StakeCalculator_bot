@@ -227,6 +227,11 @@ def add_read_ref(user_id, book, ref, settled):
                   (user_id, book, ref, 1 if settled else 0, now_str()))
 
 
+def drop_read_refs(user_id, book, refs):
+    with conn() as c:
+        c.executemany("DELETE FROM read_refs WHERE user_id=? AND book=? AND ref=?", [(user_id, book, r) for r in refs])
+
+
 def read_refs(user_id, book):
     with conn() as c:
         return [dict(r) for r in c.execute("SELECT ref, settled FROM read_refs WHERE user_id=? AND book=?",

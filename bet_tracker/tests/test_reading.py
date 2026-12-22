@@ -1,11 +1,12 @@
 """«📥 Leer apuestas», the tracker's side: what it says it has, how far down a
 casa's history has to be read, and an answer for every bet it is handed."""
 import asyncio
+import json
 from datetime import datetime
 
 import pytest
 
-from app import db, reading, service
+from app import db, reading, service, undo
 from app.extract import ExtractError
 from tests.test_flow import raw_bet
 from tests.test_web import H, UID, client  # noqa: F401  (fixture)
@@ -231,3 +232,26 @@ def test_endpoint(client, monkeypatch):
     assert k["first"] is False and {t["id"] for t in k["tickets"]} == {ps(1), ps(2)}
     assert post({"book": "PokerStars", "cards": [{"ref": "x"}]}).status_code == 400
     assert post({"book": "PokerStars", "cards": [card(1)] * 61}).status_code == 413
+
+
+def test_a_reading_is_undone_whole(ai):
+    """Its batches and its date go together; what was there before stays."""
+    ingest(card(1))
+    reading.finish(UID, "PokerStars", True)
+    was = reading._states(UID)
+
+    def batch(*cards):
+        with reading.run(UID, "PokerStars", "r2") as saved:
+            ingest(*cards)
+        return saved
+    assert batch(card(1)) == {}                          # nothing new: nothing to undo
+    assert batch(card(2), card(3)) == {"undo": True}
+    assert batch(card(4)) == {"undo": True}
+    db.set_setting(UID, reading.STATE, json.dumps({"pokerstars": {"at": "2030-01-01 00:00", "open": True}}))
+    with pytest.raises(undo.UndoError):
+        asyncio.run(reading.undo_run(UID, "PokerStars", "otra"))
+    asyncio.run(reading.undo_run(UID, "PokerStars", "r2"))
+    assert len(db.bets_where(UID)) == 1
+    assert reading._states(UID) == was
+    with pytest.raises(undo.UndoError):                  # once
+        asyncio.run(reading.undo_run(UID, "PokerStars", "r2"))

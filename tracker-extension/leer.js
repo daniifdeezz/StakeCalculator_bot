@@ -26,7 +26,7 @@ const BATCH = 20;                                      // bets in one upload
 const OPEN_URL = [[/(^|\.)paf\./, (u) => u.origin + u.pathname + '#/bethistory/' + today() + '/open']];
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
-let srcs = {}, results = {}, running = false, stopAll = false;
+let srcs = {}, results = {}, undos = {}, running = false, stopAll = false, reading = 0;
 const leftOpen = {};                                   // casa -> the tab left open for you last time (used again)
 
 async function api(path, body) {
@@ -69,14 +69,15 @@ function render() {
     return `<div class="casa"><input type="checkbox" data-on="${esc(b)}" ${s.off ? '' : 'checked'} ${running ? 'disabled' : ''}>
       <div><b>${esc(b)}</b> <span class="where">· ${esc(where)} · ${esc(MODES[s.mode] || s.mode)}</span>
         ${running ? '' : `<button class="link" data-again="${esc(b)}" type="button">releer 30 días</button>
-        · <button class="link" data-forget="${esc(b)}" type="button">olvidar</button>`}</div>
+        · <button class="link" data-forget="${esc(b)}" type="button">olvidar</button>${undos[b] ? `
+        · <button class="link" data-undo="${esc(b)}" type="button">deshacer la última lectura</button>` : ''}`}</div>
       ${r ? `<div class="st ${r.state}">${esc(r.text)}</div>${details(r.bets, opened.has(b), b)}` : ''}</div>`;
   }).join('') : '<div class="empty">Añade la pestaña de «Mis apuestas» de una casa.</div>';
   $('go').disabled = running || !books.some((b) => !srcs[b].off);
   $('stop').hidden = !running;
 }
 async function load() {
-  srcs = (await chrome.storage.local.get({ histSrc: {} })).histSrc || {};
+  ({ histSrc: srcs, histUndo: undos } = await chrome.storage.local.get({ histSrc: {}, histUndo: {} }));
   render();
 }
 async function save() { await chrome.storage.local.set({ histSrc: srcs }); }
@@ -94,6 +95,7 @@ $('list').addEventListener('toggle', (e) => {
 }, true);
 $('list').addEventListener('click', async (e) => {
   if (e.target.dataset.again) { runAll({ only: e.target.dataset.again, days: 30 }); return; }
+  if (e.target.dataset.undo) { undoLast(e.target.dataset.undo); return; }
   const b = e.target.dataset.forget;
   if (!b) return;
   delete srcs[b];
@@ -130,7 +132,7 @@ async function loginShown(tabId) {
   } catch (_) { return false; }
 }
 async function loaded(tabId, ms) {
-  for (const t0 = Date.now(); Date.now() - t0 < ms;) {
+  for (const t0 = Date.now(); Date.now() - t0 < ms && !stopAll;) {
     const t = await chrome.tabs.get(tabId);
     if (t.status === 'complete') return true;
     await sleep(500);
@@ -210,19 +212,26 @@ async function limited(known) {
 async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
   const set = (text) => { results[book] = { state: 'run', text }; render(); };
   const sum = { read: 0, new: 0, updated: 0, dups: 0, unread: 0, failed: 0, shut: 0, bets: [], ask: new Set() };
-  let tab = null, keep = !!here, frame = 0;
-  const say = (text, last) => (tab ? inPage(tab.id, frame, (t, l) => window.__betTracker.say(t, l), [text, !!last]).catch(() => {}) : null);
+  let tab = null, keep = !!here, frame = 0, mark = null;
+  const run = crypto.randomUUID();
+  const say = (text, last, undo) => (tab ? inPage(tab.id, frame, (t, l, u) => window.__betTracker.say(t, l, u), [text, !!last, undo || '']).catch(() => {}) : null);
+  // «Parar»: what was being read isn't saved; what already was can be undone
+  const halted = () => {
+    const out = finalText(sum, []);
+    return { ...out, state: 'warn', text: '⏹ Parada. ' + (sum.read ? 'Guardado antes de parar: ' + out.text.replace(/^✅ /, '') : 'No se ha guardado nada.') };
+  };
 
   // up to the tracker, a few at a time; each bet comes back with its answer
   const send = async (name, cards) => {
-    for (let i = 0; i < cards.length; i += BATCH) {
+    for (let i = 0; i < cards.length && !stopAll; i += BATCH) {
       const part = cards.slice(i, i + BATCH);
       const text = '📤 Guardando en el tracker ' + (i + 1) + '–' + (i + part.length) + ' de ' + cards.length + '…';
       set(text);
       say(text);
       let up;
       try {
-        up = await apiAgain('/api/ext/history', { book: name, cards: part.map(({ ref, text, open }) => ({ ref, text, open })) });
+        up = await apiAgain('/api/ext/history', { book: name, run, cards: part.map(({ ref, text, open }) => ({ ref, text, open })) });
+        await undoable(name, up);
         if (!Array.isArray(up.results) || up.results.length !== part.length) throw new Error('el tracker no ha respondido apuesta por apuesta');
       } catch (e) {
         const left = cards.slice(i);                   // none of these is confirmed
@@ -240,6 +249,12 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     }
   };
 
+  const undoable = async (name, up) => {
+    if (!up.undo) return;
+    undos[name] = { run, mark };
+    await chrome.storage.local.set({ histUndo: undos });
+  };
+
   set(here ? 'Leyendo la página en la que estás…' : 'Abriendo su página…');
   if (here) tab = await chrome.tabs.get(here);
   else {
@@ -248,6 +263,7 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     if (!tab) tab = await chrome.tabs.create({ url: srcUrl(s.url), active: true, windowId: me.windowId, index: me.index + 1 });
     await sleep(300);
   }
+  reading = tab.id;
   try {
     await loaded(tab.id, 45e3);
     await chrome.runtime.sendMessage({ type: 'armTrusted', tabId: tab.id });
@@ -263,6 +279,8 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     }
     const info = await inPage(tab.id, frame, () => window.__betTracker.info());
     const name = (info && info.book) || book;
+    const key = 'copied:' + ((info && info.host) || '');
+    mark = { key, old: (await chrome.storage.local.get(key))[key] || null };
     set('Preguntando al tracker cuáles le faltan…');
     let known = await apiAgain('/api/ext/known', { book: name, days: days || undefined });
     if (!known.floor) throw new Error('el tracker al que apunta el código del bot es de una versión anterior: actualízalo (Railway) y vuelve a probar');
@@ -271,34 +289,43 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     const read = async (opts) => {
       const r = await withTimeout(inPage(tab.id, frame, (m, o) => window.__betTracker.auto(m, o), [s.mode, opts]), READ_MS);
       if (!r) throw new Error('la página se recargó mientras leía');
+      if (r.stopped) stopAll = true;                   // «Parar» on the page stops it all
       seen.push(...(r.seen || []));
       return r;
     };
 
     // 1) the open bets, in the casas where a bet that settles stays where it was placed
-    let openSeen = false, moved = false, stillOpen = [];
+    let openSeen = false, moved = false, unmoved = false, stillOpen = [];
     if (known.order === 'placed') {
-      set('Leyendo sus apuestas abiertas…');
       const home = (await chrome.tabs.get(tab.id)).url;
-      let there = (await goTab(tab.id, 'open')).found;
+      set('Abriendo sus apuestas abiertas…');
+      const go = await goTab(tab.id, 'open');
+      let there = go.found;
       const other = there ? null : OPEN_URL.find(([re]) => re.test(new URL(home).hostname));
       if (other) { await goUrl(tab.id, other[1](new URL(home))); there = true; }
       if (there) {
-        const o = await waitBets(tab.id, s.mode, 15e3);
+        if (stopAll) { await say('⏹ Parada.', true); return halted(); }
+        const o = go.wrong ? { frame, n: 0, empty: false } : await waitBets(tab.id, s.mode, 15e3);
         frame = o.frame;
+        if (stopAll) { await say('⏹ Parada.', true); return halted(); }
         if (o.n) {
+          set('Leyendo sus apuestas abiertas…');
           const r = await read({ known, all: true });
+          if (stopAll) { await say(halted().text, true); return halted(); }
           await send(name, r.cards || []);
           openSeen = !r.stopped && !r.error && !r.none && !r.wrong && (r.ended || r.reached) && !(r.shut || []).length && !(r.twins || []).length;
           if (!r.wrong) stillOpen = r.seen || [];
-          if (r.stopped) return Object.assign(finalText(sum, ['la has parado']), { state: 'warn' });   // «Parar» on the page stops it all
         } else openSeen = o.empty;
-        if (stopAll) return Object.assign(finalText(sum, []), { state: 'warn' });
+        if (stopAll) { await say(halted().text, true, undos[name] && undos[name].run === run ? name : ''); return halted(); }
         moved = true;
         if (other) await goUrl(tab.id, /\/open$/.test(home) ? srcUrl(s.url) : home);
-        else await goTab(tab.id, 'done');
+        else unmoved = (await goTab(tab.id, 'done')).wrong;
       }
-    } else if (here) moved = (await goTab(tab.id, 'done')).found;
+    } else if (here) {
+      const t = await goTab(tab.id, 'done');
+      moved = t.found;
+      unmoved = t.wrong;
+    }
 
     // 2) the settled ones, down to where nothing can have changed
     if (moved) {
@@ -308,11 +335,14 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     }
     set('Leyendo las resueltas que le faltan…');
     let r = { cards: [], ended: true };
-    if (w.n) r = await read({ known: narrowed(known, stillOpen) });
+    if (unmoved) r = { cards: [], error: 'la página no cambia a las resueltas' };
+    else if (w.n && !stopAll) r = await read({ known: narrowed(known, stillOpen) });
     else if (!w.empty) r = { cards: [], error: 'no veo sus apuestas resueltas' };
+    if (stopAll) { await say(halted().text, true, undos[name] && undos[name].run === run ? name : ''); return halted(); }
     if (r.loose) {                                     // a casa that prints no references: its text, as before
       set('📤 Subiendo su texto al tracker…');
-      const up = await apiAgain('/api/ext/history', { book: name, text: r.loose, whole: false });
+      const up = await apiAgain('/api/ext/history', { book: name, run, text: r.loose, whole: false });
+      await undoable(name, up);
       for (const k of ['new', 'updated', 'dups', 'failed']) sum[k] += up[k] || 0;
       sum.read += (up.new || 0) + (up.updated || 0) + (up.dups || 0);
       (up.ask_hcap || []).forEach((x) => sum.ask.add(x));
@@ -324,7 +354,7 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     // 3) was it whole?
     const why = [], cards = r.cards || [];
     if (!r.reached && cards.length && !seen.some((x) => !cards.some((c) => c.ref === x)) && cards.every((c) => c.open)) why.push('aquí solo veo abiertas: abre sus apuestas resueltas');
-    if (r.stopped || stopAll) why.push('la has parado');
+    if (stopAll) { await say(halted().text, true, undos[name] && undos[name].run === run ? name : ''); return halted(); }
     if (r.error) why.push(r.error);
     if (r.none) why.push('no encuentro apuestas que leer');
     if (!r.reached && !r.ended && !r.stopped && !r.error && !r.none) why.push('no he llegado hasta el ' + dayOf(known.floor) + ', que es hasta donde hay que mirar');
@@ -338,7 +368,7 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
       srcs[name] = { url: cleanUrl(tab.url), mode, at: Date.now(), off: !!old.off };
       await save();
     }
-    await say(out.text, true);
+    await say(out.text, true, undos[name] && undos[name].run === run ? name : '');
     return out;
   } catch (e) {
     const text = '❌ ' + String((e && e.message) || e) + '. No la marco como leída.';
@@ -346,6 +376,7 @@ async function readOne(book, s, me, { here = 0, days = 0 } = {}) {
     if (!sum.read && !sum.failed) return { state: 'bad', text };
     return { state: 'bad', text: finalText(sum, []).text + ' ' + text, bets: sum.bets };
   } finally {
+    reading = 0;
     if (keep) { if (!here) leftOpen[book] = tab.id; }
     else chrome.tabs.remove(tab.id).catch(() => {});
   }
@@ -403,8 +434,40 @@ async function runAll({ only = '', days = 0, here = null } = {}) {
   api('/api/ext/read-report', { running: false, casas: list.map((b) => ({ book: b, ...brief(results[b]) })) }).catch(() => {});
 }
 $('go').addEventListener('click', () => runAll());
-$('stop').addEventListener('click', () => { stopAll = true; $('sum').textContent = 'Parando…'; });
-chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'leerGo') { if (msg.tab) readHere(+msg.tab); else runAll(); } });
+function halt() {
+  if (!running) return;
+  stopAll = true;
+  $('sum').textContent = 'Parando…';
+  if (reading) chrome.scripting.executeScript({ target: { tabId: reading, allFrames: true }, func: () => window.__betTracker && window.__betTracker.stop && window.__betTracker.stop() }).catch(() => {});
+}
+$('stop').addEventListener('click', halt);
+
+// Takes back everything the last reading of a casa saved; the next one reads it again.
+async function undoLast(book) {
+  const u = undos[book];
+  if (running || !u) return { text: 'No hay ninguna lectura que deshacer.' };
+  running = true;
+  results[book] = { state: 'run', text: 'Deshaciendo…' };
+  render();
+  try {
+    const r = await api('/api/ext/undo', { book, run: u.run });
+    if (u.mark && u.mark.key) {
+      if (u.mark.old) await chrome.storage.local.set({ [u.mark.key]: u.mark.old });
+      else await chrome.storage.local.remove(u.mark.key);
+    }
+    delete undos[book];
+    await chrome.storage.local.set({ histUndo: undos });
+    results[book] = { state: 'ok', text: '↩️ Deshecha la última lectura (' + r.what + ').' };
+  } catch (e) { results[book] = { state: 'bad', text: '❌ No se ha podido deshacer: ' + String((e && e.message) || e) + '.' }; }
+  running = false;
+  render();
+  return { text: results[book].text };
+}
+chrome.runtime.onMessage.addListener((msg, from, reply) => {
+  if (msg && msg.type === 'leerStop' && from.tab && from.tab.id === reading) halt();
+  if (msg && msg.type === 'leerUndo') { undoLast(msg.book).then(reply); return true; }
+  if (msg && msg.type === 'leerGo') { if (msg.tab) readHere(+msg.tab); else runAll(); }
+});
 
 // which casa a tab shows, and how it is read
 async function hereOf(id) {
