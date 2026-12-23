@@ -127,6 +127,42 @@ function pump() {
 }
 setInterval(pump, 400);
 
+// ---- the sound: when an alert with value comes out (again only if it had gone from the feed)
+let audio = null, soundOn = true, rangAt = 0;
+function ring() {
+  if (!soundOn || Date.now() - rangAt < 1500) return;      // several at once: one
+  rangAt = Date.now();
+  chime();
+}
+async function chime() {
+  try {
+    audio = audio || new AudioContext();
+    if (audio.state !== 'running') await Promise.race([audio.resume(), new Promise((ok) => setTimeout(ok, 500))]);
+    drawSound();
+    if (audio.state !== 'running') return;                 // the browser wants a click first: the button says so
+    const t = audio.currentTime + 0.02;
+    [[880, 0], [1318.5, 0.14], [1760, 0.28]].forEach(([hz, at]) => {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = 'triangle'; o.frequency.value = hz;
+      g.gain.setValueAtTime(0, t + at);
+      g.gain.linearRampToValueAtTime(0.35, t + at + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + at + 0.4);
+      o.connect(g).connect(audio.destination);
+      o.start(t + at); o.stop(t + at + 0.42);
+    });
+  } catch (e) { /* no sound device */ }
+}
+function drawSound() {
+  $('sound').textContent = !soundOn ? '🔕 Sin sonido' : audio && audio.state !== 'running' ? '🔔 Pulsa para activar el sonido' : '🔔 Sonido';
+}
+$('sound').addEventListener('click', () => {
+  if (!(soundOn && audio && audio.state !== 'running')) soundOn = !soundOn;
+  chrome.storage.local.set({ alertSound: soundOn });
+  drawSound();
+  if (soundOn) chime();                                    // to hear how it sounds
+});
+chrome.storage.local.get({ alertSound: true }, (o) => { soundOn = o.alertSound !== false; drawSound(); });
+
 // ---- the bet you opened from a card: its price and fair to the casa's card (bookie.js), live
 // Pinnacle's fair of each line near the bet's (that market and side), for the casa's card:
 // it reads the line in your casa's slip and, if the casa moved it, takes that line's fair
@@ -148,9 +184,10 @@ function applySlip(c, rows) {
   }));
 }
 function settle(c) {
+  const was = inFeed(c);
   c.rows = applySlip(c, c.rawRows || []);
   c.pick = pickRows(c.rows, c.side.market, c.side.side, SHOW_EV);
-  if (c.pick.best.length) { c.hadValue = true; c.valueAt = Date.now(); }
+  if (c.pick.best.length) { c.hadValue = true; c.valueAt = Date.now(); if (!was && !c.gone) ring(); }
   c.state = !c.pick.hasLine ? 'sinlinea' : c.pick.best.length ? 'valor'
     : c.hadValue ? 'sinvalor-ya' : Date.now() - c.got < WAIT_VALUE ? 'esperando' : 'sinvalor';
   if (c.state === 'sinlinea' || c.state === 'sinvalor') c.done = true;

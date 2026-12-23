@@ -1032,6 +1032,11 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.1.2 — sonido en «📡 Alertas»
+
+Suena cuando sale una alerta con valor en alguna de tus casas (no con las que no lo tienen). Varias a la vez,
+un solo aviso. Se quita y se pone con el botón 🔔 de arriba.
+
 ### 2.1.1 — Betfair: «Volver a la apuesta»
 
 La fila de Betfair usa el enlace de «Betfair Sportsbook», que es de betfair.com, y en betfair.es no se

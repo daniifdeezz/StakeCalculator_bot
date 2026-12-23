@@ -40,3 +40,34 @@ test('Apostar: lo que copia para Tracker', async () => {
   assert.deepEqual(Object.keys(JSON.parse(await page.evaluate(() => window.got))).sort(), ['botCode', 'histSrc', 'next:winamax.es', 'tracker']);
   await page.close();
 });
+
+test('Alertas: suena una vez al salir una con valor, no sin valor, y se puede quitar', async () => {
+  const page = await ctx.newPage();
+  await page.goto(`chrome-extension://${id}/alertas.html`);
+  await page.waitForTimeout(400);
+  const run = (odds) => page.evaluate(async (o) => {
+    window.rings = window.rings || 0;
+    window.chime = () => { window.rings++; };
+    const n = (window.n = (window.n || 0) + 1), at = new Date().toISOString();
+    window.ohLookup = async () => ({ event: { id: n, home: 'Lakers' + n, away: 'Celtics' + n, sport: 'basketball', status: 'live', date: at }, at: Date.now(), searched: [], others: [],
+      books: { Pinnacle: [{ name: 'Totals', updatedAt: at, lines: [{ hdp: 181.5, a: 1.9, b: 1.9 }] }], 'Winamax ES': [{ name: 'Totals', updatedAt: at, lines: [{ hdp: 181.5, a: o, b: 1.5 }] }] } });
+    rangAt = 0;
+    add('🏀 NBA\nLakers' + n + ' vs Celtics' + n + '\nTotal Over 181.5', Date.now());
+    const c = cards[0];
+    for (let i = 0; i < 40 && !c.r; i++) await new Promise((r) => setTimeout(r, 100));
+    await refresh(c); await refresh(c);                    // read again: no second sound
+    return { state: c.state, rings: window.rings };
+  }, odds);
+  assert.deepEqual(await run(2.4), { state: 'valor', rings: 1 });
+  assert.equal((await run(1.8)).rings, 1, 'sin valor no suena');
+  await page.click('#sound');
+  assert.match(await page.textContent('#sound'), /Sin sonido/);
+  assert.equal((await run(2.4)).rings, 1, 'quitado no suena');
+  await page.reload();
+  await page.waitForTimeout(300);
+  assert.match(await page.textContent('#sound'), /Sin sonido/, 'se acuerda');
+  await page.click('#sound');                              // on again: the real sound, heard as a test
+  await page.waitForFunction(() => audio && audio.state === 'running');
+  assert.equal(await page.textContent('#sound'), '🔔 Sonido');
+  await page.close();
+});
