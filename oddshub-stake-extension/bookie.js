@@ -346,6 +346,50 @@
     if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
     return { odds, euros };
   }
+  // Sportium (real markup; every piece has its data-testid):
+  // the slip: [data-testid="ta-SingleBetContainer-<selection id>"]
+  //     ta-DefaultBetContent-selectionName "Dubai Basketball +2.5" / "+de 153.5"
+  //     ta-DefaultBetContent-marketName "Ganador con Handicap (Prórroga Incl.)"
+  //     ta-DefaultBetContent-eventName "Dubai Basketball v Panathinaikos"
+  //     ta-BetslipOdds-price "1.80"   input[data-testid="ta-StakeInput"]
+  // the receipt: [data-testid="ta-Bet"]
+  //     ta-BetInfoView-type-SGL "Simple"   ta-PartView-selectionName "BC Batumi +29.5"
+  //     ta-LegView-eventName "KK Split v BC Batumi"   ta-LegView-odds "2.05"
+  //     ta-PlacedBetReceiptView-receiptNumber "Recibo Nº: …"   ta-TotalStakeValue "16,00 €"
+  const taVal = (box, k) => { const v = box.querySelector('[data-testid="ta-' + k + '"]'); return v ? v.textContent.replace(/\u200b/g, '').replace(/\s+/g, ' ').trim() : ''; };
+  const TEAM_WORDS = /^(?:REAL|CLUB|CITY|UNITED|BASKET|BASKETBALL|WOMEN|DEPORTIVO|ATLETICO|SPORTING|TEAM)$/;
+  // is this event the link's? (a team's own word in it, or its start: «Croatia», «Croacia»)
+  function sameMatch(event, p) {
+    const ws = (t) => plain(t).split(/[^A-Z0-9]+/).filter((w) => w.length >= 3 && !TEAM_WORDS.test(w)), has = ws(event);
+    return ws((p && p.match) || '').some((w) => has.some((x) => x === w || (w.length > 4 && x.slice(0, 4) === w.slice(0, 4))));
+  }
+  function sportiumSelections() {
+    const sels = [];
+    for (const box of document.querySelectorAll('[data-testid^="ta-SingleBetContainer-"]')) {
+      const odds = parseNum(taVal(box, 'BetslipOdds-price'));
+      if (!(odds > 1) || !visible(box)) continue;
+      const pick = taVal(box, 'DefaultBetContent-selectionName'), event = taVal(box, 'DefaultBetContent-eventName');
+      sels.push({ id: box.dataset.testid, odds, eventKey: sameMatch(event, pending) ? 'match' : 'otro', text: pick,
+        event: [event, taVal(box, 'DefaultBetContent-marketName'), pick].filter(Boolean).join(' · '), active: true });
+    }
+    return sels;
+  }
+  // the single bet of the link's match, on its market, at odds near OddsHub's
+  function sportiumReceipt(p) {
+    const kind = p.line && p.line.kind, rows = [];
+    for (const n of document.querySelectorAll('[data-testid="ta-PlacedBetReceiptView-receiptNumber"]')) {
+      const bet = visible(n) && n.closest('[data-testid="ta-Bet"]');
+      if (!bet || !bet.querySelector('[data-testid="ta-BetInfoView-type-SGL"]') || bet.querySelectorAll('[data-testid="ta-LegView-odds"]').length !== 1) continue;
+      const odds = parseNum(taVal(bet, 'LegView-odds')), euros = parseMoney(taVal(bet, 'TotalStakeValue'));
+      const pick = taVal(bet, 'PartView-selectionName'), event = taVal(bet, 'LegView-eventName');
+      if (!seenSince(bet, p.ts) || !(odds > 1) || !(euros > 0)) continue;
+      if (p.match && !sameMatch(event, p)) continue;
+      if (kind && (kind === 'total') !== /(?:^|\s)(?:[+-]\s?de|m[aá]s|menos|over|under)(?:\s|$)/i.test(pick)) continue;
+      if (p.price && Math.abs(odds - p.price) / p.price > 0.35) continue;
+      rows.push({ odds, euros, pick });
+    }
+    return rows.length ? rows.reduce((a, b) => (Math.abs(b.odds - p.price) < Math.abs(a.odds - p.price) ? b : a)) : null;
+  }
   function kambiSelections() {
     const sels = [];
     for (const stake of document.querySelectorAll('input.mod-KambiBC-stake-input, input[id^="mod-KambiBC-betslip-stake-input"]')) {
@@ -524,6 +568,15 @@
     slipShell: '.betslip .fullslip, .fullslip',
     // ".../avila-contra-real-madrid-e-8762105/"
     eventKey: (p) => ((p.href || '').match(/-e-(\d{5,})/) || [])[1] || p.eventId || null,
+  };
+  BOOKIES.sportium = {
+    host: /(^|\.)sportium\.es$/i, name: 'Sportium', integer: false, decimal: ',',
+    selections: sportiumSelections,
+    eventKey: (p) => (p.match ? 'match' : null),
+    slipWidget: 'input[data-testid="ta-StakeInput"]',
+    slipShell: '[data-testid="ta-Betslip"]',
+    receipt: sportiumReceipt,
+    noGeneric: true,
   };
   // OddsHub's staking plan, as read by content.js from its settings panel.
   const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
@@ -836,6 +889,7 @@
     'retabet.es': 'Retabet ES', 'pokerstars.es': 'PokerStars ES', 'betfair.es': 'Betfair ES', 'luckia.es': 'Luckia ES',
     'winamax.es': 'Winamax ES', '888sport.es': '888Sport ES', 'betsson.es': 'Betsson', 'codere.es': 'Codere ES',
     'leovegas.es': 'LeoVegas ES', 'paf.es': 'PAF ES', 'speedybet.es': 'Speedybet ES', 'daznbet.es': 'DAZN Bet ES',
+    'sportium.es': 'Sportium ES',
   };
   const MONEY_FIG = /(\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})|\d+(?:[.,]\d{1,2})?)\s*€|€\s*(\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})|\d+(?:[.,]\d{1,2})?)/;
   function parseMoney(t) {
@@ -856,6 +910,8 @@
     luckia: ['#walletLi_id'],
     // Not the toolbar "Balance" (Header_Saldo): it does not match the sports cash.
     pokerstars: ['.your-bonus .js-balance', '.js-balance'],
+    // <span class="Balance__balance--20B cms-balance cms-balance-casino_gaming_balance">28,72 €</span>
+    sportium: ['.site-header__actions--authorized:not(.hidden) .cms-balance-casino_gaming_balance'],
   };
   // Bookmakers without slip reading, by domain.
   const BALANCE_SEL_DOMAIN = {
@@ -976,6 +1032,8 @@
     'paf.es': () => kambiPending(),
     'leovegas.es': () => kambiPending(),
     'speedybet.es': () => kambiPending(),
+    // Sportium: its list of open bets isn't known yet; only the balance, and only when asked from «Casas y saldos»
+    'sportium.es': () => (window === window.top && Date.now() - readReqTs < READ_WINDOW && knownBalance() != null ? { items: [], cashOnly: true } : null),
     // Winamax: /apuestas-deportivas/history/...; bets "En curso"; several pages.
     'winamax.es': () => {
       if (!/\/history\b/.test(location.pathname)) return null;
@@ -1082,7 +1140,7 @@
       open = r.items.filter((it) => it.open);
     }
     const out = { eur: Math.round(open.reduce((a, b) => a + b.eur, 0) * 100) / 100, n: open.length,
-      partial: !!r.more, hint: r.hint || '', generic: !!r.generic };
+      partial: !!r.more, hint: r.hint || '', generic: !!r.generic, ...(r.cashOnly ? { cashOnly: true } : {}) };
     // Only the running sum is kept (so pages that reload still add up);
     // nothing goes to Casas y saldos until "Leer" is pressed.
     const key = JSON.stringify(out);
@@ -1139,7 +1197,7 @@
       const balances = { ...(o.balances || {}) }, balancesMeta = { ...(o.balancesMeta || {}) };
       const inBets = { ...(o.inBets || {}) }, inBetsMeta = { ...(o.inBetsMeta || {}) };
       if (cash) put(balances, balancesMeta, cash.eur);
-      put(inBets, inBetsMeta, r.eur);
+      if (!r.cashOnly) put(inBets, inBetsMeta, r.eur);
       chrome.storage.local.set({ balances, balancesMeta, inBets, inBetsMeta, balancesTs: now }, done);
     });
   }
@@ -1172,7 +1230,7 @@
   let loginSaid = 0;
   function checkLogin() {
     if (window !== window.top || Date.now() - readReqTs > READ_WINDOW || Date.now() - loginSaid < 60000) return;
-    const pw = [...document.querySelectorAll('input[type="password"]')].some(visible);
+    const pw = [...document.querySelectorAll('input[type="password"], .site-header__actions--unauthorized:not(.hidden) .site-header__btn-login')].some(visible);
     if (!pw) return;
     loginSaid = Date.now();
     chrome.runtime.sendMessage({ type: 'readLogin', domain: baseDomain(location.hostname) }, () => void chrome.runtime.lastError);
@@ -1208,6 +1266,7 @@
     const key = JSON.stringify([r, cash]);
     if (key === sumBox.key) return;
     sumBox.key = key;
+    if (r.cashOnly) { sumBox.c.innerHTML = cash ? 'Saldo <b>' + m(cash.eur) + '</b>' : '<span class="h">saldo no encontrado</span>'; return; }
     let html = 'En juego <b>' + m(r.eur) + '</b> (' + r.n + ')';
     html += cash ? ' · Saldo <b>' + m(cash.eur) + '</b>' + (cash.generic ? '<span class="h"> (compruébalo)</span>' : '') + ' · Total <b class="t">' + m(cash.eur + r.eur) + '</b>'
       : ' · <span class="h">saldo no encontrado</span>';
@@ -1329,7 +1388,8 @@
           ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText, betEuros: rc.euros, placed: true,
           currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
           match: pending.match || '', bet: pending.bet || '',
-          ts: Date.now(), pendingTs: pending.ts,
+          ts: Date.now(), pendingTs: pending.ts, pick: rc.pick || '',
+          slipHdp: slipLine && slipLine.ts === pending.ts ? slipLine.hdp : null,
         },
       });
     }
@@ -1821,7 +1881,7 @@
     if (ov.edited) {
       src.textContent = 'Cuota escrita por ti';
     } else if (slipOdds) {
-      src.textContent = p.live && slipLine ? '✓ En tu boleto: ' + lineName(p, slipLine.hdp) : bookieKey ? '✓ Cuota leída del boleto' : '✓ Cuota leída de la página (compruébala)';
+      src.textContent = p.live && slipLine ? '✓ En tu boleto: ' + lineName(p, slipLine.hdp) : placedFor === p.ts ? '✓ Cuota de tu recibo' : bookieKey ? '✓ Cuota leída del boleto' : '✓ Cuota leída de la página (compruébala)';
       src.classList.add('ok');
       if (p.live && !slipLine && fromPage() && placedFor !== p.ts) {
         src.textContent = 'No sé qué línea has metido: púlsala en la lista';

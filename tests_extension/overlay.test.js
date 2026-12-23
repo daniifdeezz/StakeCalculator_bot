@@ -215,6 +215,8 @@ test('OddsHub: cuántas veces pregunta, y se calla si dice que espere', async ()
   await p.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.snap').click());
   await p.waitForFunction(() => /Copiado/.test(document.querySelector('#osc-card').shadowRoot.querySelector('.snap').textContent));
   oh.fail = 0;
+  // OddsHub answers again: asked once the wait is over (and the tests after this one, without it)
+  await until(p, (x) => oh.asked.length && best(x) && !/esperar/.test(x.say), 'vuelve a preguntar', 40000);
   assert.deepEqual(p.errs, []);
   await p.close();
 });

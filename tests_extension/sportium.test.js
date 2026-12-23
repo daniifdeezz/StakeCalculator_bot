@@ -1,0 +1,172 @@
+// Sportium on its real markup (sportium_partido.html): the lines of the match's page, the slip's
+// line, odds and stake, the receipt, the balance; and the alert marked «Ya apostada» by itself.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const EXT = path.join(__dirname, '../oddshub-stake-extension'), HTML = fs.readFileSync(path.join(__dirname, 'sportium_partido.html'), 'utf8');
+const URL_ = 'https://www.sportium.es/apuestas/inplay/events/20032103';
+let ctx, dir, id, sw, body = HTML;
+// OddsHub: Pinnacle's line of the match
+function odds(r) {
+  const u = new URL(r.request().url()), json = (d) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(d) }), at = new Date().toISOString();
+  if (u.host !== 'oddshub.io') return r.fulfill({ status: 404, body: '' });
+  if (u.pathname === '/api/odds/90') return json({ id: 90, home: 'Dubai', away: 'Panathinaikos', status: 'live', sport: { slug: 'basketball' }, bookmakers: { Pinnacle: [
+    { name: 'Totals', updatedAt: at, odds: [{ hdp: 155.5, over: 1.9, under: 1.9 }] }, { name: 'Spread', updatedAt: at, odds: [{ hdp: 1.5, home: 1.9, away: 1.9 }] }] } });
+  return u.pathname.startsWith('/api/') ? json(u.pathname === '/api/events' ? [] : {}) : r.fulfill({ contentType: 'text/html', body: '<title>OddsHub</title>' });
+}
+before(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_sp_'));
+  fs.cpSync(EXT, path.join(dir, 'ext'), { recursive: true });
+  const b = path.join(dir, 'ext/bookie.js'), src = fs.readFileSync(b, 'utf8');
+  fs.writeFileSync(b, src.replace("host.attachShadow({ mode: 'closed' });\n    root.innerHTML = `<style>${CSS}", "host.attachShadow({ mode: 'open' }); host.id = 'osc-card';\n    root.innerHTML = `<style>${CSS}"));
+  ctx = await chromium.launchPersistentContext(path.join(dir, 'p'), { channel: 'chromium', headless: true, viewport: { width: 1000, height: 760 },
+    args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server'] });
+  sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  id = new URL(sw.url()).host;
+  await ctx.route(/^https?:\/\//, (r) => (new URL(r.request().url()).host === 'www.sportium.es' ? r.fulfill({ contentType: 'text/html; charset=utf-8', body }) : odds(r)));
+  await (await ctx.newPage()).goto('https://oddshub.io/');
+});
+after(async () => { if (ctx) await ctx.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+
+const get = (k) => sw.evaluate((k) => chrome.storage.local.get(k).then((o) => o[k]), k);
+async function open(market = 'Spread', side = 'a', over = {}) {
+  for (const x of ctx.pages()) if (/sportium/.test(x.url())) await x.close();
+  await sw.evaluate(async ([market, side, over]) => {
+    await chrome.storage.local.remove(['cardPos', 'overlayMin', 'overlayDismissed', 'bookieReading', 'bookieStatus']);
+    const total = market === 'Totals', hdp = total ? 155.5 : 2.5, fairs = {};
+    for (let h = total ? 140 : -12; h <= (total ? 170 : 12); h += 0.5) fairs[h] = 1.6;
+    await chrome.storage.local.set({ pendingBet: { bookie: 'sportium', live: { id: 90, home: 'Dubai', away: 'Panathinaikos', sport: 'basketball', on: true, market, side, hdp, scores: null, clock: 'Q3' }, fair: 1.6, price: 1.85, eventId: null,
+      href: 'https://www.sportium.es/apuestas', host: 'www.sportium.es', bookName: 'Sportium ES', match: 'Dubai v Panathinaikos', bet: 'x', ts: Date.now(), line: { kind: total ? 'total' : 'spread', side, hdp, goals: false, fairs },
+      rule: { kelly: 0.15, tiers: [[8, 2], [15, 3], [30, 5]], minEv: 8, unit: 10, push: 0 }, ...over } });
+  }, [market, side, over]);
+  const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
+  await p.goto(URL_);
+  return p;
+}
+const side = (p, t, edit) => p.evaluate(([t, edit]) => { const s = document.querySelector('#side'); let h = t ? document.querySelector('#' + t).innerHTML : ''; for (const [a, b] of edit || []) h = h.replaceAll(a, b); s.innerHTML = h; }, [t, edit]);
+async function until(f, what, ms = 8000) { let v; for (const t = Date.now(); Date.now() - t < ms;) { v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } assert.fail(what + ' ' + JSON.stringify([await get('bookieStatus'), await get('bookieReading')])); }
+const reading = (f, what) => until(async () => { const r = await get('bookieReading'); return r && f(r) ? r : null; }, what);
+const src = (p) => p.evaluate(() => document.querySelector('#osc-card')?.shadowRoot.querySelector('.src')?.textContent || '');
+
+test('Sportium: las líneas de su página', async () => {
+  for (const [m, s, want] of [['Totals', 'a', ['Más 154,5 1,75', 'Más 155,5 1,87', 'Más 156,5 2,00']], ['Totals', 'b', ['Menos 154,5 2,00', 'Menos 155,5 1,87', 'Menos 156,5 1,75']], ['Spread', 'b', ['-1,5 1,75']]]) {
+    const p = await open(m, s);
+    const rows = await until(async () => { const r = await p.evaluate(() => [...(document.querySelector('#osc-card')?.shadowRoot.querySelectorAll('.ln') || [])].map((x) => x.querySelector('.nm').textContent.replace(/^.* (?=[+-])/, '') + ' ' + x.querySelector('.od').textContent)); return r.length ? r : null; }, m + s);
+    assert.deepEqual(rows, want);
+    assert.deepEqual(p.errs, []);
+    await p.close();
+  }
+});
+
+test('Sportium: la línea, la cuota y el importe del boleto', async () => {
+  let p = await open();
+  await until(async () => /boleto vac/.test(((await get('bookieStatus')) || {}).detail), 'boleto vacío');
+  await side(p, 'slip');
+  let r = await reading((x) => x.odds === 1.8, 'cuota');
+  assert.deepEqual([r.bookie, r.slipHdp, !!r.placed], ['sportium', 2.5, false]);
+  await until(async () => /En tu boleto: .*2,5/.test(await src(p)), 'tarjeta');
+  await p.fill('#side input[data-testid="ta-StakeInput"]', '16,5');
+  await reading((x) => x.betEuros === 16.5, 'importe');
+  // the casa moves the line
+  await side(p, 'slip', [['+2.5', '+3.5'], ['>1.80<', '>1.70<']]);
+  await reading((x) => x.odds === 1.7 && x.slipHdp === 3.5, 'otra línea');
+  if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/sportium.png' });
+  // another match in the slip
+  await side(p, 'slip', [['Dubai Basketball', 'KK Split'], ['Panathinaikos', 'BC Batumi']]);
+  await until(async () => ((await get('bookieStatus')) || {}).state === 'otro-evento', 'otro partido');
+  assert.deepEqual(p.errs, []);
+  await p.close();
+  // a total, as Sportium writes it («+de 153.5», with an invisible space in «-de»)
+  for (const [s, txt] of [['a', '+de 155.5'], ['b', '-\u200bde 155.5']]) {
+    p = await open('Totals', s);
+    await until(async () => /boleto vac/.test(((await get('bookieStatus')) || {}).detail), 'boleto vacío');
+    await side(p, 'slip', [['Dubai Basketball +2.5', txt]]);
+    r = await reading((x) => x.odds === 1.8, txt);
+    assert.equal(r.slipHdp, 155.5);
+    await p.close();
+  }
+});
+
+test('Sportium: el recibo, una vez y solo el de esta apuesta', async () => {
+  const p = await open();
+  const no = async (edit, what) => { await side(p, 'receipt', edit); await p.waitForTimeout(1300); assert.equal(await get('bookieReading'), undefined, what); };
+  await p.waitForTimeout(500);
+  await no([['Dubai Basketball v Panathinaikos', 'KK Split v BC Batumi'], ['Dubai Basketball +2.5', 'BC Batumi +2.5']], 'otro partido');
+  await no([['BetInfoView-type-SGL', 'BetInfoView-type-DBL']], 'combinada');
+  await no([['Dubai Basketball +2.5', '+de 155.5']], 'otro mercado');
+  await no([['1.85', '3.10']], 'otra cuota');
+  await side(p, 'receipt');
+  const r = await reading((x) => x.placed, 'recibo');
+  assert.deepEqual([r.odds, r.betEuros, r.pick], [1.85, 16, 'Dubai Basketball +2.5']);
+  await p.waitForTimeout(1200);
+  assert.equal((await get('bookieReading')).ts, r.ts, 'una vez');
+  // left there, and another link opened: not that one's
+  await sw.evaluate(async () => { const { pendingBet: b } = await chrome.storage.local.get('pendingBet'); await chrome.storage.local.remove('bookieReading'); await chrome.storage.local.set({ pendingBet: { ...b, ts: Date.now() } }); });
+  await p.waitForTimeout(1500);
+  assert.equal(await get('bookieReading'), undefined, 'el de antes');
+  assert.deepEqual(p.errs, []);
+  await p.close();
+});
+
+test('Sportium: el saldo, solo cuando se pide, sin tocar «En apuestas»', async () => {
+  await sw.evaluate(() => chrome.storage.local.set({ inBets: { 'Sportium ES': 7 }, balances: {} }));
+  let p = await ctx.newPage();
+  await p.goto(URL_);
+  await p.waitForTimeout(3500);
+  assert.deepEqual(await get('balances'), {});
+  await sw.evaluate(() => chrome.storage.local.set({ readRequest: { 'sportium.es': Date.now() } }));
+  await until(async () => ((await get('balances')) || {})['Sportium ES'] === 31.4, 'saldo');
+  assert.deepEqual(await get('inBets'), { 'Sportium ES': 7 });
+  await p.close();
+  await sw.evaluate(() => chrome.storage.local.remove('readRequest'));
+});
+
+test('La alerta se marca sola con el recibo, y las siguientes de ese mercado lo dicen, también al recargar', async () => {
+  const a = await ctx.newPage(), errs = [];
+  a.on('pageerror', (e) => errs.push(e.message));
+  const start = async () => {
+    await a.goto(`chrome-extension://${id}/alertas.html`);
+    await a.waitForTimeout(400);
+    await a.evaluate(() => {
+      window.chime = () => {};
+      window.ohLookup = async (q) => { const o = /Bulls/.test(JSON.stringify(q || '')), at = new Date().toISOString(), k = (name, h, x) => ({ name, updatedAt: at, lines: [{ hdp: h, a: x, b: x }] });
+        return { event: { id: o ? 91 : 90, home: o ? 'Bulls' : 'Dubai', away: o ? 'Celtics' : 'Panathinaikos', sport: 'basketball', status: 'live', date: at }, at: Date.now(), searched: [], others: [],
+          books: { Pinnacle: [k('Totals', 155.5, 1.9), k('Spread', 2.5, 1.9)], 'Winamax ES': [k('Totals', 155.5, 2.4), k('Spread', 2.5, 2.4)] } }; };
+    });
+  };
+  const send = (what, home = 'Dubai', away = 'Panathinaikos', ch = 'A') => a.evaluate(async ([w, h, v, c]) => { add('🏀 Euro\n' + h + ' vs ' + v + '\n' + w, Date.now(), false, c); for (let i = 0; i < 60 && cards.some((x) => !x.r); i++) await new Promise((r) => setTimeout(r, 100)); renderAll(); return document.getElementById('c-' + cards[0].id).textContent; }, [what, home, away, ch]);
+  await start();
+  assert.doesNotMatch(await send('Handicap 1 (+2.5) bet365'), /Ya apostaste/);
+  // the bet, opened from the match's page: Sportium's receipt
+  const p = await open();
+  await p.waitForTimeout(500);
+  await side(p, 'receipt');
+  await a.waitForFunction(() => document.querySelector('#placedN').textContent === '1');
+  assert.match(await a.textContent('#placed'), /Dubai – Panathinaikos.*Apostada: Sportium · Dubai Basketball \+2\.5 @1,85 · 16 €/);
+  await p.close();
+  const YA = /Ya apostaste: Sportium · Dubai Basketball \+2\.5 @1,85 · 16 €/;
+  assert.match(await send('Handicap 2 (-3.5) bet365'), YA, 'el otro lado');
+  assert.match(await send('Handicap 1 (+4.5) bet365', undefined, undefined, 'B'), YA, 'otro canal');
+  assert.doesNotMatch(await send('Total Over (155.5) bet365'), /Ya apostaste/, 'otro mercado');
+  assert.doesNotMatch(await send('Handicap 1 (+2.5) bet365', 'Bulls', 'Celtics'), /Ya apostaste/, 'otro partido');
+  if (process.env.SHOTS) for (const [n, w] of [['ancha', 1000], ['movil', 390]]) { await a.setViewportSize({ width: w, height: 900 }); await a.screenshot({ path: process.env.SHOTS + '/ya-' + n + '.png' }); }
+  // opened again: still known
+  await start();
+  assert.equal(await a.textContent('#placedN'), '1');
+  assert.match(await send('Handicap 1 (+5.5) bet365'), YA, 'al recargar');
+  // marked by hand, another bet on it: both
+  await a.locator('.card [data-placed]').click();
+  assert.match(await send('Handicap 2 (-5.5) bet365'), /Ya apostaste: Dubai; Sportium/);
+  // out of the list: the alerts still say it; the mark taken off: no more
+  await a.locator('#placed [data-xbet]').first().click();
+  assert.equal(await a.textContent('#placedN'), '1');
+  assert.match(await a.textContent('.card'), /Ya apostaste: Dubai; Sportium/);
+  await a.locator('#placed [data-unmark]').click();
+  assert.doesNotMatch(await a.textContent('.card'), /Sportium/);
+  assert.deepEqual(errs, []);
+  await a.close();
+});

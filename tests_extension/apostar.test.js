@@ -146,18 +146,20 @@ test('Alertas: la misma apuesta de dos canales es una tarjeta; «Ya apostada» l
   if (process.env.SHOTS) { await page.setViewportSize({ width: 1000, height: 800 }); await page.screenshot({ path: process.env.SHOTS + '/alertas1.png' }); }
   await card.locator('[data-placed]').click();
   assert.equal(await page.locator('.card .from').count(), 0);
-  assert.match(await page.textContent('#placed'), /Lakers – Celtics.*Más.*📣 2.*Apostada.*Quitar marca/s);
+  assert.match(await page.textContent('#placed'), /Lakers – Celtics.*📣 2.*Apostada: Más.*Quitar marca/s);
   assert.equal(await page.textContent('#placedN'), '1');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/alertas2.png' });
   const r = await send('Canal D', 'Total Over (181.5) bet365');
-  assert.equal(await page.textContent('#placedN'), '1', 'de otro canal: sigue apartada');
+  assert.equal(await page.textContent('#placedN'), '1');
   assert.equal(r.cards.length, 6);
-  assert.match(await page.textContent('#placed'), /📣 3/);
+  assert.equal(r.cards[0], 'Canal A+Canal D', 'de otro canal, después: no con la ya apostada, con el aviso');
+  assert.match(await page.textContent('#feed .card'), /Ya apostaste: Más/);
   const rang = await page.evaluate(() => rings);
   await page.evaluate(async () => { rangAt = 0; const c = cards.find((x) => x.placed); await refresh(c); });
   assert.equal(await page.evaluate(() => rings), rang);
-  await page.click('#placed [data-placed]');
-  assert.equal(await page.locator('.card .from').count(), 1);
+  await page.click('#placed [data-unmark]');
+  assert.equal(await page.locator('.card .from').count(), 2);
+  assert.equal(await page.locator('.ya').count(), 0);
   assert.equal(await page.locator('#placedBox').isVisible(), false);
   assert.deepEqual(errs, []);
   await page.close();

@@ -68,9 +68,9 @@ const betOf = (c) => (c.r && c.side.market ? [c.r.event.id, c.side.market, c.sid
   (c.text.match(/\b(1st|2nd|first|second)\s+half\b|\b(?:1H|2H|HT)\b/i) || [''])[0].toLowerCase()].join('|') : null);
 function joined(c) {
   const k = betOf(c), ch = c.from[0].channel;
-  const same = k ? cards.filter((x) => x !== c && betOf(x) === k && !x.from.some((s) => s.channel === ch) && (!x.done || Date.now() - x.last < SAME_MS)) : [];
+  const same = k ? cards.filter((x) => x !== c && !x.placed && betOf(x) === k && !x.from.some((s) => s.channel === ch) && (!x.done || Date.now() - x.last < SAME_MS)) : [];
   if (!same.length) return false;
-  const o = same.find((x) => x.placed) || same[same.length - 1];      // the one you bet, else the first that came
+  const o = same[same.length - 1];                     // the first that came
   o.from.push(...c.from);
   o.last = Date.now();
   o.gone = o.from.every((s) => s.gone);
@@ -86,6 +86,54 @@ function joined(c) {
   toBot(o);
   return true;
 }
+// ---- what you have bet: kept, so later alerts of that match and market say so (whatever their
+// side or line), also after this page is opened again
+const BETS_KEEP = 36 * 3600e3;
+let bets = [];                  // { id, k: match and market, match, icon, txt, at, off: no longer listed }
+const marketOf = (c) => { const k = betOf(c), a = k && k.split('|'); return a ? [a[0], a[1], ...a.slice(3)].join('|') : null; };
+const betsOf = (c) => { const k = !c.placed && marketOf(c); return k ? bets.filter((b) => b.k === k) : []; };
+const saveBets = () => chrome.storage.local.set({ alertBets: bets });
+const whoOf = (c) => { const s = c.side, ev = c.r && c.r.event; return !s.market ? '' : s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos') : (ev ? (s.side === 'a' ? ev.home : ev.away) : 'Hándicap ' + (s.side === 'a' ? 1 : 2)); };
+function markPlaced(c, txt, x) {
+  const old = c.placed && bets.find((b) => b.id === c.placed);
+  if (old) Object.assign(old, { txt }, x);
+  else {
+    const ev = c.r && c.r.event, b = { id: Math.random().toString(36).slice(2), k: marketOf(c), match: (ev ? ev.home : c.parsed.home || '?') + ' – ' + (ev ? ev.away : c.parsed.away || '?'), icon: iconOf(c), txt, at: Date.now(), ...x };
+    bets.unshift(b);
+    c.placed = b.id;
+  }
+  c.bet = null;                                        // no longer read more often than the others
+  saveBets();
+  renderAll();
+}
+function unmark(id) {
+  const b = bets.find((x) => x.id === id);
+  if (b && b.ts) unmarked.add(b.ts);
+  bets = bets.filter((x) => x.id !== id);
+  for (const c of cards) if (c.placed === id) c.placed = '';
+  saveBets();
+  renderAll();
+}
+const unmarked = new Set();     // receipts whose mark you took off: not put back
+// the casa's receipt: its bet is marked by itself, with the real odds and stake
+async function onPlaced(x) {
+  if (unmarked.has(x.pendingTs)) return;
+  const { pendingBet: p } = await chrome.storage.local.get('pendingBet');
+  const L = p && p.ts === x.pendingTs && p.live;       // (opened from the match's page or from OddsHub: no card of its own)
+  const c = cards.find((k) => k.opened && k.opened[x.pendingTs]) || (L && cards.find((k) => k.r && k.r.event.id === L.id && k.side.market === L.market && k.side.side === L.side && marketOf(k).endsWith('||')));
+  const o = (c && c.opened && c.opened[x.pendingTs]) || L, side = c ? c.side : L;
+  if (!o || !side) return;
+  const kind = side.market === 'Spread' ? 'spread' : 'total';
+  const what = x.pick || ((c ? whoOf(c) : L.market === 'Totals' ? (L.side === 'a' ? 'Más' : 'Menos') : L.side === 'a' ? L.home : L.away) + (o.hdp != null ? ' ' + lineOf({ kind, side: side.side, hdp: x.slipHdp != null ? x.slipHdp : o.hdp }) : ''));
+  const txt = x.name + ' · ' + what + ' @' + n2(x.odds) + ' · ' + nl(x.betEuros) + ' €';
+  const same = bets.find((b) => b.ts === x.pendingTs);
+  if (same) { if (same.txt !== txt) { same.txt = txt; saveBets(); renderAll(); } return; }
+  if (c) { markPlaced(c, txt, { ts: x.pendingTs }); return; }
+  bets.unshift({ id: Math.random().toString(36).slice(2), k: [L.id, L.market, '', ''].join('|'), match: L.home + ' – ' + L.away, icon: ICON[L.sport] || '📡', txt, at: Date.now(), ts: x.pendingTs });
+  saveBets();
+  renderAll();
+}
+const betNote = (c) => { const l = betsOf(c); return l.length ? '<span class="ya" title="Ya has apostado en este mercado de este partido">✓ Ya apostaste: ' + esc(l.slice(0, 3).map((b) => b.txt || 'este mercado').join('; ')) + (l.length > 3 ? ' (+' + (l.length - 3) + ')' : '') + '</span>' : ''; };
 const channelsOf = (c) => c.from.map((s) => s.channel || 'enviada por ti');
 
 // ---- reading it in OddsHub, again and again until it's over
@@ -225,6 +273,7 @@ function settle(c) {
 }
 // the casa's reading of a bet opened from a card: its real odds; no value there → out of the alert (and the bot's message)
 function onSlipReading(x) {
+  if (x && x.placed && x.betEuros > 0) { onPlaced(x); return; }
   if (!x || x.placed || !(x.odds > 1)) return;
   const c = cards.find((k) => k.opened && k.opened[x.pendingTs]);
   if (!c || !c.r) return;
@@ -323,7 +372,7 @@ function onGo(e) {
   c.opened = c.opened || {};
   c.opened[ts] = { key: slipKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   c.bet.sig = JSON.stringify([r.odds, p.fair, p.line && p.line.fairs]);
-  c.went = r.book.replace(/ ES$/, '') + ' ' + lineOf(r) + ' @' + n2(r.odds);
+  c.went = r.book.replace(/ ES$/, '') + ' · ' + whoOf(c) + ' ' + lineOf(r) + ' @' + n2(r.odds);
   // a plain click, in a window of its own (Ctrl, Shift or the wheel: as the browser does)
   const win = goWin && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey;
   if (win) e.preventDefault();
@@ -393,7 +442,7 @@ function head(c) {
     (when ? '<span class="clock">' + when + '</span>' : '') +
     (botBad ? '<span class="botbad" title="' + esc(c.bot) + '">🤖❌</span>' : '') +
     '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button data-placed="' + c.id + '" title="La quita de la lista y la deja en «Ya apostadas»">✓ Ya apostada</button><button class="x" data-x="' + c.id + '" title="Quitar">✕</button></div>' +
-    '<div class="match">' + match + '</div>' + target +
+    '<div class="match">' + match + '</div>' + target + betNote(c) +
     (c.from.length > 1 ? '<div class="from">📣 ' + c.from.length + ' canales: ' + esc(channelsOf(c).join(' · ')) + '</div>' : '');
 }
 
@@ -440,25 +489,33 @@ function foot() { return ''; }
 const placeOf = (c) => (c.placed ? 'placed' : inFeed(c) ? 'feed' : 'rest');
 const inFeed = (c) => c.state === 'valor' || (c.valueAt && Date.now() - c.valueAt < VALUE_KEEP);
 function cls(c) {
-  if (c.where === 'placed') return 'mini placed';
   if (c.where === 'rest') return 'mini' + (c.state === 'notfound' ? ' notfound' : '') + (c.done && c.state !== 'notfound' ? ' dim' : '');
   return 'card' + (c.state === 'valor' ? ' valor' : ' dim') + (c.gone ? ' gone' : '') + (c.isNew ? ' new' : '');
 }
 function mini(c) {
   const p = c.parsed, ev = c.r && c.r.event;
-  const icon = (c.text.match(/[🏀⚽🎾🏒🏈🤾🏐]/u) || [])[0] || '📡';
-  const s = c.side || {}, what = !s.market ? '' : s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos') : 'Hándicap ' + ((ev ? (s.side === 'a' ? ev.home : ev.away) : '') || (s.side === 'a' ? 1 : 2));
-  const why = c.placed ? '✅ ' + esc(c.placed) : c.state === 'notfound' ? '❓ No está en OddsHub <button data-diag="' + c.id + '">🔬 Diagnóstico</button>'
+  const icon = iconOf(c), what = whoOf(c), note = betNote(c);
+  const why = c.state === 'notfound' ? '❓ No está en OddsHub <button data-diag="' + c.id + '">🔬 Diagnóstico</button>'
     : c.state === 'error' ? '❌ ' + esc(c.warn)
     : { buscando: c.warn ? '⏳ OddsHub lento' : '⏳ Buscando', esperando: '⏳ Esperando valor', sinlinea: 'Sin línea en tus casas',
       sinvalor: 'Sin valor', 'sinvalor-ya': 'Ya sin valor' }[c.state] || '';
   return '<span class="ic">' + (c.gone ? '🔴' : '') + icon + '</span><span class="mm">' + esc(ev ? ev.home : p.home || '?') + ' – ' + esc(ev ? ev.away : p.away || '?') + '</span>' +
-    (c.placed || c.from.length > 1 ? '<span class="why">' + esc(what) + (c.from.length > 1 ? ' · <span title="' + esc(channelsOf(c).join(' · ')) + '">📣 ' + c.from.length + '</span>' : '') + '</span>' : '') +
-    '<span class="why">' + why + '</span>' + (c.r || c.placed ? '<button data-placed="' + c.id + '">' + (c.placed ? 'Quitar marca' : '✓ Ya apostada') + '</button>' : '') + '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button>';
+    (c.from.length > 1 ? '<span class="why">' + esc(what) + ' · <span title="' + esc(channelsOf(c).join(' · ')) + '">📣 ' + c.from.length + '</span></span>' : '') + note +
+    '<span class="why">' + why + '</span>' + (c.r ? '<button data-placed="' + c.id + '">✓ Ya apostada</button>' : '') + '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button>';
+}
+const iconOf = (c) => (c.text.match(/[🏀⚽🎾🏒🏈🤾🏐]/u) || [])[0] || '📡';
+// a bet you have placed (its card, if it's still here, only says in how many channels it came)
+function placedRow(b) {
+  const c = cards.find((x) => x.placed === b.id);
+  return '<article class="mini placed"><span class="ic">' + (c && c.gone ? '🔴' : '') + esc(b.icon || '📡') + '</span><span class="mm">' + esc(b.match) + '</span>' +
+    (c && c.from.length > 1 ? '<span class="why" title="' + esc(channelsOf(c).join(' · ')) + '">📣 ' + c.from.length + '</span>' : '') +
+    '<span class="why">✅ Apostada' + (b.txt ? ': ' + esc(b.txt) : '') + '</span><button data-unmark="' + b.id + '">Quitar marca</button>' +
+    '<span class="when" data-at="' + b.at + '">' + ago(b.at) + '</span><button class="x" data-xbet="' + b.id + '" title="Quitar de la lista (las alertas siguen avisando de que ya has apostado)">✕</button></article>';
 }
 const inner = (c) => (c.where !== 'feed' ? mini(c) : head(c) + body(c));
 function render(c) {
   const el = document.getElementById('c-' + c.id);
+  if (c.placed && c.where === 'placed') return;
   if (!el || c.where !== placeOf(c)) { renderAll(); return; }
   el.className = cls(c);
   el.innerHTML = inner(c);
@@ -466,12 +523,12 @@ function render(c) {
 function renderAll() {
   for (const c of cards) c.where = placeOf(c);
   const art = (c) => '<article id="c-' + c.id + '" class="' + cls(c) + '">' + inner(c) + '</article>';
-  const feed = cards.filter((c) => c.where === 'feed'), rest = cards.filter((c) => c.where === 'rest'), placed = cards.filter((c) => c.where === 'placed');
+  const feed = cards.filter((c) => c.where === 'feed'), rest = cards.filter((c) => c.where === 'rest'), placed = bets.filter((b) => !b.off);
   $('feed').innerHTML = feed.length ? feed.map(art).join('')
     : '<p class="empty">' + (cards.length ? 'Ninguna alerta con valor ahora mismo.' : 'Aquí saldrán las alertas con valor según lleguen.<br>Deja abiertos Telegram Web (con la carpeta seleccionada) y OddsHub.') + '</p>';
   $('rest').innerHTML = rest.map(art).join('');
   $('restN').textContent = rest.length;
-  $('placed').innerHTML = placed.map(art).join('');
+  $('placed').innerHTML = placed.map(placedRow).join('');
   $('placedN').textContent = placed.length;
   $('placedBox').hidden = !placed.length;
   for (const c of cards) c.isNew = false;
@@ -498,11 +555,14 @@ document.addEventListener('click', (e) => {
     const c = cards.find((k) => k.id === b.dataset.placed);
     if (!c) return;
     // with the last bet opened from here, if there was one
-    c.placed = c.placed ? '' : c.went ? c.went : 'Apostada';
-    if (c.placed) c.bet = null;                        // no longer read more often than the others
-    renderAll();
+    const ts = c.went ? Math.max(...Object.keys(c.opened)) : null;
+    markPlaced(c, c.went || whoOf(c), ts ? { ts } : {});
     return;
   }
+  const u = e.target.closest('[data-unmark]');
+  if (u) { unmark(u.dataset.unmark); return; }
+  const h = e.target.closest('[data-xbet]');
+  if (h) { hideBets((b) => b.id === h.dataset.xbet); return; }
   const d = e.target.closest('[data-diag]');
   if (d) {
     const c = cards.find((k) => k.id === d.dataset.diag);
@@ -524,7 +584,15 @@ $('restBox').addEventListener('toggle', () => { try { localStorage.setItem('rest
 try { $('restBox').open = localStorage.getItem('restOpen') === '1'; } catch (e) { /* none */ }
 $('addBtn').addEventListener('click', () => { $('paste').classList.toggle('on'); $('pasteText').focus(); });
 $('paste').addEventListener('submit', (e) => { e.preventDefault(); add($('pasteText').value, Date.now()); $('pasteText').value = ''; $('paste').classList.remove('on'); });
-$('clear').addEventListener('click', () => { for (let i = cards.length - 1; i >= 0; i--) if (cards[i].done || cards[i].placed) cards.splice(i, 1); renderAll(); });
+$('clear').addEventListener('click', () => { for (let i = cards.length - 1; i >= 0; i--) if (cards[i].done || cards[i].placed) cards.splice(i, 1); hideBets(() => true); });
+// out of the list; the alerts of that market still say you have bet
+function hideBets(which) {
+  for (const b of bets) if (which(b)) b.off = true;
+  for (let i = cards.length - 1; i >= 0; i--) if (cards[i].placed && bets.some((b) => b.id === cards[i].placed && b.off)) cards.splice(i, 1);
+  saveBets();
+  renderAll();
+}
+chrome.storage.local.get({ alertBets: [] }, (o) => { bets = bets.concat(o.alertBets.filter((b) => Date.now() - b.at < BETS_KEEP)); renderAll(); });
 
 // «hace» counts up; the reader's and OddsHub's state on top
 setInterval(() => { for (const el of document.querySelectorAll('[data-at]')) el.textContent = ago(+el.dataset.at); }, 1000);

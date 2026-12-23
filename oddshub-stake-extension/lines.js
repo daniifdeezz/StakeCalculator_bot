@@ -10,6 +10,7 @@
 //   «Lakers -5,5» «1,90» «Celtics +5,5» «1,90»         a handicap
 //   «Más de» «+146.5» «1.80» «Menos de» «+146.5» «1.90»    Betfair: a plus on both sides
 //   «+ de 166,5» «1,80» «- de 166,5» «1,86»            Retabet
+//   «Más de» «Menos de» … «154.5» «1.75» «154.5» «2.00»   Sportium: a table with the line in each cell
 // A wrong line here would be a wrong bet, so a line only counts when
 // - its title is this market's (not a half, a team, a player, corners…), or OddsHub's
 //   own odds for this casa are in that same list;
@@ -17,19 +18,20 @@
 // - and they aren't absurdly far from Pinnacle's.
 'use strict';
 globalThis.OHLines = (() => {
-  const strip = (s) => { let o = ''; for (const c of String(s)) o += (c.normalize('NFD')[0] || c).toLowerCase()[0] || ' '; return o; };   // same length: places keep
+  const strip = (s) => { let o = ''; for (const c of String(s).replace(/\u200b/g, ' ')) o += (c.normalize('NFD')[0] || c).toLowerCase()[0] || ' '; return o; };   // same length: places keep
   const num = (s) => parseFloat(String(s).replace(/\s/g, '').replace(/[−–]/g, '-').replace(',', '.'));
   // «2,5/3» (an Asian line): the middle
   const lineNum = (s) => { const [a, b] = String(s).split('/').map(num); return b == null || isNaN(b) ? a : Math.abs(Math.abs(b) - Math.abs(a)) === 0.5 ? Math.sign(a || b) * (Math.abs(a) + Math.abs(b)) / 2 : NaN; };
   const N = '\\d{1,3}(?:[.,]\\d{1,2})?(?:\\s?/\\s?\\d{1,3}(?:[.,]\\d{1,2})?)?';
   const O = '(\\d{1,2}[.,]\\d{1,3})(?![\\d.,]|\\s?%)';
   const S = '[\\s@:▲▼↑↓|()]*';
-  const OVER = '(?:mas(?: de)?|over|(?<!\\d)\\+(?: de)?)', UNDER = '(?:menos(?: de)?|under|(?<!\\d)[-−–](?: de)?)';
+  const OVER = '(?:mas(?: de)?|over|(?<!\\d)\\+(?: ?de)?)', UNDER = '(?:menos(?: de)?|under|(?<!\\d)[-−–](?: ?de)?)';
   const UNIT = '(?:\\s*(?:puntos|goles|juegos|pts|points|goals))?';
   const PLUS = '(?:(?<=[a-z]' + S + ')\\+\\s?)?';          // Betfair: «Menos de» «+146.5»
   const RE_OPT = new RegExp('(?<![a-z/])(' + OVER + '|' + UNDER + ')' + S + PLUS + '(' + N + ')' + UNIT + S + O, 'g');
   const RE_TITLE = new RegExp('(?:mas\\s*/\\s*menos|over\\s*/\\s*under)(?: de)?\\s*(' + N + ')([^\\d]{0,80}?)(?<![a-z/])' + OVER + S + O + S + UNDER + S + O, 'g');
   const RE_GRID = new RegExp('(?<![\\d.,+-])(' + N + ')\\s+' + O + S + O, 'g');
+  const RE_PAIR = new RegExp('(?<![\\d.,+-])(' + N + ')\\s+' + O + '\\s+\\1\\s+' + O, 'g');
   const RE_HCP = new RegExp('(?<![\\d.,])([+−–-]\\s?' + N + ')' + S + O, 'g');
   const HALF1 = /(?:1\s?(?:a|o|er|ª|º|st)?|primer[ao]?)\s*(?:mitad|parte|tiempo|half)|\bht\b|al descanso/;
   const OTHER = /mitad|parte\b|\btiempo\b|cuarto|periodo|period|quarter|\bhalf\b|\bset\b|\bht\b|descanso|jugador|player|equipo|local|visitante|corner|saque|tarjeta|card|remate|tiros?|faltas?|rebote|asistencia|triple|robos|impar|ambos|marcador|intervalo|minuto|ventaja exacta|europeo|3 opciones|empate/;
@@ -48,7 +50,7 @@ globalThis.OHLines = (() => {
   }
   // Kambi (Paf, Speedybet): «Cuenta de puntos actual: 28» under each title isn't a title, and
   // the slider's own numbers («-7.5» «2.5» «4.5») aren't a line and its odds
-  const NOTE = '.KambiBC-bet-offer-info-wrapper, [class*="KambiBC-betoffer-line-slider"], [class*="KambiBC-slider-"]';
+  const NOTE = '.KambiBC-bet-offer-info-wrapper, [class*="KambiBC-betoffer-line-slider"], [class*="KambiBC-slider-"], [data-testid="ta-RangeInput"] ~ *';
   // the page's text and where each piece is
   function read(root) {
     const parts = [], at = [];
@@ -88,7 +90,8 @@ globalThis.OHLines = (() => {
         const head = m[0].indexOf(m[1]) + m[1].length + m[2].length, a = m[0].indexOf(m[3], head), t = m[0].slice(0, head).replace(/\n/g, ' ');
         put(m, 'a', lineNum(m[1]), num(m[3]), m.index + a, t); put(m, 'b', lineNum(m[1]), num(m[4]), last(m, m[4]), t);
       }
-      for (const m of text.matchAll(RE_GRID)) {
+      const pairs = root.querySelector('[data-testid="ta-InnerMarketsContainer"]') ? [...text.matchAll(RE_PAIR)] : [];
+      for (const m of [...pairs, ...text.matchAll(RE_GRID)]) {
         if (opts.some((o) => m.index < o.end && o.i < m.index + m[0].length)) continue;
         const before = text.slice(Math.max(0, m.index - 500), m.index);          // its columns' names, just above
         const h = [...before.matchAll(/(mas|over)\b[^\d]{0,15}(menos|under)\b|(menos|under)\b[^\d]{0,15}(mas|over)\b/g)].pop();

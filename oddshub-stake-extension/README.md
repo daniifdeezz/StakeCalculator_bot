@@ -1032,6 +1032,17 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.1.8 — Sportium, y las alertas dicen si ya has apostado
+
+- **Sportium:** lee del boleto la línea, la cuota y el importe, y del recibo la apuesta hecha (simples). También las
+  líneas de la página del partido y el saldo (Casas y saldos → «Leer»; lo que tienes en juego, todavía no).
+- **«Ya apostaste»:** cuando has apostado en un mercado de un partido, las alertas siguientes de ese mercado (el mismo
+  lado o el otro, y cualquier línea) lo dicen: «✓ Ya apostaste: Sportium · BC Batumi +29.5 @2,05 · 16 €». Las marcas se
+  guardan 36 horas, aunque se recargue la página.
+- **La marca se pone sola** en las casas cuyo recibo se lee (Betfair, Retabet, PokerStars, Winamax, Paf, Speedybet,
+  Luckia y Sportium), con la cuota y el importe de verdad, si «📡 Alertas» está abierta. Se puede quitar.
+- Una alerta nueva de una apuesta ya marcada sale en su propia tarjeta, con el aviso.
+
 ### 2.1.7 — Alertas: ya apostada, agrupadas, y «Apostar» en ventana nueva
 
 - **✓ Ya apostada:** en cada alerta. Pasa a «Ya apostadas», deja de sonar y se puede quitar la marca. Es solo una marca
