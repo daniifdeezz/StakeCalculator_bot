@@ -260,7 +260,9 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
   arriba a la derecha; la gráfica se ve por nº de apuesta o por fecha.
 - **Eliminar se puede deshacer** (web): al eliminar apuestas sale «Deshacer»
   unos segundos, y después siguen en la **Papelera** (pestaña Importar), desde
-  donde se recuperan a donde estaban. «Quitar marcas» solo desmarca.
+  donde se recuperan a donde estaban. «Quitar marcas» solo desmarca. Una
+  eliminada no vuelve a entrar al leer la casa, pegar el historial o mandar la
+  captura otra vez: solo desde la Papelera (o escribiéndola a mano en el bot).
 - **OddsHub** (oddshub.io): sus apuestas **no se guardan aquí** (ya se llevan en
   OddsHub). El bot solo las recuerda para no preguntarte por ellas: no salen en
   /apuestas, estadísticas ni /exportar. Dos formas: pulsar «🙈 Son de OddsHub»
@@ -355,7 +357,9 @@ Las lee la extensión Tracker, [`tracker-extension/`](../tracker-extension/)
   **nueva**, **resuelta**, **ya estaba**, **sin leer** (la IA no la entiende:
   queda en «Por guardar» con su texto) o **no guardada** (la IA no contestó: se
   manda otra vez). La que la IA se salta entre varias se relee sola;
-- repetir una subida no duplica nada, y cada subida se deshace desde la web.
+- repetir una subida no duplica nada, y cada subida se deshace desde la web;
+- **Comprobar que no falta ninguna** (`POST /api/ext/check`): compara todas las
+  de una casa hasta una fecha con las de aquí. Sin IA y sin guardar nada.
 
 `POST /api/ext/known` `{book, days?}` y `POST /api/ext/history`
 `{book, cards: [{ref, text, open}], done?, open_seen?}`. Una casa solo queda

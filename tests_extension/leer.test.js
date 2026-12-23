@@ -325,3 +325,84 @@ test('Ver estado: del cuadro de la casa a la página que está leyendo, sin abri
   await leer.waitForFunction(() => /4 nuevas/.test((document.querySelector('.st') || {}).textContent || ''));
   for (const p of [casa, menu, leer]) await p.close();
 });
+
+// ── «Comprobar que no falta ninguna» ──
+const dayAgo = (n) => { const d = new Date(Date.now() - n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const tally = (r) => r.bets.reduce((o, b) => { const s = /^(falta|papelera|está|ya resuelta|parecida|no se abrió)/.exec(b)[1]; o[s] = (o[s] || 0) + 1; return o; }, {});
+
+for (const casa of ['betfair', 'winamax', 'pokerstars', 'paf']) {
+  const book = PAGES[casa].book;
+  test(`Comprobar ${book}: dice cuáles faltan hasta la fecha, no guarda nada, y se pueden guardar esas`, async () => {
+    await rig.reset();
+    const all = settled(24, 0.5);
+    rig.bets[casa] = all.filter((b) => ![3, 15, 20].includes(b.n));
+    await rig.read(casa);
+    const kept = await rig.tracker.bets(), st = await rig.tracker.state();
+    assert.equal(kept.length, 21);
+    rig.bets[casa] = all;                                // the 3 is older than the date
+    const r = (await rig.check(dayAgo(7), casa))[book];
+    assert.equal(r.state, 'warn', r.text);
+    assert.match(r.text, /2 faltan en el tracker/);
+    const t = tally(r);
+    assert.equal(t.falta, 2, JSON.stringify(t));
+    assert.ok(t['está'] >= 10 && t['está'] <= 14, JSON.stringify(t));
+    assert.deepEqual(r.bets.slice(0, 2).map((b) => b.includes(REF[casa](20)) || b.includes(REF[casa](15))), [true, true]);
+    assert.deepEqual(await rig.tracker.bets(), kept, 'no guarda nada');
+    assert.deepEqual(await rig.tracker.state(), st, 'no la marca como leída');
+    await rig.page.click('[data-put]');
+    await rig.page.waitForFunction(() => /✅ Guardadas/.test(document.getElementById('sum').textContent));
+    assert.deepEqual(nums((await rig.tracker.bets()).slice(21)), [15, 20]);
+    const again = (await rig.check(dayAgo(7), casa))[book];
+    assert.equal(again.state, 'ok', again.text);
+    assert.match(again.text, /no falta ninguna/);
+  });
+}
+
+test('Comprobar: si la casa no enseña fechas, valen las que tiene el tracker', async () => {
+  await rig.reset();
+  const all = settled(30, 1);
+  rig.bets.pokerstars = Object.assign(all.filter((b) => b.n !== 28), { nodate: true });
+  await rig.read('pokerstars');
+  rig.bets.pokerstars = Object.assign(all, { nodate: true });
+  const r = (await rig.check(dayAgo(8), 'pokerstars')).PokerStars;
+  const t = tally(r);
+  assert.equal(t.falta, 1, r.text);
+  assert.ok(t['está'] <= 9, JSON.stringify(t));
+});
+
+test('Comprobar: lo de la papelera no falta, no vuelve al leer, y una resuelta que aquí sigue pendiente se dice', async () => {
+  await rig.reset();
+  const all = settled(12, 0.5);
+  rig.bets.winamax = all.map((b) => ({ ...b, open: b.n === 6 }));
+  await rig.read('winamax');
+  await rig.tracker.trash([REF.winamax(9), REF.winamax(4)]);
+  rig.bets.winamax = all;
+  let r = (await rig.check(dayAgo(20), 'winamax')).Winamax;
+  assert.deepEqual(tally(r), { 'ya resuelta': 1, papelera: 2, 'está': 9 });
+  assert.match(r.text, /no falta ninguna/);
+  assert.match(r.text, /2 en la Papelera/);
+  // read again as if for the first time: they stay deleted
+  await rig.tracker.forget();
+  r = (await rig.read('winamax')).Winamax;
+  const bets = await rig.tracker.bets();
+  assert.equal(bets.length, 12);
+  assert.deepEqual(nums(bets.filter((b) => b.state === 'discarded')), [4, 9]);
+});
+
+test('Comprobar: «Parar» compara lo que había visto y no guarda nada', async () => {
+  await rig.reset();
+  rig.bets.pokerstars = Object.assign(settled(40, 0.2), { slow: 300 });
+  await rig.store({ histSrc: { PokerStars: { url: PAGES.pokerstars.url, mode: 'openPages', at: 1 } } });
+  await rig.page.goto('about:blank');
+  await rig.page.goto(rig.url('leer.html'));
+  await rig.page.waitForTimeout(300);
+  await rig.page.fill('#checkTo', dayAgo(30));
+  await rig.page.click('#check');
+  await rig.page.waitForFunction(() => /Mirando las resueltas/.test(document.getElementById('list').textContent), null, { timeout: 60e3 });
+  await rig.page.waitForTimeout(5000);
+  await rig.page.evaluate(() => document.getElementById('stop').click());
+  const r = (await rig.result()).PokerStars;
+  assert.equal(r.state, 'warn');
+  assert.match(r.text, /la has parado/);
+  assert.equal((await rig.tracker.bets()).length, 0);
+});

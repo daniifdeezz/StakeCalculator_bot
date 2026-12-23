@@ -19,9 +19,19 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
   leyendo no se guarda.
 - **Deshacer la última lectura:** en cada casa de «Leer apuestas». Quita todo lo que guardó esa lectura y la
   siguiente lo vuelve a leer. También se puede rehacer desde «Deshacer» en la web.
+- **Comprobar que no falta ninguna:** en «Leer apuestas», con la fecha hasta la que mirar. Abre todas las
+  apuestas de cada casa desde hoy hasta esa fecha y las compara con el tracker por su referencia, sin guardar
+  nada. Dice cuáles faltan, cuáles siguen pendientes aquí y ya se resolvieron, y cuáles están en la Papelera.
+  Las que faltan se pueden guardar desde ahí mismo. Una guardada sin referencia (de una captura) sale como
+  «parecida» si coinciden cuota, importe, equipos y fecha: esas míralas tú. «comprobar», en cada casa, solo esa.
 - **Copiar a mano:** si no quieres usar el código del bot.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
+
+### 1.1.0
+
+- «Comprobar que no falta ninguna» (hace falta el tracker actualizado en Railway).
+- Lo que borras en el tracker no vuelve a entrar al leer la casa: se cuenta como «en la Papelera».
 
 ### 1.0.2
 

@@ -250,7 +250,7 @@ async def _read_and_answer(context, status, chat_id, user_id, images, text, sour
         log.exception("ingest failed")
         await status.edit_text("Error inesperado al leer. Inténtalo otra vez.")
         return
-    if images and not text.strip() and not (res["new"] or res["updated"] or res["dups"] or res["failed"]
+    if images and not text.strip() and not (res["new"] or res["updated"] or res["dups"] or res["failed"] or res.get("trashed")
                                             or res.get("waiting")):
         if await _photo_pick(context, status, chat_id, user_id, images):
             return
@@ -447,6 +447,8 @@ def compact_message(user_id, res, ids, bets, clusters):
         lines.append("%d sin pick" % unknown)
     if issues:
         lines.append("⚠️ %d a revisar" % issues)
+    if res.get("trashed"):
+        lines.append(trash_note(res["trashed"]))
     if res["failed"]:
         lines.append("\n%s: vuelve a mandarla." % n(res["failed"], "parte no se pudo leer", "partes no se pudieron leer"))
     if res.get("unreadable"):
@@ -659,6 +661,8 @@ def batch_message(user_id, res):
     dups = res["dups"] - len([i for i in waiting if i not in {u[0] for u in res["updated"]}])
     if dups > 0:
         parts.append(dups_note(dups, res.get("oh_dups") or 0))
+    if res.get("trashed"):
+        parts.append(trash_note(res["trashed"]))
     if res["failed"]:
         parts.append("⚠️ %d parte%s no se pudo leer: vuelve a mandarla." % (
             res["failed"], "" if res["failed"] == 1 else "s"))
@@ -1102,6 +1106,11 @@ def dups_note(dups, oh=0):
         who = ("Está" if one else "Están") if oh == dups else ("%d está" % oh if oh == 1 else "%d están" % oh)
         text += " %s en OddsHub (en la web, en Apuestas)." % who
     return text
+
+
+def trash_note(n):
+    return "%d en la Papelera de la web: no %s a entrar. Si %s, recupérala%s desde allí." % (
+        n, "vuelve" if n == 1 else "vuelven", "la quieres" if n == 1 else "las quieres", "" if n == 1 else "s")
 
 
 def pick_message(user_id, pick, extra=()):

@@ -1344,6 +1344,7 @@ $("#read-btn").addEventListener("click", async () => {
     const parts = oh && !r.batch_id ? [] : [`<b>${pl(r.new, "nueva", "nuevas")}</b>`];
     if (r.updated) parts.push(pl(r.updated, "actualizada", "actualizadas"));
     if (r.dups) parts.push(`${r.dups} ya estaban` + (r.oh_dups ? ` (${r.oh_dups === r.dups ? "" : r.oh_dups + " "}en OddsHub: no salen en la lista, búscalas en Apuestas)` : ""));
+    if (r.trashed) parts.push(`${r.trashed} en la Papelera: no ${r.trashed === 1 ? "se ha" : "se han"} vuelto a meter`);
     if (r.failed) parts.push(`${r.failed} sin leer: vuelve a subirlas`);
     if ((r.ask_hcap || []).length) parts.push(`Falta saber cómo es el hándicap de ${esc(r.ask_hcap.join(", "))}: /handicap en el bot`);
     if (oh) parts.unshift(`OddsHub: ${oh.rows} recordadas`);

@@ -4,6 +4,7 @@ Login: /web in the bot sends a one-time link valid 15 minutes; opening it sets
 a signed session cookie for 30 days. No passwords, nothing to configure: the
 signing key is derived from BOT_TOKEN unless WEB_SECRET is set."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -221,7 +222,7 @@ async def _ext_cards(uid, body):
                       "text": text[:20_000], "open": bool(c.get("open"))})
     if len(cards) > MAX_CARDS:
         raise HTTPException(413, "Demasiadas apuestas de una vez.")
-    out = {"results": [], "new": 0, "updated": 0, "dups": 0, "unread": 0, "failed": 0, "ask_hcap": []}
+    out = {"results": [], "new": 0, "updated": 0, "dups": 0, "trashed": 0, "unread": 0, "failed": 0, "ask_hcap": []}
     if cards:
         with reading.run(uid, book, str(body.get("run") or "")[:60]) as saved:
             out = await reading.ingest(uid, book, cards)
@@ -246,7 +247,7 @@ async def ext_history(request: Request):
     text = str(body.get("text") or "")
     if len(text) > 3_000_000:
         raise HTTPException(413, "Demasiado texto de una vez.")
-    out = {"new": 0, "updated": 0, "dups": 0, "failed": 0, "ask_hcap": []}
+    out = {"new": 0, "updated": 0, "dups": 0, "trashed": 0, "failed": 0, "ask_hcap": []}
     if not text.strip():
         if body.get("whole", True):
             books_fresh.copied(uid, [book])
@@ -259,8 +260,29 @@ async def ext_history(request: Request):
     except ExtractError as e:
         raise HTTPException(502, "No he podido leerlo: %s" % e)
     out.update({**saved, "new": len(res["new"]), "updated": len(res["updated"]), "dups": res["dups"],
-                "failed": res["failed"], "ask_hcap": sorted(res.get("ask_hcap") or {})})
+                "trashed": res.get("trashed", 0), "failed": res["failed"], "ask_hcap": sorted(res.get("ask_hcap") or {})})
     return out
+
+
+MAX_CHECK = 5000             # bets compared at once: «Comprobar» sends a casa's whole list
+
+
+@router.post("/api/ext/check")
+async def ext_check(request: Request):
+    """«Comprobar»: which of a casa's bets are missing here. Saves nothing."""
+    uid = _ext_user(request)
+    from . import books_fresh, reading
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    book = books_fresh.book_name(str(body.get("book") or "")[:40])
+    cards = body.get("cards")
+    if not book or not isinstance(cards, list) or not all(isinstance(c, dict) for c in cards):
+        raise HTTPException(400, "Falta la casa o sus apuestas.")
+    if len(cards) > MAX_CHECK:
+        raise HTTPException(413, "Demasiadas apuestas de una vez.")
+    cards = [{"ref": " ".join(str(c.get("ref") or "").split())[:60] or None, "text": str(c.get("text") or "")[:20_000],
+              "placed": str(c.get("placed") or "")[:16], "open": bool(c.get("open"))} for c in cards]
+    return {"results": await asyncio.to_thread(reading.check, uid, book, cards)}
 
 
 @router.post("/api/ext/undo")
@@ -617,7 +639,6 @@ async def add_picks(files: list[UploadFile] = File(default=[]), text: str = Form
         jobs.append(extract_picks(text=text))
     if not jobs:
         raise HTTPException(400, "Sube capturas o pega el texto de los picks.")
-    import asyncio
     results = await asyncio.gather(*jobs, return_exceptions=True)
     read = [p for r in results if not isinstance(r, Exception) for p in r if p.get("home")]
     failed = sum(1 for r in results if isinstance(r, Exception))
@@ -785,7 +806,7 @@ async def import_bets(files: list[UploadFile] = File(default=[]), text: str = Fo
         raise HTTPException(502, "No he podido leerlo: %s" % e)
     out["ask_hcap"] = sorted(res.get("ask_hcap") or {})
     out.update({"new": len(res["new"]), "updated": len(res["updated"]),
-                "dups": res["dups"], "oh_dups": res.get("oh_dups", 0), "failed": res["failed"],
+                "dups": res["dups"], "oh_dups": res.get("oh_dups", 0), "trashed": res.get("trashed", 0), "failed": res["failed"],
                 "batch_id": res["batch_id"]})
     return out
 

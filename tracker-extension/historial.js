@@ -28,7 +28,9 @@
     .replace(/[\u200B-\u200D\u2060\uFEFF\uE000-\uF8FF]/g, "")
     .replace(/[^\p{L}\p{N}\s.,:;()\-+/@%€'"¿?¡!]/gu, " ")
     .replace(/\s+/g, " ").trim();
-  const MAX_MS = 15 * 60 * 1000;
+  // «Comprobar» goes down to the date asked for, however many bets that is
+  const checking = () => !!(auto && auto.server.check);
+  const maxMs = () => (checking() ? 60 : 15) * 60 * 1000;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const host = location.hostname.replace(/^www\./, "");
   // The bookmaker of this page, written at the top of what is copied
@@ -346,7 +348,7 @@
   const partsOf = (t) => (String(t || "").toUpperCase().match(/[A-Z0-9]{5,}/g) || []);
   function serverIndex(list) {
     const n = new Map();
-    const rows = list.map((x) => ({ id: x.id, parts: [...new Set(partsOf(x.id))], v: x.pending ? 0 : 1 }));
+    const rows = list.map((x) => ({ id: x.id, parts: [...new Set(partsOf(x.id))], v: x.pending ? 0 : 1, placed: x.placed }));
     for (const r of rows) for (const p of r.parts) n.set(p, (n.get(p) || 0) + 1);
     const shared = new Set([...n].filter(([, c]) => c >= 2).map(([p]) => p));
     for (const r of rows) r.parts = r.parts.filter((p) => !shared.has(p));
@@ -381,6 +383,13 @@
     // it waiting for its result; three in a row that old end the list.
     const early = (at) => !!(sv.since && at && at < sv.since);
     return (c) => {
+      if (sv.check) {                                   // «Comprobar»: every one of them down to that date, known or not
+        // no date on the card: the tracker's, when it has it
+        const s = !c.placed && c.ref && serverFind(idx, c.ref), at = c.placed || (s && s.placed) || null;
+        old = early(sv.order === "settled" ? c.closed || at : at) ? old + 1 : 0;
+        if (old >= 3 && !sv.all) return "stop";
+        return early(at) ? "skip" : "take";
+      }
       if (sv.all) {                                     // the open bets: all of them, down to the end
         const s = c.ref && serverFind(idx, c.ref);
         return s || early(c.placed) ? "skip" : "take";
@@ -735,7 +744,7 @@
     }
 
     try {
-      while (!state.stop && Date.now() - t0 < MAX_MS) {
+      while (!state.stop && Date.now() - t0 < maxMs()) {
         const items = scan(sig, lens);
         if (walk && res.stopAt == null) {
           // opened from the top down: each bet, once open, is new, updated or copied already
@@ -766,7 +775,7 @@
         }
         if (one && batch.length) {
           const it = batch[0], n = items.indexOf(it) + 1;
-          msg("Copiando nº " + n + " (una a una) · " + res.opened + " de " + (known ? "las nuevas" : count) + " copiadas");
+          msg("Copiando nº " + n + " (una a una) · " + res.opened + (known ? "" : " de " + count) + " copiadas");
           tried.set(it.key, (tried.get(it.key) || 0) + 1);
           lens.set(it.key, (it.card.innerText || "").length);
           const before = dialogSnapshot();
@@ -825,7 +834,7 @@
         if (batch.length) {
           const before = dialogSnapshot();
           const n = items.indexOf(batch[0]) + 1;
-          msg("Abriendo nº " + n + "–" + (n + batch.length - 1) + " · " + res.opened + " de " + (known ? "las nuevas" : count) + " abiertas");
+          msg("Abriendo nº " + n + "–" + (n + batch.length - 1) + " · " + res.opened + (known ? "" : " de " + count) + " abiertas");
           for (const it of batch) {
             tried.set(it.key, (tried.get(it.key) || 0) + 1);
             lens.set(it.key, (it.card.innerText || "").length);
@@ -904,7 +913,7 @@
       logLine("ERROR: " + res.error);
     }
     if (state.stop) logLine("parado por el usuario");
-    if (Date.now() - t0 >= MAX_MS) logLine("tiempo máximo agotado");
+    if (Date.now() - t0 >= maxMs()) logLine("tiempo máximo agotado");
     clearRooms();
     if (res.trusted || usedReal) { try { await chrome.runtime.sendMessage({ trustedDone: true }); } catch (_) {} }
     for (let k = 0, prev = -1; k < 20; k++) {                // let the last details finish loading
@@ -1015,10 +1024,11 @@
     auto = null;
     if (!a) return;
     autoLast = res.entries || [];
-    msg(autoLast.length ? "📥 Leídas " + autoLast.length + ": las mando al tracker…" : "📥 Nada nuevo aquí.");
+    msg(a.server.check ? "🔎 Vistas " + autoLast.length + ". No guardo nada."
+      : autoLast.length ? "📥 Leídas " + autoLast.length + ": las mando al tracker…" : "📥 Nada nuevo aquí.");
     buttons([STOP, SHOW]);
     a.resolve(Object.assign({}, res, { entries: undefined, seen: [...a.seen],
-      cards: autoLast.map((e) => ({ key: e.key, ref: e.ref, text: private_(e.text), open: e.settled === false })) }));
+      cards: autoLast.map((e) => ({ key: e.key, ref: e.ref, text: private_(e.text), open: e.settled === false, placed: e.placed })) }));
   }
   // Copied is not saved: the bets count as read only once you say they are
   // pasted (or with «Leer y guardar», when the tracker answers).
@@ -1367,7 +1377,7 @@
         auto = { resolve, seen: new Set(), server: Object.assign({ tickets: [] }, opts.known, { all: !!opts.all }) };
         autoLast = null;
         const fn = ["run", "pages", "openPages", "flat"].includes(mode) ? mode : "run";
-        Promise.resolve(window.__betTracker[fn]({ newOnly: true, count: 300, pages: 60 }))
+        Promise.resolve(window.__betTracker[fn]({ newOnly: true }))
           .catch((e) => autoDone({ error: String((e && e.message) || e), entries: [] }));
       });
     },
@@ -1386,12 +1396,13 @@
       // without a mark, the usual "Cuántas")
       const srv = known && known.server;
       const start = known !== undefined ? 1 : Math.max(1, parseInt(opts.start, 10) || 1);
-      const count = known ? 300 : Math.max(1, parseInt(opts.count, 10) || 20);
+      const count = known ? (checking() ? 5000 : 300) : Math.max(1, parseInt(opts.count, 10) || 20);
       state.stop = false;
       clearBadges();
       showPanel();
       buttons(running());
-      if (srv) msg(srv.all ? "Leyendo tus apuestas abiertas…" : "Buscando las que le faltan al tracker…");
+      if (srv && srv.check) msg("🔎 Mirando tus apuestas " + (srv.all ? "abiertas" : "resueltas") + " una a una, sin guardar nada…");
+      else if (srv) msg(srv.all ? "Leyendo tus apuestas abiertas…" : "Buscando las que le faltan al tracker…");
       else if (known !== undefined) msg(known ? "Buscando las apuestas nuevas" + since(known) + "…"
                                          : "Primera copia en esta web: copio las " + count + " más recientes y me acuerdo de dónde llegué.");
       const sig = await storageGet("sig:" + host);
@@ -1445,7 +1456,7 @@
       curMode = "openPages";
       flags = {};
       const known = opts.newOnly ? await loadMark() : undefined;
-      const total = known ? (known.server ? 60 : 30) : Math.max(1, parseInt(opts.pages, 10) || 5);
+      const total = known ? (checking() ? 500 : known.server ? 60 : 30) : Math.max(1, parseInt(opts.pages, 10) || 5);
       const shut = flags.shut = [], twins = flags.twins = [];
       state.stop = false;
       clearBadges();
@@ -1541,7 +1552,7 @@
       const inOpen = !!(known && known.server && known.server.all);
       const texts = [], entries = [], seen = new Set();
       let reached = false, skipped = 0;
-      for (let round = 0; round < 40 && !state.stop; round++) {
+      for (let round = 0; round < (checking() ? 400 : 40) && !state.stop; round++) {
         const cards = flatCards();
         for (const card of cards) {
           const t = flatText(card), e = describe(t, inOpen), key = e.key;
@@ -1581,7 +1592,7 @@
       curMode = "pages";
       flags = {};
       const known = opts.newOnly ? await loadMark() : undefined;
-      const total = known ? (known.server ? 60 : 30) : Math.max(1, parseInt(opts.pages, 10) || 5);
+      const total = known ? (checking() ? 500 : known.server ? 60 : 30) : Math.max(1, parseInt(opts.pages, 10) || 5);
       const inOpen = !!(known && known.server && known.server.all);
       state.stop = false;
       showPanel();
@@ -1594,7 +1605,7 @@
       let reason = "", reached = false, skipped = 0;
       let before = pageText();
       for (let i = 1; i <= total && !state.stop; i++) {
-        msg((known ? "Buscando las nuevas" + since(known) + ": página " : "Copiando la página ") + i + voy
+        msg((checking() ? "🔎 Mirando la página " : known ? "Buscando las nuevas" + since(known) + ": página " : "Copiando la página ") + i + voy
             + (known ? "…" : " de " + total + "…"));
         await waitChange("", 600);                                    // let it finish rendering
         before = pageText();

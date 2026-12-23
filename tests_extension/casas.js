@@ -5,6 +5,7 @@ const p2 = (x) => String(x).padStart(2, '0');
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const at = (days) => new Date(Date.now() - days * 864e5);
 const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+const slashed = (d) => `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()} - ${iso(d).slice(11)}:09`;
 const long = (d) => `${d.getDate()} de ${MONTHS[d.getMonth()]} de ${d.getFullYear()} a las ${p2(d.getHours())}:${p2(d.getMinutes())}`;
 
 const REF = {
@@ -69,7 +70,7 @@ function winamax(bets) {
 function pokerstars(bets) {
   const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days);
   const head = (b) => `<div>Apuesta total: 10,00€</div><div>${b.open ? 'Ganancias potenciales: 18,00€' : b.won === false ? 'No has ganado' : 'Ganancia: 18,00€'}</div>`;
-  const body = (b) => `<div>Local${b.n} - Visitante${b.n}</div><div>Más de 2,5 @ 1.80</div>${b.open ? '' : b.won === false ? '<div>Ganancia potencial: 18,00€</div>' : '<div>Has ganado 18,00€</div>'}<div>placed ${iso(at(b.days))}</div><div>Código de la hoja de apuesta ${REF.pokerstars(b.n)}</div>`;
+  const body = (b) => `<div>Local${b.n} - Visitante${b.n}</div><div>Más de 2,5 @ 1.80</div>${b.open ? '' : b.won === false ? '<div>Ganancia potencial: 18,00€</div>' : '<div>Has ganado 18,00€</div>'}<div>placed ${iso(at(b.days))}</div><div>Código de la hoja de apuesta ${REF.pokerstars(b.n)}</div>${bets.nodate ? '' : `<div>Fecha de venta ${slashed(at(b.days))}</div>`}`;
   const data = (l) => l.map((b) => ({ head: head(b), body: body(b) }));
   return shell(`<nav><button data-active-tab="true" id="t0">Abiertas</button><button data-active-tab="false" id="t1">Resueltas</button></nav><div id="l"></div><button id="nx">Siguiente</button>`, `
     const L = { 0: ${JSON.stringify(data(by(true)))}, 1: ${JSON.stringify(data(by(false)))} };
@@ -95,7 +96,7 @@ function pokerstars(bets) {
 function paf(bets) {
   const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days)
     .map((b) => ({ head: `<div>${status(b)}</div><div>Individual @ 1.80</div><div>10,00 €</div>`,
-      body: `<div>Local${b.n} - Visitante${b.n}</div><div>Más de 2,5</div><div>placed ${iso(at(b.days))}</div><div>ID del cupón: ${REF.paf(b.n)}</div>` }));
+      body: `<div>Local${b.n} - Visitante${b.n}</div><div>Más de 2,5</div><div>placed ${iso(at(b.days))}</div><div>${at(b.days).getDate()} ${MONTHS[at(b.days).getMonth()].slice(0, 3)} ${at(b.days).getFullYear()} • ${iso(at(b.days)).slice(11)}</div><div>ID del cupón: ${REF.paf(b.n)}</div>` }));
   return shell('<div id="l"></div>', `
     const L = { open: ${JSON.stringify(by(true))}, settled: ${JSON.stringify(by(false))} };
     function draw() {

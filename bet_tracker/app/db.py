@@ -425,7 +425,7 @@ def insert_bet(user_id, batch_id, b):
              now_str() if b.get("status") != "pending" else None] + vals).lastrowid
 
 
-def find_existing(user_id, b, exclude=()):
+def find_existing(user_id, b, exclude=(), trashed=False):
     """A live (draft or saved) bet that is the same bet as `b`, skipping ids in
     `exclude` (already matched in this upload, so two identical bets settle
     two stored bets, not the same one twice).
@@ -436,19 +436,16 @@ def find_existing(user_id, b, exclude=()):
        odds read 1.80 vs 1.81, a history row without odds, a market the model
        classified differently...
     A stored bet with a DIFFERENT ticket reference is always a different bet:
-    placing the same line twice at the same odds and stake is common."""
+    placing the same line twice at the same odds and stake is common.
+    `trashed`: the same question about the deleted ones (the Papelera)."""
+    live = "state='discarded'" if trashed else "state!='discarded'"
     skip = " AND id NOT IN (%s)" % ",".join("%d" % i for i in exclude) if exclude else ""
     with conn() as c:
         if b.get("ticket_id"):
-            r = c.execute(
-                "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND ticket_id=?" + skip
-                + " LIMIT 1", (user_id, b["ticket_id"])).fetchone()
-            if r:
-                return _bet(r)
-            hit = _ticket_match(c, user_id, b["ticket_id"], set(exclude))
+            hit = _by_ticket(c, user_id, b["ticket_id"], exclude, live)
             if hit:
                 return hit
-        q = ("SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND dedup_key=?" + skip
+        q = ("SELECT * FROM bets WHERE user_id=? AND " + live + " AND dedup_key=?" + skip
              + (" AND COALESCE(ticket_id,'')=''" if b.get("ticket_id") else "")
              # a stored pending bet is the likeliest match for a settled screenshot
              + " ORDER BY (status='pending') DESC, id")
@@ -471,7 +468,7 @@ def find_existing(user_id, b, exclude=()):
             args += [(when - timedelta(days=3)).strftime("%Y-%m-%d"),
                      (when + timedelta(days=3)).strftime("%Y-%m-%d") + "~"]
         rows = [_bet(x) for x in c.execute(
-            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND stake > ? AND stake < ?" + near + skip
+            "SELECT * FROM bets WHERE user_id=? AND " + live + " AND stake > ? AND stake < ?" + near + skip
             + " ORDER BY (status='pending') DESC, id",
             [user_id, b["stake"] - 0.011, b["stake"] + 0.011] + args).fetchall()]
     best, best_score = None, 0.0
@@ -496,7 +493,22 @@ def same_ticket(x, y):
     return bool(a and b) and (a <= b or b <= a)
 
 
-def _ticket_match(c, user_id, ticket, excluded):
+def _by_ticket(c, user_id, ticket, exclude, live):
+    skip = " AND id NOT IN (%s)" % ",".join("%d" % i for i in exclude) if exclude else ""
+    r = c.execute("SELECT * FROM bets WHERE user_id=? AND " + live + " AND ticket_id=?" + skip + " LIMIT 1",
+                  (user_id, ticket)).fetchone()
+    return _bet(r) if r else _ticket_match(c, user_id, ticket, set(exclude), live)
+
+
+def in_trash(user_id, ticket):
+    """The deleted bet with this reference, if no bet that is still here has it."""
+    with conn() as c:
+        if _by_ticket(c, user_id, ticket, (), "state!='discarded'"):
+            return None
+        return _by_ticket(c, user_id, ticket, (), "state='discarded'")
+
+
+def _ticket_match(c, user_id, ticket, excluded, live):
     """A stored bet whose reference is the same one written another way."""
     parts = sorted(ticket_parts(ticket))
     if not parts:
@@ -504,7 +516,7 @@ def _ticket_match(c, user_id, ticket, excluded):
     # same_ticket() needs one reference's parts all in the other's, so a match
     # contains at least one of these parts: only those rows are compared
     like = " OR ".join("UPPER(ticket_id) LIKE ?" for _ in parts)
-    for r in c.execute("SELECT id, ticket_id FROM bets WHERE user_id=? AND state!='discarded' "
+    for r in c.execute("SELECT id, ticket_id FROM bets WHERE user_id=? AND " + live + " "
                        "AND COALESCE(ticket_id,'')!='' AND (" + like + ")",
                        [user_id] + ["%" + p + "%" for p in parts]).fetchall():
         if r["id"] not in excluded and same_ticket(ticket, r["ticket_id"]):

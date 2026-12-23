@@ -48,7 +48,7 @@ def test_history_is_ingested_with_its_casa(client, monkeypatch):
         return {"new": [1, 2], "updated": [3], "dups": 4, "failed": 0, "ask_hcap": {}}
     monkeypatch.setattr(web.service, "ingest", ingest)
     r = c.post("/api/ext/history", json={"book": "Betfair", "text": "Apuesta 1"}, headers=auth).json()
-    assert r == {"new": 2, "updated": 1, "dups": 4, "failed": 0, "ask_hcap": []}
+    assert r == {"new": 2, "updated": 1, "dups": 4, "trashed": 0, "failed": 0, "ask_hcap": []}
     assert seen["text"].startswith("BETTRACKER_CASA: Betfair\n\n") and seen["source"] == "web"
     c.post("/api/ext/history", json={"book": "Betfair", "text": "BETTRACKER_CASA: Betfair\n\nApuesta 2"}, headers=auth)
     assert seen["text"].count("BETTRACKER_CASA") == 1

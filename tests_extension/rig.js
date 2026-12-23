@@ -55,11 +55,13 @@ async function start() {
 
   return {
     ctx, page, url, bets, opened, store,
-    tracker: { code: tracker.code, bets: () => json('/_test/bets'), state: () => json('/_test/state') },
+    tracker: { code: tracker.code, bets: () => json('/_test/bets'), state: () => json('/_test/state'),
+      trash: (refs) => json('/_test/trash', refs), forget: () => json('/_test/forget', {}) },
     async reset(ai = {}) {
       await json('/_test/reset', ai);
       for (const k of Object.keys(bets)) delete bets[k];
       opened.length = 0;
+      if (!page.url().startsWith(url(''))) await page.goto(url('leer.html'));
       await page.evaluate(() => chrome.storage.local.clear());
       await store({ botCode: tracker.code });
     },
@@ -68,6 +70,16 @@ async function start() {
       await store({ histSrc: Object.fromEntries(casas.map((c) => [PAGES[c].book, { url: PAGES[c].url, mode: PAGES[c].mode, at: 1 }])) });
       await page.goto('about:blank');
       await page.goto(url('leer.html?auto=1'));
+      return this.result();
+    },
+    // «Comprobar que no falta ninguna» down to `day` on these casas
+    async check(day, ...casas) {
+      await store({ histSrc: Object.fromEntries(casas.map((c) => [PAGES[c].book, { url: PAGES[c].url, mode: PAGES[c].mode, at: 1 }])) });
+      await page.goto('about:blank');
+      await page.goto(url('leer.html'));
+      await page.waitForTimeout(300);
+      await page.fill('#checkTo', day);
+      await page.click('#check');
       return this.result();
     },
     async result(p = page) {

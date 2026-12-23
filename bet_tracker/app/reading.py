@@ -13,7 +13,7 @@ has to be read (`floor`):
   reading is above everything read then.
 
 The bets come as cards, each with its reference. Every card gets an answer:
-new, updated (it settled), dup (already here), unread (the AI couldn't: left in
+new, updated (it settled), dup (already here), trash (deleted here: it stays so), unread (the AI couldn't: left in
 «Por guardar» with its text) or failed (the AI didn't answer: read it again)."""
 
 import asyncio
@@ -223,7 +223,13 @@ async def _read(book, cards):
 
 async def ingest(user_id, book, cards):
     """Read these cards and store them. Returns {results: [{ref, state, id}] in
-    the order of `cards`, new, updated, dups, unread, failed, ask_hcap}."""
+    the order of `cards`, new, updated, dups, trashed, unread, failed, ask_hcap}."""
+    every, fate = cards, {}
+    for c in every:                                     # in the Papelera: nothing to read
+        gone = db.in_trash(user_id, c["ref"]) if c["ref"] else None
+        if gone:
+            fate[id(c)] = {"state": "trash", "id": gone["id"]}
+    cards = [c for c in every if id(c) not in fate]
     got = []                                            # (card, raw)
     # told apart by their reference; without one, a card is read alone from the start
     named = [c for c in cards if c["ref"]]
@@ -242,7 +248,6 @@ async def ingest(user_id, book, cards):
     # Every card must come back. A bet without its reference, or with one that
     # is on no card, can't be told whose it is: its card is read again alone.
     missing = [c for c in cards if id(c) not in seen]
-    fate = {}
     if missing:
         if raw:
             log.info("%s: %d of %d cards not read, one by one now", book, len(missing), len(cards))
@@ -289,7 +294,98 @@ async def ingest(user_id, book, cards):
             f = fate[id(c)]
             if f["state"] == "unread":
                 f["id"] = service.keep_unread_card(user_id, book, c["ref"], c["text"])
-    results = [{"ref": c["ref"], **fate[id(c)]} for c in cards]
+    results = [{"ref": c["ref"], **fate[id(c)]} for c in every]
     n = lambda s: sum(1 for r in results if r["state"] == s)
-    return {"results": results, "new": n("new"), "updated": n("updated"), "dups": n("dup"),
+    return {"results": results, "new": n("new"), "updated": n("updated"), "dups": n("dup"), "trashed": n("trash"),
             "unread": n("unread"), "failed": n("failed"), "ask_hcap": sorted(ask)}
+
+
+# ── «Comprobar»: is any bet of the casa missing here? Nothing is read by the
+#    AI nor saved ──────────────────────────────────────────────────────────
+
+def _numbers(text):
+    """Every amount printed, as a number: '1.234,56 €' and '1,80' and '1.80'."""
+    out = set()
+    for m in re.findall(r"(?<![\d.,])\d+(?:[.,]\d+)*(?![\d])", text or ""):
+        whole, dec = re.match(r"(.*?)(?:[.,](\d{1,3}))?$", m).groups()
+        out.add(round(float(re.sub(r"[.,]", "", whole) + "." + (dec or "0")), 3))
+        if dec and len(dec) == 3:                       # 1.234 may be a thousand
+            out.add(float(re.sub(r"[.,]", "", m)))
+    return out
+
+
+def _words(text):
+    return {w for w in db.norm_text(text or "").split() if len(w) >= 3 and w not in db.TEAM_FILLER}
+
+
+def _looks(card, b):
+    """How far apart in hours (None: it isn't) are a card and a bet kept here
+    without its reference: its odds, its stake (OddsHub counts in units), its
+    teams and its date."""
+    if b.get("odds") and not any(abs(b["odds"] - x) <= 0.011 for x in card["nums"]):
+        return None
+    if b["state"] != db.OUTSIDE and b.get("stake") and not any(abs(b["stake"] - x) <= 0.011 for x in card["nums"]):
+        return None
+    if not b.get("odds") and (b["state"] == db.OUTSIDE or not b.get("stake")):
+        return None
+    teams = _words(b.get("event") or "") or _words(b.get("selection") or "")
+    if not teams & card["words"]:
+        return None
+    a, z = card["placed"], _dt(b.get("placed_at"))
+    if not a or not z:
+        return 48.0
+    apart = abs((a - z).total_seconds()) / 3600
+    return apart if apart <= 48 else None
+
+
+def check(user_id, book, cards):
+    """Which of these bets of a casa are here. cards: [{ref, text, placed, open}]
+    -> for each, {state, id}: "have", "stale" (here still pending, settled there),
+    "maybe" (one without its reference looks like it), "trash" or "absent"."""
+    want = (books_fresh.book_name(book) or "").lower()
+    bets = db.bets_where(user_id, order="(state='discarded'), id")          # a live one before a deleted one
+    by_part = {}
+    for b in bets:
+        for p in db.ticket_parts(b.get("ticket_id")):
+            by_part.setdefault(p, []).append(b)
+    refs = db.read_refs(user_id, want)
+    out, left = [None] * len(cards), []
+    for i, c in enumerate(cards):
+        hit = None
+        if c["ref"]:
+            near = {b["id"]: b for p in db.ticket_parts(c["ref"]) for b in by_part.get(p, [])}
+            hits = [b for b in near.values() if db.same_ticket(c["ref"], b["ticket_id"])]
+            hit = min(hits, key=lambda b: (b["state"] == "discarded", b["id"])) if hits else None
+            if not hit and any(db.same_ticket(c["ref"], r["ref"]) for r in refs):
+                out[i] = {"state": "have", "id": None}   # OddsHub's
+                continue
+        if not hit:
+            left.append(i)
+        elif hit["state"] == "discarded":
+            out[i] = {"state": "trash", "id": hit["id"]}
+        else:
+            waits = hit.get("status") == "pending" and hit["state"] != db.OUTSIDE and not c["open"]
+            out[i] = {"state": "stale" if waits else "have", "id": hit["id"]}
+    # The rest, against the ones kept without a reference: one bet each, the
+    # nearest in time first.
+    free = [b for b in bets if not b.get("ticket_id")
+            and (books_fresh.book_name(bet_book(b)) or want).lower() == want]
+    pairs = []
+    for i in left:
+        c = {"nums": _numbers(cards[i]["text"]), "words": _words(cards[i]["text"]), "placed": _dt(cards[i].get("placed"))}
+        for b in free:
+            far = _looks(c, b)
+            if far is not None:
+                pairs.append((b["state"] == "discarded", far, i, b["id"], b["state"]))
+    used = set()
+    for gone, _, i, bid, _state in sorted(pairs):
+        if out[i] is None and bid not in used:
+            used.add(bid)
+            out[i] = {"state": "trash" if gone else "maybe", "id": bid}
+    names = {b["id"]: b for b in bets}
+    for i, r in enumerate(out):
+        r = out[i] = r or {"state": "absent", "id": None}
+        if r["state"] == "maybe":
+            b = names[r["id"]]
+            r["like"] = " · ".join(x for x in (b.get("selection"), b.get("event")) if x)[:120]
+    return out

@@ -255,3 +255,86 @@ def test_a_reading_is_undone_whole(ai):
     assert reading._states(UID) == was
     with pytest.raises(undo.UndoError):                  # once
         asyncio.run(reading.undo_run(UID, "PokerStars", "r2"))
+
+
+# ── the Papelera, and «Comprobar» ───────────────────────────────────────
+
+def test_a_deleted_bet_is_not_read_again(ai):
+    first = ingest(card(1), card(2), card(3))
+    gone = first["results"][1]["id"]
+    service.discard_bets(UID, [gone])
+    ai.calls.clear()
+    r = ingest(card(1), card(2), card(4))
+    assert states(r) == ["dup", "trash", "new"] and r["trashed"] == 1 and r["results"][1]["id"] == gone
+    assert all(2 not in ns for ns in ai.calls)                      # nor paid for
+    assert len(db.bets_where(UID, "state!='discarded'")) == 3
+
+
+def test_a_deleted_bet_without_reference_stays_deleted_unless_typed(fresh_db, monkeypatch):
+    async def extract(images=(), text="", note="", typed=False):
+        return [raw(1, ticket_id=None)], 0
+    monkeypatch.setattr(service, "extract", extract)
+    a = asyncio.run(service.ingest(UID, text="x"))
+    service.discard_bets(UID, a["new"])
+    b = asyncio.run(service.ingest(UID, text="x"))
+    assert b["new"] == [] and b["trashed"] == 1
+    c = asyncio.run(service.ingest(UID, text="x", source=service.TYPED))
+    assert len(c["new"]) == 1                                       # you wrote it: you want it
+
+
+def test_deleting_a_copy_does_not_hide_the_one_that_stays(ai):
+    a = ingest(card(1))["results"][0]["id"]
+    db.insert_bet(UID, db.new_batch(UID, "web"), {**db.get_bet(UID, a), "state": "draft"})
+    service.discard_bets(UID, [a])
+    assert states(ingest(card(1))) == ["dup"]
+
+
+def check(*cards, book="PokerStars"):
+    return reading.check(UID, book, [{"placed": None, **c} for c in cards])
+
+
+def test_check_says_what_is_missing_and_changes_nothing(ai):
+    ingest(card(1), card(2), card(3, open_=True))
+    service.discard_bets(UID, [db.find_existing(UID, {"ticket_id": ps(2)})["id"]])
+    before = db.bets_where(UID)
+    ai.calls.clear()
+    r = check(card(1), card(2), card(3), card(3, open_=True), card(4))
+    assert [x["state"] for x in r] == ["have", "trash", "stale", "have", "absent"]
+    assert ai.calls == [] and db.bets_where(UID) == before
+
+
+def test_check_oddshub_ones_by_their_reference(fresh_db):
+    db.add_read_ref(UID, "pokerstars", ps(7), True)
+    assert [x["state"] for x in check(card(7), card(8))] == ["have", "absent"]
+
+
+def test_check_against_bets_kept_without_a_reference(fresh_db):
+    def keep(n, **kw):
+        b = service.clean_extracted(raw(n, ticket_id=None, **kw), now=NOW)
+        b["bookmaker"] = "PokerStars"
+        return db.insert_bet(UID, db.new_batch(UID, "web"), b)
+    bid = keep(1)
+    c = lambda n: {**card(n), "placed": "2026-12-20 12:00", "text": card(n)["text"] + "\nMás de 2,5 @ 1,80"}
+    r = check(c(1), {**c(1), "ref": ps(9)}, c(2))
+    assert [x["state"] for x in r] == ["maybe", "absent", "absent"]          # one bet explains one card
+    assert r[0]["id"] == bid and "Local 1" in r[0]["like"]
+    far = {**c(1), "placed": "2026-12-10 12:00"}
+    assert check(far)[0]["state"] == "absent"
+    assert check({**c(1), "text": c(1)["text"].replace("1,80", "2,10")})[0]["state"] == "absent"
+
+
+def test_check_numbers():
+    assert reading._numbers("1.234,56 € @ 1,80 y 2.5") >= {1234.56, 1.8, 2.5}
+    assert {1234.0, 1.234} <= reading._numbers("1.234 €")
+
+
+def test_check_endpoint(client):
+    from app import web
+    auth = {"Authorization": "Bearer " + web.ext_code(UID).split("#", 1)[1]}
+    url = "/api/ext/check"
+    assert client.post(url, json={"book": "PokerStars", "cards": []}).status_code == 401
+    r = client.post(url, json={"book": "PokerStars", "cards": [card(1)]}, headers=auth)
+    assert r.json()["results"] == [{"state": "absent", "id": None}]
+    assert client.post(url, json={"book": "PokerStars", "cards": ["x"]}, headers=auth).status_code == 400
+    assert client.post(url, json={"book": "", "cards": []}, headers=auth).status_code == 400
+    assert client.post(url, json={"book": "PokerStars", "cards": [{}] * 5001}, headers=auth).status_code == 413

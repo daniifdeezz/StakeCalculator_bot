@@ -70,6 +70,19 @@ async def bets():
     return [{k: b.get(k) for k in keys} for b in db.bets_where(UID, order="id")]
 
 
+@app.post("/_test/trash")
+async def trash(request: Request):
+    refs = await request.json()
+    service.discard_bets(UID, [b["id"] for b in db.bets_where(UID) if b["ticket_id"] in refs])
+    return {}
+
+
+@app.post("/_test/forget")
+async def forget():
+    db.set_setting(UID, "read_state", "{}")
+    return {}
+
+
 @app.get("/_test/state")
 async def state():
     return json.loads(db.setting(UID, "read_state") or "{}")

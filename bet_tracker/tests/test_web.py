@@ -242,15 +242,18 @@ def test_delete_can_be_undone(client, monkeypatch):
     assert client.get("/api/discarded").json()["bets"] == []
 
 
-def test_restore_skips_a_bet_imported_again(client, monkeypatch):
+def test_a_deleted_bet_does_not_come_back_by_reading_it_again(client, monkeypatch):
     monkeypatch.setattr(service, "extract", fake_extract([raw_bet(ticket_id="O/1/0000001")]))
     client.post("/api/import", data={"text": "x", "note": ""}, headers=H)
     old = client.get("/api/drafts").json()["bets"][0]["id"]
     client.post("/api/bets/discard", json={"ids": [old]}, headers=H)
-    client.post("/api/import", data={"text": "x", "note": ""}, headers=H)          # read again
-    assert len(client.get("/api/drafts").json()["bets"]) == 1
-    assert client.get("/api/discarded").json()["bets"] == []           # nothing to recover: it is back
-    assert client.post("/api/bets/restore", json={"ids": [old]}, headers=H).json() == {"restored": 0, "skipped": 1}
+    r = client.post("/api/import", data={"text": "x", "note": ""}, headers=H).json()          # read again
+    assert r["trashed"] == 1 and r["new"] == 0
+    assert client.get("/api/drafts").json()["bets"] == []
+    assert [b["id"] for b in client.get("/api/discarded").json()["bets"]] == [old]
+    assert client.post("/api/bets/restore", json={"ids": [old]}, headers=H).json() == {"restored": 1, "skipped": 0}
+    r = client.post("/api/import", data={"text": "x", "note": ""}, headers=H).json()
+    assert r["dups"] == 1 and r["trashed"] == 0
 
 
 def test_reset_absolutely_everything(fresh_db):

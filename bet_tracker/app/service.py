@@ -106,6 +106,9 @@ def import_oddshub(user_id, text):
             else:
                 dups += 1
             continue
+        if db.find_existing(user_id, b, exclude=matched, trashed=True):       # deleted here: stays deleted
+            dups += 1
+            continue
         bid = db.insert_bet(user_id, batch_id, b)
         saved += db.save_batch(user_id, batch_id, tid, only_bet=bid)
         keep_oh.append((bid, raw))
@@ -419,8 +422,9 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     matched, inserted_from, unreadable = set(), {}, 0
     waiting, known = [], {}                            # drafts read again; tipsters of the bets already saved
     seen_tickets = []                                  # references already handled in this upload
+    trashed = 0                                        # in the Papelera: they don't come back by reading them again
     oh_dups = 0                                        # of the dups, OddsHub's (kept there, not listed here)
-    fates = [("dup", None)] * len(cleaned)             # what became of each one: (new | updated | dup | outside, bet id)
+    fates = [("dup", None)] * len(cleaned)             # what became of each one: (new | updated | dup | outside | trash, bet id)
     for i in order:
         b = cleaned[i]
         # A reference is unique: the same one twice in one upload is the same
@@ -478,6 +482,14 @@ def _store_read(user_id, raw, failed, since, source, text, images):
                 dups += 1
                 oh_dups += old["state"] == db.OUTSIDE
             continue
+        # Deleted: it only comes back from the Papelera (or written by hand, which is
+        # also how a misread one is put right).
+        gone = db.find_existing(user_id, b, exclude=matched, trashed=True) if source != TYPED else None
+        if gone:
+            matched.add(gone["id"])
+            fates[i] = ("trash", gone["id"])
+            trashed += 1
+            continue
         if since and not (b["placed_at"] or b["event"] or b["ticket_id"]):
             # still collapsed on the page: nothing to tell when or what it was,
             # so it can't be checked against the tracker (often older than
@@ -501,7 +513,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     names = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
-            "dups": dups, "oh_dups": oh_dups, "failed": failed, "fates": fates,
+            "dups": dups, "oh_dups": oh_dups, "trashed": trashed, "failed": failed, "fates": fates,
             "history": bool(text and text.strip()) and not images and source != TYPED,
             "since": since, "older": older, "unreadable": unreadable, "waiting": sorted(waiting),
             "ask_hcap": ask_hcap,
@@ -933,7 +945,7 @@ def discard_bets(user_id, bet_ids):
         rebuild_group(user_id, gid)
 
 
-def restorable(user_id, limit=100):
+def restorable(user_id, limit=500):
     """Deleted bets that can come back: not the ones that are stored again
     (re-imported since, or a copy of a bet that is still there)."""
     return [b for b in db.discarded(user_id, limit) if not db.find_existing(user_id, b)]
