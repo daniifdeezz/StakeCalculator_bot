@@ -219,6 +219,32 @@ function fairsOf(r, b) {
   } catch (e) { return null; }
 }
 
+// Pinnacle's chances of the bet's side at every line near it, for the casa's card:
+// { '181.5': [win, push, exact ? 1 : 0] }
+function chancesOf(r, b) {
+  const markets = lineMarkets(r), ctx = ctxOf(r, markets);
+  const mk = markets.find(([n]) => n === b.market), kind = EVM.kindOf(b.market);
+  if (!mk || !kind) return {};
+  const m = modelOf(b.market, kind, mk[1], ctx);
+  const goals = GOALS.test(ctx.sport || ''), span = goals ? 3 : 20, step = goals ? 0.25 : 0.5, out = {};
+  for (let h = b.hdp - span; h <= b.hdp + span + 1e-9; h += step) {
+    const k = Math.round(h * 4) / 4, pr = EVM.prob(m, b.side, k);
+    if (pr && pr.win > 0) out[String(k)] = [+pr.win.toFixed(4), +(pr.push || 0).toFixed(4), pr.how === 'exacta' ? 1 : 0];
+  }
+  return out;
+}
+
+// the match's clock as a person says it
+function clockTxt(ev) {
+  const d = String(((ev && ev.clock) || {}).statusDetail || '').trim();
+  const half = d.match(/\b([12])(?:st|nd)\s+half/i);
+  if (half) return half[1] + 'ª parte';
+  const c = clockOf(ev);
+  if (!/^(Fin )?\d+$/.test(c)) return c;
+  return /basketball|american-football/.test(ev.sport || '') ? c.replace(/\d+/, 'Q$&') : /hockey/.test(ev.sport || '') ? c.replace(/\d+/, 'P$&')
+    : /football|soccer/.test(ev.sport || '') ? c + '’' : c;
+}
+
 // a row at another line (the casa's slip shows 181,5 where OddsHub had 180,5): Pinnacle's chances there
 function atLine(ans, r, hdp) {
   try {
@@ -297,7 +323,8 @@ function openBet(r, ans, href, deep, unit) {
   if (terms && terms.length) navigator.clipboard.writeText(terms[0]).catch(() => {});
   const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
   const line = fairsOf(ans, { book: r.book, market: r.market, hdp: r.hdp, side: r.side });
-  const p = { bookie, fair: f3, price: r.oh != null ? r.oh : r.odds, eventId: evId,
+  const p = { bookie, live: { id: ev.id, home: ev.home, away: ev.away, sport: ev.sport || '', on: ev.status === 'live', market: r.market, side: r.side, hdp: r.hdp,
+    scores: ev.scores || null, clock: clockTxt(ev) }, fair: f3, price: r.oh != null ? r.oh : r.odds, eventId: evId,
     href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betLabel(r, ev), searchTerms: terms, ts, line,
     // the page's stake rule (the line alerts' one): the casa's card uses it, not OddsHub's plan
     rule: EVM.rule(ev.status === 'live', unit, r.push || 0) };

@@ -1,3 +1,5 @@
+importScripts('evmath.js', 'alertcore.js');      // coreOf, ohLookup and Pinnacle's chances, as in the pages
+
 // Receives the stake worked out on the bookmaker: stores it for OddsHub's
 // Track bet, copies the amount to the clipboard and shows it on the icon.
 async function copyToClipboard(text) {
@@ -168,9 +170,6 @@ const MAX_AUTO = 8;
 // the same alert: equal but for what changes while it's edited; the list cuts
 // them, at a place that moves when a number gets longer: compare up to near the cut
 const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return n >= 15 && a.slice(0, n) === b.slice(0, n); };
-const coreOf = (t) => String(t).replace(/[🔴🟢🟡\uFE0F]/gu, '').replace(/\d{1,3}\s*[:]\s*\d{1,3}/g, '')
-    .replace(/⏱\s*(?:Q|P)?\d{0,2}\s*-?/g, '⏱').replace(/(?:\bfor|starts\s+in)\s+(?:\d+\s*[hms]\s*)+/gi, '')
-    .replace(/about\s+to\s+start/gi, '').replace(/\s+/g, ' ').trim().replace(/\s*(?:…|\.\.\.)$/, '');
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.type === 'tgState' && sender.tab) {     // for the popup: is Telegram being read?
     chrome.storage.session.set({ tgState: { reading: !!msg.reading, folder: String(msg.folder || ''), at: Date.now(), tab: sender.tab.id } });
@@ -246,4 +245,46 @@ chrome.runtime.onInstalled.addListener(async () => {
   for (const t of await chrome.tabs.query({ url: 'https://web.telegram.org/*' })) {
     chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['tgwatch.js'] }).catch(() => {});
   }
+});
+
+// ---- the bet of an alert, open at a casa: its card asks here every 2 s while you look
+// at it (a tab in front is never slowed down by the browser; «📡 Alertas» behind it is).
+const SCORE_EVERY = 8000;
+const liveScore = new Map();             // OddsHub's event -> { at, scores, clock, own }
+async function liveBet(m) {
+  const id = m.id, was = liveScore.get(id), now = Date.now();
+  if (liveScore.size > 50) liveScore.delete(liveScore.keys().next().value);
+  let asking = null;
+  // the score comes in the search, not with the odds: on its own, never holding the odds back
+  if (m.on && !(was && was.own) && now - (was ? was.asked : 0) >= SCORE_EVERY) {
+    liveScore.set(id, { ...(was || { at: 0, scores: null, clock: null }), asked: now });
+    asking = ohLookup({ prio: true, score: true, q: m.home }, id, [], []).then((r) => {
+      if (r && r.state && r.state.scores) liveScore.set(id, { at: Date.now(), asked: now, scores: r.state.scores, clock: r.state.clock });
+    }).catch(() => {});
+  }
+  const r = await ohLookup({ prio: true }, id, [bookKey(m.book)], []);
+  if (r.error) return { error: r.error, limited: !!r.limited };
+  const ev = r.event;
+  if (ev.scores && ev.scores.home != null) liveScore.set(id, { at: r.at, asked: now, scores: ev.scores, clock: ev.clock, own: true });
+  // without a score the points left can't be known: the first time it is waited for
+  else if (asking && !(liveScore.get(id) || {}).scores) await Promise.race([asking, new Promise((ok) => setTimeout(ok, 4000))]);
+  const sc = liveScore.get(id);
+  if (sc && sc.scores) { ev.scores = sc.scores; ev.clock = sc.clock || ev.clock; } else if (m.scores) ev.scores = m.scores;
+  const bet = { market: m.market, side: m.side, hdp: m.hdp };
+  const x = (lineMarkets(r).find(([n]) => n === m.market) || [])[1];
+  const casa = x && x.casas.find((c) => bookKey(c.book) === bookKey(m.book));
+  const pin = x && (x.pin || []).filter((l) => l.hdp != null && l.a > 1 && l.b > 1).sort((p, q) => Math.abs(p.a - p.b) - Math.abs(q.a - q.b))[0];
+  return { at: r.at, on: ev.status === 'live', status: ev.status, scores: ev.scores || null, scoreAt: (sc && sc.at) || 0, clock: clockTxt(ev), chances: chancesOf(r, bet),
+    casa: casa ? casa.lines.filter((l) => l.hdp != null && l[m.side] > 1).map((l) => ({ hdp: l.hdp, odds: l[m.side] })) : [],
+    pinAt: (x && Date.parse(x.pinAt)) || 0, pin: pin ? pin.hdp : null };
+}
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || !sender.tab) return;
+  if (msg.type === 'liveBet' && msg.bet && msg.bet.id != null) {
+    liveBet(msg.bet).then(reply, (e) => reply({ error: String((e && e.message) || e), limited: /→ 429/.test(String(e)) }));
+    return true;
+  }
+  // lines read inside a frame of the casa: to the page's card; and which one to mark, back to the frames
+  if (msg.type === 'linesFrame' && sender.frameId) chrome.tabs.sendMessage(sender.tab.id, { type: 'linesTop', rows: msg.rows, ts: msg.ts, frame: sender.frameId }, { frameId: 0 }, () => void chrome.runtime.lastError);
+  if (msg.type === 'linesMark' && !sender.frameId) chrome.tabs.sendMessage(sender.tab.id, { type: 'linesMark', key: msg.key == null ? null : msg.key, scroll: !!msg.scroll, fairs: msg.fairs || null }, () => void chrome.runtime.lastError);
 });

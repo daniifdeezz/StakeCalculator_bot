@@ -359,7 +359,7 @@
       const event = String(stake.getAttribute('aria-label') || '').replace(/^apuesta de entrada para\s*/i, '').trim() ||
         (outer.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
       const susp = /suspend|closed|cerrad|no disponible|unavailable/i.test(String(outer.className) + ' ' + (outer.textContent || '').slice(0, 300));
-      sels.push({ id: stake.id || 'kambi|' + event, odds, eventKey: null, event, active: !stake.disabled && !susp });
+      sels.push({ id: stake.id || 'kambi|' + event, odds, eventKey: null, event, text: (outer.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200), active: !stake.disabled && !susp });
     }
     return sels;
   }
@@ -442,10 +442,10 @@
       // Already there when the page loaded: many casas put the link's bet in
       // the slip at once, before the first look. Of the link's own event (the
       // slip says so) with odds near OddsHub's, or (no event in the slip, as
-      // Betfair) the only bet there at OddsHub's odds: it is this bet. Only
+      // Betfair) the only bet there at OddsHub's odds or at those of a line of the page: it is this bet. Only
       // an older bet on another price stays a leftover.
       const near = (s, tol) => p.price && Math.abs(s.odds - p.price) / p.price <= tol;
-      const same = key ? left.filter((s) => near(s, 0.15)) : (sels.length === 1 ? left.filter((s) => near(s, 0.05)) : []);
+      const same = key ? left.filter((s) => near(s, 0.15)) : (sels.length === 1 ? left.filter((s) => near(s, 0.05) || live.rows.some((r) => Math.abs(r.odds - s.odds) < 1e-9)) : []);
       if (!same.length) return { leftover: left[0].event || 'selección sin nombre' };
       pool = same;
     }
@@ -454,11 +454,12 @@
       : pool[0];
     // Odds far from OddsHub's price mean another bet (without an event to
     // match) or another market of the same event.
-    if (p.price && Math.abs(best.odds - p.price) / p.price > 0.35) {
+    // (but for another line of the market you took from the card's list)
+    if (p.price && Math.abs(best.odds - p.price) / p.price > 0.35 && !live.rows.some((r) => Math.abs(r.odds - best.odds) < 1e-9)) {
       return { mismatch: best.event + ' @ ' + best.odds + ' (' + fromName(p) + ' ' + p.price + ')' };
     }
     if (!best.active) return { suspended: best.event };
-    return { odds: best.odds, event: best.event, text: best.text || best.event };
+    return { odds: best.odds, id: best.id, event: best.event, text: best.text || best.event };
   }
 
   // integer: the stake field takes no decimals. decimal: separator to copy.
@@ -767,9 +768,10 @@
   const evMinOf = (p) => (p && p.rule ? p.rule.minEv : cfg.evMin);
   // where the bet came from, as the card says it: an alert's page, or OddsHub
   const fromName = (p) => (p && p.rule ? 'Alerta' : 'OddsHub');
-  function alertStake(odds, R) {
-    const fair = fairFor(pending);
-    const push = slipLine && slipLine.ts === pending.ts && slipLine.hdp !== (pending.line && pending.line.hdp) ? 0 : (R.push || 0);
+  function alertStake(odds, R, at) {
+    const cl = at || lineNow();
+    const fair = at ? at.fair : fairFor(pending);
+    const push = cl && cl.push != null ? cl.push : cl && cl.hdp !== (pending.line && pending.line.hdp) ? 0 : (R.push || 0);
     const win = (1 - push) / fair, lose = Math.max(0, 1 - push - win);
     const ev = win * odds + push - 1, b = odds - 1;
     const kel = b > 0 && win + lose > 0 ? Math.max(0, (win * b - lose) / (b * (win + lose))) : 0;
@@ -1247,6 +1249,8 @@
       known = pickSelection(pending, sels, base.ids);
       if (known.none && (bookie.noGeneric || document.querySelector(bookie.slipWidget))) known = { empty: true };
     }
+    // the slip emptied, with the live card: back to the best line of the page
+    if (known.empty && pending.live && slipOdds) { slipOdds = null; slipLine = null; lastSent = ''; if (ov) ov.fairKey = null; renderOverlay(); }
     if (!known.odds && slipLine) { slipLine = null; if (ov) ov.fairKey = null; }     // no selection read: no line either
     if (known.odds) {
       odds = known.odds;
@@ -1269,9 +1273,9 @@
       if (window === window.top || document.querySelector('input')) status('buscando', survey(pending.price));
       return;
     }
-    const ln = lineIn(known.text, pending);
+    const ln = lineIn(known.text, pending) || lineByOdds(known);
     const was = slipLine;
-    slipLine = ln ? { ts: pending.ts, ...ln } : null;
+    slipLine = ln ? { ts: pending.ts, ...ln, push: pushAt(ln.hdp), id: known.id } : null;
     if (JSON.stringify(was) !== JSON.stringify(slipLine) && ov) ov.fairKey = null;     // the card's fair and EV again
     status('leida', 'cuota ' + odds + (ln && ln.hdp !== pending.line.hdp ? ' · línea ' + lineTxt(pending.line, ln.hdp) : '') + (known.event ? ' (' + known.event + ')' : ''));
     slipOdds = odds;
@@ -1421,22 +1425,25 @@
       background: #15171c; color: #e8e8e8; border: 1px solid #2c313a; border-radius: 999px;
       padding: 6px 12px; font: 12px system-ui, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
     .pill b { color: #3ec5e0; }
+    .card.on { width: 300px; }
+    .on .bet, .on .match { display: none; }
   `;
 
   function buildOverlay() {
     const host = document.createElement('div');
     const root = host.attachShadow({ mode: 'closed' });
-    root.innerHTML = `<style>${CSS}</style>
+    root.innerHTML = `<style>${CSS}${OHLive.CSS}</style>
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
-      <div class="bd"><div class="bet"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div><div class="rule"></div>
+      <div class="bd"><div class="live"></div><div class="bet"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div><div class="rule"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
       <div class="src"></div><div class="res"></div><div class="cp"></div><div class="own"></div><div class="hint"></div><button class="copy">Copiar importe</button><button class="snap" title="Copia cómo es el boleto de esta casa (sin saldo, usuario ni datos personales) para mandárselo a Claude y que lo lea bien">Copiar boleto (diagnóstico)</button></div></div>
       <div class="pill"></div>`;
     const q = (s) => root.querySelector(s);
     const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'), rule: q('.rule'),
       input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find'), go: q('.go'), cards: q('.cards'),
-      cp: q('.cp'), own: q('.own'), snap: q('.snap') };
+      cp: q('.cp'), own: q('.own'), snap: q('.snap'), live: q('.live') };
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
+    o.live = OHLive.mount(el.live, { pick: pickLine, over: (h) => markLine(h, false) });
     el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
     q('.min').addEventListener('click', (e) => { e.stopPropagation(); setMin(true); });
     makeDraggable(q('.hd'), el.card, null);
@@ -1554,6 +1561,11 @@
     const head = ['Boleto de ' + location.hostname + location.pathname.split('?')[0].slice(0, 80) + ' · ' + new Date().toLocaleString(),
       'Extensión ' + chrome.runtime.getManifest().version + ' · lector: ' + (bookieKey || 'genérico') + ' · estado: ' + JSON.stringify(lastState),
       'OddsHub: ' + [p.bet, p.match, p.price && '@ ' + p.price].filter(Boolean).join(' · '), ''];
+    if (p.live && live) {
+      head.push('Líneas leídas: ' + (live.rows.map((r) => r.hdp + ' @ ' + r.odds).join(' · ') || 'ninguna') + (onMatchPage(p) ? '' : ' (no reconozco la página del partido)'),
+        ...(live.why || []).slice(0, 15).map((w) => '  descartada ' + w.hdp + ' @ ' + w.odds + ': ' + w.why + (w.title ? ' («' + scrub(w.title).slice(0, 60) + '»)' : '')),
+        'Texto junto al mercado:', ...OHLines.sample({ kind: p.line && p.line.kind, hdp: p.live.hdp }).split('\n').filter((t) => t && !PRIVATE.test(t)).map((t) => '  ' + scrub(t).slice(0, 80)).slice(0, 80), '');
+    }
     const roots = slipRoots();
     if (!roots.length) return head.join('\n') + 'No encuentro ningún boleto en la página (¿está abierto?).';
     // the slip (a stake field) first, each box with its own line budget
@@ -1646,6 +1658,13 @@
     const odds = parseNum(o.el.input.value);
     o.copyText = null;
     o.el.res.classList.remove('no');
+    o.el.cp.textContent = '';
+    if (pending.live && live.at && !slipOdds && !o.edited && !lineNow()) {      // no line worth it (or old data): nothing to copy
+      o.el.res.classList.add('no');
+      o.el.res.innerHTML = '<b>No apuestes ahora</b>';
+      o.el.copy.setAttribute('disabled', '');
+      return;
+    }
     if (!(odds > 1)) {
       o.el.res.textContent = 'Escribe la cuota que ves aquí';
       o.el.copy.setAttribute('disabled', '');
@@ -1740,13 +1759,18 @@
       }
       ov.el.input.value = '';
     }
+    ov.el.card.classList.toggle('on', !!p.live);
+    ov.el.live.style.display = p.live ? '' : 'none';
+    if (p.live) drawLive();
+    const cl = lineNow();
     // OddsHub's price and fair: again whenever they change (live from «📡 Alertas»)
     const sl = slipLine && slipLine.ts === p.ts ? slipLine : null;
-    const fk = p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0) + '|' + (sl ? sl.hdp + '/' + sl.fair + '/' + slipOdds : '');
+    const fk = (cl ? cl.hdp + '/' + cl.fair : '') + '|' + (p.live ? 1 : 0) + '|' + p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0) + '|' + (sl ? sl.hdp + '/' + sl.fair + '/' + slipOdds : '');
     if (fresh || ov.fairKey !== fk) {
       ov.fairKey = fk;
       const ev = p.price > 1 ? p.price / p.fair - 1 : null;
       ov.el.ref.innerHTML = '';
+      ov.el.ref.style.display = p.live ? 'none' : '';
       ov.el.ref.append(fromName(p) + ' ');
       const b = document.createElement('b'); b.textContent = p.price ? fmtN(p.price) : '—';
       ov.el.ref.append(b, ' · fair ' + fmtN(p.fair) + (ev != null ? ' · EV ' + (ev >= 0 ? '+' : '') + fmtN(ev * 100, 1) + '%' : ''));
@@ -1779,10 +1803,12 @@
       ov.el.hint.textContent = 'Cuota mínima para apostar: ' + fmtN(minOdds) +
         (evMin > 0 ? ' (EV ' + evMin + ' %)' : '') + '.' + (p.rule ? ' Stake de la alerta (Kelly ' + Math.round(p.rule.kelly * 100) +
         ' % sobre 100 u, tope por EV), no el plan de OddsHub.' : '');
+      if (p.live) ov.el.hint.textContent = 'Mínima para apostar a ' + lineName(p, cl ? cl.hdp : p.live.hdp) + ': ' + fmtN(minOdds).replace('.', ',') + ' (EV ' + evMin + ' %)';
     }
     // Odds field: the slip's odds if read, else OddsHub's price, until the user types.
     if (!ov.edited) {
-      const want = slipOdds || pending.price;
+      const pr = !slipOdds && p.live ? (rowsNow().find((r) => cl && Math.abs(r.hdp - cl.hdp) < 1e-9) || {}).odds : null;
+      const want = slipOdds || pr || pending.price;
       if (want && parseNum(ov.el.input.value) !== want) ov.el.input.value = fmtN(want);
     }
     // Where the odds come from, or why the slip could not be read.
@@ -1791,8 +1817,12 @@
     if (ov.edited) {
       src.textContent = 'Cuota escrita por ti';
     } else if (slipOdds) {
-      src.textContent = bookieKey ? '✓ Cuota leída del boleto' : '✓ Cuota leída de la página (compruébala)';
+      src.textContent = p.live && slipLine ? '✓ En tu boleto: ' + lineName(p, slipLine.hdp) : bookieKey ? '✓ Cuota leída del boleto' : '✓ Cuota leída de la página (compruébala)';
       src.classList.add('ok');
+      if (p.live && !slipLine && fromPage() && placedFor !== p.ts) {
+        src.textContent = 'No sé qué línea has metido: púlsala en la lista';
+        src.className = 'src warn';
+      }
     } else if (!bookieKey) {
       src.textContent = 'Añade la apuesta al boleto o escribe la cuota que ves';
     } else {
@@ -1804,7 +1834,7 @@
         'suspendida': 'Selección suspendida en el boleto',
         'buscando': 'Añade la apuesta al boleto',
       }[st] || (cfg.bookieCopy === false ? 'Lectura del boleto desactivada en el icono' : 'Añade la apuesta al boleto');
-      src.textContent = why + ' · usando la cuota de ' + (p.rule ? 'la alerta' : 'OddsHub');
+      src.textContent = why + (p.live ? '' : ' · usando la cuota de ' + (p.rule ? 'la alerta' : 'OddsHub'));
       if (st === 'previa' || st === 'otro-evento' || st === 'suspendida') src.classList.add('warn');
     }
     // PAF / LeoVegas: back to the bet's page after logging in.
@@ -1863,8 +1893,9 @@
     ov.el.pill.style.display = minimized ? '' : 'none';
     applyPos();
     ov.el.pill.textContent = '';
-    ov.el.pill.append((p.bet || 'Apuesta') + ' · ');
-    const pb = document.createElement('b'); pb.textContent = '@' + (p.price ? fmtN(p.price) : '—');
+    const top = p.live && live.best;
+    ov.el.pill.append((top ? lineName(p, top.hdp) : p.bet || 'Apuesta') + ' · ');
+    const pb = document.createElement('b'); pb.textContent = top ? '@' + fmtN(top.odds) + ' · EV +' + fmtN(top.ev * 100, 1) + ' %' : p.live && live.at ? 'sin valor ahora' : '@' + (p.price ? fmtN(p.price) : '—');
     ov.el.pill.append(pb);
   }
 
@@ -2022,7 +2053,8 @@
   }
   const fairFor = (p) => {
     // the line in the slip (read from your casa), with Pinnacle's fair for it
-    if (p === pending && slipLine && slipLine.ts === p.ts) return slipLine.fair;
+    const cl = p === pending ? lineNow() : null;
+    if (cl) return cl.fair;
     const r = houseRule(p);
     return (r && r.fair) || p.fair;
   };
@@ -2166,6 +2198,7 @@
     splitPlaced = o.splitPlaced || {};
     pos = { ...POS_DEFAULT, ...((o.cardPos || {})[SITE] || {}) };
     pending = o.pendingBet || null;
+    newLive();
     setPlan(o.ohPlan);
     dismissedTs = o.overlayDismissed || 0;
     minimized = !!o.overlayMin;
@@ -2179,7 +2212,8 @@
       const nv = ch.pendingBet.newValue || null;
       const same = !!(nv && pending && nv.ts === pending.ts);    // the same bet, its price / fair updated live
       pending = nv;
-      if (!same) { lastSent = ''; slipOdds = null; }
+      if (!same) { lastSent = ''; slipOdds = null; if (nv && nv.live) slipLine = null; newLive(); }
+      applyLive();
     }
     if (area === 'local' && ch.overlayDismissed) dismissedTs = ch.overlayDismissed.newValue || 0;
     if (area === 'local' && ch.overlayMin) minimized = !!ch.overlayMin.newValue;
@@ -2187,6 +2221,238 @@
     if (area === 'local' && ch.cardPos) pos = { ...POS_DEFAULT, ...((ch.cardPos.newValue || {})[SITE] || {}) };
     if (cfg && !document.hidden) renderOverlay();
   });
+  // ---------- the alert's bet, live ----------
+  // The card asks OddsHub (background.js) for the score and Pinnacle's chances every 2 s
+  // while the page is in front, and reads the lines the page shows as soon as they change
+  // (lines.js). -> the best line of the casa, now.
+  let live = null;
+  function newLive() {
+    live = { ts: pending && pending.ts, at: 0, on: !!(pending && pending.live && pending.live.on), scores: null, scoreAt: 0, clock: '', chances: null, casa: [],
+      rows: [], frames: {}, rowsAt: 0, hadRows: false, why: [], pick: null, best: null, error: '', wait: 0, busy: false, asked: 0, marked: null };
+    frameFairs = null;
+    showMark(null);
+  }
+  const liveOn = () => !!(pending && pending.live && live && live.ts === pending.ts && cfg && cfg.enabled && cfg.overlay !== false && forThisSite(pending) &&
+    dismissedTs !== pending.ts && pendingAge(pending) <= PENDING_MAX_AGE);
+  const same = (a, b) => Math.abs(a - b) < 1e-9;
+  const key4 = (h) => String(Math.round(h * 4) / 4);
+  const pushAt = (h) => { const c = live && live.chances && live.chances[key4(h)]; return c ? c[1] : null; };
+  const comma = (v) => fmtN(v).replace('.', ',');
+  // «Más 181,5», «Lakers -5,5»
+  function lineName(p, hdp) {
+    const L = p.live;
+    if (L.market && /total/i.test(L.market)) return (L.side === 'a' ? 'Más ' : 'Menos ') + comma(hdp);
+    const v = L.side === 'b' ? -hdp : hdp;
+    return (L.side === 'a' ? L.home : L.away) + ' ' + (v > 0 ? '+' : '') + comma(v);
+  }
+  const shortName = (p, hdp) => (/total/i.test(p.live.market) ? lineName(p, hdp) : lineName(p, hdp).replace(/^.* /, ''));
+  // the lines to choose from: the page's; not readable there, OddsHub's of this casa
+  const fromPage = () => live.rows.length > 0;
+  function rowsNow() {
+    if (!live) return [];
+    const src = fromPage() ? live.rows : live.casa;
+    return src.map((r) => {
+      const c = live.chances && live.chances[key4(r.hdp)];
+      return c ? { ...r, win: c[0], push: c[1], exact: c[2], fair: (1 - c[1]) / c[0], ev: c[0] * r.odds + c[1] - 1 } : null;
+    }).filter(Boolean).sort((a, b) => a.hdp - b.hdp);
+  }
+  const STALE = () => (live.on ? 20e3 : 90e3);
+  const isStale = () => !live.at || Date.now() - live.at > STALE();
+  // the line the stake is for: the slip's, the one you chose, or the best
+  function lineNow() {
+    if (!pending) return null;
+    if (slipLine && slipLine.ts === pending.ts) return slipLine;
+    if (!pending.live || !live || slipOdds) return null;
+    const h = live.pick != null ? live.pick : live.best ? live.best.hdp : null;
+    const r = h == null ? null : rowsNow().find((x) => same(x.hdp, h));
+    return r ? { hdp: r.hdp, fair: r.fair, push: r.push } : null;
+  }
+  // the slip says no line: the one on the page at those odds (kept while it's the same selection)
+  function lineByOdds(known) {
+    if (!pending.live || !live.rows.length) return null;
+    const rows = rowsNow(), mk = (r, sure) => ({ hdp: r.hdp, fair: r.fair, guess: sure });
+    if (slipLine && slipLine.guess && slipLine.id === known.id) { const r = rows.find((x) => same(x.hdp, slipLine.hdp) && Math.abs(x.odds - known.odds) / known.odds < 0.06); if (r) return mk(r, true); }
+    const at = rows.filter((r) => same(r.odds, known.odds));
+    const r = at.find((x) => live.pick != null && same(x.hdp, live.pick)) || (at.length === 1 ? at[0] : null) || at.find((x) => same(x.hdp, pending.live.hdp))
+      || rows.find((x) => live.pick != null && same(x.hdp, live.pick) && Math.abs(x.odds - known.odds) / known.odds < 0.06);
+    return r ? mk(r, true) : null;
+  }
+  // what was read, into the bet: its fair, its line's fairs (every part of the card uses them)
+  function applyLive() {
+    if (!pending || !pending.live || !live || live.ts !== pending.ts || !live.chances || !(live.at > (pending.upd || 0))) return;
+    const fairs = {};
+    for (const [k, c] of Object.entries(live.chances)) fairs[k] = Math.round((1 - c[1]) / c[0] * 1000) / 1000;
+    const own = live.casa.find((r) => same(r.hdp, pending.live.hdp)), f = fairs[key4(pending.live.hdp)];
+    pending = { ...pending, upd: live.at, gone: false, fair: f || pending.fair, price: own ? own.odds : pending.price, line: pending.line ? { ...pending.line, fairs } : pending.line };
+    if (slipLine && fairs[key4(slipLine.hdp)]) slipLine = { ...slipLine, fair: fairs[key4(slipLine.hdp)], push: pushAt(slipLine.hdp) };
+  }
+  async function askLive() {
+    if (window !== window.top || document.hidden || !liveOn() || live.busy) return;
+    const now = Date.now(), old = now - pending.ts > 15 * 60e3 || minimized;
+    const every = placedFor === pending.ts ? 10e3 : live.on ? (old ? 4000 : 2000) : 5000;
+    if (now < live.wait || now - live.asked < every) return;
+    const me = live, L = pending.live;
+    me.busy = true; me.asked = now;
+    let r = null;
+    try {
+      r = await Promise.race([chrome.runtime.sendMessage({ type: 'liveBet', bet: { ...L, on: me.on, book: pending.bookName } }), new Promise((ok) => setTimeout(() => ok({ error: 'OddsHub no contesta' }), 25e3))]);
+    } catch (e) { r = { error: 'Recarga esta página: la extensión se ha actualizado' }; }
+    me.busy = false;
+    if (me !== live) return;
+    if (!r || r.error) {
+      me.error = !r ? 'OddsHub no contesta' : r.limited ? 'OddsHub pide esperar un poco' : r.error;
+      me.wait = Date.now() + (r && r.limited ? 8000 : 3000);
+    } else {
+      Object.assign(me, { error: '', wait: 0, at: r.at, on: r.on, scores: r.scores || me.scores, scoreAt: r.scoreAt, clock: r.clock, chances: r.chances, casa: r.casa });
+      applyLive();
+      if (document.querySelector('iframe, frame')) tellFrames({ fairs: pending.line && pending.line.fairs });
+      scanLines();
+    }
+    renderOverlay();
+  }
+
+  // is this the match's own page (and not a list of matches)?
+  const bare = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function onMatchPage(p) {
+    let url = location.href.slice(0, 600);
+    try { url = decodeURI(url); } catch (e) { /* as it is */ }
+    url = bare(url);
+    if (p.eventId && new RegExp('(^|\\D)' + p.eventId + '(\\D|$)').test(url)) return true;
+    const slug = slugOf(p.href);
+    if (slug && slug.length > 10 && /-/.test(slug) && location.pathname.toLowerCase().includes(slug)) return true;
+    const w = (n) => bare(n).split(/[^a-z0-9]+/).filter((x) => x.length >= 4);
+    const H = w(p.live.home), A = w(p.live.away), h = H.filter((x) => !A.includes(x)), a = A.filter((x) => !H.includes(x));
+    if (!h.length || !a.length) return false;
+    const has = (t) => { const s = bare(t); return h.some((x) => s.includes(x.slice(0, 6))) && a.some((x) => s.includes(x.slice(0, 6))); };
+    if (has(url) || has(document.title)) return true;
+    return [...document.querySelectorAll('h1, h2, [class*="scoreboard" i], [class*="event-header" i], [class*="eventheader" i], [class*="match-header" i]')].slice(0, 20)
+      .some((e) => (e.textContent || '').length < 300 && has(e.textContent));
+  }
+  let scanTimer = null, scanCost = 0, scanAt = 0, frameFairs = null;
+  function scanLines() {
+    clearTimeout(scanTimer); scanTimer = null;
+    if (document.hidden || !liveOn()) return;
+    const top = window === window.top, L = pending.live, kind = pending.line && pending.line.kind;
+    if (!kind || (top && !live.chances)) return;
+    if (!top && !/\d[.,]\d/.test((document.body && document.body.textContent) || '')) return;
+    const chances = {};
+    for (const [k, f] of Object.entries((!top && frameFairs) || pending.line.fairs || {})) if (f > 1) chances[k] = [1 / f, 0];
+    const t0 = performance.now();
+    let rows = [], why = [];
+    if (!top || onMatchPage(pending)) ({ rows, why } = OHLines.scan({ kind, side: L.side, hdp: L.hdp, market: L.market, home: L.home, away: L.away, chances: top ? live.chances : chances, casa: live.casa }));
+    scanCost = performance.now() - t0; scanAt = Date.now();
+    live.why = why; live.els = rows;
+    if (!top) {
+      const plainRows = rows.map(({ hdp, odds, other }) => ({ hdp, odds, other }));
+      const k = JSON.stringify(plainRows);
+      if (k !== live.sentRows || (plainRows.length && scanAt - (live.sentAt || 0) > 2500)) { live.sentRows = k; live.sentAt = scanAt; chrome.runtime.sendMessage({ type: 'linesFrame', rows: plainRows, ts: pending.ts }).catch(() => {}); }
+      return;
+    }
+    mergeRows();
+  }
+  // the page's own lines, else those of the frame with most of them
+  function mergeRows() {
+    let rows = (live.els || []).map(({ hdp, odds, other }) => ({ hdp, odds, other }));
+    if (!rows.length && onMatchPage(pending)) for (const [id, f] of Object.entries(live.frames)) {
+      if (Date.now() - f.at > 7000) { delete live.frames[id]; continue; }
+      if (f.rows.length > rows.length) rows = f.rows;
+    }
+    // a page redrawing itself: empty for a moment isn't closed
+    if (rows.length) live.emptyAt = 0;
+    else if (live.rows.length) { live.emptyAt = live.emptyAt || Date.now(); if (Date.now() - live.emptyAt < 1000) { setTimeout(soon, 300); return; } }
+    const k = JSON.stringify(rows);
+    if (rows.length) { live.hadRows = true; live.rowsAt = Date.now(); live.lastRows = rows; }
+    if (k === live.rowsKey) return;
+    live.rowsKey = k; live.rows = rows;
+    renderOverlay();
+  }
+  // the page changed: read again at once (never more than an eighth of the time)
+  const soon = () => { if (!scanTimer) scanTimer = setTimeout(scanLines, Math.max(120, scanAt + scanCost * 8 - Date.now())); };
+  if (document.body) new MutationObserver(() => { if (pending && pending.live && !document.hidden) soon(); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+
+  function drawLive() {
+    const p = pending, rows = rowsNow(), min = evMinOf(p) / 100, stale = isStale();
+    const closed = !fromPage() && live.hadRows;           // it was reading them: the casa has closed the market (or you left it)
+    const usable = !stale && !closed;
+    const best = usable ? rows.filter((r) => r.ev >= min - 1e-9).sort((a, b) => b.ev - a.ev)[0] || null : null;
+    live.best = best;
+    const slip = slipLine && slipLine.ts === p.ts ? slipLine.hdp : null, mine = slip != null ? slip : live.pick;
+    const show = closed && live.lastRows ? live.lastRows.map((r) => ({ ...r, ev: ((live.chances || {})[key4(r.hdp)] || [0, 0])[0] * r.odds + ((live.chances || {})[key4(r.hdp)] || [0, 0])[1] - 1 })) : rows;
+    let say = '', warn = false;
+    if (live.error && stale) { say = live.error; warn = true; }
+    else if (!live.at) say = '';
+    else if (stale) { say = 'Datos viejos: espera a que se actualicen'; warn = true; }
+    else if (closed) { say = 'La casa tiene el mercado cerrado o no está a la vista'; warn = true; }
+    else if (!rows.length) { say = onMatchPage(p) ? 'No veo las líneas en la página: abre ' + (/total/i.test(p.live.market) ? 'el total' : 'el hándicap') : 'Abre el partido para leer sus líneas'; }
+    else if (!fromPage()) { say = (onMatchPage(p) ? 'No puedo leer las líneas de la página' : 'Abre el partido para leer sus líneas') + '. Estas son las de OddsHub'; warn = !!best; }
+    else if (!best) say = 'Ninguna línea llega al ' + evMinOf(p) + ' % de EV ahora';
+    ov.live.draw({ home: p.live.home, away: p.live.away, scores: live.scores || p.live.scores, scoreAt: live.on ? live.scoreAt : 0, clock: live.clock || p.live.clock, on: live.on, at: live.at,
+      say, warn, dim: !!(live.at && !usable),
+      rows: show.map((r) => {
+        const s = usable && r.fair && p.rule ? alertStake(r.odds, p.rule, r) : null;
+        const b = !!best && same(best.hdp, r.hdp), me = mine != null && same(mine, r.hdp);
+        return { hdp: r.hdp, name: shortName(p, r.hdp), odds: r.odds, ev: r.ev, money: s && s.euros != null ? s.copyText + ' €' : '', ok: r.ev >= min - 1e-9, best: b, pick: me,
+          tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : 'Elegida por ti') : '',
+          title: r.fair ? 'Justa ' + comma(r.fair) + (r.exact ? ' (Pinnacle tiene esta línea)' : ' (calculada con las líneas de Pinnacle)') : '' };
+      }) });
+    const h = live.over != null ? live.over : mine != null ? mine : best ? best.hdp : null;
+    if (h !== live.marked) markLine(h, false, true);
+  }
+  // a line clicked in the card: its stake, and the page goes to it (you press it there)
+  function pickLine(hdp) {
+    live.pick = live.pick != null && same(live.pick, hdp) ? null : hdp;
+    if (ov) { ov.edited = false; ov.fairKey = null; }
+    live.over = null;
+    markLine(live.pick != null ? hdp : null, live.pick != null, true);
+    renderOverlay();
+  }
+  function tellFrames(m) { chrome.runtime.sendMessage({ type: 'linesMark', key: live.marked, ...m }).catch(() => {}); }
+  // frames the line on the casa's page: nothing there is pressed or changed
+  let mark = null;
+  function markLine(hdp, scroll, set) {
+    if (!live) return;
+    if (!set && window === window.top) { live.over = hdp; if (hdp == null && ov) { drawLive(); return; } }
+    live.marked = hdp;
+    showMark(hdp, scroll);
+    if (window === window.top && document.querySelector('iframe, frame') && pending && pending.live) tellFrames({ scroll });
+  }
+  function showMark(hdp, scroll) {
+    const row = hdp == null ? null : (live.els || []).find((r) => same(r.hdp, hdp));
+    if (!row) { if (mark) mark.host.style.display = 'none'; return; }
+    if (!mark) {
+      const host = document.createElement('div');
+      host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483646';
+      const root = host.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<style>div{position:fixed;border:2px solid #3ecf8e;border-radius:6px;box-shadow:0 0 0 4px rgba(62,207,142,.3)}div.p{animation:p .6s ease-out 2}@keyframes p{0%{box-shadow:0 0 0 0 rgba(62,207,142,.8)}100%{box-shadow:0 0 0 16px rgba(62,207,142,0)}}@media (prefers-reduced-motion:reduce){div.p{animation:none}}</style><div></div>';
+      mark = { host, box: root.querySelector('div'), on: false };
+    }
+    if (!mark.host.isConnected) document.documentElement.append(mark.host);
+    mark.host.style.display = '';
+    if (scroll) { row.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); mark.box.classList.remove('p'); void mark.box.offsetWidth; mark.box.classList.add('p'); }
+    if (mark.on) return;
+    mark.on = true;
+    const step = () => {
+      const r = live && live.marked != null && liveOn() && (live.els || []).find((x) => same(x.hdp, live.marked));
+      if (!r || !r.el.isConnected) { mark.on = false; mark.host.style.display = 'none'; return; }
+      const b = r.el.getBoundingClientRect();
+      Object.assign(mark.box.style, { left: b.left - 4 + 'px', top: b.top - 4 + 'px', width: b.width + 4 + 'px', height: b.height + 4 + 'px', display: b.width ? '' : 'none' });
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (!msg || !live || !pending || !pending.live) return;
+    if (msg.type === 'linesTop' && window === window.top && msg.ts === pending.ts) { live.frames[msg.frame] = { rows: msg.rows || [], at: Date.now() }; mergeRows(); }
+    if (msg.type === 'linesMark' && window !== window.top) { if (msg.fairs) frameFairs = msg.fairs; live.marked = msg.key; showMark(msg.key, msg.scroll); }
+  });
+  setInterval(() => {
+    askLive();
+    if (!liveOn() || document.hidden) { if (mark) mark.host.style.display = 'none'; return; }
+    if (Date.now() - scanAt > 2000) soon();                 // what changes without changing the page (a tab shown, its address)
+    if (window === window.top && live.marked != null && (!mark || !mark.on)) showMark(live.marked, false);
+  }, 250);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && live) { live.asked = 0; askLive(); soon(); } });
+
   setInterval(tick, 700);
   // Copying needs a focused window: send the figure again when it gets focus.
   window.addEventListener('focus', () => { lastSent = ''; tick(); });

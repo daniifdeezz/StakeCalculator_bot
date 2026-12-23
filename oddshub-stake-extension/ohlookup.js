@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 14) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 14;
+  if (window.__oscLookupV === 15) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 15;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -19,47 +19,63 @@
   // OddsHub tab), so together they stay under what OddsHub allows: one at a time, spaced, at
   // most BUDGET a minute; the same answer shared for a few seconds (several cards or tabs on one
   // match ask once); after a 429, nobody asks until OddsHub's wait is over (each time longer).
-  const GAP = 700, BUDGET = 40, MAX_WAIT = 20e3;
+  // The bet you have open at a casa (`prio`, its card asks every 2 s) goes first, but leaves
+  // OTHERS a minute for the alerts if they are waiting.
+  const GAP = 700, BUDGET = 40, OTHERS = 12, MAX_WAIT = 20e3;
   const TTL = (url) => (/^\/api\/odds\//.test(url) ? 4e3 : /status=live/.test(url) ? 10e3 : 20e3);
-  const net = window.__oscNet = window.__oscNet || { chain: Promise.resolve(), sent: [], pause: 0, backoff: 15e3, cache: new Map(), inflight: new Map() };
+  const net = window.__oscNet15 = window.__oscNet15 || { queue: [], on: false, sent: [], pause: (window.__oscNet || {}).pause || 0, backoff: 15e3, cache: new Map(), inflight: new Map() };
   const limitedErr = (url) => new Error(url.split('?')[0] + ' → 429');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const get = (url) => {
+  async function ask(url) {
+    const r = await fetch(url, { credentials: 'include', cache: 'no-store', headers: window.__oscApiHdrs || undefined });   // always fresh, never the browser's copy
+    if (r.status === 429) {                                         // OddsHub says too many requests
+      const after = parseFloat(r.headers.get('retry-after')) * 1000;
+      net.pause = Date.now() + Math.max(after > 0 ? after : 0, net.backoff);
+      net.backoff = Math.min(net.backoff * 2, 120e3);
+      throw limitedErr(url);
+    }
+    if (!r.ok) throw new Error(url.split('?')[0] + ' → ' + r.status);
+    net.backoff = 15e3;
+    const data = await r.json();
+    net.cache.set(url, { at: Date.now(), data });
+    if (net.cache.size > 200) net.cache.delete(net.cache.keys().next().value);
+    return data;
+  }
+  async function work() {
+    if (net.on) return;
+    net.on = true;
+    try {
+      while (net.queue.length) {
+        const t = Date.now();
+        net.sent = net.sent.filter((x) => t - x.at < 60e3);
+        if (t < net.pause) { for (const q of net.queue.splice(0)) q.no(limitedErr(q.url)); break; }   // OddsHub asked us to wait: nobody asks
+        const others = net.sent.filter((x) => !x.prio), mine = net.sent.filter((x) => x.prio);
+        const rest = net.queue.find((q) => !q.prio), first = net.queue.find((q) => q.prio);
+        const job = first && !(rest && others.length < OTHERS && mine.length >= BUDGET - OTHERS) ? first : rest || first;
+        const wait = Math.max(0, (net.sent.length ? net.sent[net.sent.length - 1].at : 0) + GAP - t, net.sent.length >= BUDGET ? net.sent[0].at + 60e3 - t : 0);
+        if (t - job.at + wait > MAX_WAIT) { net.queue.splice(net.queue.indexOf(job), 1); job.no(limitedErr(job.url)); continue; }   // too long a queue: the page tries later
+        if (wait) { await sleep(Math.min(wait, 500)); continue; }    // (looked at again: the open bet may have come in)
+        net.queue.splice(net.queue.indexOf(job), 1);
+        net.sent.push({ at: Date.now(), prio: job.prio });
+        await ask(job.url).then(job.ok, job.no);
+      }
+    } finally { net.on = false; }
+  }
+  // opt: { prio, maxAge } — how old an answer already here may be (ms)
+  const get = (url, opt = {}) => {
     const now = Date.now();
     const hit = net.cache.get(url);
-    if (hit && now - hit.at < TTL(url)) return Promise.resolve(hit.data);
-    if (net.inflight.has(url)) return net.inflight.get(url);
-    if (now < net.pause) return Promise.reject(limitedErr(url));      // OddsHub asked us to wait: nobody asks
-    const p = (net.chain = net.chain.catch(() => {}).then(async () => {
-      for (;;) {
-        const t = Date.now();
-        net.sent = net.sent.filter((x) => t - x < 60e3);
-        const wait = Math.max(0, (net.sent[net.sent.length - 1] || 0) + GAP - t,
-          net.sent.length >= BUDGET ? net.sent[0] + 60e3 - t : 0, net.pause - t);
-        if (!wait) break;
-        if (wait > MAX_WAIT || t < net.pause) throw limitedErr(url);  // too long a queue: the page tries later
-        await sleep(wait);
-      }
-      net.sent.push(Date.now());
-      const r = await fetch(url, { credentials: 'include', cache: 'no-store', headers: window.__oscApiHdrs || undefined });   // always fresh, never the browser's copy
-      if (r.status === 429) {                                         // OddsHub says too many requests
-        const after = parseFloat(r.headers.get('retry-after')) * 1000;
-        net.pause = Date.now() + Math.max(after > 0 ? after : 0, net.backoff);
-        net.backoff = Math.min(net.backoff * 2, 120e3);
-        throw limitedErr(url);
-      }
-      if (!r.ok) throw new Error(url.split('?')[0] + ' → ' + r.status);
-      net.backoff = 15e3;
-      const data = await r.json();
-      net.cache.set(url, { at: Date.now(), data });
-      if (net.cache.size > 200) net.cache.delete(net.cache.keys().next().value);
-      return data;
-    }));
+    if (hit && now - hit.at < (opt.maxAge || TTL(url))) return Promise.resolve(hit.data);
+    if (now < net.pause) return Promise.reject(limitedErr(url));
+    const was = net.inflight.get(url);
+    if (was) { const q = opt.prio && net.queue.find((x) => x.url === url); if (q) q.prio = true; return was; }
+    const p = new Promise((ok, no) => net.queue.push({ url, ok, no, at: now, prio: !!opt.prio }));
     net.inflight.set(url, p);
     p.finally(() => net.inflight.delete(url)).catch(() => {});
+    work();
     return p;
   };
-  window.__oscNetState = () => ({ pause: net.pause, perMin: net.sent.filter((x) => Date.now() - x < 60e3).length });
+  window.__oscNetState = () => ({ pause: net.pause, perMin: net.sent.filter((x) => Date.now() - x.at < 60e3).length });
   // Names differ between the alert and OddsHub ("Debrecen" / "Debreceni EAC",
   // "Kormend" / "BC Körmend"): letters-pairs likeness, club words left out.
   const GENERIC = new Set(['fc', 'cf', 'bc', 'kk', 'bk', 'sc', 'ac', 'cd', 'ud', 'sd', 'club', 'de', 'the', 'w', 'women', 'u21', 'u23', 'u19', 'basket', 'basketball']);
@@ -131,9 +147,9 @@
     return prefBooks;
   };
   // the score and clock: in the search's answer, not in the odds'
-  const liveState = async (id, q) => {
+  const liveState = async (id, q, opt) => {
     try {
-      const arr = await get('/api/events?query=' + encodeURIComponent(q) + '&status=live');
+      const arr = await get('/api/events?query=' + encodeURIComponent(q) + '&status=live', opt);
       const ev = (Array.isArray(arr) ? arr : []).find((x) => String(x.id) === String(id));
       return ev ? { scores: ev.scores || null, clock: ev.clock || null } : null;
     } catch (e) { return null; }
@@ -204,8 +220,8 @@
   }));
 
   // odds of an event: your bookmakers (by bookKey) and Pinnacle
-  const odds = async (id, want, hit) => {
-    const [d, pref] = await Promise.all([get('/api/odds/' + encodeURIComponent(id)), preferred()]);   // at once
+  const odds = async (id, want, hit, opt) => {
+    const [d, pref] = await Promise.all([get('/api/odds/' + encodeURIComponent(id), opt), preferred()]);   // at once
     const books = {};
     const mine = new Set(pref.list.concat(want || []).map(bookKey).filter((k) => !skip.has(k)));
     const keys = new Set([...mine, 'pinnacle']);
@@ -253,6 +269,10 @@
     skip = new Set((notMine || []).map(bookKey));
     try {
       if (eventId) {                         // a refresh: the odds, and the score when live
+        if (req && req.prio) {               // the bet open at a casa: as fresh as it can be
+          if (req.score) return { state: await liveState(eventId, req.q, { prio: true, maxAge: 5e3 }) };
+          return await odds(eventId, want, null, { prio: true, maxAge: 1200 });
+        }
         const hit = req && req.q ? await liveState(eventId, req.q) : null;
         return await odds(eventId, want, hit);
       }

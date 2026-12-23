@@ -78,6 +78,24 @@ Cada fila lo dice junto al stake: `2u · 12€ · 6€/u`, en naranja si esa
 unidad no es la de ahora. Si tienes pendientes a unidades distintas, la barra
 lo resume en naranja: `4 a 6€/u · 2 a 7€/u`.
 
+## Tarjeta en directo de las alertas (2.1.0)
+Al abrir una apuesta desde «📡 Alertas» o «Buscar en OddsHub», la tarjeta de la casa enseña:
+- **El marcador** y el periodo, y **cuánto hace de la última lectura** de OddsHub (verde, naranja
+  o rojo). Con la pestaña de la casa delante, pide las cuotas cada 2 s y el marcador cada 8 s
+  (cada 4 s pasados 15 min o minimizada; cada 10 s con la apuesta hecha), sin pasar de 40 peticiones por minuto entre todo.
+- **Todas las líneas** de ese mercado que se ven en la página (`lines.js`), con su cuota, su EV y su
+  stake, y marca la de más valor: «Apuesta a esta». Si la casa cambia una línea o una cuota,
+  se vuelve a leer al momento.
+- **Al pulsar una línea**, calcula su stake y te lleva a ella en la página (con un marco verde).
+  No pulsa ni cambia nada en la casa. Si la metes en el boleto, manda la línea del boleto.
+- **Deja de recomendar** si los datos tienen más de 20 s (en directo) o la casa cierra el mercado.
+- Una línea solo cuenta si su título es el de ese mercado (ni mitades, ni equipos, ni córners…),
+  están los dos lados y sus cuotas cuadran entre sí, con Pinnacle y con las demás líneas. Si no puede
+  leer la página, lo dice y usa las líneas de OddsHub para esa casa. «Copiar boleto
+  (diagnóstico)» incluye qué ha leído y qué ha descartado.
+
+Las apuestas abiertas desde OddsHub siguen con la tarjeta de siempre:
+
 ## Tarjeta con la apuesta en la casa
 Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página
 de la casa aparece una tarjeta con la apuesta (selección, mercado y partido),

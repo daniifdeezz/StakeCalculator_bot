@@ -1,0 +1,211 @@
+// The live card of an alert's bet, on made-up casa pages: the lines read, the best one,
+// the page changing, the score, old data, a market closed.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const EXT = path.join(__dirname, '../oddshub-stake-extension');
+const SHOTS = process.env.SHOTS;
+let ctx, id, dir, sw;
+const oh = { scores: { home: 54, away: 51 }, clock: { statusDetail: '3rd Quarter' }, pin: [[180.5, 1.8, 2.0], [181.5, 1.9, 1.9], [182.5, 2.0, 1.8]], fail: 0, asked: [] };
+const PAGE = { html: '', title: 'Lakers - Celtics' };
+before(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_ov_'));
+  fs.cpSync(EXT, path.join(dir, 'ext'), { recursive: true });
+  // the card's shadow root open, to look inside
+  const b = path.join(dir, 'ext/bookie.js');
+  fs.writeFileSync(b, fs.readFileSync(b, 'utf8').replace("host.attachShadow({ mode: 'closed' });\n    root.innerHTML = `<style>${CSS}", "host.attachShadow({ mode: 'open' }); host.id = 'osc-card';\n    root.innerHTML = `<style>${CSS}"));
+  ctx = await chromium.launchPersistentContext(path.join(dir, 'p'), { channel: 'chromium', headless: true, viewport: { width: 1000, height: 760 }, deviceScaleFactor: SHOTS ? 2 : 1,
+    args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server'] });
+  sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  id = new URL(sw.url()).host;
+  await ctx.route(/^https?:\/\//, (r) => {
+    const u = new URL(r.request().url());
+    const json = (d, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(d) });
+    if (u.host === 'oddshub.io') {
+      if (u.pathname.startsWith('/api/')) oh.asked.push({ p: u.pathname, at: Date.now() });
+      if (oh.fail) return json({}, oh.fail);
+      const L = (l) => l.map(([hdp, over, under]) => ({ hdp, over, under }));
+      if (u.pathname.startsWith('/api/odds/')) return json({ id: 77, home: 'Los Angeles Lakers', away: 'Boston Celtics', status: 'live', sport: { slug: 'basketball' },
+        bookmakers: { Pinnacle: [{ name: 'Totals', updatedAt: new Date().toISOString(), odds: L(oh.pin) }], 'Winamax ES': [{ name: 'Totals', odds: L([[177.5, 1.85, 1.85], [178.5, 1.9, 1.8]]) }] } });
+      if (u.pathname === '/api/events') return json([{ id: 77, home: 'Los Angeles Lakers', away: 'Boston Celtics', status: 'live', scores: oh.scores, clock: oh.clock }]);
+      if (u.pathname.startsWith('/api/')) return json({});
+      return r.fulfill({ contentType: 'text/html', body: '<title>OddsHub</title>' });
+    }
+    if (u.host === 'www.winamax.es') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: u.pathname === '/marco' ? PAGE.frame : '<title>' + PAGE.title + '</title><body style="font:14px sans-serif">' + PAGE.html });
+    return r.fulfill({ status: 404, body: '' });
+  });
+  const o = await ctx.newPage(); await o.goto('https://oddshub.io/');
+});
+after(async () => { if (ctx) await ctx.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+
+const row = (n, over, under) => `<div class="l"><button>Más de ${n}<b>${over}</b></button><button>Menos de ${n}<b>${under}</b></button></div>`;
+const MARKET = '<h3>Total de puntos</h3><div id="t">' + row('177,5', '1,85', '1,85') + row('178,5', '1,92', '1,78') + row('179,5', '1,99', '1,72') + '</div>';
+async function open(html, extra = {}) {
+  oh.fail = 0; PAGE.html = html; PAGE.title = 'Lakers - Celtics';
+  Object.assign(PAGE, extra.page);
+  await sw.evaluate(async ([ev]) => {
+    await chrome.storage.local.remove(['cardPos', 'overlayMin', 'overlayDismissed']);
+    const live = { id: 77, home: 'Los Angeles Lakers', away: 'Boston Celtics', sport: 'basketball', on: true, market: ev.market || 'Totals', side: ev.side || 'a', hdp: 177.5, scores: null, clock: 'Q3' };
+    const fairs = {}; for (let h = 162; h < 193; h += 0.5) fairs[h] = 1.7;
+    await chrome.storage.local.set({ pendingBet: { bookie: 'winamax', live, fair: 1.6, price: 1.85, eventId: '555666', href: 'https://www.winamax.es/apuestas-deportivas/match/555666', host: 'www.winamax.es', bookName: 'Winamax ES',
+      match: 'Los Angeles Lakers v Boston Celtics', bet: 'Over 177.5', ts: Date.now(), line: { kind: 'total', side: ev.side || 'a', hdp: 177.5, goals: false, fairs },
+      rule: { kelly: 0.15, tiers: [[8, 2], [15, 3], [30, 5]], minEv: 8, unit: 10, push: 0 } } });
+  }, [extra]);
+  const page = await ctx.newPage(); page.errs = [];
+  page.on('pageerror', (e) => page.errs.push(e.message));
+  await page.goto('https://www.winamax.es' + (extra.path || '/apuestas-deportivas/match/555666'));
+  return page;
+}
+const card = (p) => p.evaluate(() => { const r = document.querySelector('#osc-card')?.shadowRoot; if (!r) return null; const t = (s) => r.querySelector(s)?.textContent;
+  return { score: [t('.pt.h'), t('.pt.a')], clock: t('.ck'), ago: t('.ag'), say: t('.say'), res: t('.res'), dim: !!r.querySelector('.ls.dim'), copy: !r.querySelector('.copy').disabled && !r.querySelector('.copy').hasAttribute('disabled'), src: t('.src'), hint: t('.hint'),
+    rows: [...r.querySelectorAll('.ln')].map((x) => ({ n: x.querySelector('.nm').textContent, o: x.querySelector('.od').textContent, ev: x.querySelector('.ev').textContent, eu: x.querySelector('.eu').textContent, best: x.classList.contains('best'), tag: x.querySelector('.tg').textContent })) }; });
+async function until(p, f, what, ms = 9000) { let c; for (const t = Date.now(); Date.now() - t < ms;) { c = await card(p); if (c && f(c)) return c; await p.waitForTimeout(100); } assert.fail(what + ': ' + JSON.stringify(c)); }
+const best = (c) => (c.rows.find((r) => r.best) || {}).n;
+const shot = async (p, n) => { if (SHOTS) { await p.waitForTimeout(1500); await p.screenshot({ path: SHOTS + '/' + n + '.png' }); } };
+
+test('Lee las líneas de la página, marca la de más valor y sigue los cambios de la casa', async () => {
+  const p = await open(MARKET + '<h3>1ª mitad - Total de puntos</h3>' + row('178,5', '4,00', '1,20') + '<h3>Lakers: total de puntos</h3>' + row('179,5', '3,00', '1,30'));
+  let c = await until(p, (x) => x.rows.length === 3 && best(x), 'tres líneas');
+  assert.deepEqual(c.rows.map((r) => r.n + ' ' + r.o), ['Más 177,5 1,85', 'Más 178,5 1,92', 'Más 179,5 1,99']);
+  assert.deepEqual([c.score, c.clock], [['54', '51'], 'Q3']);
+  assert.match(c.ago, /ahora mismo|hace \d s/);
+  const ev = c.rows.map((r) => parseFloat(r.ev.replace(',', '.')));
+  assert.equal(c.rows.findIndex((r) => r.best), ev.indexOf(Math.max(...ev)));
+  assert.match(c.res, /€/); assert.ok(c.copy);
+  await shot(p, 'lineas');
+  // odds move: again at once, without waiting for OddsHub
+  const first = best(c), other = first === 'Más 177,5' ? 1 : 0;
+  await p.evaluate((i) => { document.querySelectorAll('#t .l')[i].querySelector('b').textContent = i ? '1,98' : '1,97'; }, other);
+  c = await until(p, (x) => best(x) && best(x) !== first, 'cambia la mejor', 1200);
+  assert.equal(best(c), other ? 'Más 178,5' : 'Más 177,5');
+  // a new line
+  await p.evaluate(() => { const d = document.createElement('div'); d.className = 'l'; d.innerHTML = '<button>Más de 176,5<b>1,80</b></button><button>Menos de 176,5<b>1,90</b></button>'; document.querySelector('#t').prepend(d); });
+  await until(p, (x) => x.rows.length === 4, 'línea nueva', 1500);
+  // the score moves
+  oh.scores = { home: 57, away: 51 };
+  await until(p, (x) => x.score[0] === '57', 'marcador', 14000);
+  // the market closes: nothing recommended
+  await p.evaluate(() => { document.querySelector('#t').innerHTML = '<p>Suspendido</p>'; });
+  c = await until(p, (x) => /cerrado/.test(x.say), 'cerrado');
+  assert.ok(c.dim && !best(c) && !c.copy);
+  assert.deepEqual(p.errs, []);
+  await p.close();
+  oh.scores = { home: 54, away: 51 };
+});
+
+test('Elegir una línea: su stake, y no toca nada en la casa', async () => {
+  const p = await open(MARKET);
+  await p.evaluate(() => { window.hits = 0; document.querySelector('#t').addEventListener('click', () => window.hits++); });
+  await until(p, (x) => x.rows.length === 3 && best(x), 'líneas');
+  await p.locator('#osc-card .ln', { hasText: '177,5' }).click();
+  const c = await until(p, (x) => /177,5/.test(x.hint), 'elegida');
+  assert.match(c.rows[0].tag, /Elegida por ti|Apuesta a esta/);
+  assert.equal(await p.evaluate(() => window.hits), 0);
+  await p.close();
+});
+
+test('Datos viejos: lo dice y deja de recomendar', async () => {
+  const p = await open(MARKET);
+  await until(p, (x) => best(x), 'líneas');
+  oh.fail = 500;
+  await until(p, (x) => /hace ([6-9]|1\d) s/.test(x.ago), 'cuenta los segundos', 12000);
+  const c = await until(p, (x) => x.dim, 'viejos', 20000);
+  assert.ok(!best(c) && !c.copy);
+  oh.fail = 0;
+  await until(p, (x) => best(x), 'vuelve', 12000);
+  await p.close();
+});
+
+test('Una lista de partidos no se toma por el partido', async () => {
+  const p = await open('<div>Los Angeles Lakers</div><div>Boston Celtics</div>' + MARKET, { path: '/apuestas-deportivas', page: { title: 'Winamax' } });
+  const c = await until(p, (x) => x.rows.length === 2, 'las de OddsHub');
+  assert.match(c.say, /Abre el partido/);
+  assert.match(c.rows.find((r) => r.best).tag, /OddsHub/);
+  await p.close();
+});
+
+test('Tabla, título con la línea, marco, y la línea del boleto por su cuota', async () => {
+  let p = await open('<h3>Más/Menos puntos</h3><div><span>Más</span><span>Menos</span></div><div><i>177.5</i><b>1.85</b><b>1.85</b></div><div><i>178.5</i><b>1.92</b><b>1.78</b></div>');
+  await until(p, (x) => x.rows.length === 2 && !x.say.includes('OddsHub'), 'tabla'); await p.close();
+  p = await open('<div>MÁS/MENOS DE 177.5 PUNTOS</div><div>MÁS</div><div>1.85</div><div>MENOS</div><div>1.85</div><div>MÁS/MENOS DE 178.5 PUNTOS POR TARJETAS</div><div>MÁS</div><div>1.99</div><div>MENOS</div><div>1.78</div><div>MÁS/MENOS DE 179.5 PUNTOS</div><div>MÁS</div><div>1.99</div><div>MENOS</div><div>1.72</div>');
+  let c = await until(p, (x) => x.rows.length && !x.say.includes('OddsHub'), 'título');
+  assert.deepEqual(c.rows.map((r) => r.n), ['Más 177,5', 'Más 179,5']); await p.close();
+  p = await open('<iframe src="/marco" width=600 height=400></iframe>', { page: { frame: '<meta charset=utf-8><body>' + MARKET } });
+  await until(p, (x) => x.rows.length === 3, 'marco', 12000); await p.close();
+  // the slip has no line in it: the page's at those odds
+  p = await open(MARKET);
+  await until(p, (x) => best(x), 'líneas');
+  await p.evaluate(() => { const d = document.createElement('div'); d.innerHTML = '<div class="c"><p>Total</p><div><div><input data-testid="basket-stake-input" placeholder="Importe"></div><div><div><div>1,99</div></div></div></div></div>'; document.body.append(d); });
+  c = await until(p, (x) => /En tu boleto/.test(x.src), 'boleto');
+  assert.match(c.src, /179,5/); assert.match(c.hint, /179,5/);
+  await shot(p, 'boleto');
+  await p.close();
+});
+
+test('Hándicap: el lado y el signo', async () => {
+  // lines.js on its own, in a page
+  const p = await ctx.newPage(); await p.goto('https://www.winamax.es/x');
+  await p.addScriptTag({ content: fs.readFileSync(path.join(EXT, 'lines.js'), 'utf8') });
+  const scan = (html, w) => p.evaluate(([h, w]) => { document.body.innerHTML = h; const r = OHLines.scan(w); return { rows: r.rows.map((x) => [x.hdp, x.odds]), why: r.why }; }, [html, w]);
+  const ch = {}; for (let h = -12; h <= 12; h += 0.5) ch[h] = [1 / (1 + Math.exp(-(h + 5.5) / 6)), 0];
+  const chB = Object.fromEntries(Object.entries(ch).map(([k, v]) => [k, [1 - v[0], 0]]));
+  const w = { kind: 'spread', side: 'a', hdp: -5.5, market: 'Spread', home: 'Los Angeles Lakers', away: 'Boston Celtics', chances: ch };
+  const H = '<h3>Hándicap</h3><p>Lakers -5,5</p><b>1,90</b><p>Celtics +5,5</p><b>1,90</b><p>Lakers -6,5</p><b>2,00</b><p>Celtics +6,5</p><b>1,80</b><h3>1ª parte - Hándicap</h3><p>Lakers -4,5</p><b>1,70</b><p>Celtics +4,5</p><b>2,00</b>';
+  assert.deepEqual((await scan(H, w)).rows, [[-6.5, 2], [-5.5, 1.9]]);
+  assert.deepEqual((await scan(H, { ...w, side: 'b', chances: chB })).rows, [[-6.5, 1.8], [-5.5, 1.9]]);
+  // a table with the teams on top: only if OddsHub's odds of the casa agree
+  const T = '<h3>Hándicap</h3><p>Lakers</p><p>Celtics</p><i>-5,5</i><b>1,90</b><i>+5,5</i><b>1,90</b><i>-6,5</i><b>2,00</b><i>+6,5</i><b>1,80</b>';
+  assert.deepEqual((await scan(T, w)).rows, []);
+  assert.deepEqual((await scan(T, { ...w, casa: [{ hdp: -5.5, odds: 1.9 }] })).rows, [[-6.5, 2], [-5.5, 1.9]]);
+  // football totals, as several casas write them
+  const g = { kind: 'total', side: 'a', hdp: 2.5, market: 'Totals', home: 'Real Betis', away: 'Getafe', chances: { 1.5: [0.76, 0], 2.5: [0.52, 0], 3.5: [0.3, 0] } };
+  const T3 = [[1.5, 1.3], [2.5, 1.9], [3.5, 3.2]];
+  assert.deepEqual((await scan('<h3>Total de goles</h3><p>Más de 1,5 Goles</p><b>1,30</b><p>Menos de 1,5 Goles</p><b>3,40</b><p>Más de 2,5 Goles</p><b>1,90</b><p>Menos de 2,5 Goles</p><b>1,90</b><p>Más de 3,5 Goles</p><b>3,20</b><p>Menos de 3,5 Goles</p><b>1,33</b><h3>Total de córners</h3><p>Más de 3,5</p><b>3,00</b><p>Menos de 3,5</p><b>1,36</b>', g)).rows, T3);
+  assert.deepEqual((await scan('<h3>Goles</h3><p>+ 1.5</p><b>1.30</b><p>- 1.5</p><b>3.40</b><p>+ 2.5</p><b>1.90</b><p>- 2.5</p><b>1.90</b><p>+ 3.5</p><b>3.20</b><p>- 3.5</p><b>1.33</b>', g)).rows, T3);
+  // «ambos marcan y más de 2,5», a player's: not this market
+  assert.deepEqual((await scan('<h3>Ambos marcan y total de goles</h3><p>Más de 2,5</p><b>2,20</b><p>Menos de 2,5</p><b>1,70</b><h3>Hándicap</h3><p>+2,5</p><b>1,90</b><p>-2,5</p><b>1,90</b>', g)).rows, []);
+  // a big page is read quickly
+  const big = await p.evaluate(([w]) => { document.body.innerHTML = Array.from({ length: 400 }, (_, i) => '<div><h4>Mercado ' + i + '</h4>' + Array.from({ length: 12 }, (_, j) => '<p>Jugador ' + j + ' Más de ' + (j + 0.5) + '</p><b>1,90</b><p>Menos de ' + (j + 0.5) + '</p><b>1,90</b>').join('') + '</div>').join(''); const t = performance.now(); OHLines.scan(w); return performance.now() - t; }, [g]);
+  assert.ok(big < 400, big + ' ms');
+  assert.deepEqual((await scan('<h3>Corners</h3><p>Lakers -5,5</p><b>1,90</b><p>Celtics +5,5</p><b>1,90</b>', w)).rows, []);
+  await p.close();
+});
+
+test('OddsHub: cuántas veces pregunta, y se calla si dice que espere', async () => {
+  const p = await open(MARKET);
+  await until(p, (x) => best(x), 'líneas');
+  oh.asked = [];
+  await p.waitForTimeout(12000);
+  const n = (re) => oh.asked.filter((x) => re.test(x.p)).length;
+  assert.ok(n(/odds/) >= 5 && n(/odds/) <= 7, n(/odds/) + ' lecturas en 12 s');
+  assert.ok(n(/events/) >= 1 && n(/events/) <= 2, n(/events/) + ' marcadores en 12 s');
+  oh.fail = 429;
+  await p.waitForTimeout(3000);
+  oh.asked = [];
+  await p.waitForTimeout(8000);
+  assert.equal(oh.asked.length, 0);
+  // the diagnostic says what it read
+  await p.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.snap').click());
+  await p.waitForFunction(() => /Copiado/.test(document.querySelector('#osc-card').shadowRoot.querySelector('.snap').textContent));
+  oh.fail = 0;
+  assert.deepEqual(p.errs, []);
+  await p.close();
+});
+
+test('«Apostar» en las alertas abre la tarjeta en directo', async () => {
+  const p = await ctx.newPage(); await p.goto(`chrome-extension://${id}/alertas.html`);
+  const b = await p.evaluate(async () => {
+    const ans = { event: { id: 9, home: 'Lakers', away: 'Celtics', sport: 'basketball', status: 'live', scores: { home: 1, away: 2 }, clock: { statusDetail: 'End of 2nd Quarter' } },
+      books: { Pinnacle: [{ name: 'Totals', lines: [{ hdp: 181.5, a: 1.9, b: 1.9 }] }], 'Winamax ES': [{ name: 'Totals', lines: [{ hdp: 178.5, a: 1.95, b: 1.8 }] }] } };
+    const r = rowsFor(ans).find((x) => x.side === 'a');
+    openBet(r, ans, 'https://www.winamax.es/apuestas-deportivas/match/123456', true, 10);
+    await new Promise((ok) => setTimeout(ok, 200));
+    return (await chrome.storage.local.get('pendingBet')).pendingBet;
+  });
+  assert.deepEqual(b.live, { id: 9, home: 'Lakers', away: 'Celtics', sport: 'basketball', on: true, market: 'Totals', side: 'a', hdp: 178.5, scores: { home: 1, away: 2 }, clock: 'Fin Q2' });
+  await p.close();
+});
