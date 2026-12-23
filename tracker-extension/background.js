@@ -158,9 +158,15 @@ async function rememberHistory(tab, msg) {
 }
 // the reading page, once (pressed in the web)
 // or `tab`: only the casa in that tab, where it is (the popup's «Leer y guardar»)
-async function openLeer(tab, odd = '') {
+// The page that reads, if it is open. (Not by its tab's address: some versions of Chrome,
+// the 153 among them, don't tell an extension that of its own pages.)
+async function leerTab() {
   const url = chrome.runtime.getURL('leer.html');
-  const [open] = await chrome.tabs.query({ url: url + '*' });
+  const c = (await chrome.runtime.getContexts({ contextTypes: ['TAB'] })).find((x) => (x.documentUrl || '').split(/[?#]/)[0] === url);
+  return c ? { id: c.tabId, windowId: c.windowId } : null;
+}
+async function openLeer(tab, odd = '') {
+  const open = await leerTab();
   if (tab) {                                           // that tab stays in front: its panel tells how it goes
     if (open) chrome.runtime.sendMessage({ type: 'leerGo', tab, odd }).catch(() => {});
     else await chrome.tabs.create({ url: 'leer.html?tab=' + tab + (odd ? '&odd=' + odd : ''), active: false });
@@ -175,7 +181,7 @@ async function openLeer(tab, odd = '') {
 }
 // How it goes, casa by casa: the page that is reading (another one would know nothing of it)
 async function showLeer() {
-  const [open] = await chrome.tabs.query({ url: chrome.runtime.getURL('leer.html') + '*' });
+  const open = await leerTab();
   if (!open) { await chrome.tabs.create({ url: 'leer.html', active: true }); return; }
   await chrome.tabs.update(open.id, { active: true });
   await chrome.windows.update(open.windowId, { focused: true });

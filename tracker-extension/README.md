@@ -37,6 +37,11 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.5.1
+
+- «Ver estado» y el menú van a la página que está leyendo también en Chrome 153: esa versión no dice la dirección de las páginas de la
+  propia extensión, y se abría otra.
+
 ### 1.5.0
 
 - **Sportium** (y Versus, que es la misma web): «Copiar» fallaba porque buscaba un desplegable y las recién saldadas ya lo enseñan todo.

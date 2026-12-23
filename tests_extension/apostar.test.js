@@ -85,7 +85,9 @@ test('Alertas: «Apostar» abre la casa y la página de las cuotas en una ventan
     for (let i = 0; i < 40 && !cards[0].r; i++) await new Promise((r) => setTimeout(r, 100));
   });
   const wins = () => page.evaluate(async () => { const me = (await chrome.windows.getCurrent()).id;
-    return (await chrome.windows.getAll({ populate: true })).map((w) => ({ me: w.id === me, tabs: w.tabs.map((t) => [/buscar\.html/.test(t.pendingUrl || t.url) ? 'cuotas' : /winamax/.test(t.pendingUrl || t.url) ? 'casa' : 'otra', t.active]).filter((t) => t[0] !== 'otra') })); });
+    // (by its context: Chrome 153 doesn't give the address of an extension's own tabs)
+    const own = new Set((await chrome.runtime.getContexts({ contextTypes: ['TAB'] })).filter((c) => /buscar\.html/.test(c.documentUrl)).map((c) => c.tabId));
+    return (await chrome.windows.getAll({ populate: true })).map((w) => ({ me: w.id === me, tabs: w.tabs.map((t) => [own.has(t.id) ? 'cuotas' : /winamax/.test(t.pendingUrl || t.url) ? 'casa' : 'otra', t.active]).filter((t) => t[0] !== 'otra') })); });
   const other = (l) => l.filter((w) => !w.me).map((w) => w.tabs), mine = (l) => l.find((w) => w.me).tabs;
   await page.click('a.go');
   await page.waitForTimeout(1200);

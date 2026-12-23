@@ -321,7 +321,9 @@ test('Ver estado: del cuadro de la casa a la página que está leyendo, sin abri
   await casa.waitForFunction(() => window.clicks >= 1, null, { timeout: 40e3 });
   const b = await casa.evaluate(() => { const r = document.querySelector('[data-bt-panel]').getBoundingClientRect(); return { x: r.x + r.width * 0.75, y: r.bottom - 28 }; });
   await casa.mouse.click(b.x, b.y);                    // the right one of the two
-  const front = () => menu.evaluate(async () => (await chrome.tabs.query({})).filter((t) => /leer\.html/.test(t.url || '')).map((t) => t.active));
+  // (by its context: Chrome 153 doesn't give the address of an extension's own tabs)
+  const front = () => menu.evaluate(async () => Promise.all((await chrome.runtime.getContexts({ contextTypes: ['TAB'] })).filter((c) => /leer\.html/.test(c.documentUrl))
+    .map(async (c) => (await chrome.tabs.get(c.tabId)).active)));
   for (let i = 0; i < 20 && !(await front())[0]; i++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(await front(), [true]);
   assert.match(await leer.evaluate(() => document.getElementById('sum').textContent), /Leyendo/);

@@ -1036,6 +1036,10 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.1
+
+- «📡 Alertas», desde el menú, va a la que ya está abierta también en Chrome 153 (abría otra).
+
 ### 2.5.0 — «Buscar en OddsHub» como «📡 Alertas», y Winamax con todas las líneas
 
 - «Buscar en OddsHub» usa la misma ficha que «📡 Alertas» (`feed.css`, compartido): una fila por casa con valor, con su mejor línea, el EV,
