@@ -872,13 +872,18 @@
     }
     const price = priceOf(el);
     // ".../12345678/" or 888's ".../avila-contra-real-madrid-e-8762105/"
-    const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/) || (el.getAttribute('href') || '').match(/-e-(\d{5,})\/?(?:[?#]|$)/);
+    // or Betfair Sportsbook's ".../e-35012345", "...?eventId=35012345"
+    const href = el.getAttribute('href') || '';
+    const ev = href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || href.match(/-e-(\d{5,})\/?(?:[?#]|$)/)
+      || (bookie === 'betfair' ? href.match(/\/e-(\d{5,})(?!\d)/) || href.match(/[?&#]event_?id=(\d{5,})/i) || href.match(/(\d{7,})(?!.*\d{7})/) : null);
+    // Betfair's opens the match (Sportsbook's link) unless it is just its home page
+    const bfHome = bookie === 'betfair' && !ev && el.pathname.split('/').filter(Boolean).length < 3;
     const info = betInfo(el);
     // Betfair ES (links to its home page) and Luckia (its betting page has no
     // per-event links): copy a bit of a team's name to paste into the search.
-    // Not when the link opens the event ("Betfair Sportsbook": its number).
+    // Not when the link opens the event ("Betfair Sportsbook").
     // 888Sport ES too: OddsHub links its home page only.
-    const searchTerms = ((bookie === 'betfair' && !ev) || bookie === 'luckia' || (/(^|\.)888sport\.es$/i.test(el.host) && !ev)) && info.match ? searchTermsFor(info.match) : null;
+    const searchTerms = (bfHome || bookie === 'luckia' || (/(^|\.)888sport\.es$/i.test(el.host) && !ev)) && info.match ? searchTermsFor(info.match) : null;
     if (searchTerms && searchTerms.length) {
       try { chrome.runtime.sendMessage({ type: 'copyText', text: searchTerms[0] }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
     }

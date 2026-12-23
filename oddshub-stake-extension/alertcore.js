@@ -318,7 +318,8 @@ function openBet(r, ans, href, deep, unit) {
   const bookie = (BOOKIE.find(([re]) => re.test(host)) || [])[1] || null;
   const ev = ans.event;
   const fair = r.win > 0 ? (1 - (r.push || 0)) / r.win : null;
-  const evId = (href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || href.match(/-e-(\d{5,})/) || href.match(/#event\/(\d{5,})/) || [])[1] || null;
+  const evId = (href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || href.match(/-e-(\d{5,})/) || href.match(/#event\/(\d{5,})/)
+    || (bookie === 'betfair' ? href.match(/\/e-(\d{5,})(?!\d)/) || href.match(/[?&#]event_?id=(\d{5,})/i) || href.match(/(\d{7,})(?!.*\d{7})/) : null) || [])[1] || null;
   const terms = deep ? null : [termOf(ev.home), termOf(ev.away)].filter(Boolean);
   if (terms && terms.length) navigator.clipboard.writeText(terms[0]).catch(() => {});
   const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;

@@ -1906,21 +1906,39 @@
   // most twice per bet, never twice within 5 s, so it can never loop. Never
   // while a password box is on screen (logging in) or the address is about
   // logging in, signing up or paying; not if the card was closed; not when
-  // the link does not point at an event (Betfair, Luckia: their home page).
+  // the link does not point at an event (Betfair ES, Luckia: their home page).
   // PAF / LeoVegas / Speedybet (Kambi) go back from any page they land on,
   // as before. The card also has a "Volver a la apuesta" button.
   const RETURN_SITES = new Set(['paf.es', 'leovegas.es', 'speedybet.es']);
   const RETURN_WINDOW = 10 * 60 * 1000;
   // Never here: their OddsHub links do not open the event anyway.
   const NO_RETURN = new Set(['luckia.es']);
+  // OddsHub's «Betfair Sportsbook» link is betfair.com's, which opens the match on
+  // betfair.es: the same casa. The address it ended up at is kept (`betSeen`) and is
+  // the one to go back to; OddsHub's link, while it isn't known.
+  const ABROAD = { 'betfair.es': 'betfair.com' };
+  let betSeen = null;                                   // { ts: the bet's, url }
+  if (ABROAD[SITE]) {
+    try {
+      chrome.storage.local.get('betSeen', (o) => { betSeen = betSeen || (o && o.betSeen) || null; });
+      chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.betSeen) betSeen = ch.betSeen.newValue || null; });
+    } catch (e) { /* orphaned */ }
+  }
+  const seenUrl = (p) => (p && betSeen && betSeen.ts === p.ts ? betSeen.url : null);
+  function keepBetPage() {
+    const p = pending;
+    if (!ABROAD[SITE] || !p || !cfg || Date.now() - p.ts > PENDING_MAX_AGE || seenUrl(p) === location.href || !betUrlFor(p)) return;
+    if (AUTH_URL.test(location.pathname) || onHomePage() || !onMatchPage(p)) return;
+    betSeen = { ts: p.ts, url: location.href };
+    try { chrome.storage.local.set({ betSeen }); } catch (e) { /* orphaned */ }
+  }
   function betUrlFor(p) {
     if (!p || !p.href || NO_RETURN.has(SITE)) return null;
+    if (seenUrl(p)) return seenUrl(p);
     try {
       const u = new URL(p.href, location.origin);
-      if (baseDomain(u.hostname) !== SITE) return null;
-      // Betfair: "Betfair ES" in OddsHub links to the home page; "Betfair
-      // Sportsbook" to the event, with its number in the address.
-      if (SITE === 'betfair.es' && !(p.eventId || /\d{5,}/.test(u.pathname + u.search + u.hash))) return null;
+      const from = baseDomain(u.hostname);
+      if (from !== SITE && from !== ABROAD[SITE]) return null;
       // Must point at an event: an id, or a path / hash route past the home page.
       const segs = u.pathname.split('/').filter(Boolean);
       const specific = p.eventId || /\d{4,}/.test(u.pathname + u.hash) || segs.length >= 3 || /#\/?(event|match|evento|partido)/i.test(u.hash);
@@ -1966,6 +1984,8 @@
         go(readTs, read);
         return;
       }
+      // the link itself may end at the home page: only back to a match it did open
+      if (ABROAD[SITE] && !seenUrl(p)) return;
       if (!url || now - p.ts > RETURN_WINDOW || onBetPage(p) || o.overlayDismissed === p.ts) return;
       if (AUTH_URL.test(location.pathname + location.search + location.hash) || loggingIn()) return;
       if (!(onLoad && RETURN_SITES.has(SITE)) && !onHomePage()) return;
@@ -1979,6 +1999,7 @@
   if (window === window.top) {
     setTimeout(() => { lastHref = location.href; tryReturn(true); }, 1500);
     setInterval(() => {
+      try { keepBetPage(); } catch (e) { /* next time */ }
       const pw = loggingIn();
       const loggedIn = hadPassword && !pw;
       hadPassword = pw;
@@ -2321,7 +2342,8 @@
     const slug = slugOf(p.href);
     if (slug && slug.length > 10 && /-/.test(slug) && location.pathname.toLowerCase().includes(slug)) return true;
     const w = (n) => bare(n).split(/[^a-z0-9]+/).filter((x) => x.length >= 4);
-    const H = w(p.live.home), A = w(p.live.away), h = H.filter((x) => !A.includes(x)), a = A.filter((x) => !H.includes(x));
+    const [home, away] = p.live ? [p.live.home, p.live.away] : String(p.match || '').split(/\s+(?:v|vs\.?|-)\s+/i);
+    const H = w(home), A = w(away), h = H.filter((x) => !A.includes(x)), a = A.filter((x) => !H.includes(x));
     if (!h.length || !a.length) return false;
     const has = (t) => { const s = bare(t); return h.some((x) => s.includes(x.slice(0, 6))) && a.some((x) => s.includes(x.slice(0, 6))); };
     if (has(url) || has(document.title)) return true;

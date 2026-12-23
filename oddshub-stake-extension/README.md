@@ -298,9 +298,11 @@ No lo hace:
 - mientras haya una casilla de contraseña a la vista ni en páginas de acceso,
   registro, depósito o retirada;
 - en páginas que no son la portada (Mis apuestas, una liga…);
-- nunca en Luckia ni con "Betfair ES" (sus enlaces de OddsHub no abren el
-  partido), ni tampoco sale allí el botón; con "Betfair Sportsbook", que abre
-  el partido, sí (y no copia nombres para el buscador);
+- nunca en Luckia (sus enlaces de OddsHub no abren el partido), ni tampoco sale
+  allí el botón. En Betfair, solo si OddsHub no trae la fila de "Betfair
+  Sportsbook": con ella, su enlace (betfair.com) abre el partido en betfair.es,
+  y se vuelve a esa misma página. Si el enlace acaba en la portada, sale el
+  botón pero no te lleva solo;
 - si el enlace de OddsHub no lleva a un partido;
 - si cerraste la tarjeta, o si después pulsaste **Leer** en Casas y saldos.
 En PAF, LeoVegas y Speedybet (Kambi) te devuelve desde cualquier página a la
@@ -455,7 +457,7 @@ arriba del todo). No pulsa ni cambia nada de la página, solo desplaza; el botó
    En Betfair y Luckia, al pulsar el enlace se copia un trozo del nombre del equipo local
    (su primera palabra característica, 5 letras: "Odense", "Perei") para pegarlo
    en el buscador; la tarjeta muestra los dos equipos para copiarlos.
-   En Betfair el enlace de OddsHub solo lleva a la portada (sin partido), así
+   En Betfair ES (sin la fila de Sportsbook) el enlace de OddsHub solo lleva a la portada (sin partido), así
    que se toma la selección que añades, la de cuota más parecida a la de
    OddsHub si hay varias, y nada si la cuota se aleja más de un 35 %.
    Lo que ya hubiera en el boleto al abrir el enlace se ignora: solo cuenta lo
@@ -1029,6 +1031,12 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.1.1 — Betfair: «Volver a la apuesta»
+
+La fila de Betfair usa el enlace de «Betfair Sportsbook», que es de betfair.com, y en betfair.es no se
+reconocía como suyo: no salía el botón ni te devolvía al partido al iniciar sesión, y copiaba el equipo para
+buscarlo como si no hubiera enlace.
 
 ### 2.0.0 — Apostar y Tracker
 
