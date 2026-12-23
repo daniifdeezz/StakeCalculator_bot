@@ -1032,6 +1032,17 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.1.7 — Alertas: ya apostada, agrupadas, y «Apostar» en ventana nueva
+
+- **✓ Ya apostada:** en cada alerta. Pasa a «Ya apostadas», deja de sonar y se puede quitar la marca. Es solo una marca
+  de esta página: al recargarla se pierde, y no guarda nada en el tracker.
+- **Agrupadas:** la misma apuesta (partido, hándicap o total, y lado) de dos canales distintos es una sola tarjeta que
+  dice de cuáles viene, aunque la línea varíe un poco. Dos del mismo canal siguen aparte.
+
+En «📡 Alertas», «Apostar» abre una ventana nueva con la casa delante y, en la pestaña de al lado, la página con todas
+las cuotas del partido. «📡 Alertas» se queda en su ventana. Otra apuesta de la misma alerta va a esa misma ventana. El
+botón «🗗 En ventana nueva» lo cambia a pestañas, como antes.
+
 ### 2.1.6 — Paf y Speedybet: mueve el slider
 
 Al pulsar en la tarjeta una línea que no está a la vista, la extensión lleva el slider hasta ella y la señala. Solo

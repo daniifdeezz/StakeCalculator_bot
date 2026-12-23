@@ -41,15 +41,16 @@ const sameAlert = (a, b) => { const n = Math.min(a.length, b.length) - 6; return
 const ICON = { basketball: '🏀', football: '⚽', tennis: '🎾', 'ice-hockey': '🏒', 'american-football': '🏈', handball: '🤾', volleyball: '🏐' };
 
 // ---- a new alert
-function add(text, at, manual) {
+function add(text, at, manual, channel) {
   text = String(text || '').trim();
   if (!text) return;
   const core = coreOf(text);
-  const old = cards.find((c) => sameAlert(coreOf(c.text), core));
+  const old = cards.find((c) => c.from.some((s) => sameAlert(coreOf(s.text), core)));
   if (old) return;
   const parsed = parseAlert(text);
   const c = { id: Math.random().toString(36).slice(2), text, at: at || Date.now(), got: Date.now(), parsed, side: alertSide(text),
     gone: !!parsed.gone, state: 'buscando', next: 0, r: null, pick: null, bot: '', botAt: 0, botSig: '', done: false, isNew: true,
+    from: [{ text, channel: channel || '', gone: !!parsed.gone }],      // the alerts in this card: one per channel
     manual: !!manual };       // sent to the alerts bot by you: answered even without value
   cards.unshift(c);
   while (cards.length > MAX_CARDS) {
@@ -60,10 +61,38 @@ function add(text, at, manual) {
   pump();
 }
 
+// ---- the same bet from another channel (match, handicap or total, and side; the number may
+// differ a little): one card. Two from the same channel stay as two.
+const SAME_MS = 20 * 60e3;
+const betOf = (c) => (c.r && c.side.market ? [c.r.event.id, c.side.market, c.side.side, /team\s+total/i.test(c.text) ? c.text.match(/[^\n]*team\s+total[^\n(]*/i)[0].trim() : '',
+  (c.text.match(/\b(1st|2nd|first|second)\s+half\b|\b(?:1H|2H|HT)\b/i) || [''])[0].toLowerCase()].join('|') : null);
+function joined(c) {
+  const k = betOf(c), ch = c.from[0].channel;
+  const same = k ? cards.filter((x) => x !== c && betOf(x) === k && !x.from.some((s) => s.channel === ch) && (!x.done || Date.now() - x.last < SAME_MS)) : [];
+  if (!same.length) return false;
+  const o = same.find((x) => x.placed) || same[same.length - 1];      // the one you bet, else the first that came
+  o.from.push(...c.from);
+  o.last = Date.now();
+  o.gone = o.from.every((s) => s.gone);
+  if (c.side.pin != null) o.side = c.side;             // the newest one says where Pinnacle is
+  if (c.manual) o.manual = true;
+  Object.assign(o, { r: c.r, readAt: c.readAt, rawRows: c.rawRows, until: Math.max(o.until || 0, c.until), done: false, botAt: 0, isNew: true });
+  cards.splice(cards.indexOf(c), 1);
+  cards.splice(cards.indexOf(o), 1);
+  cards.unshift(o);
+  settle(o);
+  renderAll();
+  pushBet(o);
+  toBot(o);
+  return true;
+}
+const channelsOf = (c) => c.from.map((s) => s.channel || 'enviada por ti');
+
 // ---- reading it in OddsHub, again and again until it's over
 async function refresh(c) {
   running++;
   c.busy = true;
+  const first = !c.r;
   const now = Date.now();
   try {
     let r;
@@ -97,6 +126,7 @@ async function refresh(c) {
     c.r = r;
     c.readAt = Date.now();
     c.rawRows = rowsFor(r);
+    if (first) { c.last = c.got; if (joined(c)) return; }
     settle(c);
     render(c);
     pushBet(c);
@@ -187,7 +217,7 @@ function settle(c) {
   const was = inFeed(c);
   c.rows = applySlip(c, c.rawRows || []);
   c.pick = pickRows(c.rows, c.side.market, c.side.side, SHOW_EV);
-  if (c.pick.best.length) { c.hadValue = true; c.valueAt = Date.now(); if (!was && !c.gone) ring(); }
+  if (c.pick.best.length) { c.hadValue = true; c.valueAt = Date.now(); if (!was && !c.gone && !c.placed) ring(); }
   c.state = !c.pick.hasLine ? 'sinlinea' : c.pick.best.length ? 'valor'
     : c.hadValue ? 'sinvalor-ya' : Date.now() - c.got < WAIT_VALUE ? 'esperando' : 'sinvalor';
   if (c.state === 'sinlinea' || c.state === 'sinvalor') c.done = true;
@@ -293,13 +323,41 @@ function onGo(e) {
   c.opened = c.opened || {};
   c.opened[ts] = { key: slipKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   c.bet.sig = JSON.stringify([r.odds, p.fair, p.line && p.line.fairs]);
-  matchTab(c, ts, r);
+  c.went = r.book.replace(/ ES$/, '') + ' ' + lineOf(r) + ' @' + n2(r.odds);
+  // a plain click, in a window of its own (Ctrl, Shift or the wheel: as the browser does)
+  const win = goWin && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+  if (win) e.preventDefault();
+  matchTab(c, ts, r, win ? a.href : '');
 }
+// «Apostar» opens the casa and the match's page in a new window, or as tabs here
+let goWin = true;
+const drawGoWin = () => { $('goWin').textContent = goWin ? '🗗 En ventana nueva' : '🗗 En pestañas'; };
+$('goWin').addEventListener('click', () => { goWin = !goWin; chrome.storage.local.set({ goWin }); drawGoWin(); });
+chrome.storage.local.get({ goWin: true }, (o) => { goWin = o.goWin !== false; drawGoWin(); });
 // «Apostar» also opens (in the background) the match's page: each casa's lines, a box for the
 // odds you see and another for the line, with the stake — and this bet's slip there too
-async function matchTab(c, ts, r) {
+async function matchTab(c, ts, r, casa) {
   const url = 'buscar.html?auto=1&id=' + encodeURIComponent(c.r.event.id) + '&bet=' +
     encodeURIComponent([ts, slipKey(r), r.hdp, r.oh != null ? r.oh : r.odds].join('~')) + '&q=' + encodeURIComponent(c.text.slice(0, 1500));
+  if (casa) {
+    try {
+      const old = c.win && await chrome.windows.get(c.win).catch(() => null);
+      if (old) {                                       // the same match again: in its window
+        await chrome.tabs.create({ windowId: c.win, url: casa, active: true });
+        if (await chrome.tabs.get(c.tab).catch(() => null)) await chrome.tabs.update(c.tab, { url });
+        else c.tab = (await chrome.tabs.create({ windowId: c.win, url, active: false })).id;
+        await chrome.windows.update(c.win, { focused: true });
+        return;
+      }
+      const me = await chrome.windows.getCurrent();
+      const w = await chrome.windows.create({ url: [casa, chrome.runtime.getURL(url)], focused: true,
+        ...(me.state === 'maximized' ? { state: 'maximized' } : { width: me.width, height: me.height }) });
+      const tabs = w.tabs || await chrome.tabs.query({ windowId: w.id });
+      c.win = w.id;
+      c.tab = tabs[1] && tabs[1].id;
+      return;
+    } catch (e) { chrome.tabs.create({ url: casa }); }   // no window: a tab, as before
+  }
   try {
     if (c.tab && await chrome.tabs.get(c.tab).catch(() => null)) { await chrome.tabs.update(c.tab, { url }); return; }
     const me = await chrome.tabs.getCurrent();
@@ -334,8 +392,9 @@ function head(c) {
   return '<div class="top"><span>' + (c.gone ? '🔴' : '🟢') + icon + ' ' + esc(league) + '</span>' +
     (when ? '<span class="clock">' + when + '</span>' : '') +
     (botBad ? '<span class="botbad" title="' + esc(c.bot) + '">🤖❌</span>' : '') +
-    '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button></div>' +
-    '<div class="match">' + match + '</div>' + target;
+    '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button data-placed="' + c.id + '" title="La quita de la lista y la deja en «Ya apostadas»">✓ Ya apostada</button><button class="x" data-x="' + c.id + '" title="Quitar">✕</button></div>' +
+    '<div class="match">' + match + '</div>' + target +
+    (c.from.length > 1 ? '<div class="from">📣 ' + c.from.length + ' canales: ' + esc(channelsOf(c).join(' · ')) + '</div>' : '');
 }
 
 const lineOf = (r) => (r.kind === 'spread' ? ((r.side === 'a' ? r.hdp : -r.hdp) > 0 ? '+' : '') + nl(r.side === 'a' ? r.hdp : -r.hdp) : nl(r.hdp));
@@ -378,40 +437,47 @@ function foot() { return ''; }
 
 // ---- two parts: the feed (value now, or in the last 2 minutes) and the rest (searching,
 // waiting, not found, no line, no value), one short line each
+const placeOf = (c) => (c.placed ? 'placed' : inFeed(c) ? 'feed' : 'rest');
 const inFeed = (c) => c.state === 'valor' || (c.valueAt && Date.now() - c.valueAt < VALUE_KEEP);
 function cls(c) {
+  if (c.where === 'placed') return 'mini placed';
   if (c.where === 'rest') return 'mini' + (c.state === 'notfound' ? ' notfound' : '') + (c.done && c.state !== 'notfound' ? ' dim' : '');
   return 'card' + (c.state === 'valor' ? ' valor' : ' dim') + (c.gone ? ' gone' : '') + (c.isNew ? ' new' : '');
 }
 function mini(c) {
   const p = c.parsed, ev = c.r && c.r.event;
   const icon = (c.text.match(/[🏀⚽🎾🏒🏈🤾🏐]/u) || [])[0] || '📡';
-  const why = c.state === 'notfound' ? '❓ No está en OddsHub <button data-diag="' + c.id + '">🔬 Diagnóstico</button>'
+  const s = c.side || {}, what = !s.market ? '' : s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos') : 'Hándicap ' + ((ev ? (s.side === 'a' ? ev.home : ev.away) : '') || (s.side === 'a' ? 1 : 2));
+  const why = c.placed ? '✅ ' + esc(c.placed) : c.state === 'notfound' ? '❓ No está en OddsHub <button data-diag="' + c.id + '">🔬 Diagnóstico</button>'
     : c.state === 'error' ? '❌ ' + esc(c.warn)
     : { buscando: c.warn ? '⏳ OddsHub lento' : '⏳ Buscando', esperando: '⏳ Esperando valor', sinlinea: 'Sin línea en tus casas',
       sinvalor: 'Sin valor', 'sinvalor-ya': 'Ya sin valor' }[c.state] || '';
   return '<span class="ic">' + (c.gone ? '🔴' : '') + icon + '</span><span class="mm">' + esc(ev ? ev.home : p.home || '?') + ' – ' + esc(ev ? ev.away : p.away || '?') + '</span>' +
-    '<span class="why">' + why + '</span><span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button>';
+    (c.placed || c.from.length > 1 ? '<span class="why">' + esc(what) + (c.from.length > 1 ? ' · <span title="' + esc(channelsOf(c).join(' · ')) + '">📣 ' + c.from.length + '</span>' : '') + '</span>' : '') +
+    '<span class="why">' + why + '</span>' + (c.r || c.placed ? '<button data-placed="' + c.id + '">' + (c.placed ? 'Quitar marca' : '✓ Ya apostada') + '</button>' : '') + '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button>';
 }
-const inner = (c) => (c.where === 'rest' ? mini(c) : head(c) + body(c));
+const inner = (c) => (c.where !== 'feed' ? mini(c) : head(c) + body(c));
 function render(c) {
   const el = document.getElementById('c-' + c.id);
-  if (!el || c.where !== (inFeed(c) ? 'feed' : 'rest')) { renderAll(); return; }
+  if (!el || c.where !== placeOf(c)) { renderAll(); return; }
   el.className = cls(c);
   el.innerHTML = inner(c);
 }
 function renderAll() {
-  for (const c of cards) c.where = inFeed(c) ? 'feed' : 'rest';
+  for (const c of cards) c.where = placeOf(c);
   const art = (c) => '<article id="c-' + c.id + '" class="' + cls(c) + '">' + inner(c) + '</article>';
-  const feed = cards.filter((c) => c.where === 'feed'), rest = cards.filter((c) => c.where === 'rest');
+  const feed = cards.filter((c) => c.where === 'feed'), rest = cards.filter((c) => c.where === 'rest'), placed = cards.filter((c) => c.where === 'placed');
   $('feed').innerHTML = feed.length ? feed.map(art).join('')
     : '<p class="empty">' + (cards.length ? 'Ninguna alerta con valor ahora mismo.' : 'Aquí saldrán las alertas con valor según lleguen.<br>Deja abiertos Telegram Web (con la carpeta seleccionada) y OddsHub.') + '</p>';
   $('rest').innerHTML = rest.map(art).join('');
   $('restN').textContent = rest.length;
+  $('placed').innerHTML = placed.map(art).join('');
+  $('placedN').textContent = placed.length;
+  $('placedBox').hidden = !placed.length;
   for (const c of cards) c.isNew = false;
 }
 // a card whose 2 minutes with value are over goes down
-setInterval(() => { if (cards.some((c) => c.where !== (inFeed(c) ? 'feed' : 'rest'))) renderAll(); }, 1000);
+setInterval(() => { if (cards.some((c) => c.where !== placeOf(c))) renderAll(); }, 1000);
 
 // the not-found diagnostic: what was searched in OddsHub and what came back
 function diagText(c) {
@@ -427,6 +493,16 @@ function diagText(c) {
 document.addEventListener('click', (e) => {
   const x = e.target.closest('[data-x]');
   if (x) { const i = cards.findIndex((c) => c.id === x.dataset.x); if (i >= 0) { cards[i].done = true; cards.splice(i, 1); renderAll(); } return; }
+  const b = e.target.closest('[data-placed]');
+  if (b) {
+    const c = cards.find((k) => k.id === b.dataset.placed);
+    if (!c) return;
+    // with the last bet opened from here, if there was one
+    c.placed = c.placed ? '' : c.went ? c.went : 'Apostada';
+    if (c.placed) c.bet = null;                        // no longer read more often than the others
+    renderAll();
+    return;
+  }
   const d = e.target.closest('[data-diag]');
   if (d) {
     const c = cards.find((k) => k.id === d.dataset.diag);
@@ -448,7 +524,7 @@ $('restBox').addEventListener('toggle', () => { try { localStorage.setItem('rest
 try { $('restBox').open = localStorage.getItem('restOpen') === '1'; } catch (e) { /* none */ }
 $('addBtn').addEventListener('click', () => { $('paste').classList.toggle('on'); $('pasteText').focus(); });
 $('paste').addEventListener('submit', (e) => { e.preventDefault(); add($('pasteText').value, Date.now()); $('pasteText').value = ''; $('paste').classList.remove('on'); });
-$('clear').addEventListener('click', () => { for (let i = cards.length - 1; i >= 0; i--) if (cards[i].done) cards.splice(i, 1); renderAll(); });
+$('clear').addEventListener('click', () => { for (let i = cards.length - 1; i >= 0; i--) if (cards[i].done || cards[i].placed) cards.splice(i, 1); renderAll(); });
 
 // «hace» counts up; the reader's and OddsHub's state on top
 setInterval(() => { for (const el of document.querySelectorAll('[data-at]')) el.textContent = ago(+el.dataset.at); }, 1000);
@@ -485,13 +561,16 @@ document.addEventListener('visibilitychange', state);
 // ---- alerts from the reader (background.js), and red dots
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg) return;
-  if (msg.type === 'tgAlertPage') { add(msg.text, msg.at, msg.manual); reply({ ok: true }); return; }
+  if (msg.type === 'tgAlertPage') { add(msg.text, msg.at, msg.manual, msg.channel); reply({ ok: true }); return; }
   if (msg.type === 'inboxPing') { reply({ ok: true }); return; }
   if (msg.type === 'dondePage') { DONDE.run(msg.text, books, notMine, botCode); reply({ ok: true }); return; }
   if (msg.type === 'tgGone') {
     const b = String(msg.core || '');
     for (const c of cards) {
-      if (c.gone || !sameAlert(coreOf(c.text), b)) continue;
+      const s = c.from.find((x) => !x.gone && sameAlert(coreOf(x.text), b));
+      if (!s) continue;
+      s.gone = true;
+      if (!c.from.every((x) => x.gone)) continue;      // another channel still has it
       c.gone = true;
       if (c.until) c.until = Math.min(c.until, Date.now() + GONE_MS);
       render(c);

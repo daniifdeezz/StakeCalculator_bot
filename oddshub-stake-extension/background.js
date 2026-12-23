@@ -183,13 +183,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     const { tgWatch } = await chrome.storage.local.get({ tgWatch: false });
     if (!tgWatch || typeof msg.text !== 'string') return 'interruptor apagado';
-    return routeAlert(msg.text, +msg.at || Date.now());
+    return routeAlert(msg.text, +msg.at || Date.now(), false, String(msg.channel || ''));
   })().then((did) => reply({ did }), (e) => reply({ did: '⚠️ ' + (e.message || e) }));
   return true;
 });
 
 // An alert (read in Telegram, or sent to the alerts bot): to «📡 Alertas» if open, else a search tab of its own
-async function routeAlert(text, at, manual) {
+async function routeAlert(text, at, manual, channel) {
   {
     const msg = { text, at };
     const now = Date.now();
@@ -199,7 +199,7 @@ async function routeAlert(text, at, manual) {
     if (Object.keys(s.tgSeen).some((x) => sameAlert(x, k))) return 'repetida (ya abierta)';
     s.tgSeen[k] = now;
     // «📡 Alertas» open: the alert goes there (no tab of its own)
-    const page = await chrome.runtime.sendMessage({ type: 'tgAlertPage', text: msg.text, at: +msg.at || now, manual: !!manual }).catch(() => null);
+    const page = await chrome.runtime.sendMessage({ type: 'tgAlertPage', text: msg.text, at: +msg.at || now, manual: !!manual, channel: channel || '' }).catch(() => null);
     if (page && page.ok) { await chrome.storage.session.set({ tgSeen: s.tgSeen }); return 'a la página de alertas'; }
     const alive = (await Promise.all(s.tgTabs.map((id) => chrome.tabs.get(id).then(() => id, () => null)))).filter((id) => id != null);
     if (alive.length >= MAX_AUTO) { await chrome.storage.session.set({ tgSeen: s.tgSeen, tgTabs: alive }); return 'ya hay ' + MAX_AUTO + ' pestañas de alertas abiertas'; }

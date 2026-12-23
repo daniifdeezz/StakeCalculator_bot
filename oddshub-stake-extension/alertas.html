@@ -70,6 +70,11 @@
   .mini.dim { opacity: .55; }
   .mini .when { margin-left: 0; color: var(--muted); font-size: 12px; }
   .mini button[data-diag] { margin-left: 6px; padding: 2px 8px; }
+  .top button[data-placed], .mini button[data-placed] { padding: 2px 8px; }
+  .mini.placed .why { color: var(--good); }
+  .from { color: var(--muted); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }
+  #placedBox { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; }
+  #placedBox > summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; user-select: none; }
   .botbad { color: var(--bad); }
   @media (max-width: 600px) {
     .match { font-size: 19px; }
@@ -83,12 +88,14 @@
   <h1>📡 Alertas</h1>
   <div id="state">Arrancando…</div>
   <button type="button" id="sound" title="Suena al salir una alerta con valor">🔔 Sonido</button>
+  <button type="button" id="goWin" title="Dónde se abren la casa y la página con todas las cuotas al pulsar «Apostar»">🗗 En ventana nueva</button>
   <button type="button" id="addBtn">＋ Pegar alerta</button>
   <button type="button" id="clear">Limpiar terminadas</button>
 </header>
 <main>
   <form id="paste"><textarea id="pasteText" placeholder="Pega aquí una alerta del canal"></textarea><button type="submit">Añadir</button></form>
   <div id="feed"><p class="empty">Sin alertas.<br>Deja abiertos Telegram Web (con tu carpeta seleccionada) y OddsHub.</p></div>
+  <details id="placedBox" open hidden><summary>Ya apostadas (<span id="placedN">0</span>)</summary><div id="placed"></div></details>
   <details id="restBox"><summary>Sin cuota o sin encontrar (<span id="restN">0</span>)</summary><div id="rest"></div></details>
 </main>
 <script src="evmath.js"></script>

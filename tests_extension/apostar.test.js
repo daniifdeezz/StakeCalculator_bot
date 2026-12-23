@@ -71,3 +71,94 @@ test('Alertas: suena una vez al salir una con valor, no sin valor, y se puede qu
   assert.equal(await page.textContent('#sound'), '🔔 Sonido');
   await page.close();
 });
+
+test('Alertas: «Apostar» abre la casa y la página de las cuotas en una ventana nueva, o en pestañas', async () => {
+  const page = await ctx.newPage(), errs = [];
+  page.on('pageerror', (e) => errs.push(e.message));
+  await page.goto(`chrome-extension://${id}/alertas.html`);
+  await page.waitForTimeout(400);
+  await page.evaluate(async () => {
+    const at = new Date().toISOString();
+    window.ohLookup = async () => ({ event: { id: 77, home: 'Lakers', away: 'Celtics', sport: 'basketball', status: 'live', date: at }, at: Date.now(), searched: [], others: [],
+      books: { Pinnacle: [{ name: 'Totals', updatedAt: at, lines: [{ hdp: 181.5, a: 1.9, b: 1.9 }] }], 'Winamax ES': [{ name: 'Totals', updatedAt: at, lines: [{ hdp: 181.5, a: 2.4, b: 1.5 }] }] } });
+    add('🏀 NBA\nLakers vs Celtics\nTotal Over 181.5', Date.now());
+    for (let i = 0; i < 40 && !cards[0].r; i++) await new Promise((r) => setTimeout(r, 100));
+  });
+  const wins = () => page.evaluate(async () => { const me = (await chrome.windows.getCurrent()).id;
+    return (await chrome.windows.getAll({ populate: true })).map((w) => ({ me: w.id === me, tabs: w.tabs.map((t) => [/buscar\.html/.test(t.pendingUrl || t.url) ? 'cuotas' : /winamax/.test(t.pendingUrl || t.url) ? 'casa' : 'otra', t.active]).filter((t) => t[0] !== 'otra') })); });
+  const other = (l) => l.filter((w) => !w.me).map((w) => w.tabs), mine = (l) => l.find((w) => w.me).tabs;
+  await page.click('a.go');
+  await page.waitForTimeout(1200);
+  assert.deepEqual(other(await wins()), [[['casa', true], ['cuotas', false]]]);
+  assert.deepEqual(mine(await wins()), []);
+  assert.ok((await page.evaluate(() => chrome.storage.local.get('pendingBet'))).pendingBet.href.includes('winamax'));
+  await page.click('a.go');                                // again: the same window
+  await page.waitForTimeout(1200);
+  assert.deepEqual(other(await wins()), [[['casa', false], ['cuotas', false], ['casa', true]]]);
+  await page.evaluate(async () => { await chrome.windows.remove(cards[0].win); });
+  await page.click('#goWin');
+  assert.equal(await page.textContent('#goWin'), '🗗 En pestañas');
+  await page.click('a.go');
+  await page.waitForTimeout(1200);
+  assert.deepEqual(other(await wins()), []);
+  assert.deepEqual(mine(await wins()).map((t) => t[0]).sort(), ['casa', 'cuotas']);
+  assert.deepEqual(errs, []);
+  await page.evaluate(() => chrome.storage.local.remove('goWin'));
+  for (const p of ctx.pages()) if (p !== page && /winamax|buscar|chrome-error/.test(p.url())) await p.close();
+  await page.close();
+});
+
+test('Alertas: la misma apuesta de dos canales es una tarjeta; «Ya apostada» la aparta y se puede quitar', async () => {
+  const page = await ctx.newPage(), errs = [];
+  page.on('pageerror', (e) => errs.push(e.message));
+  await page.goto(`chrome-extension://${id}/alertas.html`);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    window.rings = 0; window.chime = () => { window.rings++; };
+    window.ohLookup = async (q) => { const n = JSON.stringify(q || '').includes('Bulls') ? 78 : 77, at = new Date().toISOString();
+      const k = (name, h) => ({ name, updatedAt: at, lines: [{ hdp: h, a: 1.9, b: 1.9 }] }), w = (name, h) => ({ name, updatedAt: at, lines: [{ hdp: h, a: 2.4, b: 2.4 }] });
+      return { event: { id: n, home: n === 78 ? 'Bulls' : 'Lakers', away: 'Celtics', sport: 'basketball', status: 'live', date: at }, at: Date.now(), searched: [], others: [],
+        books: { Pinnacle: [k('Totals', 181.5), k('Spread', -3.5)], 'Winamax ES': [w('Totals', 181.5), w('Spread', -3.5)] } }; };
+  });
+  const send = (channel, what, home = 'Lakers') => page.evaluate(async ([c, w, h]) => {
+    rangAt = 0;
+    add(c + '\n🏀 NBA\n' + h + ' vs Celtics\n' + w, Date.now(), false, c);
+    for (let i = 0; i < 60 && cards.some((x) => !x.r); i++) await new Promise((r) => setTimeout(r, 100));
+    return { cards: cards.map((x) => x.from.map((s) => s.channel).join('+')), rings };
+  }, [channel, what, home]);
+  assert.deepEqual(await send('Canal A', 'Total Over (181.5) bet365'), { cards: ['Canal A'], rings: 1 });
+  assert.deepEqual(await send('Canal B', 'Total Over (182.5) bet365'), { cards: ['Canal A+Canal B'], rings: 1 });
+  assert.match(await page.textContent('.card .from'), /2 canales: Canal A · Canal B/);
+  assert.deepEqual((await send('Canal B', 'Total Over (182.5) bet365')).cards, ['Canal A+Canal B'], 'la misma, repetida');
+  assert.deepEqual((await send('Canal B', 'Total Under (182.5) bet365')).cards, ['Canal B', 'Canal A+Canal B'], 'el otro lado');
+  assert.equal((await send('Canal A', 'Handicap 1 (-3.5) bet365')).cards.length, 3, 'otro mercado');
+  assert.equal((await send('Canal C', 'Total Over (181.5) bet365', 'Bulls')).cards.length, 4, 'otro partido');
+  assert.equal((await send('Canal A', 'Total Over (185.5) bet365')).cards.length, 5, 'el mismo canal, otra vez');
+  assert.equal((await send('Canal A', 'Team total Over (90.5) bet365')).cards.length, 6, 'total de un equipo');
+  // red in one channel only: still there
+  const red = (core) => page.evaluate((x) => { for (const c of cards) for (const s of c.from) if (s.channel === x && c.from.length > 1) return coreOf(s.text); }, core);
+  const sw = ctx.serviceWorkers()[0], gone = async (c) => { const core = await red(c); await sw.evaluate((k) => chrome.runtime.sendMessage({ type: 'tgGone', core: k }).catch(() => {}), core); await page.waitForTimeout(150);
+    return page.evaluate(() => cards.find((x) => x.from.length > 1).gone); };
+  assert.equal(await gone('Canal A'), false);
+  assert.equal(await gone('Canal B'), true);
+  // marked
+  const card = page.locator('.card', { has: page.locator('.from') });
+  if (process.env.SHOTS) { await page.setViewportSize({ width: 1000, height: 800 }); await page.screenshot({ path: process.env.SHOTS + '/alertas1.png' }); }
+  await card.locator('[data-placed]').click();
+  assert.equal(await page.locator('.card .from').count(), 0);
+  assert.match(await page.textContent('#placed'), /Lakers – Celtics.*Más.*📣 2.*Apostada.*Quitar marca/s);
+  assert.equal(await page.textContent('#placedN'), '1');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/alertas2.png' });
+  const r = await send('Canal D', 'Total Over (181.5) bet365');
+  assert.equal(await page.textContent('#placedN'), '1', 'de otro canal: sigue apartada');
+  assert.equal(r.cards.length, 6);
+  assert.match(await page.textContent('#placed'), /📣 3/);
+  const rang = await page.evaluate(() => rings);
+  await page.evaluate(async () => { rangAt = 0; const c = cards.find((x) => x.placed); await refresh(c); });
+  assert.equal(await page.evaluate(() => rings), rang);
+  await page.click('#placed [data-placed]');
+  assert.equal(await page.locator('.card .from').count(), 1);
+  assert.equal(await page.locator('#placedBox').isVisible(), false);
+  assert.deepEqual(errs, []);
+  await page.close();
+});
