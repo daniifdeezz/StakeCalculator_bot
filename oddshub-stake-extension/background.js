@@ -271,7 +271,7 @@ async function liveBet(m) {
   const sc = liveScore.get(id);
   if (sc && sc.scores) { ev.scores = sc.scores; ev.clock = sc.clock || ev.clock; } else if (m.scores) ev.scores = m.scores;
   const bet = { market: m.market, side: m.side, hdp: m.hdp };
-  const x = (lineMarkets(r).find(([n]) => n === m.market) || [])[1];
+  const x = (lineMarkets(r, true).find(([n]) => n === m.market) || [])[1];
   const casa = x && x.casas.find((c) => bookKey(c.book) === bookKey(m.book));
   const pin = x && (x.pin || []).filter((l) => l.hdp != null && l.a > 1 && l.b > 1).sort((p, q) => Math.abs(p.a - p.b) - Math.abs(q.a - q.b))[0];
   return { at: r.at, on: ev.status === 'live', status: ev.status, scores: ev.scores || null, scoreAt: (sc && sc.at) || 0, clock: clockTxt(ev), chances: chancesOf(r, bet),

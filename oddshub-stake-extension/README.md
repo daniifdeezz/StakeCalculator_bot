@@ -1032,6 +1032,13 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.1.3 — líneas en directo de Betfair, Retabet, Paf y Speedybet
+
+La tarjeta de las alertas lee el total y el hándicap de la página del partido, comprobado con el HTML de las tres
+plataformas (Paf y Speedybet comparten la suya). Betfair escribe un «+» también en el menos («Menos de +146.5») y se
+tomaba por un «más»; de cada mercado suyo solo cuenta la versión marcada. Retabet escribe «+ de» y «- de».
+Si OddsHub deja de dar el mercado de la casa un momento, se sigue leyendo el de su página.
+
 ### 2.1.2 — sonido en «📡 Alertas»
 
 Suena cuando sale una alerta con valor en alguna de tus casas (no con las que no lo tienen). Varias a la vez,

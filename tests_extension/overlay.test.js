@@ -11,6 +11,17 @@ const EXT = path.join(__dirname, '../oddshub-stake-extension');
 const SHOTS = process.env.SHOTS;
 let ctx, id, dir, sw;
 const oh = { scores: { home: 54, away: 51 }, clock: { statusDetail: '3rd Quarter' }, pin: [[180.5, 1.8, 2.0], [181.5, 1.9, 1.9], [182.5, 2.0, 1.8]], fail: 0, asked: [] };
+// real pages of a live match, and what each casa shows there: over, under, home's and away's handicap
+const REAL = {
+  Betfair: { host: 'www.betfair.es', file: 'betfair_partido.html', path: '/apuestas/baloncesto/lmkl-femenina/partido', key: 'betfair', book: 'Betfair ES', id: 88, home: 'Kauno Aistes-LSMU W', away: 'Rokiskis W',
+    ev: '36459361', pin: [143.5, -17.5], total: 146.5, hcp: -14.5, want: ['Más 146,5 1,80', 'Menos 146,5 1,90', '-14,5 1,85', '+14,5 1,80'] },
+  Retabet: { host: 'madrid.retabet.es', file: 'retabet_partido.html', path: '/deportes/baloncesto/europa/fiba-europe-cup/partido/39267715/live', key: 'retabet', book: 'Retabet ES', id: 89, home: 'BC Vienna', away: 'Nitra',
+    ev: '39267715', pin: [163.5, -10.5], total: 166.5, hcp: -8.5, want: ['Más 166,5 1,80', 'Menos 166,5 1,86', '-8,5 1,80', '+8,5 1,86'] },
+  Paf: { host: 'www.paf.es', file: 'kambi_partido.html', path: '/betting#event/1028562685', key: 'kambi', book: 'Paf ES', id: 90, home: 'Dubai', away: 'Panathinaikos',
+    ev: '1028562685', pin: [170.5, -5.5], total: 173.5, hcp: -3.5, want: ['Más 173,5 1,77', 'Menos 173,5 1,83', '-3,5 1,80', '+3,5 1,82'] },
+  Speedybet: { host: 'www.speedybet.es', file: 'kambi_partido.html', path: '/es/apuestas#event/1028562685', key: 'kambi', book: 'SpeedyBet ES', id: 91, home: 'Dubai', away: 'Panathinaikos',
+    ev: '1028562685', pin: [170.5, -5.5], total: 173.5, hcp: -3.5, want: ['Más 173,5 1,77', 'Menos 173,5 1,83', '-3,5 1,80', '+3,5 1,82'] },
+};
 const PAGE = { html: '', title: 'Lakers - Celtics' };
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_ov_'));
@@ -29,12 +40,18 @@ before(async () => {
       if (u.pathname.startsWith('/api/')) oh.asked.push({ p: u.pathname, at: Date.now() });
       if (oh.fail) return json({}, oh.fail);
       const L = (l) => l.map(([hdp, over, under]) => ({ hdp, over, under }));
+      const g = Object.values(REAL).find((x) => u.pathname === '/api/odds/' + x.id);
+      if (g) return json({ id: g.id, home: g.home, away: g.away, status: 'live', sport: { slug: 'basketball' }, bookmakers: {      // (OddsHub without this casa's handicap: the page's is read all the same)
+        Pinnacle: [{ name: 'Totals', updatedAt: new Date().toISOString(), odds: L([[g.pin[0], 1.9, 1.9]]) }, { name: 'Spread', updatedAt: new Date().toISOString(), odds: [{ hdp: g.pin[1], home: 1.9, away: 1.9 }] }],
+        [g.book]: [{ name: 'Totals', odds: L([[g.pin[0], 1.8, 1.9]]) }] } });
       if (u.pathname.startsWith('/api/odds/')) return json({ id: 77, home: 'Los Angeles Lakers', away: 'Boston Celtics', status: 'live', sport: { slug: 'basketball' },
         bookmakers: { Pinnacle: [{ name: 'Totals', updatedAt: new Date().toISOString(), odds: L(oh.pin) }], 'Winamax ES': [{ name: 'Totals', odds: L([[177.5, 1.85, 1.85], [178.5, 1.9, 1.8]]) }] } });
       if (u.pathname === '/api/events') return json([{ id: 77, home: 'Los Angeles Lakers', away: 'Boston Celtics', status: 'live', scores: oh.scores, clock: oh.clock }]);
       if (u.pathname.startsWith('/api/')) return json({});
       return r.fulfill({ contentType: 'text/html', body: '<title>OddsHub</title>' });
     }
+    const real = Object.values(REAL).find((x) => x.host === u.host);
+    if (real) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(__dirname, real.file), 'utf8') });
     if (u.host === 'www.winamax.es') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: u.pathname === '/marco' ? PAGE.frame : '<title>' + PAGE.title + '</title><body style="font:14px sans-serif">' + PAGE.html });
     return r.fulfill({ status: 404, body: '' });
   });
@@ -207,5 +224,53 @@ test('«Apostar» en las alertas abre la tarjeta en directo', async () => {
     return (await chrome.storage.local.get('pendingBet')).pendingBet;
   });
   assert.deepEqual(b.live, { id: 9, home: 'Lakers', away: 'Celtics', sport: 'basketball', on: true, market: 'Totals', side: 'a', hdp: 178.5, scores: { home: 1, away: 2 }, clock: 'Fin Q2' });
+  await p.close();
+});
+
+async function real(g, market, side) {
+  oh.fail = 0;
+  await sw.evaluate(async ([g, market, side]) => {
+    await chrome.storage.local.remove(['cardPos', 'overlayMin', 'overlayDismissed', 'betSeen']);
+    const total = market === 'Totals', hdp = total ? g.total : g.hcp, fairs = {}; for (let h = hdp - 20; h <= hdp + 20; h += 0.5) fairs[h] = 1.7;
+    await chrome.storage.local.set({ pendingBet: { bookie: g.key, live: { id: g.id, home: g.home, away: g.away, sport: 'basketball', on: true, market, side, hdp, scores: null, clock: 'Q1' }, fair: 1.6, price: 1.85, eventId: g.ev,
+      href: 'https://' + g.host + g.path, host: g.host, bookName: g.book, match: g.home + ' v ' + g.away, bet: 'x', ts: Date.now(),
+      line: { kind: total ? 'total' : 'spread', side, hdp, goals: false, fairs }, rule: { kelly: 0.15, tiers: [[8, 2], [15, 3], [30, 5]], minEv: 2, unit: 10, push: 0 } } });
+  }, [g, market, side]);
+  const p = await ctx.newPage(); p.errs = [];
+  p.on('pageerror', (e) => p.errs.push(e.message));
+  await p.goto('https://' + g.host + g.path);
+  return p;
+}
+for (const [name, g] of Object.entries(REAL)) test(name + ', su página: el total y el hándicap, cada lado con su cuota', async () => {
+  for (const [i, [market, side]] of [['Totals', 'a'], ['Totals', 'b'], ['Spread', 'a'], ['Spread', 'b']].entries()) {
+    const p = await real(g, market, side);
+    const c = await until(p, (x) => x.rows.length && !/OddsHub|No veo|Abre/.test(x.say), market + ' ' + side);
+    assert.deepEqual(c.rows.map((r) => r.n.replace(/^.* (?=[+-])/, '') + ' ' + r.o), [g.want[i]]);
+    if (i === 1) { assert.match(best(c), /^Menos/); await shot(p, name); }
+    assert.deepEqual(p.errs, []);
+    await p.close();
+  }
+});
+test('Betfair: cambia la cuota, la línea, la versión del mercado, y el boleto', async () => {
+  const p = await real(REAL.Betfair, 'Totals', 'b');
+  await until(p, (x) => best(x) === 'Menos 146,5', 'líneas');
+  await p.locator('[data-testid="pebble-cardgroup"]:has(h3:text-is("Total de puntos")) button:has(span:text-is("Menos de")) [class*="labelContainer"] span').evaluate((e) => { e.textContent = '1.95'; });
+  await until(p, (x) => x.rows[0] && x.rows[0].o === '1,95', 'la cuota', 1500);
+  await p.evaluate(() => { for (const e of document.querySelectorAll('[class*="handicapLabel"]')) if (e.textContent === '+146.5') e.textContent = '+147.5'; });
+  await until(p, (x) => x.rows[0] && x.rows[0].n === 'Menos 147,5', 'la línea', 1500);
+  // another version of the card (a half) isn't the match's
+  const chips = (on) => p.evaluate((on) => {
+    const b = [...document.querySelectorAll('button[class*="pebbleContainer"]')].find((x) => /Puntos totales/.test(x.textContent)), base = '_73f692d46fddfae4-pebbleContainer', a = ' _73f692d46fddfae4-active';
+    const h = b.parentElement.querySelector('.half') || Object.assign(b.cloneNode(true), { innerHTML: '<span>1.ª mitad</span>' });
+    b.className = base + (on ? '' : a); h.className = 'half ' + base + (on ? a : ''); b.after(h);
+  }, on);
+  await chips(true);
+  await until(p, (x) => /cerrado o no está a la vista/.test(x.say) && !best(x), 'la mitad no', 4000);
+  await chips(false);
+  await until(p, (x) => best(x) === 'Menos 147,5', 'otra vez el partido', 4000);
+  // the slip, with its line written the same way
+  await p.evaluate(() => { const d = document.createElement('article'); d.innerHTML = '<span class="x-title">Menos de +147.5</span><span class="x-subtitle">Total de puntos</span><input aria-label="Cuotas" value="1.95" readonly><input id="SIMPLE_SELECTION:[1-2]" aria-label="Cantidad apostada">'; document.body.append(d); });
+  assert.match((await until(p, (x) => /En tu boleto/.test(x.src), 'boleto')).src, /147,5/);
+  assert.deepEqual(p.errs, []);
   await p.close();
 });

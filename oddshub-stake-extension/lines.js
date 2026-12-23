@@ -8,6 +8,8 @@
 //   «Más» «Menos» … «181,5» «1,90» «1,90»              a table, the line first
 //   «MÁS/MENOS DE 2.5 GOLES» «MÁS» «1.80» «MENOS» «1.95»   the line in the title
 //   «Lakers -5,5» «1,90» «Celtics +5,5» «1,90»         a handicap
+//   «Más de» «+146.5» «1.80» «Menos de» «+146.5» «1.90»    Betfair: a plus on both sides
+//   «+ de 166,5» «1,80» «- de 166,5» «1,86»            Retabet
 // A wrong line here would be a wrong bet, so a line only counts when
 // - its title is this market's (not a half, a team, a player, corners…), or OddsHub's
 //   own odds for this casa are in that same list;
@@ -22,9 +24,10 @@ globalThis.OHLines = (() => {
   const N = '\\d{1,3}(?:[.,]\\d{1,2})?(?:\\s?/\\s?\\d{1,3}(?:[.,]\\d{1,2})?)?';
   const O = '(\\d{1,2}[.,]\\d{1,3})(?![\\d.,]|\\s?%)';
   const S = '[\\s@:▲▼↑↓|()]*';
-  const OVER = '(?:mas(?: de)?|over|(?<!\\d)\\+)', UNDER = '(?:menos(?: de)?|under|(?<!\\d)[-−–])';
+  const OVER = '(?:mas(?: de)?|over|(?<!\\d)\\+(?: de)?)', UNDER = '(?:menos(?: de)?|under|(?<!\\d)[-−–](?: de)?)';
   const UNIT = '(?:\\s*(?:puntos|goles|juegos|pts|points|goals))?';
-  const RE_OPT = new RegExp('(?<![a-z/])(' + OVER + '|' + UNDER + ')' + S + '(' + N + ')' + UNIT + S + O, 'g');
+  const PLUS = '(?:(?<=[a-z]' + S + ')\\+\\s?)?';          // Betfair: «Menos de» «+146.5»
+  const RE_OPT = new RegExp('(?<![a-z/])(' + OVER + '|' + UNDER + ')' + S + PLUS + '(' + N + ')' + UNIT + S + O, 'g');
   const RE_TITLE = new RegExp('(?:mas\\s*/\\s*menos|over\\s*/\\s*under)(?: de)?\\s*(' + N + ')([^\\d]{0,80}?)(?<![a-z/])' + OVER + S + O + S + UNDER + S + O, 'g');
   const RE_GRID = new RegExp('(?<![\\d.,+-])(' + N + ')\\s+' + O + S + O, 'g');
   const RE_HCP = new RegExp('(?<![\\d.,])([+−–-]\\s?' + N + ')' + S + O, 'g');
@@ -34,17 +37,30 @@ globalThis.OHLines = (() => {
   const KIND = { total: /total|puntos|goles|mas\s*\/\s*menos|mas de\s*\/|over|linea|\bjuegos\b/, spread: /handicap|spread|linea/ };
   const FILL = /ver (?:mas|menos|todos?)|mostrar (?:mas|menos)|cash\s?out|cerrar|principal(?:es)?|en (?:directo|vivo)|suspendid[oa]s?|\bmas\b|\bmenos\b|\bde\b|over|under|puntos|goles/g;
 
+  // Betfair: a card («Total de puntos») with its versions as buttons («Puntos totales»,
+  // «1ª mitad»…). Only the pressed one is what is shown below; it is read with the card's
+  // title, so «Puntos totales» in a quarter's card isn't the match's.
+  const chip = (el) => el && el.closest && el.closest('button[class*="pebbleContainer"]');
+  function chipText(b, s) {
+    if (!/-active(?:\s|$)/.test(b.className) && [...b.parentElement.children].some((x) => /-active(?:\s|$)/.test(x.className))) return null;
+    const card = b.closest('[data-testid="pebble-cardgroup"]'), t = card && card.querySelector('[data-testid="CARD-TITLE"]');
+    return (t ? t.textContent.replace(/\s+/g, ' ').trim() + ' · ' : '') + s;
+  }
+  // Kambi (Paf, Speedybet): «Cuenta de puntos actual: 28» under each title isn't a title
+  const NOTE = '.KambiBC-bet-offer-info-wrapper';
   // the page's text and where each piece is
   function read(root) {
     const parts = [], at = [];
     let len = 0;
     const skip = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|OPTION|TITLE)$/;
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-      acceptNode: (n) => (n.nodeType === 1 ? (skip.test(n.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP) : NodeFilter.FILTER_ACCEPT) });
+      acceptNode: (n) => (n.nodeType === 1 ? (skip.test(n.tagName) || n.matches(NOTE) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP) : NodeFilter.FILTER_ACCEPT) });
     for (let n = w.nextNode(); n; n = w.nextNode()) {
       const t = n.nodeValue;
       if (!t || !/\S/.test(t)) continue;
-      const s = t.replace(/\s+/g, ' ').trim();
+      let s = t.replace(/\s+/g, ' ').trim();
+      const b = chip(n.parentElement);
+      if (b && (s = chipText(b, s)) == null) continue;
       at.push({ i: len, el: n.parentElement });
       parts.push(s);
       len += s.length + 1;

@@ -58,7 +58,8 @@ function parseAlert(text) {
   return out;
 }
 
-function lineMarkets(r) {
+// all: also those no casa has now (OddsHub drops a casa's market for a moment)
+function lineMarkets(r, all) {
   const names = new Map();     // market name -> { pin: lines, casas: [{book, lines, at}] }
   for (const [book, markets] of Object.entries(r.books)) {
     for (const m of markets) {
@@ -69,7 +70,7 @@ function lineMarkets(r) {
     }
   }
   const order = (n) => (n === 'Spread' ? 0 : n === 'Totals' ? 1 : /HT|1st|half/i.test(n) ? 3 : 2);
-  return [...names.entries()].filter(([, x]) => x.casas.length).sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]));
+  return [...names.entries()].filter(([, x]) => all || x.casas.length).sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]));
 }
 
 // What the model needs: the sport, live score and Pinnacle's main total (the
@@ -222,7 +223,7 @@ function fairsOf(r, b) {
 // Pinnacle's chances of the bet's side at every line near it, for the casa's card:
 // { '181.5': [win, push, exact ? 1 : 0] }
 function chancesOf(r, b) {
-  const markets = lineMarkets(r), ctx = ctxOf(r, markets);
+  const markets = lineMarkets(r, true), ctx = ctxOf(r, markets);
   const mk = markets.find(([n]) => n === b.market), kind = EVM.kindOf(b.market);
   if (!mk || !kind) return {};
   const m = modelOf(b.market, kind, mk[1], ctx);

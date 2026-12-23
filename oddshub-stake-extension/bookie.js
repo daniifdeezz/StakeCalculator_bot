@@ -538,8 +538,8 @@
     const span = L.kind === 'total' ? (L.goals ? 3 : 15) : (L.goals ? 2 : 8);
     const cands = [];
     if (L.kind === 'total') {
-      const word = L.side === 'a' ? '(?:m[aá]s(?:\\s+de)?|over)' : '(?:menos(?:\\s+de)?|under)';
-      const re = new RegExp('(?:^|[^a-záéíóúñ])' + word + '\\s*\\(?\\s*(\\d{1,3}(?:[.,]\\d{1,2})?)(?![.,]?\\d)', 'gi');
+      const word = L.side === 'a' ? '(?:m[aá]s(?:\\s+de)?|over|\\+\\s?de)' : '(?:menos(?:\\s+de)?|under|-\\s?de)';
+      const re = new RegExp('(?:^|[^a-záéíóúñ])' + word + '\\s*\\(?\\s*\\+?\\s*(\\d{1,3}(?:[.,]\\d{1,2})?)(?![.,]?\\d)', 'gi');
       for (const m of t.matchAll(re)) cands.push(num(m[1]));
     } else if (L.kind === 'spread') {
       // the side's own handicap, signed ("(-0.5)", "+5,5"); stored from the home side
