@@ -37,6 +37,10 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.5.2
+
+- **Sportium:** en «una a una», las del historial completo dicen también qué apostaste y el partido.
+
 ### 1.5.1
 
 - «Ver estado» y el menú van a la página que está leyendo también en Chrome 153: esa versión no dice la dirección de las páginas de la

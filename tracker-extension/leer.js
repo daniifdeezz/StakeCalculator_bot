@@ -246,8 +246,12 @@ const sameRef = (a, b) => {
   return x && y && (x === y || (Math.min(x.length, y.length) >= 6 && (x.includes(y) || y.includes(x))));
 };
 // a bet in a line, for the list: its reference and its first words (not the page's buttons)
-const headline = (c) => ((c.ref ? c.ref + ' · ' : '') + String(c.text || '').split('\n').map((l) => l.trim())
-  .filter((l) => l && l !== c.ref && !/^((mostrar|ocultar|ver) |id de)/i.test(l)).slice(0, 7).join(' · ')).slice(0, 220);
+const headline = (c) => {
+  let l = String(c.text || '').split('\n').map((x) => x.trim()).filter((x) => x && x !== c.ref && !/^((mostrar|ocultar|ver) |id de)/i.test(x));
+  const d = l.findIndex((x) => /^detalles$/i.test(x));     // Sportium's and Versus' opened bets: what was bet comes last
+  if (d > 3) l = [...l.slice(0, 3), ...l.filter((x, i) => i < d && /^apuesta:/i.test(x)), ...l.slice(d + 1, d + 5)];
+  return ((c.ref ? c.ref + ' · ' : '') + l.slice(0, 8).join(' · ')).slice(0, 220);
+};
 
 // Its bets on the page -> { frame, n, empty }
 async function waitBets(tabId, mode, ms, login = false) {

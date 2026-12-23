@@ -522,6 +522,7 @@ for (const [how, beside] of [['en el sitio de la lista', false], ['al lado de la
     rig.bets.sportium = Object.assign(settled(16, 0.4), { beside });
     const a = (await rig.read('sportium')).Sportium;
     assert.match(a.text, /16 leídas · 16 nuevas/);
+    for (let n = 1; n <= 16; n++) assert.ok(a.bets.some((b) => b.includes(`Local${n} v Visitante${n}`)), 'se ve el partido ' + n + ': ' + a.bets.join('\n'));
     const bets = await rig.tracker.bets();
     assert.deepEqual(nums(bets), range(1, 16));
     assert.deepEqual(new Set(bets.map((b) => b.ticket_id)), new Set(range(1, 16).map(REF.sportium)));
