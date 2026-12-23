@@ -1032,6 +1032,12 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.1.4 — Paf y Speedybet: también las líneas del slider
+
+Su página enseña una línea y un control para cambiarla. La tarjeta las lee todas, sin mover nada, de donde las
+saca la propia página (cuotas públicas de Kambi, cada 3 s en directo y sin datos de tu cuenta). Si la mejor no está
+a la vista lo dice: «mueve la línea en la página».
+
 ### 2.1.3 — líneas en directo de Betfair, Retabet, Paf y Speedybet
 
 La tarjeta de las alertas lee el total y el hándicap de la página del partido, comprobado con el HTML de las tres

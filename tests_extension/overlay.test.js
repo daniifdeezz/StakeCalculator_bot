@@ -22,6 +22,7 @@ const REAL = {
   Speedybet: { host: 'www.speedybet.es', file: 'kambi_partido.html', path: '/es/apuestas#event/1028562685', key: 'kambi', book: 'SpeedyBet ES', id: 91, home: 'Dubai', away: 'Panathinaikos',
     ev: '1028562685', pin: [170.5, -5.5], total: 173.5, hcp: -3.5, want: ['Más 173,5 1,77', 'Menos 173,5 1,83', '-3,5 1,80', '+3,5 1,82'] },
 };
+const kambi = { asked: [], data: null, html: '', fail: 0 };      // Paf's and Speedybet's own source of odds
 const PAGE = { html: '', title: 'Lakers - Celtics' };
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_ov_'));
@@ -50,6 +51,11 @@ before(async () => {
       if (u.pathname.startsWith('/api/')) return json({});
       return r.fulfill({ contentType: 'text/html', body: '<title>OddsHub</title>' });
     }
+    if (u.host === 'eu-offering-api.kambicdn.com') {
+      kambi.asked.push({ at: Date.now(), path: u.pathname, cookie: r.request().headers().cookie });
+      return kambi.data && !kambi.fail ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(kambi.data) }) : r.fulfill({ status: kambi.fail || 404, body: '{}' });
+    }
+    if (kambi.html && /^www\.(paf|speedybet)\.es$/.test(u.host)) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: kambi.html });
     const real = Object.values(REAL).find((x) => x.host === u.host);
     if (real) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(__dirname, real.file), 'utf8') });
     if (u.host === 'www.winamax.es') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: u.pathname === '/marco' ? PAGE.frame : '<title>' + PAGE.title + '</title><body style="font:14px sans-serif">' + PAGE.html });
@@ -272,5 +278,76 @@ test('Betfair: cambia la cuota, la línea, la versión del mercado, y el boleto'
   await p.evaluate(() => { const d = document.createElement('article'); d.innerHTML = '<span class="x-title">Menos de +147.5</span><span class="x-subtitle">Total de puntos</span><input aria-label="Cuotas" value="1.95" readonly><input id="SIMPLE_SELECTION:[1-2]" aria-label="Cantidad apostada">'; document.body.append(d); });
   assert.match((await until(p, (x) => /En tu boleto/.test(x.src), 'boleto')).src, /147,5/);
   assert.deepEqual(p.errs, []);
+  await p.close();
+});
+
+// Kambi's real answer (kambi_lineas.json): 14 totals and 13 handicaps; its page shows one of each
+const LINES = () => JSON.parse(fs.readFileSync(path.join(__dirname, 'kambi_lineas.json'), 'utf8'));
+for (const name of ['Paf', 'Speedybet']) test('Slider de ' + name + ': todas las líneas, sin moverlo', async () => {
+  const g = { ...REAL[name], total: 167.5, hcp: -2.5 }, was = REAL[name].pin;
+  REAL[name].pin = [172.5, -5.5];                         // Pinnacle higher: the overs have value
+  Object.assign(kambi, { asked: [], fail: 0, data: LINES(), html: fs.readFileSync(path.join(__dirname, REAL.Paf.file), 'utf8').replaceAll('173.5', '167.5').replace('1.80</div></div></div></div></button></div><div class="KambiBC-outcomes-list__column"><button type="button" class="sc-aXZVg KambiBC-betty-outcome"><div class="sc-gEvEer"><div class="sc-eqUAAy"><div class="sc-fqkvVR">Panathinaikos</div><div class="sc-dcJsrY">+3.5', '1.85</div></div></div></div></button></div><div class="KambiBC-outcomes-list__column"><button type="button" class="sc-aXZVg KambiBC-betty-outcome"><div class="sc-gEvEer"><div class="sc-eqUAAy"><div class="sc-fqkvVR">Panathinaikos</div><div class="sc-dcJsrY">+2.5').replace('>-3.5<', '>-2.5<') });
+  const more = (p) => p.evaluate(() => { const b = document.querySelector('#osc-card').shadowRoot.querySelector('.more'); if (!b.hidden && /líneas/.test(b.textContent)) b.click(); });
+  const odds = (id, type) => Object.fromEntries(kambi.data.betOffers.filter((b) => b.criterion.id === id).map((b) => b.outcomes.find((o) => o.type === type)).map((o) => [o.line / 1000, o.odds / 1000]));
+  const es = (n) => String(n).replace('.', ',');
+  try {
+    let p = await real(g, 'Totals', 'a');
+    await until(p, (x) => x.rows.length > 1, 'las del slider');
+    await more(p);
+    const want = odds(1001159509, 'OT_OVER');
+    let c = await until(p, (x) => x.rows.length > 6, 'todas');
+    for (const x of c.rows) { const h = parseFloat(x.n.replace('Más ', '').replace(',', '.')); assert.equal(x.o, h === 167.5 ? '1,77' : want[h].toFixed(2).replace('.', ','), x.n); }
+    assert.equal(c.rows.filter((x) => x.n === 'Más 167,5').length, 1);
+    assert.match(c.rows.find((x) => x.best).tag, /mueve la línea en la página/);
+    assert.equal(kambi.asked[0].path, '/offering/v2018/' + (name === 'Paf' ? 'pafes' : 'pafspeedybetes') + '/betoffer/event/1028562685.json');
+    await shot(p, 'slider-' + name);
+    if (name === 'Paf') {
+      // you move the slider to the best one: it is the page's now, once
+      const top = c.rows.find((x) => x.best).n.replace('Más ', '').replace(',', '.'), n = c.rows.length;
+      await p.evaluate(([h, o]) => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let x = w.nextNode(); x; x = w.nextNode()) if (x.nodeValue === '167.5') x.nodeValue = h; else if (x.nodeValue === '1.77') x.nodeValue = o[0]; else if (x.nodeValue === '1.83') x.nodeValue = o[1]; },
+        [top, [want[top].toFixed(2), odds(1001159509, 'OT_UNDER')[top].toFixed(2)]]);
+      c = await until(p, (x) => (x.rows.find((r) => r.best) || {}).tag === 'Apuesta a esta', 'ya a la vista', 3000);
+      assert.equal(c.rows.length, n);
+      // asked every 3 s; told to wait, it waits
+      kambi.asked = []; await p.waitForTimeout(6500);
+      assert.ok(kambi.asked.length >= 2 && kambi.asked.length <= 3, kambi.asked.length + ' en 6,5 s');
+      assert.ok(kambi.asked.every((x) => !x.cookie));
+      kambi.fail = 429; await p.waitForTimeout(3500);
+      kambi.asked = []; await p.waitForTimeout(5000);
+      assert.equal(kambi.asked.length, 0);
+      await until(p, (x) => x.rows.length === 1, 'viejas: fuera', 9000);
+    } else {
+      // the casa closes the market, here and there: nothing to bet
+      for (const b of kambi.data.betOffers) b.suspended = true;
+      await p.evaluate(() => { document.querySelector('.KambiBC-bet-offer-category__subcategories').innerHTML = ''; });
+      c = await until(p, (x) => /cerrado/.test(x.say), 'cerrado');
+      assert.ok(!best(c) && !c.copy);
+      kambi.data = LINES();
+      await p.close();
+      p = await real(g, 'Spread', 'b');
+      await until(p, (x) => x.rows.length > 1, 'hándicap');
+      await more(p);
+      c = await until(p, (x) => x.rows.length > 6, 'hándicap, todas');
+      const two = odds(1001159512, 'OT_TWO');
+      for (const x of c.rows) { const h = parseFloat(x.n.replace(/^.* /, '').replace(',', '.')); assert.equal(x.o, h === 2.5 ? '1,82' : two[h].toFixed(2).replace('.', ','), x.n); }
+    }
+    assert.deepEqual(p.errs, []);
+    await p.close();
+  } finally { REAL[name].pin = was; Object.assign(kambi, { data: null, html: '', fail: 0 }); }
+});
+test('Slider: ni equipos, ni cuartos, ni mitades, ni el equipo cambiado', async () => {
+  const p = await ctx.newPage(); await p.goto('https://www.winamax.es/x');
+  await p.addScriptTag({ content: fs.readFileSync(path.join(EXT, 'lines.js'), 'utf8') });
+  const run = (w, data = LINES()) => p.evaluate(([w, d]) => { const chances = {}; for (let h = -200; h <= 200; h += 0.5) chances[h] = [0.5, 0]; return OHLines.kambi(d, { chances, ...w }).map((x) => [x.hdp, x.odds]); }, [w, data]);
+  const T = { kind: 'total', side: 'a', market: 'Totals', home: 'Dubai', away: 'Panathinaikos' }, H = { ...T, kind: 'spread', market: 'Spread' };
+  assert.ok((await run(T)).every(([h]) => h > 160 && h < 175));
+  assert.ok((await run({ ...T, market: 'Totals HT' })).every(([h]) => h > 75 && h < 95));
+  assert.equal((await run({ ...T, market: 'Totals HT' })).length, 1);
+  const a = await run(H), swapped = await run({ ...H, home: 'Panathinaikos', away: 'Dubai', side: 'b' });
+  assert.ok(a.length > 5);
+  assert.deepEqual(swapped.map(([h, o]) => [-h, o]).sort((x, y) => x[0] - y[0]), a);
+  assert.deepEqual(await run({ ...H, home: 'Real Madrid', away: 'Barcelona' }), []);
+  const shut = LINES(); shut.betOffers.forEach((b) => { b.outcomes[0].status = 'SUSPENDED'; });
+  assert.deepEqual(await run(T, shut), []);
   await p.close();
 });

@@ -178,11 +178,39 @@ globalThis.OHLines = (() => {
     out.rows = good;
     return out;
   }
+  // Kambi (Paf, Speedybet): the page shows one line and a slider for the others; all of them
+  // are in the answer the page itself is made from. The same rules as for what is on the page.
+  // data: /betoffer/event/<id>.json -> [{ hdp, odds, other }]
+  function kambi(data, want) {
+    const ev = data && data.events && data.events[0], out = new Map();
+    if (!ev || !want || !want.kind) return [];
+    const flat = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const like = (a, b) => { const B = words(b); return words(a).filter((x) => B.some((y) => x.slice(0, 6) === y.slice(0, 6))).length; };
+    const straight = like(want.home, ev.homeName) + like(want.away, ev.awayName), crossed = like(want.home, ev.awayName) + like(want.away, ev.homeName);
+    if (straight === crossed && want.kind === 'spread') return [];       // which team is which?
+    const half = /HT|1st|half|mitad/i.test(want.market || '');
+    const title = want.kind === 'total' ? /^total de (?:puntos|goles|juegos)$/ : /^handicap(?: de (?:puntos|goles|juegos))?$/;
+    for (const b of data.betOffers || []) {
+      const [name, ...rest] = flat(b.criterion && b.criterion.label).split(' - '), part = rest.join(' - ');
+      if (!title.test(name) || !(half ? /^1\.? ?a? (?:parte|mitad)$|^primer(?:a mitad| tiempo)$/ : /^$|^(?:prorroga incluida|incluyendo prorroga)$/).test(part)) continue;
+      const os = b.outcomes || [];
+      if (b.suspended || os.length !== 2 || os.some((o) => o.status !== 'OPEN' || !(o.odds > 1000) || o.line == null)) continue;
+      const first = os.find((o) => o.type === (want.kind === 'total' ? 'OT_OVER' : 'OT_ONE')), second = os.find((o) => o.type === (want.kind === 'total' ? 'OT_UNDER' : 'OT_TWO'));
+      if (!first || !second || first.line !== (want.kind === 'total' ? second.line : -second.line)) continue;
+      const flip = want.kind === 'spread' && crossed > straight, [a, z] = flip ? [second, first] : [first, second];
+      const hdp = a.line / 1000, [me, other] = want.side === 'a' ? [a, z] : [z, a];
+      const odds = me.odds / 1000, o2 = other.odds / 1000, book = 1 / odds + 1 / o2, pr = (want.chances || {})[String(Math.round(hdp * 4) / 4)];
+      if (!pr || book < 0.995 || book > 1.25 || Math.abs(1 / odds / book - pr[0] / (1 - pr[1] || 1)) > 0.22) continue;
+      const was = out.get(hdp);
+      if (!was || odds < was.odds) out.set(hdp, { hdp, odds, other: o2 });
+    }
+    return [...out.values()].sort((x, y) => x.hdp - y.hdp);
+  }
   // the page's text around the market, for the diagnostic (a casa it can't read yet)
   function sample(want, root = document.body) {
     const { text } = read(root), h = String(Math.abs(want.hdp)).replace('.', '[.,]');
     const m = text.match(new RegExp('(?<![\\d.,])' + h + '(?!\\d)')) || text.match(want.kind === 'total' ? /mas de|over/ : /handicap/);
     return m ? text.slice(Math.max(0, m.index - 400), m.index + 900) : '';
   }
-  return { scan, sample };
+  return { scan, sample, kambi };
 })();

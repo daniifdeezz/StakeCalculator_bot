@@ -428,6 +428,8 @@
   // sels: slip selections; old: ids that were already in the slip when the
   // OddsHub link was opened (leftovers, never copied).
   function pickSelection(p, sels, old) {
+    // at the odds of a line of the page (one of the slider's, not in view: only if the slip says that line)
+    const ofLine = (s) => live.rows.some((r) => Math.abs(r.odds - s.odds) < 1e-9 && (!r.far || same(r.hdp, (lineIn(s.text || s.event, p) || {}).hdp)));
     if (!sels.length) return { none: true };
     const fresh = sels.filter((s) => !old.has(s.id));
     // Match by event only if the slip says which event each pick is from.
@@ -445,9 +447,9 @@
       // Betfair) the only bet there at OddsHub's odds or at those of a line of the page: it is this bet. Only
       // an older bet on another price stays a leftover.
       const near = (s, tol) => p.price && Math.abs(s.odds - p.price) / p.price <= tol;
-      const same = key ? left.filter((s) => near(s, 0.15)) : (sels.length === 1 ? left.filter((s) => near(s, 0.05) || live.rows.some((r) => Math.abs(r.odds - s.odds) < 1e-9)) : []);
-      if (!same.length) return { leftover: left[0].event || 'selección sin nombre' };
-      pool = same;
+      const mine = key ? left.filter((s) => near(s, 0.15)) : (sels.length === 1 ? left.filter((s) => near(s, 0.05) || ofLine(s)) : []);
+      if (!mine.length) return { leftover: left[0].event || 'selección sin nombre' };
+      pool = mine;
     }
     const best = p.price
       ? pool.reduce((a, b) => (Math.abs(b.odds - p.price) < Math.abs(a.odds - p.price) ? b : a))
@@ -455,7 +457,7 @@
     // Odds far from OddsHub's price mean another bet (without an event to
     // match) or another market of the same event.
     // (but for another line of the market you took from the card's list)
-    if (p.price && Math.abs(best.odds - p.price) / p.price > 0.35 && !live.rows.some((r) => Math.abs(r.odds - best.odds) < 1e-9)) {
+    if (p.price && Math.abs(best.odds - p.price) / p.price > 0.35 && !ofLine(best)) {
       return { mismatch: best.event + ' @ ' + best.odds + ' (' + fromName(p) + ' ' + p.price + ')' };
     }
     if (!best.active) return { suspended: best.event };
@@ -1562,7 +1564,7 @@
       'Extensión ' + chrome.runtime.getManifest().version + ' · lector: ' + (bookieKey || 'genérico') + ' · estado: ' + JSON.stringify(lastState),
       'OddsHub: ' + [p.bet, p.match, p.price && '@ ' + p.price].filter(Boolean).join(' · '), ''];
     if (p.live && live) {
-      head.push('Líneas leídas: ' + (live.rows.map((r) => r.hdp + ' @ ' + r.odds).join(' · ') || 'ninguna') + (onMatchPage(p) ? '' : ' (no reconozco la página del partido)'),
+      head.push('Líneas leídas: ' + (live.rows.map((r) => r.hdp + ' @ ' + r.odds + (r.far ? ' (slider)' : '')).join(' · ') || 'ninguna') + (onMatchPage(p) ? '' : ' (no reconozco la página del partido)') + (live.casaError ? ' · las del slider: ' + live.casaError : ''),
         ...(live.why || []).slice(0, 15).map((w) => '  descartada ' + w.hdp + ' @ ' + w.odds + ': ' + w.why + (w.title ? ' («' + scrub(w.title).slice(0, 60) + '»)' : '')),
         'Texto junto al mercado:', ...OHLines.sample({ kind: p.line && p.line.kind, hdp: p.live.hdp }).split('\n').filter((t) => t && !PRIVATE.test(t)).map((t) => '  ' + scrub(t).slice(0, 80)).slice(0, 80), '');
     }
@@ -2372,6 +2374,44 @@
     }
     mergeRows();
   }
+  // Paf and Speedybet (Kambi) show one line, with a slider for the others: all of them, asked
+  // to where their page gets them (public odds, nothing of your account; 4 KB each time)
+  const KAMBI = { 'paf.es': 'pafes', 'speedybet.es': 'pafspeedybetes' };
+  async function askCasa() {
+    const op = KAMBI[baseDomain(location.hostname)];
+    if (!op || window !== window.top || document.hidden || !liveOn() || !live.chances || live.casaBusy || !onMatchPage(pending)) return;
+    const now = Date.now(), slow = now - pending.ts > 15 * 60e3 || minimized || placedFor === pending.ts;
+    if (now < (live.casaWait || 0) || now - (live.casaAsked || 0) < (live.on ? (slow ? 8000 : 3000) : 10e3)) return;
+    const id = (location.href.match(/event\/(\d{6,})/) || [])[1] || pending.eventId;
+    if (!id) return;
+    const me = live, L = pending.live, kind = pending.line && pending.line.kind;
+    me.casaBusy = true; me.casaAsked = now;
+    try {
+      const r = await fetch('https://eu-offering-api.kambicdn.com/offering/v2018/' + op + '/betoffer/event/' + id + '.json?lang=es_ES&market=ES&includeParticipants=false',
+        { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.timeout(6000) });
+      if (!r.ok) throw new Error('→ ' + r.status);
+      me.casaAll = { asked: now, data: await r.json(), kind, L };
+      me.casaError = ''; me.casaBack = 0;
+    } catch (e) {
+      me.casaError = String((e && e.message) || e);
+      me.casaBack = Math.min((me.casaBack || 5000) * 2, 120e3);
+      me.casaWait = Date.now() + me.casaBack;
+    }
+    me.casaBusy = false;
+    if (me === live) scanLines();
+  }
+  // those of them that aren't on the page
+  function hiddenRows(shown) {
+    if (shown.length) live.goneAt = 0; else live.goneAt = live.goneAt || Date.now();
+    const c = live.casaAll;
+    if (!c || Date.now() - c.asked > (live.on ? 12e3 : 25e3)) return [];
+    // nothing on the page: it may have just closed; only what was asked after that
+    if (!shown.length && c.asked < live.goneAt + 1500) return [];
+    const all = OHLines.kambi(c.data, { kind: c.kind, side: c.L.side, market: c.L.market, home: c.L.home, away: c.L.away, chances: live.chances });
+    // the page already moved on from it: wait for the next one
+    if (shown.some((r) => { const x = all.find((y) => same(y.hdp, r.hdp)); return x && Math.abs(x.odds - r.odds) / r.odds > 0.06; })) return [];
+    return all.filter((r) => !shown.some((x) => same(x.hdp, r.hdp))).map((r) => ({ ...r, far: true }));
+  }
   // the page's own lines, else those of the frame with most of them
   function mergeRows() {
     let rows = (live.els || []).map(({ hdp, odds, other }) => ({ hdp, odds, other }));
@@ -2379,6 +2419,7 @@
       if (Date.now() - f.at > 7000) { delete live.frames[id]; continue; }
       if (f.rows.length > rows.length) rows = f.rows;
     }
+    rows = rows.concat(hiddenRows(rows)).sort((a, b) => a.hdp - b.hdp);
     // a page redrawing itself: empty for a moment isn't closed
     if (rows.length) live.emptyAt = 0;
     else if (live.rows.length) { live.emptyAt = live.emptyAt || Date.now(); if (Date.now() - live.emptyAt < 1000) { setTimeout(soon, 300); return; } }
@@ -2414,7 +2455,7 @@
         const s = usable && r.fair && p.rule ? alertStake(r.odds, p.rule, r) : null;
         const b = !!best && same(best.hdp, r.hdp), me = mine != null && same(mine, r.hdp);
         return { hdp: r.hdp, name: shortName(p, r.hdp), odds: r.odds, ev: r.ev, money: s && s.euros != null ? s.copyText + ' €' : '', ok: r.ev >= min - 1e-9, best: b, pick: me,
-          tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : 'Elegida por ti') : '',
+          tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : r.far ? 'Apuesta a esta · mueve la línea en la página' : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : r.far ? 'Elegida por ti · mueve la línea en la página' : 'Elegida por ti') : '',
           title: r.fair ? 'Justa ' + comma(r.fair) + (r.exact ? ' (Pinnacle tiene esta línea)' : ' (calculada con las líneas de Pinnacle)') : '' };
       }) });
     const h = live.over != null ? live.over : mine != null ? mine : best ? best.hdp : null;
@@ -2440,7 +2481,12 @@
   }
   function showMark(hdp, scroll) {
     const row = hdp == null ? null : (live.els || []).find((r) => same(r.hdp, hdp));
-    if (!row) { if (mark) mark.host.style.display = 'none'; return; }
+    if (!row) {
+      if (mark) mark.host.style.display = 'none';
+      const near = scroll && hdp != null && (live.els || [])[0];        // on the slider: to its market
+      if (near) near.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      return;
+    }
     if (!mark) {
       const host = document.createElement('div');
       host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483646';
@@ -2469,6 +2515,7 @@
   });
   setInterval(() => {
     askLive();
+    askCasa();
     if (!liveOn() || document.hidden) { if (mark) mark.host.style.display = 'none'; return; }
     if (Date.now() - scanAt > 2000) soon();                 // what changes without changing the page (a tab shown, its address)
     if (window === window.top && live.marked != null && (!mark || !mark.on)) showMark(live.marked, false);
