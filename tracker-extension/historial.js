@@ -60,11 +60,22 @@
   // Casas whose bets are found their own way. Luckia: each bet is a card
   // (data-pin = its number) opened by tapping it, with no "ver detalles";
   // closed it shows neither the selection nor the odds ("Hándicap #X#").
+  // Sportium and Versus: the last ones settled are whole cards (FLAT_SEL, below);
+  // «Historial de apuestas completo» is a list of rows without the match or the
+  // number, each opened by tapping it (taOpen).
+  const TA_LIST = '[data-testid="ta-BetHistoryView"] [data-testid="item"]';
+  const taWord = (el, id) => { const x = el.querySelector('[data-testid="' + id + '"]'); return ((x && x.innerText) || "").replace(/\s+/g, " ").trim(); };
   const SITE = /(^|\.)luckia\./.test(host) ? {
     cards: ".c-tickets-betscontainer-content-card[data-pin]",
     target: (card) => card.querySelector(".c-tickets-betscontainer-content-card__events-event, .c-tickets-betscontainer-content-card__events") || card,
     key: (card) => "pin:" + card.getAttribute("data-pin"),
     one: true,
+  } : /(^|\.)(sportium|versus)\./.test(topHost) || /(^|\.)(sportium|versus)\./.test(host) ? {
+    cards: TA_LIST,
+    target: (card) => card,
+    key: (card) => ["ta-BetHistory-dateTime", "ta-selectionNames", "ta-betItemOddsText", "ta-stakeValue"].map((id) => taWord(card, id)).join("|").toLowerCase(),
+    one: true,
+    open: (it, real) => taOpen(it, real),
   } : null;
   // Casas whose bet cards already show everything (Versus: "ta-BetView-<id>",
   // with selection, market, match, odds, stake, payout, status and date):
@@ -86,8 +97,9 @@
     return whole ? cards : [];
   }
   // how this page is really read: nothing is opened when nothing needs to be
-  const realMode = (mode) => (mode === "run" && !SITE && flatCards().length ? "flat"
-    : mode === "flat" && !flatCards().length && onPage(WHOLE_SEL).length ? "run" : mode);
+  const listed = () => !!SITE && onPage(SITE.cards).length > 0;
+  const realMode = (mode) => (mode === "run" && !listed() && (!SITE || SITE.open) && flatCards().length ? "flat"
+    : mode === "flat" && !flatCards().length && (onPage(WHOLE_SEL).length || listed()) ? "run" : mode);
   function flatText(card) {
     if (card.matches(WHOLE_SEL)) {                     // (side by side in the page: "Activo23/12/2026 - 16:31Nº de boleto: …")
       return withNumber((card.innerText || "").split("\n").map((l) => l.trim()).filter(Boolean).join("\n")
@@ -96,7 +108,7 @@
     }
     const id = (card.getAttribute("data-testid") || "").replace(/^ta-BetView-/, "");
     const lines = (card.innerText || "").split("\n").map((l) => l.trim())
-      .filter((l) => l && !/^(compartir|share|reutilizar.*|repetir apuesta)$/i.test(l));
+      .filter((l) => l && !/^(compart(ir|e)|share|reutilizar.*|repetir apuesta)$/i.test(l));
     return lines.join("\n") + (/^\d+$/.test(id) ? "\nID de la apuesta: " + id : "");
   }
   // Paf and Speedybet: folded, a bet doesn't say its sport («Resultado Final» is
@@ -276,14 +288,14 @@
   const ID_RES = [/\b[0-9A-Z]{8} ?\/ ?\d{9,}\b/g, /\b[A-Z]\/\d{6,}\/\d+\b/g,
     /ID\s+del\s+cup[oó]n\s*[.:]?\s*(\d{5,})/gi, /(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\s*[.:]?\s*(\d{5,})/gi,
     /(?:C[oó]digo|Detalle)\s+de\s+la\s+hoja\s+de\s+apuesta\s*[.:]?\s*([A-Z0-9]{8,40})/gi, /\bPIN\s*[.:]\s*(\d{10,})/g,
-    /(?:ID de (?:la )?apuesta|Ref(?:erencia)?)\s*[.:]\s*([A-Z0-9][A-Z0-9\/\-]{5,40})/gi];
+    /N[uú]mero de apuesta\s*[.:]\s*(\d{6,})/gi, /(?:ID de (?:la )?apuesta|Ref(?:erencia)?)\s*[.:]\s*([A-Z0-9][A-Z0-9\/\-]{5,40})/gi];
   // Casas that print a reference in every bet: a card without one is a bet
   // that did not open, never one to hand over half read.
-  const HAS_REF = /(^|\.)(betfair|winamax|paf|speedybet|retabet|pokerstars|luckia|versus)\./;
+  const HAS_REF = /(^|\.)(betfair|winamax|paf|speedybet|retabet|pokerstars|luckia|versus|sportium)\./;
   const needsRef = () => HAS_REF.test(topHost) || HAS_REF.test(host);
   // not "open" ("US Open") nor "en juego" (live markets): words of a status only
   const PENDING_RE = /\b(pendientes?|abiert[ao]s?|activ[ao]|en curso|sin resolver|pending|unsettled|en cours)\b/i;
-  const SETTLED_RE = /\b(ganad[ao]s?|perdid[ao]s?|no has ganado|has ganado|(?:no )?premiad[ao]|anulad[ao]s?|nul[ao]s?|reembolsad[ao]s?|won|lost|void|perdue|gagn[ée])\b/i;
+  const SETTLED_RE = /\b(ganad[ao]s?|perdid[ao]s?|no has ganado|has ganado|(?:no )?premiad[ao]|anulad[ao]s?|nul[ao]s?|reembolsad[ao]s?|cash ?out cobrado|won|lost|void|perdue|gagn[ée])\b/i;
   const MONEYISH = /\d+[.,]\d{2}\b|€/;
   function idsIn(text) {
     const out = [];
@@ -333,7 +345,7 @@
     const after = (re) => { const m = re.exec(text); return m ? (all.find((d) => d.index >= m.index && d.index < m.index + 60) || {}).at : null; };
     const first = all.find((d) => Date.parse(d.at.replace(" ", "T")) < now);
     return { placed: after(/\bRealizada\b/i) || after(/Fecha de (venta|realizaci[oó]n|la apuesta)/i) || (first ? first.at : null),
-      closed: after(/\b(Asentadas?|Liquidadas?|Fecha de liquidaci[oó]n)\b/i) || null };
+      closed: after(/\b(Asentadas?|Liquidadas?|Saldada|Fecha de liquidaci[oó]n)\b/i) || null };
   }
   // A bet as it is read: its reference, whether it is settled (null: the card
   // doesn't say), its dates and its text. `inOpen`: from the open bets' list.
@@ -580,8 +592,11 @@
   // Every bet on the page, top to bottom: { el, card, key, open }.
   function scan(sig, lens) {
     if (SITE && document.querySelector(SITE.cards)) {
-      return [...document.querySelectorAll(SITE.cards)].filter((card) => card.getClientRects().length > 0)
-        .map((card) => ({ el: SITE.target(card), card, key: SITE.key(card), open: false }));
+      const twins = {};                                // two rows alike: #1 and #2
+      return onPage(SITE.cards).map((card) => {
+        const k = SITE.key(card), n = (twins[k] = (twins[k] || 0) + 1);
+        return { el: SITE.target(card), card, key: n > 1 ? k + "#" + n : k, open: false };
+      });
     }
     let els = byText(CLOSED).concat(byText(OPENED));
     if (!els.length && sig) els = bySignature(sig);
@@ -779,7 +794,91 @@
     return !(d.isConnected && shown(d));
   }
 
-  async function harvest(sig, start, count, t0, known = null) {
+  // Sportium's and Versus' whole history: a row opens its bet's own page, with the
+  // match, the market and the number. It may come in the list's place or beside it.
+  const TA_PAGE = '[data-testid="ta-detailsPage"]';
+  const taSeen = new Set();                            // the numbers already read, to know a new page from the last one
+  async function taOpen(it, real) {
+    const when = taWord(it.card, "ta-BetHistory-dateTime"), stake = taWord(it.card, "ta-stakeValue"), url = location.href;
+    if (real) await trustedClick(it.el); else synthClick(it.el);
+    let text = "", same = 0;
+    for (const t0 = Date.now(); Date.now() - t0 < 6000 && same < 2 && !state.stop;) {
+      await sleep(80);
+      const d = onPage(TA_PAGE).pop();
+      if (!d || taWord(d, "ta-dateText") !== when || taWord(d, "ta-TotalStakeValue") !== stake) continue;
+      const now = d.innerText.trim(), id = (idsIn(now)[0] || {}).id;
+      if (!id || taSeen.has(id)) continue;
+      same = now === text ? same + 1 : 0;
+      text = now;
+    }
+    if (same >= 2) taSeen.add(idsIn(text)[0].id); else text = "";
+    const back = await taBack(url);
+    return { text, error: back ? "" : "no sé volver a la lista desde la apuesta" };
+  }
+  // What goes back to the list: the nearest control above the bet's page that says so.
+  function taBackButtons() {
+    const d = onPage(TA_PAGE).pop(), out = [];
+    if (!d) return out;
+    const says = (el) => [el.getAttribute("data-testid"), el.getAttribute("aria-label"), el.getAttribute("title"), el.getAttribute("href"),
+      (el.innerText || "").trim().length < 12 ? (el.innerText || "").trim() : ""].filter(Boolean).join(" ");
+    for (const re of [/back(?!ground|drop)|volver|atr[aá]s|(chevron|arrow|caret)-left/i, /close|cerrar/i]) {
+      for (let n = d.parentElement, up = 0; n && up < 8; n = n.parentElement, up++) {
+        for (const el of n.querySelectorAll("[data-testid], [aria-label], [title], use, button, [role=button]")) {
+          if (d.contains(el) || panelHost.contains(el) || !re.test(says(el))) continue;
+          const t = clickable(el);
+          if (!out.includes(t) && !t.contains(d) && !navigates(t) && visible(t)) out.push(t);
+        }
+      }
+    }
+    return out;
+  }
+  async function taBack(url) {
+    const there = async (ms) => { for (let w = 0; w < ms && !listed(); w += 100) await sleep(100); return listed(); };
+    if (await there(100)) return true;
+    for (const b of taBackButtons().slice(0, 4)) {
+      logLine("vuelvo a la lista con «" + ((b.getAttribute("data-testid") || b.innerText || b.tagName).trim().slice(0, 30)) + "»");
+      synthClick(b);
+      if (await there(2500)) return true;
+      if (!onPage(TA_PAGE).length) break;
+    }
+    if (location.href !== url) { history.back(); return there(4000); }
+    return there(500);
+  }
+  // Its list covers what its filter says («Semana pasada»): at the end of it, a
+  // longer one is chosen when the bets looked for are older.
+  const taDays = (t) => {
+    const s = plain(t).toLowerCase(), n = +(/\d+/.exec(s) || [1])[0];
+    return /personaliz|elegir|entre fechas/.test(s) ? 0 : /hora|hoy/.test(s) ? 1 : /ayer/.test(s) ? 2 : /d[ií]a/.test(s) ? n : /semana/.test(s) ? n * 7
+      : /trimestre/.test(s) ? 90 : /mes/.test(s) ? n * 30 : /a[nñ]o/.test(s) ? n * 365 : /tod[oa]|siempre/.test(s) ? 9999 : 0;
+  };
+  async function taWiden(from) {
+    const box = () => onPage('[data-testid="ta-rangeFilter"]')[0] || document.createElement("i");      // (it may be drawn again)
+    const chosen = () => taWord(box(), "ta-DropdownSelected"), now = chosen();
+    const need = from ? (Date.now() - Date.parse(from.replace(" ", "T"))) / 864e5 : 0;
+    if (!now || !taDays(now) || taDays(now) >= need) return { covers: true };
+    synthClick(box().querySelector('[role="button"]') || box());
+    let opts = [];
+    for (let w = 0; w < 20 && !opts.length; w++) {
+      await sleep(100);
+      opts = [...box().querySelectorAll('[data-testid="ta-DropdownMenu"] *')].filter((el) => !el.childElementCount && visible(el) && taDays(el.innerText) > taDays(now));
+    }
+    opts.sort((a, b) => taDays(a.innerText) - taDays(b.innerText));
+    const pick = opts.find((el) => taDays(el.innerText) >= need) || opts[opts.length - 1];
+    if (!pick) { logLine("el filtro «" + now + "» no tiene nada más largo"); return { covers: false, now }; }
+    const says = pick.innerText.trim();
+    synthClick(clickable(pick));
+    for (let w = 0; w < 40 && [now, ""].includes(chosen()); w++) await sleep(100);
+    await waitChange("", 1500);
+    const moved = ![now, ""].includes(chosen());
+    logLine("filtro del historial: de «" + now + "» a «" + says + "»" + (moved ? "" : ", y no cambia"));
+    return { moved, covers: false, now };
+  }
+  // One bet, in the list of rows and among the last settled: placed, odds and stake.
+  const taSig = (card) => [taWord(card, "ta-BetHistory-dateTime") || taWord(card, "ta-YourBetView-dateTime"),
+    taWord(card, "ta-betItemOddsText") || taWord(card, "ta-BetslipOdds-price"), taWord(card, "ta-stakeValue") || taWord(card, "ta-TotalStakeValue")].join("|");
+
+  // `have`: bets of this list read already elsewhere (taSig -> [text]): not opened again
+  async function harvest(sig, start, count, t0, known = null, have = null) {
     let last = start + count - 1;
     const mode = await storageGet("click2:" + host);           // what worked here last time
     const res = { done: 0, opened: 0, trusted: mode === "trusted", error: "", decide: new Map() };
@@ -796,6 +895,9 @@
     let one = !!(SITE && SITE.one) || (await storageGet("one:" + host)) === true;
     if (one) logLine("esta web abre las apuestas de una en una: copio cada una al abrirla");
     let probes = 0, idle = 0, lastLen = document.body.innerText.length, stuck = 0, mostItems = 0;
+    const own = !!(SITE && SITE.open);  // the list may be drawn again, shorter, after each one:
+    const met = new Map();              // every row there has been, in its order
+    taSeen.clear();
     // room below the last bet, so the last ones can also scroll up to the
     // middle of the screen (clear of a bet slip bar or our own panel)
     scrollBoxes = null;
@@ -828,7 +930,15 @@
 
     try {
       while (!state.stop && Date.now() - t0 < maxMs()) {
-        const items = scan(sig, lens);
+        let items = scan(sig, lens);
+        if (own && items.length) {
+          for (const it of items) {
+            const texts = !met.has(it.key) && have && have.get(taSig(it.card));
+            if (texts && texts.length) got.set(it.key, texts.shift());
+            met.set(it.key, it);
+          }
+          items = [...met.values()];
+        }
         if (walk && res.stopAt == null) {
           // opened from the top down: each bet, once open, is new, updated or copied already
           for (; walkAt < Math.min(items.length, last); walkAt++) {
@@ -861,6 +971,26 @@
           msg("Copiando nº " + n + " (una a una) · " + res.opened + (known ? "" : " de " + count) + " copiadas");
           tried.set(it.key, (tried.get(it.key) || 0) + 1);
           lens.set(it.key, (it.card.innerText || "").length);
+          if (own) {
+            if (!it.card.isConnected) {                // further down than the list shows now: loaded again
+              tried.set(it.key, tried.get(it.key) - 1);
+              const was = onPage(SITE.cards).length;
+              await toEnd();
+              for (let w = 0; w < 25 && onPage(SITE.cards).length === was; w++) await sleep(100);
+              const fresh = scan(sig, lens);
+              stuck = fresh.length > was || fresh.some((x) => x.key === it.key) ? 0 : stuck + 1;
+              if (stuck >= 4) { res.error = "la apuesta nº " + n + " ya no sale en la lista"; break; }
+              continue;
+            }
+            const real = tried.get(it.key) > 1;
+            const r = await SITE.open(it, real);
+            if (real) usedReal = true;
+            if (r.text) got.set(it.key, r.text);
+            logLine("nº " + n + ": " + (r.text ? "abierta y copiada" : "no se abre") + (real ? " (clic real)" : "") + (r.error ? " · " + r.error : ""));
+            if (r.error) { res.error = r.error + " nº " + n + " (pásale el HTML a Claude)"; break; }
+            stuck = 0; mostItems = 0; idle = 0;
+            continue;
+          }
           const before = dialogSnapshot();
           if (res.trusted || !(await lastTry(it))) { if (res.trusted) await trustedClick(it.el); else synthClick(it.el); }
           // open in place (the card grows) or in a window over the page
@@ -976,7 +1106,14 @@
         idle = len === lastLen && !more.length ? idle + 1 : 0;
         logLine("cargar más: botones «más» " + more.length + " · apuestas vistas " + items.length + " · texto " + lastLen + "→" + len + " · sin cambios " + idle);
         lastLen = len;
-        if (idle >= 7) { logLine("la lista no da más"); res.end = true; break; }  // the list has no more bets
+        if (idle >= (own ? 4 : 7)) {                     // the list has no more bets
+          const w = own && known && known.server && !inOpen ? await taWiden(known.server.check ? known.server.since : known.server.floor) : { covers: true };
+          if (w.moved) { idle = 0; stuck = 0; msg("Miro más atrás en el historial…"); continue; }
+          logLine("la lista no da más");
+          res.end = w.covers;
+          if (!w.covers) res.error = "el historial solo llega a «" + w.now + "»: elige en la casa un periodo más largo";
+          break;
+        }
         // the page grows but the bets read don't: stop rather than scroll forever
         stuck = items.length > mostItems ? 0 : idle ? stuck : stuck + 1;
         mostItems = Math.max(mostItems, items.length);
@@ -1001,7 +1138,7 @@
       prev = len;
       await sleep(150);
     }
-    let range = last >= start ? scan(sig, lens).slice(start - 1, last) : [];
+    let range = last >= start ? (own ? [...met.values()] : scan(sig, lens)).slice(start - 1, last) : [];
     res.refs = range.map((it) => describe(withNumber(got.get(it.key) || it.card.innerText || "", it.card), inOpen).ref).filter(Boolean);
     if (walk) {
       res.skipped = range.filter((it) => res.decide.get(it.key) === "skip").length;
@@ -1372,7 +1509,7 @@
   // Two tabs side by side, "Abiertas | Resueltas" as each casa calls them. Both,
   // together, or it isn't the tabs (a bet's own state also reads "En curso").
   const TAB_OPEN = /^(mis\s+)?(apuestas\s+)?(abiertas|en curso|pendientes|activas)(\s+apuestas)?\s*\(?\d*\)?$/i;
-  const TAB_DONE = /^(mis\s+)?(apuestas\s+)?(finalizadas|liquidadas|resueltas|cerradas|asentadas|terminadas)(\s+apuestas)?\s*\(?\d*\)?$/i;
+  const TAB_DONE = /^(mis\s+)?(apuestas\s+)?(finalizadas|liquidadas|resueltas|cerradas|asentadas|terminadas|(?:reci[eé]n |[uú]ltimas )?saldadas)(\s+apuestas)?\s*\(?\d*\)?$/i;
   function listTabs() {
     const els = [];
     for (const el of document.body.getElementsByTagName("*")) {
@@ -1487,6 +1624,7 @@
       return e.length;
     },
     async run(opts = {}) {
+      if (onPage(FLAT_SEL).length && !listed()) return window.__betTracker.flat(opts);     // whole cards: nothing to open
       curMode = "run";
       const known = opts.newOnly ? await loadMark() : undefined;
       // new ones: from the top until one already copied (the first time,
@@ -1638,6 +1776,7 @@
       showPanel();
       buttons(running());
       runLog = []; runT0 = Date.now();
+      if (!flatCards().length && listed()) return window.__betTracker.run(opts.newOnly ? opts : { start: 1, count: scan().length });
       if (!flatCards().length) {
         if (auto) { flags.none = true; finishPages([], false, "", []); return; }
         msg("No encuentro apuestas en esta página. Abre «Mis apuestas» (o «Historial de apuestas completo»), espera a que salgan y vuelve a pulsar.");
@@ -1720,6 +1859,27 @@
       }
       if (wheel) chrome.runtime.sendMessage({ trustedDone: true }).catch(() => {});
       flags.shut = [...half].filter(([c]) => c.isConnected).map(([, t]) => t);
+      // Sportium, Versus: these are only the last ones settled; the rest, in the whole history
+      const all = SITE && SITE.open && walk && !inOpen && !reached && !state.stop && onPage('[data-testid="ta-betHistoryButton"]')[0];
+      if (all) {
+        const have = new Map();
+        for (const card of flatCards()) have.set(taSig(card), (have.get(taSig(card)) || []).concat(flatText(card)));
+        flags.ended = false;
+        msg("Sigo en «Historial de apuestas completo»…");
+        synthClick(all);
+        for (let w = 0; w < 80 && !listed(); w++) await sleep(100);
+        if (!listed()) flags.error = "no se abre «Historial de apuestas completo»: ábrelo tú y vuelve a leer";
+        else {
+          const r = await harvest(null, 1, checking() ? 5000 : 300, Date.now(), known, have);
+          for (const e of r.entries) if (!entries.some((x) => x.key === e.key)) { entries.push(e); texts.push(e.text); }
+          skipped = r.skipped || 0;
+          reached = r.stopAt != null;
+          flags.ended = !!r.end;
+          flags.error = r.error || "";
+          flags.shut.push(...r.shut);
+          flags.twins = r.twins;
+        }
+      }
       window.scrollTo(0, 0);
       let reason = known === null ? "primera copia en esta web: desde ahora me acuerdo de dónde llegué"
         : known && !texts.length ? "no hay apuestas nuevas ni resueltas" + since(known) : "";

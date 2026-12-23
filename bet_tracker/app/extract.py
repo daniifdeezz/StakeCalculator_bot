@@ -163,6 +163,7 @@ Luckia history (bookmaker "Luckia"; the extension copies each ticket's window; o
 - Two tickets alike in everything but the PIN are two bets (placed twice): read both.
 - "Ganador sin empate" + "1"/"2" -> DNB home/away. "1X2" / "Ganador del partido" + "1"/"X"/"2" -> MATCH_1X2 ("Ganador del partido (incluida prórroga)" too).
 - "Total goles"/"Más/Menos" + "Más de 2.5"/"Menos de 2.5" -> TOTAL over/under with that line.
+Sportium history (and Versus, the same page; the bookmaker is the one named at the top): "SIMPLE" / "Ganada", "Perdida", "Anulada" or "Cash Out Cobrado" (cashout: payout = "Ganancias") / "23/11/2026, 21:48" (placed_at "2026-11-23 21:48") / the SELECTION / the MARKET / "Home v Away" / odds / "Apuesta Total" (stake) / "Ganancias" (payout, gross) / "ID de la apuesta: 187300001" (ticket_id "187300001"). Opened from the whole history it is "Número de apuesta:" / the id, then after "DETALLES" the selection, the odds, the market and the match, and "Fecha inicio:23 nov, 20:30" is the kickoff. "+De 166.5"/"-De 166.5" -> TOTAL over/under; "Ganador con Handicap" + "Team +12.5" -> ASIAN_HANDICAP; "Empate No Cuenta" -> DNB; "Ganador del Partido" -> MATCH_1X2. It never names the sport or the competition: take the sport from the teams and the line.
 Paf history (bookmaker "Paf"; one card per ticket): "Sencilla @ 4.50 • Perdida" (type, odds, state: "Ganadas"/"Ganada" = won, "Perdida" = lost, "Nula" = void, "Abierta"/"Pendiente" = pending; the parts may come on separate lines: "Sencilla", "@", "4.50", "Perdida") | "5 dic 2026 • 15:13" (placed_at "2026-12-05 15:13") | "ID del cupón: 13430798391" (ticket_id "13430798391") | "Market: selection" | the event line | "Apuesta: 2.85€" (stake) | "Pago: 8.69€" (payout, gross; missing when lost -> payout 0). Odds in brackets ("@ (2.15)" on a "Nula" ticket) are still the odds. "Cuotas del partido: Isabella Barrera Aguirre" with the event "Luciana Moyano - Isabella Barrera Aguirre" -> MATCH_1X2 on that player (team_side from her place in the event: away here); a tennis-looking pair of names with no sport shown -> sport Tennis. "Mejor Posición Final: Miha Hrobat (Cameron Alexander - Miha Hrobat)" is a head-to-head: who of the two finishes better -> market_type MATCH_1X2, event "Cameron Alexander vs Miha Hrobat", home/away those two, selection "Miha Hrobat", team_side from his place in the brackets (away here); the line below ("Super G Men Beaver Creek (FIS World Cup 2026/27)") is the competition, and sport follows from it (skiing: "Winter sports"). "Total de goles de Libertad Asuncion: Más de 2.5" (event "Sportivo Ameliano - Libertad Asuncion") -> TEAM_TOTAL, selection "Libertad Asuncion Más de 2.5", team_side over, line 2.5 (one team's goals, never the match TOTAL). "Apuesta sin empate: Norddjurs Haandbold" (event "Elitesport Vendsyssel - Norddjurs Haandbold") -> DNB, team_side away (where that team plays in the event); "Haandbold", "HK", "Handball" in a team's name -> sport Handball. Paf shows no sport: take it from the competition and team names (two people's names in a match line -> Tennis unless the competition says otherwise)."""
 
 
@@ -326,6 +327,12 @@ def _luckia_starts(lines):
     return out
 
 
+# Winamax's cards end with "Ref: 6KTB7WAW / 2967746184"; Sportium's and Versus' say
+# "ID de la apuesta: …" (or "Número de apuesta:"). All start with their type, alone.
+TYPED_REF = re.compile(r"^\s*(?:Ref:\s*[A-Z0-9]{8}\s*/\s*\d{8,12}\s*$|ID de la apuesta:\s*\d{6,}|N[úu]mero de apuesta:)", re.I)
+TYPED_START = re.compile(r"^\s*(?:simple|doble|triple|combinada|m[uú]ltiple|sistema)\s*$", re.I)
+
+
 # Betfair: "Ganada" / "Simple @ 2.35" / … / "ID de Apuesta" / "O/14203801/0002790" /
 # "Realizada" / "3 de diciembre de 2026 a las 12:14" / "Asentadas" / date. Its dates
 # and its reference come at the END of a card: a ticket starts at "Simple @" (or
@@ -369,6 +376,8 @@ def _site_starts(lines):
         return {i for i, l in enumerate(lines) if PAF_START.match(l)}
     if any(BETFAIR_REF.search(l) for l in lines) and any(BETFAIR_HEAD.match(l) for l in lines):
         return _betfair_starts(lines) or None
+    if any(TYPED_REF.match(l) for l in lines):
+        return {i for i, l in enumerate(lines) if TYPED_START.match(l)} or None
     return None
 
 

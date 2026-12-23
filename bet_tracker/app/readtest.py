@@ -16,6 +16,7 @@ REFS = (
     re.compile(r"\bID\s+del\s+cup[oó]n\s*:?\s*(\d{5,})", re.I),                # Paf
     re.compile(r"\bC[oó]digo\s+de\s+la\s+hoja\s+de\s+apuesta\s+([A-Z0-9]{8,})", re.I),   # PokerStars
     re.compile(r"\bPIN:\s*(\d{10,})"),                                            # Luckia
+    re.compile(r"\b(?:ID de la|N[úu]mero de) apuesta:\s*(\d{6,})", re.I),        # Sportium, Versus
     re.compile(r"\bO/\d{6,}/\d+\b"),                                            # Betfair
     re.compile(r"\b[A-Z0-9]{8}\s*/\s*\d{8,12}\b"),                              # Winamax
 )

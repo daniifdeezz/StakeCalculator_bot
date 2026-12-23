@@ -1,7 +1,12 @@
-const { test, before, after } = require('node:test');
+const { test: all, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { start } = require('./rig.js');
 const { REF, PAGES } = require('./casas.js');
+
+// SHARD=2/4: only the second of each four, so that CI runs them on four machines
+const [SHARD, SHARDS] = (process.env.SHARD || '1/1').split('/').map(Number);
+let count = 0;
+const test = (...args) => (count++ % SHARDS === SHARD - 1 ? all(...args) : undefined);
 
 let rig;
 before(async () => { rig = await start(); });
@@ -508,6 +513,59 @@ for (const [casa, how] of [['speedyfin', 'la página de fuera'], ['speedyalto', 
     assert.deepEqual(nums(await rig.tracker.bets()), range(1, 34));
   });
 }
+// Sportium: the last seven settled are there whole; the rest, in the whole history, opened one by one
+for (const [how, beside] of [['en el sitio de la lista', false], ['al lado de la lista', true]]) {
+  test(`Sportium: las últimas y las del historial completo, una a una (se abren ${how})`, async () => {
+    await rig.reset();
+    rig.bets.sportium = Object.assign(settled(16, 0.4), { beside });
+    const a = (await rig.read('sportium')).Sportium;
+    assert.match(a.text, /16 leídas · 16 nuevas/);
+    const bets = await rig.tracker.bets();
+    assert.deepEqual(nums(bets), range(1, 16));
+    assert.deepEqual(new Set(bets.map((b) => b.ticket_id)), new Set(range(1, 16).map(REF.sportium)));
+    rig.bets.sportium = Object.assign(settled(18, 0.4), { beside });
+    const b = (await rig.read('sportium')).Sportium;
+    assert.match(b.text, /2 leídas · 2 nuevas/);
+    assert.equal((await rig.tracker.bets()).length, 18);
+  });
+}
+test('Sportium: si hay que mirar más atrás de lo que enseña su historial, elige un periodo más largo', async () => {
+  await rig.reset();
+  rig.bets.sportium = settled(12, 1.5);                  // 5 this week, 12 in 17 days
+  const a = (await rig.read('sportium')).Sportium;
+  assert.match(a.text, /12 leídas · 12 nuevas/);
+  assert.equal(a.state, 'ok', a.text);
+});
+test('Sportium: sin manera de volver a la lista, guarda lo leído, lo dice y no la da por leída', async () => {
+  await rig.reset();
+  rig.bets.sportium = Object.assign(settled(10, 0.4), { lost: true });
+  const a = (await rig.read('sportium')).Sportium;
+  assert.equal(a.state, 'warn');
+  assert.match(a.text, /8 leídas · 8 nuevas/);
+  assert.match(a.text, /no sé volver a la lista/);
+  assert.equal((await rig.tracker.state()).sportium, undefined);
+});
+test('Sportium, a mano: copia las recién saldadas y, en el historial, las que digas', async () => {
+  await rig.reset();
+  rig.bets.sportium = settled(12, 0.4);
+  const casa = await rig.ctx.newPage();
+  await casa.goto(PAGES.sportium.url);
+  await casa.waitForSelector('[data-testid="ta-BetList"]');
+  const copy = (name, opts) => rig.page.evaluate(async ([u, n, o]) => {
+    const [t] = await chrome.tabs.query({ url: u }), target = { tabId: t.id };
+    await chrome.scripting.executeScript({ target, files: ['historial.js'] });
+    return (await chrome.scripting.executeScript({ target, args: [n, o], func: async (f, a) => { await window.__betTracker[f](a); return window.__betTracker.lastText; } }))[0].result;
+  }, [PAGES.sportium.url, name, opts]);
+  const a = await copy('run', { start: 1, count: 20 });
+  assert.match(a, /^BETTRACKER_CASA: Sportium\n/);
+  assert.equal((a.match(/ID de la apuesta: 1873/g) || []).length, 7);
+  await casa.click('[data-testid="ta-betHistoryButton"]');
+  await casa.waitForSelector('[data-testid="item"]');
+  const b = await copy('run', { start: 11, count: 2 });
+  assert.deepEqual([...b.matchAll(/apuesta:\n(1873\d+)/g)].map((m) => m[1]), [2, 1].map(REF.sportium));
+  assert.equal(await casa.evaluate(() => window.opens), 2, 'solo abre esas dos');
+  await casa.close();
+});
 test('No sé leer: dice cuáles y por qué, hasta la fecha, sin guardar nada', async () => {
   await rig.reset();
   rig.bets.speedybet = settled(24).map((b) => ({ ...b,                       // the 24 is the newest; from the 9 down, older than a week
@@ -528,7 +586,7 @@ test('No sé leer: dice cuáles y por qué, hasta la fecha, sin guardar nada', a
   assert.match(s.bets.find((b) => /^mercado/.test(b)), /Número de break points →/);
   assert.match(res.Retabet.bets.join('\n'), /^deporte nuevo.*Hockey/);
   assert.equal(res.Retabet.bets.length, 1);
-  assert.match(res.Winamax.text, /aún no hay reglas para esta casa/);
+  assert.equal(res.Winamax.bets.length, 5, res.Winamax.text);       // (the made-up page isn't written like the real one)
   assert.match(await rig.page.textContent('#sum'), /9 apuestas que no sé leer/);
   assert.equal((await rig.tracker.bets()).length, 0);
   assert.deepEqual(await rig.tracker.state(), {});
@@ -537,7 +595,7 @@ test('No sé leer: dice cuáles y por qué, hasta la fecha, sin guardar nada', a
   await rig.page.click('#oddCopy');
   const text = await rig.page.evaluate(() => window.copied);
   assert.match(text, /## Speedybet: 3 de \d+[\s\S]*# mercado nuevo: Número de break points \(1\)\n---\nSencilla/);
-  assert.match(text, /## Winamax: 5 de 5 \(casa sin reglas\)/);
+  assert.match(text, /## Winamax: \d de 5[\s\S]*# formato nuevo/);
   assert.ok(!/98765430|7450000|29677/.test(text), text);
 });
 test('No sé leer: desde el menú, en la página en la que estás, y no la mete en la lectura de todas', async () => {

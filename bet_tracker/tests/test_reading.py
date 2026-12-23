@@ -349,6 +349,6 @@ def test_odd_endpoint(client):
     assert client.post(url, json={"book": "Paf", "cards": []}).status_code == 401
     r = client.post(url, json={"book": "Speedybet", "cards": [card, "x"]}, headers=auth).json()
     assert r["ruled"] and r["results"][0] is None and r["results"][1]["kind"] == "formato nuevo"
-    assert client.post(url, json={"book": "Winamax", "cards": ["x"]}, headers=auth).json() == {"ruled": False, "results": [{"kind": "sin reglas", "detail": ""}]}
+    assert client.post(url, json={"book": "Codere", "cards": ["x"]}, headers=auth).json() == {"ruled": False, "results": [{"kind": "sin reglas", "detail": ""}]}
     for bad, code in (({"book": "Paf", "cards": [{}]}, 400), ({"book": "", "cards": []}, 400), ({"book": "Paf", "cards": ["x"] * 5001}, 413)):
         assert client.post(url, json=bad, headers=auth).status_code == code

@@ -26,9 +26,18 @@ jobs:
       - run: python -m pytest -q
 
   extension:
-    name: Extensión (Chromium)
+    name: Extensión (${{ matrix.part.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: "leer 1", files: leer.test.js, shard: 1/4 }
+          - { name: "leer 2", files: leer.test.js, shard: 2/4 }
+          - { name: "leer 3", files: leer.test.js, shard: 3/4 }
+          - { name: "leer 4", files: leer.test.js, shard: 4/4 }
+          - { name: "resto", files: "", shard: 1/1 }
     defaults:
       run:
         working-directory: tests_extension
@@ -47,4 +56,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Sintaxis
         run: for f in ../oddshub-stake-extension/*.js ../tracker-extension/*.js; do node --check "$f"; done
-      - run: npm test
+      - name: Pruebas
+        env:
+          SHARD: ${{ matrix.part.shard }}
+          FILES: ${{ matrix.part.files }}
+        # «resto»: every file but leer.test.js, so that a new one is never left out
+        run: node --test --test-concurrency=1 ${FILES:-$(ls *.test.js | grep -v '^leer\.')}

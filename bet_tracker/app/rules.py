@@ -98,6 +98,10 @@ def side_named(name, home, away):
         return "home"
     if n == a != h:
         return "away"
+    words = set(norm_text(name).split())                # «Sichuan», of «Sichuan Blue Whales»
+    x, y = (words <= set(norm_text(t).split()) for t in (home, away))
+    if words and x != y:
+        return "home" if x else "away"
     x, y = (SequenceMatcher(None, n, t).ratio() for t in (h, a))
     need(max(x, y) >= 0.7 and abs(x - y) >= 0.25, "equipo «%s»" % name)
     return "home" if x > y else "away"
@@ -112,6 +116,8 @@ def check_score(market, side, line, status, score):
         won = side == ("home" if h > a else "away" if a > h else "draw")
     elif market == "ASIAN_HANDICAP":                    # on a whole line, Betfair's: a push loses
         won = (h - a if side == "home" else a - h) + line > 0
+    elif market == "DOUBLE_CHANCE":
+        won = ("home" if h > a else "away" if a > h else "draw") in side.split("_")
     else:
         won = h + a > line if side == "over" else h + a < line
     need(won == (status == "won"), "el marcador %d-%d no da %s" % (h, a, status))
@@ -493,10 +499,410 @@ def kambi(lines):
                   is_freebet=free, status=status, status_raw=head.group(3), payout=payout, **b), t.rest()
 
 
+# ── the sport, on the casas that don't print it ─────────────────────────
+
+# words of a league or a club that are of one sport only
+HINTS = (
+    ("Basketball", r"NBA|WNBA|NBB|ACB|LNB|SLB|NBL|LEB|FEB|FIBA|KBL|euroliga|euroleague|eurocup|eurobasket|basket(?:ball|bol)?|baloncesto"),
+    ("Handball", r"handball|haandbold|handboll|balonmano|EHF|LNH|HV|BM"),
+    ("Ice hockey", r"WHL|OHL|QMJHL|VHL|KHL|NHL|AHL|SHL|MHL|ECHL|ICEHL|hockey (?:sobre )?hielo|ice hockey"),
+    ("Futsal", r"futsal|f[uú]tbol sala"),
+    ("Football", r"RFEF|laliga|bolivia division profesional|(?:inglaterra|england) - (?:premier league|championship|league one|league two)"),
+)
+HINTS = tuple((s, re.compile(r"\b(?:%s)\b" % rx, re.I)) for s, rx in HINTS)
+COURT = re.compile(r"\b(?:KK|BC|CB)\b", re.I)            # basketball clubs, where the market has overtime
+CLUB = re.compile(r"\b(?:FC|CF|AFC|UD|CD|SD|Real|Athletic|Atl[eé]tico)\b", re.I)     # football clubs, where the score is a few goals
+CUPS = re.compile(r"copa de francia|coupe de france|dfb.?pokal|fa cup", re.I)
+
+
+def _hint(*words):
+    """The sport these words say, or None (none, or two)."""
+    found = {s for s, rx in HINTS if any(rx.search(w or "") for w in words)}
+    if found == {"Football", "Futsal"}:
+        return "Futsal"
+    return found.pop() if len(found) == 1 else None
+
+
+def _by_total(line, *words, goals=False):
+    """…or the size of a total does: nobody scores 160 but in basketball. (5.5 goals may
+    be hockey's, and a 2.5 that doesn't say of what, sets.)"""
+    said = _hint(*words)
+    size = "Basketball" if line >= 100 else "Handball" if goals and 40 <= line < 80 else "Football" if goals and line <= 3.5 else None
+    if said or size:
+        return said or size
+    return "Football" if line <= 7.5 and any(CUPS.search(w) for w in words) else None
+
+
+def _over(word, line, count=""):
+    over = norm_text(word).startswith(("mas", "+"))
+    return dict(team_side="over" if over else "under", line=line,
+                selection="%s de %s%s" % ("Más" if over else "Menos", show(line), count))
+
+
+def _total(line):
+    return "TOTAL" if line * 2 == int(line * 2) else "ASIAN_TOTAL"
+
+
+def _near(day, month, clock, placed):
+    """A match's date printed without its year: the one next to when it was bet."""
+    year = int(placed[:4]) + (1 if int(month) < 3 and placed[5:7] in ("11", "12") else 0)
+    return "%d-%02d-%02d%s" % (year, int(month), int(day), " %05s" % clock.zfill(5) if clock else "")
+
+
+# ── Winamax ─────────────────────────────────────────────────────────────
+
+WX_STATUS = {"ganada": "won", "perdida": "lost", "reembolsada": "void", "reembolsado has cancelado esta apuesta": "void"}
+WX_REF = r"Ref: ([A-Z0-9]{8} ?/ ?\d{8,12})"
+WX_PROMO = r".{3,40} - Día \d{1,2}"
+# «Crea tu apuesta»: a line per selection, all of them football's
+WX_LEG = re.compile(r"(?:Realiza|Comete|Recibe) \d+ o más (?:remates(?: a puerta)?|faltas) .+|El jugador recibe una o más tarjetas .+"
+                    r"|Número total de (?:tarjetas|córners|saques de esquina) (?:Más|Menos) de %s" % NUM, re.I)
+
+
+def _wx_pick(market, sel, home, away, score):
+    mk, new = norm_text(market), "mercado «%s»" % market
+    points = "Basketball" if score and sum(score) >= 100 else None
+    m = re.fullmatch(r"(Más|Menos) de (%s)" % NUM, sel, re.I)
+    if m:
+        need(mk == "numero total de puntos", new)
+        line = num(m.group(2))
+        b = _over(m.group(1), line)
+        return dict(b, sport=points, market_type=_total(line)), ("TOTAL", b["team_side"], line)
+    if mk == "handicap de puntos handicap":
+        m = need(re.fullmatch(r"(.+) ([+-]%s)" % NUM, sel), new)
+        side, line = side_named(m.group(1), home, away), num(m.group(2))
+        return dict(sport=points, market_type="ASIAN_HANDICAP", team_side=side, line=line, selection=sel.replace(",", ".")), ("ASIAN_HANDICAP", side, line)
+    m = re.fullmatch(r"(Mapa \d+) - Ganador(?: \(incl\. prórroga\))?", market, re.I)
+    if m:
+        return dict(sport="Esports", market_type="OTHER", team_side=side_named(sel, home, away), selection="%s (%s)" % (sel, m.group(1).lower())), None
+    # (few goals are football's or hockey's: with no football club in it, the AI says)
+    goals = "Football" if score and sum(score) <= 5 and CLUB.search(home + " / " + away) else None
+    if mk == "doble oportunidad":
+        m = need(re.fullmatch(r"(.+) o (.+)", sel, re.I), new)
+        who = frozenset("draw" if norm_text(x) in ("empate", "el empate") else side_named(x, home, away) for x in m.groups())
+        side = need({frozenset(("home", "draw")): "home_draw", frozenset(("home", "away")): "home_away",
+                     frozenset(("draw", "away")): "draw_away"}.get(who), new)
+        return dict(sport=goals, market_type="DOUBLE_CHANCE", team_side=side, selection=sel), ("DOUBLE_CHANCE", side, None)
+    need(mk in ("resultado", "ganador", "ganador incl prorroga"), new)
+    side = "draw" if norm_text(sel) in ("empate", "el empate") else side_named(sel, home, away)
+    return dict(sport=goals if mk == "resultado" else points, market_type="MATCH_1X2", team_side=side, selection=sel), ("MATCH_1X2", side, None)
+
+
+def winamax(lines):
+    """A single, or a «Crea tu apuesta» on one match, of «Finalizadas»."""
+    t = Lines(lines)
+    t.take("Simple", "no es una simple")
+    printed = t.next()
+    status = need(WX_STATUS.get(norm_text(printed)), "estado «%s»" % printed)
+    special = t.maybe(r"La Gran Supercuota: (.+?) - (.+)")
+    score = clock = day = None
+    if special:
+        home, away = special.groups()
+    else:
+        day = t.take(r"(\d{2})/(\d{2})", "fecha")
+        home, m = t.next(), t.take(r"(\d{1,3})|(\d{1,2}:\d{2})", "marcador")
+        if m.group(1):
+            score = (int(m.group(1)), int(t.take(r"\d{1,3}", "marcador").group()))
+        else:
+            clock = m.group(2)                          # (esports: the time, and no score)
+        away = t.next()
+    head, market, legs = t.i, "", []
+    if special:
+        market = "La Gran Supercuota"
+        sel = t.next()
+        need(re.search(r"\b(?:remates|tarjetas?|córners|faltas)\b", sel, re.I), "sin deporte «%s»" % sel)
+        b, check = dict(sport="Football", market_type="OTHER", team_side="other", selection=sel), None
+        odds = num(t.take("(%s)" % NUM, "cuota").group(1))
+    elif re.fullmatch(NUM, t.peek()):
+        odds = num(t.next())
+        while WX_LEG.fullmatch(t.peek()):
+            legs.append(t.next())
+        need(len(legs) > 1, "mercado «%s»" % t.peek())
+        market = " + ".join(legs)[:300]
+        b, check = dict(sport="Football", market_type="OTHER", team_side="other", selection=" + ".join(legs)[:200], is_parlay=True,
+                        legs=[{"event": "%s vs %s" % (home, away), "selection": l, "odds": None} for l in legs]), None
+    else:
+        market, sel = t.next(), t.next()
+        odds = num(t.take("(%s)" % NUM, "cuota").group(1))
+        b, check = _wx_pick(market, sel, home, away, score)
+    need(t.i > head)
+    if status == "void":
+        t.maybe(r"1,00")                                # what it is worth once given back
+    if re.fullmatch(r"\d{1,3}", t.peek()) and re.fullmatch(NUM, t.peek(1)):
+        t.next(), t.next()                              # how the total went, live
+    t.maybe(WX_PROMO)
+    free = False
+    if status == "void":
+        t.take("Apuesta reembolsada")
+        stake = payout = money(t.take(EUR, "importe").group(1))
+    else:
+        free = bool(t.maybe("Apuesta Freebets"))
+        free or t.take("Importe")
+        stake = money(t.take(EUR, "importe").group(1))
+        t.take("Ganancias")
+        payout = money(t.take(EUR, "ganancias").group(1))
+    ref = t.take(WX_REF, "referencia").group(1)
+    m = t.take(r"(\d{1,2}):(\d{2}) - (\d{1,2}) ([a-záéíóú]+) (\d{4})", "fecha")
+    placed = "%s-%02d-%02d %02d:%s" % (m.group(5), need(MONTHS.get(m.group(4)[:3].lower()), "mes"), int(m.group(3)), int(m.group(1)), m.group(2))
+    need((free and status == "lost" and not payout) or not free and pays(status, odds, stake, payout), "el cobro no cuadra")
+    if check and score:
+        check_score(*check, status, score)
+    need(b["sport"], "sin deporte «%s»" % market)
+    return ticket(bookmaker="Winamax", ticket_id=ref, placed_at=placed, event="%s vs %s" % (home, away), home=home, away=away,
+                  kickoff=_near(*day.groups(), clock, placed) if day else None, market_raw=market, odds=odds, stake=stake, status=status, status_raw=printed,
+                  payout=payout, is_freebet=free, **b), t.rest()
+
+
+# ── PokerStars ──────────────────────────────────────────────────────────
+
+PS_OU = r"(?:MÁS/MENOS|MENOS/MÁS) DE (%s)" % NUM
+
+
+def _ps_pick(market, sel, home, away, league, score):
+    new = "mercado «%s»" % market
+    m = re.fullmatch(r"(?:EQUIPO ([12]): )?%s(?: (PUNTOS POR TARJETAS \(MÁX\. 2 POR JUGADOR\)|CÓRNERE?S))?(?: - EQUIPO ([12]))?" % PS_OU, market, re.I)
+    if m:
+        word = need(re.fullmatch(r"(MÁS|MENOS) DE", sel, re.I), "selección").group(1)
+        line, count, team = num(m.group(2)), m.group(3), m.group(1) or m.group(4)
+        what = _over(word, line, "" if not count else " tarjetas" if "TARJETAS" in count.upper() else " córners")
+        if team:
+            what["selection"] = "%s %s" % (home if team == "1" else away, what["selection"])
+        if count:
+            return dict(what, sport="Football", market_type="OTHER"), None
+        if team:
+            return dict(what, sport=_hint(league, home, away), market_type="TEAM_TOTAL"), None
+        sport = _by_total(line, league, home, away)     # (a volleyball match has that many points too, and its score is in sets)
+        need(line < 100 or score and sum(score) >= 100 or _hint(league, home, away), "sin deporte «%s»" % league)
+        return dict(what, sport=sport, market_type=_total(line)), ("TOTAL", what["team_side"], line)
+    sport = "Basketball" if score and sum(score) >= 100 else _hint(league, home, away)
+    side = need({"1": "home", "X": "draw", "2": "away"}.get(sel.upper()), new)
+    name = {"home": home, "draw": "Empate", "away": away}[side]
+    m = re.fullmatch(r"ENFRENTAMIENTO DIRECTO CON HÁNDICAP \(([+-]?%s)\)" % NUM, market, re.I)
+    if m:                                               # (whose line it is, with a «2», I haven't seen)
+        need(side == "home", new)
+        line = num(m.group(1))
+        return dict(sport=sport, market_type="ASIAN_HANDICAP", team_side=side, line=line, selection="%s %+g" % (name, line)), ("ASIAN_HANDICAP", side, line)
+    need(norm_text(market) in ("ganador resultado", "resultado del partido", "enfrentamiento directo"), new)
+    return dict(sport=sport, market_type="MATCH_1X2", team_side=side, selection=name), ("MATCH_1X2", side, None)
+
+
+def pokerstars(lines):
+    """A single, with its details open."""
+    t = Lines(lines)
+    t.maybe(r"\d{2}/\d{2}/\d{4} \| \d{1,2}:\d{2}")
+    if t.maybe(r"Individual \(1\)"):
+        t.take("1")
+    t.take("Apuesta total:", "no es una simple")
+    stake = money(t.take(EUR, "importe").group(1))
+    t.take("Ganancia:")
+    got = t.take(r"No has ganado|" + EUR, "estado").group(1)
+    t.take("Ver detalle")
+    t.take("Detalle de la hoja de apuesta")
+    t.take("Individual", "no es una simple")
+    t.take("1"), t.take("/1")
+    t.take(r"\d{1,2}/\d{2}/\d{4} \d{1,2}:\d{2}:\d{2}", "fecha")
+    printed = t.next()
+    m = need(re.fullmatch(r"No has ganado|Has ganado " + EUR, printed, re.I), "estado «%s»" % printed)
+    need(bool(m.group(1)) == bool(got) and m.group(1) == got, "dos estados")
+    status, payout = ("won", money(got)) if got else ("lost", 0.0)
+    league = t.next()
+    t.take(r"\d{5,9}", "partido")
+    home, away = t.next(), t.next()
+    begins = t.take(r"(\d{1,2})/(\d{1,2}) (\d{1,2}:\d{2})", "fecha del partido")
+    score = None
+    if re.fullmatch(r"\d{1,3}", t.peek()):
+        score = (int(t.next()), int(t.take(r"\d{1,3}", "marcador").group()))
+    market = t.next()
+    sel = t.take(r"(.+?) \(%s\)" % NUM, "selección").group(1)
+    m = t.maybe(r"Informe: (.+)")                       # what happened, not the bet
+    t.take("Apuesta Total:")
+    need(money(t.take(EUR, "importe").group(1)) == stake, "dos importes")
+    t.take("Cuota:")
+    odds = num(t.take("(%s)" % NUM, "cuota").group(1))
+    t.take("Ganancia:" if got else "Ganancia potencial:")
+    need(pays("won", odds, stake, money(t.take(EUR, "ganancia").group(1))), "el cobro no cuadra")
+    need(not m or (m.group(1).lower() == sel.lower()) == (status == "won"), "el resultado no da %s" % status)
+    t.take("Información de la hoja de apuesta")
+    ref = t.take(r"Código de la hoja de apuesta ([A-Z0-9]{8,})", "referencia").group(1)
+    t.maybe(r"Número de cuenta.*")
+    m = t.take(r"Fecha de venta (\d{2})/(\d{2})/(\d{4}) - (\d{2}:\d{2})(?::\d{2})?", "fecha")
+    placed = "%s-%s-%s %s" % (m.group(3), m.group(2), m.group(1), m.group(4))
+    t.maybe(r"Fecha de caducidad .+")
+    t.maybe("Hoja de apuesta anterior")
+    t.maybe("Entrada siguiente")
+    b, check = _ps_pick(market, sel, home, away, league, score)
+    need(b["sport"], "sin deporte «%s»" % league)
+    if check and score:
+        check_score(*check, status, score)
+    kickoff = _near(*begins.groups(), placed)
+    return ticket(bookmaker="PokerStars", ticket_id=ref, placed_at=placed, kickoff=kickoff, is_live=placed >= kickoff, competition=league,
+                  event="%s vs %s" % (home, away), home=home, away=away, market_raw=market, odds=odds, stake=stake, status=status, status_raw=printed,
+                  payout=payout, **b), t.rest()
+
+
+# ── Luckia ──────────────────────────────────────────────────────────────
+
+LK_STATUS = {"ganada": "won", "perdida": "lost", "cancelada": "void", "anulada": "void", "nula": "void"}
+
+
+def _lk_side(sel, home, away):
+    """«1», «X», «2», or a team's name, cut when it is long («Racing de Chivi...»)."""
+    side = {"1": "home", "X": "draw", "2": "away"}.get(sel.upper())
+    if side:
+        return side
+    if sel.endswith(("...", "…")):
+        cut = sel.rstrip(".… ").lower()
+        h, a = (x.lower().startswith(cut) for x in (home, away))
+        need(h != a and len(cut) >= 4, "equipo «%s»" % sel)
+        return "home" if h else "away"
+    return "draw" if sel.lower() == "empate" else side_named(sel, home, away)
+
+
+def _lk_pick(market, sel, home, away, league):
+    new = "mercado «%s»" % market
+    m = re.fullmatch(r"(?:Menos/Más|Más/Menos) (%s) (goles|puntos)( \(incl\. prórroga\))?" % NUM, market, re.I)
+    if m:
+        line = num(m.group(1))
+        said = need(re.fullmatch(r"(Más|Menos)(?: (?:de )?(%s))?" % NUM, sel, re.I), "selección")
+        need(not said.group(2) or num(said.group(2)) == line, "dos líneas")
+        sport = _by_total(line, league, home, away, goals=m.group(2).lower() == "goles")
+        need(m.group(2).lower() == "goles" or sport == "Basketball" and (m.group(3) or _hint(league, home, away)), "sin deporte «%s»" % league)
+        return dict(_over(said.group(1), line), sport=sport, market_type=_total(line))
+    side, sport = _lk_side(sel, home, away), _hint(league, home, away)
+    name = {"home": home, "draw": "Empate", "away": away}[side]
+    m = re.fullmatch(r"(?:([12]ª mitad) - )?Hándicap(?: puntos)? ([+-]?%s)(?: \(incl\. prórroga\))?" % NUM, market, re.I)
+    if m:                                               # the line printed is the chosen side's
+        need(side != "draw", new)
+        line, half = num(m.group(2)), m.group(1)
+        return dict(sport=sport, market_type="OTHER" if half else "ASIAN_HANDICAP", team_side=side, line=line,
+                    selection="%s %+g%s" % (name, line, " (%s)" % half if half else ""))
+    mk = norm_text(market)
+    if mk == "ganador sin empate":
+        need(side != "draw", new)
+        return dict(sport=sport, market_type="DNB", team_side=side, selection=name + " sin empate (DNB)")
+    need(mk == "1x2" or mk.startswith("ganador del partido"), new)
+    return dict(sport=sport, market_type="MATCH_1X2", team_side=side, selection=name)
+
+
+def luckia(lines):
+    """A single, as its window prints it."""
+    t = Lines(lines)
+    t.maybe("Volver")
+    t.maybe(r"Uno o varios eventos han sido cancelados\..*")
+    t.take("SIMPLE", "no es una simple")
+    m = t.take(r"(\d{2})/(\d{2})/(\d{4}) (\d{2}:\d{2})", "fecha")
+    placed = "%s-%s-%s %s" % (m.group(3), m.group(2), m.group(1), m.group(4))
+    printed = t.next()
+    status = need(LK_STATUS.get(printed.lower()), "estado «%s»" % printed)
+    teams = t.next().split(" - ")
+    need(len(teams) == 2, "equipos")
+    home, away = (x.strip() for x in teams)
+    sel = t.next()
+    odds = num(t.take("(%s)" % NUM, "cuota").group(1))
+    market = t.next()
+    m = t.take(r"(.+) - (\d{2}:\d{2}) - (\d{2})/(\d{2})/(\d{4})", "fecha del partido")
+    league, kickoff = m.group(1), "%s-%s-%s %s" % (m.group(5), m.group(4), m.group(3), m.group(2))
+    t.maybe("Ver resultado")
+    m = t.take(r"PIN:(?: (\d{10,}))?", "PIN")
+    ref = m.group(1) or t.take(r"\d{10,}", "PIN").group()
+
+    def amount(label, rx):
+        m = t.take(r"%s:(?: (.+))?" % label, label)
+        return need(re.fullmatch(rx, m.group(1) or t.next()), label).group(1)
+    need(num(amount("Cuota total", "(%s)" % NUM)) == odds, "dos cuotas")
+    stake, payout = money(amount("Importe apostado", EUR)), money(amount("Ganancias totales", EUR))
+    need(pays(status, odds, stake, payout), "el cobro no cuadra")
+    b = _lk_pick(market, sel, home, away, league)
+    need(b["sport"], "sin deporte «%s»" % league)
+    return ticket(bookmaker="Luckia", ticket_id=ref, placed_at=placed, kickoff=kickoff, is_live=placed >= kickoff, competition=league,
+                  event="%s vs %s" % (home, away), home=home, away=away, market_raw=market, odds=odds, stake=stake,
+                  status=status, status_raw=printed, payout=payout, **b), t.rest()
+
+
+# ── Sportium (and Versus, the same page) ────────────────────────────────
+
+TA_STATUS = {"ganada": "won", "perdida": "lost", "anulada": "void", "nula": "void", "cash out cobrado": "cashout"}
+TA_REF = re.compile(r"\b(?:ID de la apuesta|N[úu]mero de apuesta):\s*(\d{6,})", re.I)
+TA_DATE = r"(\d{1,2})/(\d{1,2})/(\d{4}), (\d{1,2}):(\d{2})"
+
+
+def _ta_pick(market, sel, home, away):
+    mk, new = norm_text(re.sub(r"\(", " (", market)), "mercado «%s»" % market
+    m = re.fullmatch(r"([+-]) ?de (%s)" % NUM, sel, re.I)
+    if m:
+        need(mk == "puntos totales prorroga incl", new)
+        line = num(m.group(2))
+        return dict(_over("más" if m.group(1) == "+" else "menos", line), sport=_by_total(line, home, away) if line >= 100 else _hint(home, away),
+                    market_type=_total(line))
+    said = _hint(home, away)
+    if mk == "ganador con handicap prorroga incl":
+        m = need(re.fullmatch(r"(.+) ([+-]%s)" % NUM, sel), new)
+        line = num(m.group(2))
+        return dict(sport=said or ("Basketball" if COURT.search(home + " / " + away) else None), market_type="ASIAN_HANDICAP",
+                    team_side=side_named(m.group(1), home, away), line=line, selection="%s %+g" % (m.group(1), line))
+    kind, after = need({"empate no cuenta": ("DNB", " sin empate (DNB)"), "ganador del partido": ("MATCH_1X2", "")}.get(mk), new)
+    return dict(sport=said, market_type=kind, team_side=side_named(sel, home, away), selection=sel + after)
+
+
+def sportium(lines):
+    """A single: its card among the last ones settled, or its page of the whole history."""
+    t = Lines(lines)
+    t.take("Simple", "no es una simple")
+    m = t.maybe(TA_DATE)
+    printed = t.next()
+    status = need(TA_STATUS.get(printed.lower()), "estado «%s»" % printed)
+    m = m or t.take(TA_DATE, "fecha")
+    placed = "%s-%02d-%02d %02d:%s" % (m.group(3), int(m.group(2)), int(m.group(1)), int(m.group(4)), m.group(5))
+
+    def money_lines():
+        t.take("Apuesta total")
+        stake = money(t.take(EUR, "importe").group(1))
+        t.take("Ganancias")
+        return stake, money(t.take(EUR, "ganancias").group(1))
+    price, kickoff = "(%s)" % NUM, None
+    whole = t.maybe(r"N[úu]mero de apuesta:(?: (\d{6,}))?")
+    if whole:
+        ref = whole.group(1) or t.take(r"\d{6,}", "referencia").group()
+        if t.maybe(r"Canal:"):
+            t.next()
+        if t.maybe(r"Saldada:"):
+            t.take(TA_DATE, "fecha")
+        else:
+            t.maybe(r"Saldada: ?" + TA_DATE)
+        t.take(r"Apuesta: ?%s x 1" % EUR, "importe")
+        stake, payout = money_lines()
+        t.take("Detalles")
+        sel, odds = t.next(), num(t.take(price, "cuota").group(1))
+        market, event = t.next(), t.next()
+        m = t.maybe(r"Fecha inicio: ?(\d{1,2}) ([a-z]{3,4})\.?, (\d{1,2}:\d{2})")
+        if m:
+            kickoff = _near(m.group(1), need(MONTHS.get(m.group(2)[:3].lower()), "mes"), m.group(3), placed)
+        while t.maybe(r"Fecha (?:fin|saldado): ?.+"):
+            pass
+    else:
+        sel, market, event = t.next(), t.next(), t.next()
+        odds = num(t.take(price, "cuota").group(1))
+        stake, payout = money_lines()
+        t.maybe("Comparte")
+        ref = t.take(TA_REF.pattern, "referencia").group(1)
+    teams = event.split(" v ")
+    need(len(teams) == 2, "equipos")
+    home, away = (x.strip() for x in teams)
+    need(pays(status, odds, stake, payout), "el cobro no cuadra")
+    b = _ta_pick(market, sel, home, away)
+    need(b["sport"], "sin deporte «%s»" % market)
+    # (which of the two casas it is, the copy says at the top)
+    return ticket(bookmaker=None, ticket_id=ref, placed_at=placed, kickoff=kickoff, is_live=bool(kickoff and placed >= kickoff),
+                  event="%s vs %s" % (home, away), home=home, away=away, market_raw=market, odds=odds, stake=stake, status=status,
+                  status_raw=printed, payout=payout, **b), t.rest()
+
+
 # ── a whole history ─────────────────────────────────────────────────────
 
 CASAS = ((re.compile(r"\b%s\b" % BF_REF), betfair), (re.compile(r"(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\b", re.I), retabet),
-         (re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I), kambi))
+         (re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I), kambi), (re.compile(r"^\s*%s\s*$" % WX_REF, re.M), winamax),
+         (re.compile(r"\bC[oó]digo\s+de\s+la\s+hoja\s+de\s+apuesta\b", re.I), pokerstars),
+         (re.compile(r"^\s*PIN:", re.M), luckia), (TA_REF, sportium))
 # what may be a bet, or part of one: never thrown away as the page's own words
 BETLIKE = re.compile(r"€|@|\d[.,]\d|\b(?:simple|doble|triple|combinada|m[uú]ltiple|sistema|apuesta|apostad[ao]|cuota|"
                      r"bono|gratis|free ?bet|ganada|perdida|premiado|nula|anulad[ao]|cash ?out|retirada|abierta|pendiente|activo|sencilla|cup[oó]n|resultado|boleto|vs?)\b|\S - \S", re.I)
@@ -505,7 +911,7 @@ CUT = re.compile(r"\b%s\b|de boleto|(?:cantidad|importe) apostad[ao]|del cup[oó
 
 
 def _lines(text):
-    return [l for l in (" ".join(l.replace("\u200b", "").split()) for l in text.splitlines()) if l]
+    return [l for l in (" ".join(re.sub("[\u200b-\u200d\u2060\ufeff]", "", l).split()) for l in text.splitlines()) if l]
 
 
 def _starts(lines):
@@ -559,7 +965,7 @@ def read(text, odd=None):
 
 # ── «Buscar las que no sé leer» ─────────────────────────────────────────
 
-RULED = ("Betfair", "Retabet", "Paf", "Speedybet")
+RULED = ("Betfair", "Retabet", "Paf", "Speedybet", "Winamax", "PokerStars", "Luckia", "Sportium", "Versus")
 COMBINED = re.compile(r"^\W*(?:combinada|m[uú]ltiple|doble|triple|cu[aá]druple|qu[ií]ntuple|s[eé]xtuple|s[eé]ptuple|[oó]ctuple|sistema|trixie|yankee|crea tu apuesta|bet ?builder)(?:\b|(?=(?:ganad|perdid|pendient|nula|abiert)))(?!\s+oportunidad)", re.I | re.M)
 FREE = re.compile(r"free ?bet|gratis|gratuita|\bbono\b", re.I)
 CASHED = re.compile(r"cash ?out|cobro anticipado|apuesta retirada", re.I)

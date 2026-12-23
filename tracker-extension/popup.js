@@ -16,7 +16,7 @@ async function activeTab() {
 // The frame that holds the bets: Luckia shows its history inside a frame of
 // its own (the page around it has none), so the copier and the page saver go
 // in there. Elsewhere, the page itself (frame 0).
-const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"], .KambiBC-my-bets-summary__coupon';
+const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"], [data-testid="ta-BetHistoryView"] [data-testid="item"], .KambiBC-my-bets-summary__coupon';
 async function betFrame(tabId) {
   try {
     const res = await chrome.scripting.executeScript({
@@ -53,7 +53,8 @@ const CASAS = [
   { re: /betfair\./, name: 'Betfair', show: ['secNew', 'secOpen', 'secTeachOpen', 'secHtml'], newOnly: 'run', how: 'Mis apuestas → Liquidadas' },
   { re: /winamax\./, name: 'Winamax', show: ['secNew', 'secPages', 'secTeachNext', 'secHtml'], newOnly: 'pages', how: 'Mis apuestas → Finalizadas' },
   { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages', how: 'Mis apuestas → Resueltas' },
-  { re: /versus\./, name: 'Versus', show: ['secFlat', 'secNew', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas. Las antiguas, en «Historial de apuestas completo»' },
+  { re: /versus\./, name: 'Versus', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas. Las antiguas, en «Historial de apuestas completo»' },
+  { re: /sportium\./, name: 'Sportium', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas → Saldadas. Las antiguas, en «Historial de apuestas completo»' },
   { re: /luckia\./, name: 'Luckia', show: ['secPage', 'secNew', 'secOpen', 'secHtml'], newOnly: 'run', how: 'Mis apuestas → Cerradas' },
   { re: /(paf|speedybet|leovegas|retabet)\./, name: '', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas' },
 ];

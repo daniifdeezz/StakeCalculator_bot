@@ -63,7 +63,8 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
 - Elige el tipster con los botones (o "➕ Nuevo tipster").
 - **Con reglas, sin IA** (`app/rules.py`): los tickets de **Betfair** (simples resueltas con
   el detalle abierto), **Retabet**, **Paf** y **Speedybet** (pendientes y resueltas, también
-  varias selecciones de un mismo partido) se leen con reglas si encajan todas sus líneas y
+  varias selecciones de un mismo partido), **Winamax**, **PokerStars**, **Luckia** y **Sportium** (simples
+  resueltas; las de Winamax, también «Crea tu apuesta») se leen con reglas si encajan todas sus líneas y
   cuadra el cobro. Si algo no encaja, ese ticket lo lee la IA. En la web, «Probar lectura»
   dice cuántas se han leído de cada forma, sin guardar nada.
 - «Buscar las que no sé leer», en la extensión Tracker, dice qué apuestas no entienden las reglas y por qué,

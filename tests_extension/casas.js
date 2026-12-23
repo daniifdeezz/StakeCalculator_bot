@@ -14,6 +14,7 @@ const REF = {
   pokerstars: (n) => 'ES01FQJH3I6HZNKUAO' + p2(n),
   paf: (n) => String(9876543000 + n),
   retabet: (n) => String(745000000 + n),
+  sportium: (n) => String(187300000 + n),
 };
 const status = (b) => (b.open ? 'Pendiente' : b.won === false ? 'Perdida' : 'Ganada');
 
@@ -166,6 +167,54 @@ function retabet(bets) {
     }
     draw();`);
 }
+// Sportium, on its real marks: the last seven settled, whole; and «Historial de apuestas completo»,
+// a row per bet without its match or its number, each opened by tapping it. `bets.beside`: its page comes
+// next to the list; else in its place, and going back shows only the first ten rows again. `bets.lost`: no way back.
+function sportium(bets) {
+  const eur = (d) => iso(d).replace(/(\d+)-(\d+)-(\d+) 0?/, '$3/$2/$1, ');
+  const t = (id, v, css = '') => `<div data-testid="${id}" style="${css}">${v}</div>`;
+  const pay = (b) => (b.won === false ? '0,00' : '18,00') + '&nbsp;€';
+  const kind = t('ta-SGL', 'Simple', 'text-transform:uppercase'), pick = '+de 2.5', cap = 'text-transform:capitalize';
+  const teams = (b) => `Local${b.n} v Visitante${b.n}`;
+  const card = (b) => `<div data-testid="ta-BetView-${REF.sportium(b.n)}">${kind}${t('ta-YourBetView-betStatus', status(b))}${t('ta-YourBetView-dateTime', eur(at(b.days)))}`
+    + t('ta-yourBets-selectionName', pick, cap) + t('ta-yourBets-marketName', b.market || 'Puntos Totales (Prórroga Incl.)') + t('ta-yourBets-eventName', teams(b)) + t('ta-BetslipOdds-price', '1.80')
+    + `<div>Apuesta total</div>${t('ta-TotalStakeValue', '10,00&nbsp;€')}<div>Ganancias</div>${t('ta-PayoutValue', pay(b))}<div role="button">Comparte</div></div>`;
+  const row = (b) => `<div data-testid="item" role="button" style="padding:8px">${kind}${t('ta-BetHistory-dateTime', eur(at(b.days)))}${t('ta-BetHistoryView-betStatus', status(b))}`
+    + t('ta-selectionNames', pick) + t('ta-betItemOddsText', '1.80') + `<div>Cantidad Apostada</div>${t('ta-stakeValue', '10,00&nbsp;€')}<div>Ganancias</div>${t('ta-returnsValue', pay(b))}</div>`;
+  const whole = (b) => `<div data-testid="ta-detailsPage"><div role="button">⇩</div>${kind}${t('ta-dateText', eur(at(b.days)))}${t('ta-BetHistoryDetails-betStatus', status(b))}`
+    + `<div>Número de apuesta:</div>${t('ta-BetHistoryDetails-receiptNumber', REF.sportium(b.n))}<div>Saldada:</div><div>${eur(at(b.closed))}</div><div>Apuesta:  10,00&nbsp;€ x 1</div>`
+    + `<div>Apuesta total</div>${t('ta-TotalStakeValue', '10,00&nbsp;€')}<div>Ganancias</div>${t('ta-PayoutValue', pay(b))}<div>Detalles</div><div style="${cap}">${pick}</div><div>1.80</div>`
+    + `<div>${b.market || 'Puntos Totales (Prórroga Incl.)'}</div><div>${teams(b)}</div><div>Fecha inicio:${at(b.days).getDate()} ${MONTHS[at(b.days).getMonth()].slice(0, 3)}, 23:59</div></div>`;
+  const all = bets.filter((b) => !b.open).sort((a, b) => a.days - b.days);
+  return shell('<div id="w"></div>', `
+    const L = ${JSON.stringify(all.map((b) => ({ days: b.days, card: card(b), row: row(b), whole: whole(b) })))}, BESIDE = ${!!bets.beside}, LOST = ${!!bets.lost};
+    let shown = 10, span = 7, menu = false;
+    const spans = { 7: 'Semana pasada', 30: 'Mes pasado', 90: 'Últimos 3 meses' };
+    const mine = () => L.filter((b) => b.days < span);
+    window.opens = 0;
+    function recent() {
+      w.innerHTML = '<div data-testid="ta-BetList">' + L.slice(0, 7).map((b) => b.card).join('') + '<div data-testid="ta-betHistoryButton" role="button">Historial de apuestas completo</div></div>';
+      w.querySelector('[data-testid="ta-betHistoryButton"]').onclick = () => setTimeout(list, 200);
+    }
+    function list() {
+      w.innerHTML = '<div style="display:flex"><div data-testid="ta-BetHistoryView" style="width:300px"><div data-testid="ta-rangeFilter" style="position:relative"><div role="button" data-testid="ta-DropdownControl"><div data-testid="ta-DropdownSelected">' + spans[span]
+        + '</div></div><div data-testid="ta-DropdownMenu">' + (menu ? Object.keys(spans).map((k) => '<div role="button" class="op" data-k="' + k + '"><div>' + spans[k] + '</div></div>').join('') : '') + '</div></div>'
+        + '<div id="box" style="height:300px;overflow-y:scroll">' + mine().slice(0, shown).map((b) => '<div>' + b.row + '</div>').join('') + '</div></div><div id="d"></div></div>';
+      w.querySelector('[data-testid="ta-DropdownControl"]').onclick = () => { menu = !menu; setTimeout(list, 50); };
+      w.querySelectorAll('.op').forEach((o) => (o.onclick = () => { span = +o.dataset.k; shown = 10; menu = false; setTimeout(list, 200); }));
+      w.querySelectorAll('[data-testid="item"]').forEach((x, i) => (x.onclick = () => setTimeout(() => open(mine()[i]), 80)));
+      let busy = false;
+      box.onscroll = () => { if (!busy && shown < mine().length && box.scrollTop + box.clientHeight > box.scrollHeight - 20) { busy = true;
+        setTimeout(() => { const y = box.scrollTop; shown += 10; list(); box.scrollTop = y; }, 250); } };
+    }
+    function open(b) {
+      window.opens++;
+      if (BESIDE) { d.innerHTML = b.whole; return; }
+      w.innerHTML = '<div><div>' + (LOST ? '' : '<div role="button" id="bk"><svg width="16" height="16"><use href="#svgsprite-chevron-left"></use></svg></div>') + '<b>Detalles de la apuesta</b></div><div>' + b.whole + '</div></div>';
+      if (!LOST) bk.onclick = () => { shown = 10; setTimeout(list, 80); };
+    }
+    setTimeout(recent, 200);`);
+}
 // Speedybet: its history is in a frame, on a Paf address
 const framed = () => shell('<p>Speedybet</p><iframe src="https://sb.paf.es/historial#/bethistory/2026-01-01/settled" width="900" height="600"></iframe>', '');
 
@@ -179,6 +228,7 @@ const PAGES = {
   speedyfin: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/fin', mode: 'run', html: () => around('fin'), book: 'Speedybet' },
   speedyalto: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/alto', mode: 'run', html: () => around('fin/alto', 2300), book: 'Speedybet' },
   speedyrueda: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/rueda', mode: 'run', html: () => around('rueda'), book: 'Speedybet' },
+  sportium: { host: 'www.sportium.es', url: 'https://www.sportium.es/apuestas/mis-apuestas', mode: 'flat', html: sportium, book: 'Sportium' },
   retabet: { host: 'madrid.retabet.es', url: 'https://madrid.retabet.es/mis-apuestas', mode: 'run', html: retabet, book: 'Retabet' },
 };
 // …and as it may really be: no button, ten more only when the end of the list is seen, the frame as tall as

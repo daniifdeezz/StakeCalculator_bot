@@ -26,8 +26,8 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
   «parecida» si coinciden cuota, importe, equipos y fecha: esas míralas tú. «comprobar», en cada casa, solo esa.
 - **Buscar las que no sé leer:** en el menú (la página en la que estás) o en «Leer apuestas» (todas las casas, o «no sé
   leer» en una). Mira las apuestas desde hoy hasta la fecha y dice cuáles no entienden las reglas y por qué: combinada,
-  mercado o deporte nuevo, cash out, importes que no cuadran… No guarda nada ni usa la IA. Las casas sin reglas (de momento,
-  todas menos Betfair, Retabet, Paf y Speedybet) también salen. «Copiar para Claude» copia uno o dos ejemplos de cada tipo,
+  mercado o deporte nuevo, cash out, importes que no cuadran… No guarda nada ni usa la IA. Las casas sin reglas (tienen
+  Betfair, Retabet, Paf, Speedybet, Winamax, PokerStars, Luckia, Sportium y Versus) también salen. «Copiar para Claude» copia uno o dos ejemplos de cada tipo,
   sin el número de la apuesta.
 - **Entrar solo:** en cada casa de «Leer apuestas», apagado si no lo activas. Con la sesión cerrada, espera a que
   Bitwarden (u otro gestor que rellene al cargar la página) ponga usuario y contraseña y pulsa «Entrar» una vez. No
@@ -36,6 +36,15 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 - **Copiar a mano:** si no quieres usar el código del bot.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
+
+### 1.5.0
+
+- **Sportium** (y Versus, que es la misma web): «Copiar» fallaba porque buscaba un desplegable y las recién saldadas ya lo enseñan todo.
+  Ahora copia esas y, si hay que mirar más atrás, entra en «Historial de apuestas completo» y abre las demás una por una, sin repetir las
+  ya leídas. Si el filtro de fechas («Semana pasada») se queda corto, elige uno más largo; si no puede, avisa. Si no sabe volver de una apuesta a
+  la lista, para, guarda lo leído y lo dice.
+- **Reglas** (servidor): Winamax, PokerStars, Luckia y Sportium, apuestas simples ya resueltas. Si la casa no dice el deporte y no se deduce
+  con seguridad de la liga, los equipos o la línea, esa apuesta va a la IA.
 
 ### 1.4.0
 
