@@ -24,9 +24,17 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
   nada. Dice cuáles faltan, cuáles siguen pendientes aquí y ya se resolvieron, y cuáles están en la Papelera.
   Las que faltan se pueden guardar desde ahí mismo. Una guardada sin referencia (de una captura) sale como
   «parecida» si coinciden cuota, importe, equipos y fecha: esas míralas tú. «comprobar», en cada casa, solo esa.
+- **Entrar solo:** en cada casa de «Leer apuestas», apagado si no lo activas. Con la sesión cerrada, espera a que
+  Bitwarden (u otro gestor que rellene al cargar la página) ponga usuario y contraseña y pulsa «Entrar» una vez. No
+  escribe, guarda ni envía la contraseña: solo mira si el campo está vacío. Si pide SMS, captcha o no entra, lo dice,
+  deja la pestaña abierta y no vuelve a intentarlo en esa casa hasta que entres tú o lo reactives.
 - **Copiar a mano:** si no quieres usar el código del bot.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
+
+### 1.2.0
+
+- «Entrar solo», por casa.
 
 ### 1.1.0
 

@@ -118,7 +118,7 @@ async function rememberHistory(tab, msg) {
   } catch (_) { return; }
   const { histSrc = {} } = await chrome.storage.local.get('histSrc');
   const old = histSrc[book] || {};
-  histSrc[book] = { url, mode: String(msg.mode || old.mode || 'run'), at: Date.now(), off: !!old.off };
+  histSrc[book] = { ...old, url, mode: String(msg.mode || old.mode || 'run'), at: Date.now(), off: !!old.off };
   await chrome.storage.local.set({ histSrc });
 }
 // the reading page, once (pressed in the web)

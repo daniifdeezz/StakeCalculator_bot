@@ -14,8 +14,10 @@
 // «Comprobar que no falta ninguna»: every bet down to a date is opened just the
 // same, but nothing is saved: the tracker only says which of them it has
 // (/api/ext/check). The ones missing can then be saved from what was seen.
-// It never logs in nor types anything in a casa: a casa with its session closed
-// is left open for you and skipped.
+// It never types anything in a casa: one with its session closed is left open for
+// you and skipped. With «entrar solo» on in that casa (off unless you turn it on),
+// it presses «Entrar» once when your password manager has filled the form in
+// (signIn): the password itself never leaves the casa's page.
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -71,10 +73,12 @@ function render() {
     const s = srcs[b], r = results[b];
     let where = s.url;
     try { const u = new URL(s.url); where = u.hostname.replace(/^www\./, '') + u.pathname + u.hash; } catch (_) { /* as is */ }
+    const auto = s.login ? (s.tried ? 'entrar solo: en pausa' : 'entrar solo: sí') : 'entrar solo: no';
     return `<div class="casa"><input type="checkbox" data-on="${esc(b)}" ${s.off ? '' : 'checked'} ${running ? 'disabled' : ''}>
       <div><b>${esc(b)}</b> <span class="where">· ${esc(where)} · ${esc(MODES[s.mode] || s.mode)}</span>
         ${running ? '' : `<button class="link" data-again="${esc(b)}" type="button">releer 30 días</button>
         · <button class="link" data-check="${esc(b)}" type="button">comprobar</button>
+        · <button class="link" data-login="${esc(b)}" type="button" title="Con la sesión cerrada: si tu gestor de contraseñas (Bitwarden) rellena el formulario, pulsa «Entrar» una vez">${auto}</button>
         · <button class="link" data-forget="${esc(b)}" type="button">olvidar</button>${undos[b] ? `
         · <button class="link" data-undo="${esc(b)}" type="button">deshacer la última lectura</button>` : ''}`}</div>
       ${r ? `<div class="st ${r.state}">${esc(r.text)}${r.put && r.put.length && !running ? ` <button class="link" data-put="${esc(b)}" type="button">${putText(r.put)}</button>` : ''}</div>${details(r.bets, opened.has(b), b)}` : ''}</div>`;
@@ -105,6 +109,14 @@ $('list').addEventListener('click', async (e) => {
   if (e.target.dataset.undo) { undoLast(e.target.dataset.undo); return; }
   if (e.target.dataset.check) { startCheck(e.target.dataset.check); return; }
   if (e.target.dataset.put) { putMissing(e.target.dataset.put); return; }
+  if (e.target.dataset.login) {
+    const s = srcs[e.target.dataset.login];
+    s.login = !s.login || !!s.tried;                   // paused: on again
+    delete s.tried;
+    await save();
+    render();
+    return;
+  }
   const b = e.target.dataset.forget;
   if (!b) return;
   delete srcs[b];
@@ -140,6 +152,68 @@ async function loginShown(tabId) {
     return res.some((r) => r.result);
   } catch (_) { return false; }
 }
+// The casa's login form, in its page. Only says what there is: whether the
+// fields are filled in, never with what. `press`: its «Entrar», if it is ready.
+function loginForm(base, press) {
+  if (location.protocol !== 'https:' || !(location.hostname === base || location.hostname.endsWith('.' + base))) return null;
+  const seen = (el) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden'; };
+  const inputs = [...document.querySelectorAll('input')].filter(seen);
+  if (inputs.some((i) => i.autocomplete === 'one-time-code' || /(^|[^a-z])(otp|sms|2fa|mfa|totp)([^a-z]|$)/i.test(i.name + ' ' + i.id))) return { no: 'pide un código (SMS o similar)' };
+  if ([...document.querySelectorAll('iframe')].some((f) => /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|arkose|funcaptcha/i.test(f.src) && !f.closest('.grecaptcha-badge') && seen(f))) return { no: 'pide un captcha' };
+  const pws = inputs.filter((i) => i.type === 'password');
+  if (!pws.length) return null;
+  if (pws.length > 1) return { no: 'no reconozco su formulario' };
+  const pw = pws[0], NAME = /^(entrar|acceder|acceso|iniciar( la)? sesi[oó]n|inicia sesi[oó]n|identif[ií]cate|log ?in|sign ?in)$/i;
+  const label = (b) => (b.innerText || b.value || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+  const named = (box) => [...box.querySelectorAll('button, input[type=submit], [role=button]')].filter((b) => seen(b) && NAME.test(label(b)));
+  let box = pw.form || pw.parentElement;
+  while (!pw.form && box !== document.body && !named(box).length) box = box.parentElement;
+  let btn = named(box);
+  if (!btn.length && pw.form) btn = [...box.querySelectorAll('button[type=submit], input[type=submit]')].filter((b) => seen(b) && !/regist|crea|olvid|recuper|google|apple|facebook/i.test(label(b)));
+  if (btn.length !== 1) return { no: 'no reconozco su botón de entrar' };
+  const user = inputs.filter((i) => box.contains(i) && /^(text|email|tel|number)$/.test(i.type) && (i.compareDocumentPosition(pw) & 4)).pop();
+  const ready = pw.value !== '' && (!user || user.value !== '') && !btn[0].disabled && btn[0].getAttribute('aria-disabled') !== 'true';
+  if (ready && press) btn[0].click();
+  return { ready };
+}
+async function askLogin(tabId, base, press = false) {
+  try {
+    const res = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: loginForm, args: [base, press] });
+    const all = res.map((r) => r.result).filter(Boolean);
+    return all.find((r) => r.no) || all.find((r) => r.ready) || all[0] || null;
+  } catch (_) { return null; }                         // loading another page
+}
+// Session closed, in a casa with «entrar solo»: waits for the form to be filled
+// in and presses «Entrar» once -> '' (it's in) or why not. If it didn't get in
+// it isn't pressed again until you do: insisting could lock the account.
+const FILL_MS = 12e3, ENTER_MS = 25e3;
+async function signIn(tabId, s, set) {
+  if (s.tried) return 'la última vez no conseguí entrar y no insisto';
+  const base = new URL(s.url).hostname.split('.').slice(-2).join('.');
+  set('🔑 Sesión cerrada: esperando a que se rellene la contraseña…');
+  let f = null, ready = 0;
+  for (const t0 = Date.now(); ready < 2; await sleep(600)) {
+    if (stopAll) return 'parado';
+    f = await askLogin(tabId, base);
+    if (f && f.no) return f.no;
+    ready = f && f.ready ? ready + 1 : 0;              // twice: it was still being filled in
+    if (ready < 2 && Date.now() - t0 > FILL_MS) return 'la contraseña no se ha rellenado (¿Bitwarden bloqueado, o sin «autorrellenar al cargar la página»?)';
+  }
+  s.tried = Date.now();
+  await save();
+  f = await askLogin(tabId, base, true);
+  if (!f || !f.ready) { delete s.tried; await save(); return 'el formulario ha cambiado antes de pulsar'; }
+  set('🔑 He pulsado «Entrar»…');
+  let gone = 0;
+  for (const t0 = Date.now(); gone < 3 && Date.now() - t0 < ENTER_MS;) {
+    await sleep(1000);
+    if (stopAll) return 'parado';
+    f = await askLogin(tabId, base);
+    if (f && f.no) return f.no;
+    gone = f || await loginShown(tabId) || (await chrome.tabs.get(tabId)).status !== 'complete' ? 0 : gone + 1;
+  }
+  return gone >= 3 ? '' : 'he pulsado «Entrar» una vez y sigue pidiendo la contraseña';
+}
 async function loaded(tabId, ms) {
   for (const t0 = Date.now(); Date.now() - t0 < ms && !stopAll;) {
     const t = await chrome.tabs.get(tabId);
@@ -170,7 +244,7 @@ const headline = (c) => ((c.ref ? c.ref + ' · ' : '') + String(c.text || '').sp
   .filter((l) => l && l !== c.ref && !/^((mostrar|ocultar|ver) |id de)/i.test(l)).slice(0, 7).join(' · ')).slice(0, 220);
 
 // Its bets on the page -> { frame, n, empty }
-async function waitBets(tabId, mode, ms) {
+async function waitBets(tabId, mode, ms, login = false) {
   let frame = 0, n = 0, empty = false;
   for (const t0 = Date.now(); Date.now() - t0 < ms && !stopAll;) {
     await sleep(1500);
@@ -180,6 +254,7 @@ async function waitBets(tabId, mode, ms) {
     if (n > 0) break;
     empty = !!(p && p.empty) && Date.now() - t0 > 4000;
     if (empty) break;
+    if (login && Date.now() - t0 > 5000 && await loginShown(tabId)) break;      // no need to wait for them
   }
   return { frame, n, empty };
 }
@@ -297,13 +372,32 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '' } = {}) {
     await loaded(tab.id, 45e3);
     await chrome.runtime.sendMessage({ type: 'armTrusted', tabId: tab.id });
     set('Esperando a que salgan sus apuestas…');
-    let w = await waitBets(tab.id, s.mode, here ? 10e3 : 40e3);
+    let w = await waitBets(tab.id, s.mode, here ? 10e3 : 40e3, !here && s.login), no = '';
+    if (!here && s.login && !w.n && !w.empty && !stopAll && await loginShown(tab.id)) {
+      no = await signIn(tab.id, s, set);
+      if (!no) {
+        set('🔑 Dentro. Esperando a que salgan sus apuestas…');
+        w = await waitBets(tab.id, s.mode, 8e3);
+        if (!w.n && !w.empty && !stopAll) {
+          const f = await askLogin(tab.id, new URL(s.url).hostname.split('.').slice(-2).join('.'));
+          if (f && f.no) no = f.no;
+          else {                                       // it left us at another page
+            await goUrl(tab.id, srcUrl(s.url));
+            await chrome.tabs.reload(tab.id);          // (an address that only changes after its # doesn't load again)
+            await sleep(1000);
+            await loaded(tab.id, 45e3);
+            w = await waitBets(tab.id, s.mode, 40e3);
+          }
+        }
+      }
+    }
+    if (s.tried && (w.n || w.empty)) { delete s.tried; await save(); }         // you are in: next time, again
     frame = w.frame;
     if (stopAll) return { state: 'warn', text: 'Parado antes de leerla.' };
     if (!w.n && !w.empty) {
       keep = true;
-      return (await loginShown(tab.id))
-        ? { state: 'bad', text: '🔒 Sesión cerrada: te dejo su pestaña abierta. Entra tú y vuelve a pulsar «Leer apuestas».' }
+      return no || await loginShown(tab.id)
+        ? { state: 'bad', text: '🔒 Sesión cerrada' + (no ? ': ' + no + '. Te' : ': te') + ' dejo su pestaña abierta. Entra tú y vuelve a pulsar «Leer apuestas».' }
         : { state: 'bad', text: '⚠️ No veo apuestas en su página' + (here ? '. Abre «Mis apuestas» y espera a que salgan.' : ' (te la dejo abierta). Si ha cambiado de sitio, ábrela tú y pulsa ahí «Leer y guardar las nuevas»: me acuerdo de la nueva.') };
     }
     const info = await inPage(tab.id, frame, () => window.__betTracker.info());
@@ -401,7 +495,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '' } = {}) {
     const out = finalText(sum, why, gone);
     if (here && out.state !== 'bad') {                 // from now on it is read from here
       const mode = s.mode, old = srcs[name] || {};
-      srcs[name] = { url: cleanUrl(tab.url), mode, at: Date.now(), off: !!old.off };
+      srcs[name] = { ...old, url: cleanUrl(tab.url), mode, at: Date.now(), off: !!old.off };
       await save();
     }
     await say(out.text, true, undos[name] && undos[name].run === run ? name : '');
@@ -611,7 +705,7 @@ $('addTab').addEventListener('click', async () => {
   if (!id) return;
   try {
     const h = await hereOf(id);
-    srcs[h.book] = { url: h.url, mode: h.mode, at: Date.now(), off: false };
+    srcs[h.book] = { ...srcs[h.book], url: h.url, mode: h.mode, at: Date.now(), off: false };
     await save();
     render();
   } catch (e) {

@@ -406,3 +406,66 @@ test('Comprobar: «Parar» compara lo que había visto y no guarda nada', async 
   assert.match(r.text, /la has parado/);
   assert.equal((await rig.tracker.bets()).length, 0);
 });
+
+// «entrar solo»: the session is closed and the password manager fills the form in
+const signed = (o = {}) => rig.store({ histSrc: { Winamax: { url: PAGES.winamax.url, mode: 'pages', at: 1, login: true, ...o } } });
+const kept = async () => (await rig.page.evaluate(() => chrome.storage.local.get(null)));
+const closeCasas = async () => { for (const p of rig.ctx.pages()) if (p !== rig.page) await p.close(); };
+for (const away of [false, true]) test('Entrar solo: pulsa «Entrar» una vez y lee' + (away ? ', aunque la casa le lleve a su portada' : ''), async () => {
+  await rig.reset();
+  rig.bets.winamax = settled(5);
+  rig.login.winamax = { away };
+  await signed();
+  const r = (await rig.again()).Winamax;
+  assert.equal(r.state, 'ok', r.text);
+  assert.deepEqual(rig.pressed, ['/entrar']);
+  assert.deepEqual(nums(await rig.tracker.bets()), range(1, 5));
+  const all = await kept();
+  assert.equal(all.histSrc.Winamax.login, true);
+  assert.equal(all.histSrc.Winamax.tried, undefined);
+  assert.ok(!JSON.stringify(all).includes('secreta-123'), 'la contraseña no se guarda');
+});
+test('Entrar solo: apagado si no se activa, y se activa por casa', async () => {
+  await rig.reset();
+  rig.bets.winamax = settled(3);
+  rig.login.winamax = {};
+  const r = (await rig.read('winamax')).Winamax;
+  assert.match(r.text, /Sesión cerrada: te dejo su pestaña/);
+  assert.deepEqual(rig.pressed, []);
+  await closeCasas();
+  await rig.page.click('[data-login="Winamax"]');
+  await rig.page.waitForSelector('text=entrar solo: sí');
+  assert.equal((await rig.again()).Winamax.state, 'ok');
+  assert.deepEqual(rig.pressed, ['/entrar']);
+});
+test('Entrar solo: si no entra, no insiste hasta que entres tú', async () => {
+  await rig.reset();
+  rig.bets.winamax = settled(3);
+  rig.login.winamax = { wrong: true };
+  await signed();
+  let r = (await rig.again()).Winamax;
+  assert.match(r.text, /he pulsado «Entrar» una vez y sigue pidiendo/);
+  assert.deepEqual(rig.pressed, ['/entrar']);
+  await closeCasas();
+  r = (await rig.again()).Winamax;
+  assert.match(r.text, /no insisto/);
+  assert.deepEqual(rig.pressed, ['/entrar']);
+  await closeCasas();
+  rig.login.winamax = { in: true };                      // you did
+  assert.equal((await rig.again()).Winamax.state, 'ok');
+  assert.equal((await kept()).histSrc.Winamax.tried, undefined);
+});
+for (const [what, l, says, n] of [['pide un SMS', { sms: true }, /pide un código/, 1], ['hay un captcha', { captcha: true }, /captcha/, 0],
+  ['nadie rellena la contraseña', { fill: false }, /no se ha rellenado/, 0], ['hay dos contraseñas', { two: true }, /no reconozco su formulario/, 0]]) test('Entrar solo: ' + what, async () => {
+  await rig.reset();
+  rig.bets.winamax = settled(3);
+  rig.login.winamax = l;
+  await signed();
+  const r = (await rig.again()).Winamax;
+  assert.equal(r.state, 'bad');
+  assert.match(r.text, says);
+  assert.equal(rig.pressed.length, n);
+  assert.ok(rig.ctx.pages().some((p) => /winamax/.test(p.url())), 'su pestaña se queda abierta');
+  assert.equal((await rig.tracker.bets()).length, 0);
+  await closeCasas();
+});

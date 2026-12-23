@@ -11,6 +11,15 @@ const { PAGES } = require('./casas.js');
 
 const SRC = path.join(__dirname, '..', 'tracker-extension');
 
+// a casa's login page; `fill`: as Bitwarden does, a while after loading
+const loginPage = (l) => `<!doctype html><meta charset="utf-8"><title>Entrar</title>
+<input type="search" name="buscar"><button>Buscar</button>
+<form onsubmit="return false"><input type="text" name="usuario"><input type="password" name="clave">${l.two ? '<input type="password" name="otra">' : ''}
+${l.captcha ? '<iframe src="https://www.google.com/recaptcha/api2/anchor" width="304" height="78"></iframe>' : ''}
+<button type="button" onclick="location.href='/olvido'">¿Has olvidado tu contraseña?</button>
+<button type="button" id="e" onclick="location.href='/entrar'">Entrar</button></form><button onclick="location.href='/alta'">Registrarse</button>
+${l.fill === false ? '' : `<script>setTimeout(() => { document.querySelector('[name=usuario]').value = 'yo'; }, 1200); setTimeout(() => { document.querySelector('[name=clave]').value = 'secreta-123'; }, 1800);</script>`}`;
+
 async function start() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_ext_'));
   const ext = path.join(dir, 'ext');
@@ -29,12 +38,24 @@ async function start() {
 
   const bets = {};                                       // casa -> its bets now
   const opened = [];                                     // casa pages asked for
+  const login = {};                                      // casa -> { in, sms, wrong, away, … }: its session is closed
+  const pressed = [];                                    // where its buttons took
   const [key, cert] = [path.join(dir, 'k.pem'), path.join(dir, 'c.pem')];
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=casas', '-keyout', key, '-out', cert], { stdio: 'ignore' });
   const casas = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
     const casa = Object.keys(PAGES).find((k) => PAGES[k].host === req.headers.host);
     if (!casa || req.headers['sec-fetch-dest'] !== 'document') { res.writeHead(404).end(); return; }
     opened.push(casa);
+    const l = login[casa], html = (h) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(h);
+    if (l && !l.in) {
+      if (/^\/(entrar|olvido|alta)$/.test(req.url)) {
+        pressed.push(req.url);
+        if (l.sms) return html('<!doctype html><p>Te hemos mandado un código</p><input autocomplete="one-time-code">');
+        if (l.wrong) return html(loginPage(l));
+        l.in = true;
+        if (l.away) return html('<!doctype html><h1>Portada</h1>');
+      } else return html(loginPage(l));
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[casa].html(bets[casa] || []));
   });
   await new Promise((ok) => casas.listen(0, '127.0.0.1', ok));
@@ -54,13 +75,14 @@ async function start() {
   const json = async (p, body) => (await fetch(base + p, body ? { method: 'POST', body: JSON.stringify(body) } : {})).json();
 
   return {
-    ctx, page, url, bets, opened, store,
+    ctx, page, url, bets, opened, login, pressed, store,
     tracker: { code: tracker.code, bets: () => json('/_test/bets'), state: () => json('/_test/state'),
       trash: (refs) => json('/_test/trash', refs), forget: () => json('/_test/forget', {}) },
     async reset(ai = {}) {
       await json('/_test/reset', ai);
       for (const k of Object.keys(bets)) delete bets[k];
-      opened.length = 0;
+      for (const k of Object.keys(login)) delete login[k];
+      opened.length = pressed.length = 0;
       if (!page.url().startsWith(url(''))) await page.goto(url('leer.html'));
       await page.evaluate(() => chrome.storage.local.clear());
       await store({ botCode: tracker.code });
@@ -68,6 +90,9 @@ async function start() {
     // «📥 Leer apuestas» on these casas -> { casa: { state, text, bets: [state…] } }
     async read(...casas) {
       await store({ histSrc: Object.fromEntries(casas.map((c) => [PAGES[c].book, { url: PAGES[c].url, mode: PAGES[c].mode, at: 1 }])) });
+      return this.again();
+    },
+    async again() {                                      // the same casas, as they are kept
       await page.goto('about:blank');
       await page.goto(url('leer.html?auto=1'));
       return this.result();
