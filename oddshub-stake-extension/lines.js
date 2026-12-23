@@ -198,14 +198,24 @@ globalThis.OHLines = (() => {
     }
     return null;
   }
-  // the market's slider, if it is on the page: its box
+  // the market's slider, if it is on the page: { input, box }
   function slider(want, root = document) {
     const i = [...root.querySelectorAll('input[type="range"][class*="KambiBC-slider"]')].find((x) => isMarket(String(x.getAttribute('aria-label') || '').replace(/^\s*(?:overunder|handicap)\s+/, ''), want) && seen(x.parentElement));
-    return i ? i.closest('[class*="KambiBC-slider-container"]') || i.parentElement : null;
+    return i ? { input: i, box: i.closest('[class*="KambiBC-slider-container"]') || i.parentElement } : null;
+  }
+  // moved to a line (at: as the slider counts it), as if by hand; the page shows that line's odds
+  function slide(input, at) {
+    if (!(at >= +input.min - 1e-9 && at <= +input.max + 1e-9)) return false;
+    // (the browser's own setter: the page notices the change)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(at));
+    if (Math.abs(+input.value - at) > 1e-9) return false;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
   }
   // Kambi (Paf, Speedybet): the page shows one line and a slider for the others; all of them
   // are in the answer the page itself is made from. The same rules as for what is on the page.
-  // data: /betoffer/event/<id>.json -> [{ hdp, odds, other }]
+  // data: /betoffer/event/<id>.json -> [{ hdp, odds, other, at }] (at: where its slider has it, the casa's home side)
   function kambi(data, want) {
     const ev = data && data.events && data.events[0], out = new Map();
     if (!ev || !want || !want.kind) return [];
@@ -223,7 +233,7 @@ globalThis.OHLines = (() => {
       const odds = me.odds / 1000, o2 = other.odds / 1000, book = 1 / odds + 1 / o2, pr = (want.chances || {})[String(Math.round(hdp * 4) / 4)];
       if (!pr || book < 0.995 || book > 1.25 || Math.abs(1 / odds / book - pr[0] / (1 - pr[1] || 1)) > 0.22) continue;
       const was = out.get(hdp);
-      if (!was || odds < was.odds) out.set(hdp, { hdp, odds, other: o2 });
+      if (!was || odds < was.odds) out.set(hdp, { hdp, odds, other: o2, at: first.line / 1000 });
     }
     return [...out.values()].sort((x, y) => x.hdp - y.hdp);
   }
@@ -233,5 +243,5 @@ globalThis.OHLines = (() => {
     const m = text.match(new RegExp('(?<![\\d.,])' + h + '(?!\\d)')) || text.match(want.kind === 'total' ? /mas de|over/ : /handicap/);
     return m ? text.slice(Math.max(0, m.index - 400), m.index + 900) : '';
   }
-  return { scan, sample, kambi, section, slider };
+  return { scan, sample, kambi, section, slider, slide };
 })();

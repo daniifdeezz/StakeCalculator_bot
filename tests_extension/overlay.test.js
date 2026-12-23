@@ -298,7 +298,7 @@ for (const name of ['Paf', 'Speedybet']) test('Slider de ' + name + ': todas las
     let c = await until(p, (x) => x.rows.length > 6, 'todas');
     for (const x of c.rows) { const h = parseFloat(x.n.replace('Más ', '').replace(',', '.')); assert.equal(x.o, h === 167.5 ? '1,77' : want[h].toFixed(2).replace('.', ','), x.n); }
     assert.equal(c.rows.filter((x) => x.n === 'Más 167,5').length, 1);
-    assert.match(c.rows.find((x) => x.best).tag, /mueve el slider/);
+    assert.match(c.rows.find((x) => x.best).tag, /muevo el slider/);
     assert.equal(kambi.asked[0].path, '/offering/v2018/' + (name === 'Paf' ? 'pafes' : 'pafspeedybetes') + '/betoffer/event/1028562685.json');
     await shot(p, 'slider-' + name);
     if (name === 'Paf') {
@@ -360,13 +360,14 @@ test('Paf: abre «Partido» una vez, señala el slider, y no pulsa nada más', a
   try {
     let p = await real(g, 'Totals', 'a');
     await p.waitForFunction(() => document.querySelector('.KambiBC-slider'), null, { timeout: 9000 });
-    const c = await until(p, (x) => /mueve el slider/.test((x.rows.find((r) => r.best) || {}).tag), 'la mejor, en el slider');
+    const c = await until(p, (x) => /muevo el slider/.test((x.rows.find((r) => r.best) || {}).tag), 'la mejor, en el slider');
     assert.deepEqual((await state(p)).open, ['Partido']);
     // the slider's box is framed (the frame is in a closed shadow root: seen by where it is on a click)
     await p.locator('#osc-card .ln.best').click();
     await p.waitForTimeout(700);
     assert.ok(await p.evaluate(() => { const b = document.querySelector('.KambiBC-slider-container').getBoundingClientRect(); return b.top > 0 && b.bottom < innerHeight; }), 'a la vista');
     await shot(p, 'seccion');
+    await until(p, (x) => /mueve tú el slider/.test((x.rows.find((r) => r.best) || {}).tag), 'esta página no lo mueve', 9000);
     // folded by you: it stays folded
     await p.locator('button:has(h2:text("Partido"))').click();
     await p.waitForTimeout(2500);
@@ -396,4 +397,42 @@ test('Los números del slider no son líneas ni cuotas', async () => {
   });
   assert.deepEqual(r, [[[[-3.5, 1.8]], 0], [[[-3.5, 1.82]], 0], [true, false]]);
   await p.close();
+});
+
+for (const [name, market, side] of [['Paf', 'Totals', 'a'], ['Speedybet', 'Spread', 'a'], ['Speedybet', 'Spread', 'b']]) test('Mover el slider, ' + name + ' ' + market + ' ' + side + ': solo al pulsar la línea, y a esa', async () => {
+  const g = { ...REAL[name], total: 167.5, hcp: -2.5 }, was = REAL[name].pin, data = LINES();
+  REAL[name].pin = [172.5, side === 'a' ? -7.5 : 1.5];
+  const ladder = { overunder: {}, handicap: {} };
+  for (const b of data.betOffers) { const k = { 1001159509: 'overunder', 1001159512: 'handicap' }[b.criterion.id]; if (k) ladder[k][b.outcomes.find((o) => /OVER|ONE/.test(o.type)).line / 1000] = b.outcomes.map((o) => o.odds / 1000); }
+  Object.assign(kambi, { asked: [], fail: 0, data, html: fs.readFileSync(path.join(__dirname, REAL.Paf.file), 'utf8').replaceAll('173.5', '167.5').replaceAll('>-3.5<', '>-2.5<').replaceAll('>+3.5<', '>+2.5<').replace('window.pressed = [];', 'window.pressed = []; window.LADDER = ' + JSON.stringify(ladder) + ';') });
+  const kind = market === 'Totals' ? 'overunder' : 'handicap';
+  const at = (p) => p.evaluate((k) => { const i = document.querySelector('input[aria-label^="' + k + '"]'); return i && { v: +i.value, txt: [...i.closest('li').querySelectorAll('.KambiBC-betty-outcome')].map((x) => x.textContent) }; }, kind);
+  try {
+    const p = await real(g, market, side);
+    await p.waitForFunction(() => document.querySelector('.KambiBC-slider'), null, { timeout: 9000 });
+    let c = await until(p, (x) => /muevo el slider/.test((x.rows.find((r) => r.best) || {}).tag), 'la mejor, en el slider');
+    const start = await at(p);
+    await p.waitForTimeout(1500);
+    assert.deepEqual(await at(p), start, 'no se mueve solo');
+    const top = c.rows.find((r) => r.best), line = parseFloat(top.n.replace(/^.* /, '').replace(',', '.')), goal = side === 'b' ? -line : line;
+    await p.locator('#osc-card .ln.best').click();
+    c = await until(p, (x) => x.rows.some((r) => r.n === top.n && /^(Apuesta a esta|Elegida por ti)$/.test(r.tag)), 'a la vista', 5000);
+    const now = await at(p);
+    assert.equal(now.v, goal);
+    assert.ok(now.txt[side === 'a' ? 0 : 1].includes(top.o.replace(',', '.')), now.txt + ' / ' + top.o);
+    assert.deepEqual(await p.evaluate(() => pressed.map((x) => x.replace(/\s*\d+$/, ''))), ['Partido'], 'ninguna cuota pulsada');
+    if (market === 'Totals') {
+      // you had folded the section: another line opens it again; a page that doesn't answer: it says so
+      await p.locator('button:has(h2:text("Partido"))').click();
+      await until(p, (x) => x.rows.some((r) => r.n === 'Más 169,5'), 'otra');
+      await p.locator('#osc-card .ln', { hasText: '169,5' }).click();
+      await p.waitForFunction(() => { const i = document.querySelector('input[aria-label^="overunder"]'); return i && i.value === '169.5'; }, null, { timeout: 5000 });
+      await until(p, (x) => x.rows.some((r) => r.n === 'Más 169,5' && r.tag === 'Elegida por ti'), 'elegida');
+      await p.evaluate(() => { window.STUCK = true; });
+      await p.locator('#osc-card .ln', { hasText: '171,5' }).click();
+      await until(p, (x) => x.rows.some((r) => r.n === 'Más 171,5' && /mueve tú el slider/.test(r.tag)), 'lo dice', 8000);
+    }
+    assert.deepEqual(p.errs, []);
+    await p.close();
+  } finally { REAL[name].pin = was; Object.assign(kambi, { data: null, html: '', fail: 0 }); }
 });

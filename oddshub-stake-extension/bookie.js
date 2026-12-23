@@ -1,8 +1,9 @@
 // Runs on the bookmakers (Retabet, PokerStars, Betfair, Luckia, Winamax, PAF, 888sport). Only READS the page: when you arrive from
 // an OddsHub link, it finds the odds in the bet slip, works out the stake and
 // hands it to the extension, which copies the amount to the clipboard and
-// fills OddsHub's Track bet. It never types, bets or changes anything here; its only
-// click is unfolding a section of the match (Paf / Speedybet, for an alert's bet).
+// fills OddsHub's Track bet. It never types, bets or presses any odds. For an alert's
+// bet in Paf / Speedybet it unfolds the match's section and, when you choose a line in
+// the card, moves the market's slider to it.
 // It may scroll to a market and frame it (PokerStars cards) and, right after an
 // OddsHub link, reopen the bet's page (PAF / LeoVegas after logging in).
 (() => {
@@ -2386,6 +2387,22 @@
     unfolded = key;
     if (!s.open) s.button.click();
   }
+  // a line chosen in the card that isn't in view: its slider is moved there (unfolding its
+  // section if you had folded it); done when the page shows that line
+  let going = null;                                     // { ts, hdp, until, tries, at }
+  function goToLine() {
+    const g = going;
+    if (!g) return;
+    if (!liveOn() || g.ts !== pending.ts || live.pick == null || !same(live.pick, g.hdp)) { going = null; return; }
+    const row = live.rows.find((r) => same(r.hdp, g.hdp));
+    if (row && !row.far) { going = null; live.stuck = null; markLine(g.hdp, true, true); renderOverlay(); return; }
+    if (Date.now() > g.until) { going = null; live.stuck = g.hdp; renderOverlay(); return; }
+    if (!row || Date.now() < g.at) return;
+    const want = { kind: pending.line && pending.line.kind, market: pending.live.market }, s = OHLines.slider(want);
+    g.at = Date.now() + 900;
+    if (!s) { const sec = OHLines.section(want); if (sec && !sec.open && !g.opened) { g.opened = true; g.at = Date.now() + 200; sec.button.click(); } return; }
+    if (g.tries++ < 3) { OHLines.slide(s.input, row.at); soon(); }
+  }
   // Paf and Speedybet (Kambi) show one line, with a slider for the others: all of them, asked
   // to where their page gets them (public odds, nothing of your account; 4 KB each time)
   const KAMBI = { 'paf.es': 'pafes', 'speedybet.es': 'pafspeedybetes' };
@@ -2445,6 +2462,7 @@
   const soon = () => { if (!scanTimer) scanTimer = setTimeout(scanLines, Math.max(120, scanAt + scanCost * 8 - Date.now())); };
   if (document.body) new MutationObserver(() => { if (pending && pending.live && !document.hidden) soon(); }).observe(document.body, { childList: true, subtree: true, characterData: true });
 
+  const farTxt = (r) => (live.stuck != null && same(live.stuck, r.hdp) ? 'mueve tú el slider' : going && same(going.hdp, r.hdp) ? 'moviendo el slider…' : 'púlsala y muevo el slider');
   function drawLive() {
     const p = pending, rows = rowsNow(), min = evMinOf(p) / 100, stale = isStale();
     const closed = !fromPage() && live.hadRows;           // it was reading them: the casa has closed the market (or you left it)
@@ -2467,7 +2485,7 @@
         const s = usable && r.fair && p.rule ? alertStake(r.odds, p.rule, r) : null;
         const b = !!best && same(best.hdp, r.hdp), me = mine != null && same(mine, r.hdp);
         return { hdp: r.hdp, name: shortName(p, r.hdp), odds: r.odds, ev: r.ev, money: s && s.euros != null ? s.copyText + ' €' : '', ok: r.ev >= min - 1e-9, best: b, pick: me,
-          tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : r.far ? 'Apuesta a esta · mueve el slider' : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : r.far ? 'Elegida por ti · mueve el slider' : 'Elegida por ti') : '',
+          tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : r.far ? 'Apuesta a esta · ' + farTxt(r) : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : r.far ? 'Elegida por ti · ' + farTxt(r) : 'Elegida por ti') : '',
           title: r.fair ? 'Justa ' + comma(r.fair) + (r.exact ? ' (Pinnacle tiene esta línea)' : ' (calculada con las líneas de Pinnacle)') : '' };
       }) });
     const h = live.over != null ? live.over : mine != null ? mine : best ? best.hdp : null;
@@ -2475,10 +2493,14 @@
   }
   // a line clicked in the card: its stake, and the page goes to it (you press it there)
   function pickLine(hdp) {
-    live.pick = live.pick != null && same(live.pick, hdp) ? null : hdp;
+    const far = live.rows.some((r) => r.far && same(r.hdp, hdp));
+    live.pick = live.pick != null && same(live.pick, hdp) && !far ? null : hdp;
+    live.stuck = null;
+    going = far ? { ts: pending.ts, hdp, until: Date.now() + 5000, tries: 0, at: 0 } : null;
     if (ov) { ov.edited = false; ov.fairKey = null; }
     live.over = null;
     markLine(live.pick != null ? hdp : null, live.pick != null, true);
+    goToLine();
     renderOverlay();
   }
   function tellFrames(m) { chrome.runtime.sendMessage({ type: 'linesMark', key: live.marked, ...m }).catch(() => {}); }
@@ -2497,7 +2519,7 @@
     const row = (live.els || []).find((r) => same(r.hdp, hdp));
     if (row) return row;
     const L = pending && pending.live, el = L && live.rows.some((r) => r.far && same(r.hdp, hdp)) && OHLines.slider({ kind: pending.line && pending.line.kind, market: L.market });
-    return el ? { el } : null;
+    return el ? { el: el.box } : null;
   }
   function showMark(hdp, scroll) {
     const row = placeOf(hdp);
@@ -2536,7 +2558,7 @@
   setInterval(() => {
     askLive();
     askCasa();
-    if (window === window.top && !document.hidden && liveOn()) unfold();
+    if (window === window.top && !document.hidden && liveOn()) { unfold(); goToLine(); }
     if (!liveOn() || document.hidden) { if (mark) mark.host.style.display = 'none'; return; }
     if (Date.now() - scanAt > 2000) soon();                 // what changes without changing the page (a tab shown, its address)
     if (window === window.top && live.marked != null && (!mark || !mark.on)) showMark(live.marked, false);
