@@ -46,8 +46,9 @@ globalThis.OHLines = (() => {
     const card = b.closest('[data-testid="pebble-cardgroup"]'), t = card && card.querySelector('[data-testid="CARD-TITLE"]');
     return (t ? t.textContent.replace(/\s+/g, ' ').trim() + ' · ' : '') + s;
   }
-  // Kambi (Paf, Speedybet): «Cuenta de puntos actual: 28» under each title isn't a title
-  const NOTE = '.KambiBC-bet-offer-info-wrapper';
+  // Kambi (Paf, Speedybet): «Cuenta de puntos actual: 28» under each title isn't a title, and
+  // the slider's own numbers («-7.5» «2.5» «4.5») aren't a line and its odds
+  const NOTE = '.KambiBC-bet-offer-info-wrapper, [class*="KambiBC-betoffer-line-slider"], [class*="KambiBC-slider-"]';
   // the page's text and where each piece is
   function read(root) {
     const parts = [], at = [];
@@ -178,21 +179,41 @@ globalThis.OHLines = (() => {
     out.rows = good;
     return out;
   }
+  // is a Kambi title («Total de puntos - Prórroga incluida») this market's?
+  const flat = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const isHalf = (want) => /HT|1st|half|mitad/i.test(want.market || '');
+  function isMarket(label, want) {
+    const [name, ...rest] = flat(label).split(' - '), part = rest.join(' - ');
+    return (want.kind === 'total' ? /^total de (?:puntos|goles|juegos)$/ : /^handicap(?: de (?:puntos|goles|juegos))?$/).test(name)
+      && (isHalf(want) ? /^1\.? ?a? (?:parte|mitad)$|^primer(?:a (?:parte|mitad)| tiempo)$/ : /^$|^(?:prorroga incluida|incluyendo prorroga)$/).test(part);
+  }
+  // Kambi's page keeps the market with its slider in a folded section («Partido», or
+  // «Primer tiempo»): its header, to press it -> { button, open } or null
+  function section(want, root = document) {
+    for (const li of root.querySelectorAll('.KambiBC-bet-offer-category')) {
+      const button = li.querySelector('button[id^="bet-offer-category-header"]'), h = button && button.querySelector('h2');
+      if (!h || !(isHalf(want) ? /^primer(?:a (?:parte|mitad)| tiempo)$|^1\.? ?a? (?:parte|mitad)$/ : /^partido$/).test(flat(h.textContent))) continue;
+      const box = button.closest('[aria-expanded]');
+      return { button, open: !box || box.getAttribute('aria-expanded') !== 'false' };
+    }
+    return null;
+  }
+  // the market's slider, if it is on the page: its box
+  function slider(want, root = document) {
+    const i = [...root.querySelectorAll('input[type="range"][class*="KambiBC-slider"]')].find((x) => isMarket(String(x.getAttribute('aria-label') || '').replace(/^\s*(?:overunder|handicap)\s+/, ''), want) && seen(x.parentElement));
+    return i ? i.closest('[class*="KambiBC-slider-container"]') || i.parentElement : null;
+  }
   // Kambi (Paf, Speedybet): the page shows one line and a slider for the others; all of them
   // are in the answer the page itself is made from. The same rules as for what is on the page.
   // data: /betoffer/event/<id>.json -> [{ hdp, odds, other }]
   function kambi(data, want) {
     const ev = data && data.events && data.events[0], out = new Map();
     if (!ev || !want || !want.kind) return [];
-    const flat = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
     const like = (a, b) => { const B = words(b); return words(a).filter((x) => B.some((y) => x.slice(0, 6) === y.slice(0, 6))).length; };
     const straight = like(want.home, ev.homeName) + like(want.away, ev.awayName), crossed = like(want.home, ev.awayName) + like(want.away, ev.homeName);
     if (straight === crossed && want.kind === 'spread') return [];       // which team is which?
-    const half = /HT|1st|half|mitad/i.test(want.market || '');
-    const title = want.kind === 'total' ? /^total de (?:puntos|goles|juegos)$/ : /^handicap(?: de (?:puntos|goles|juegos))?$/;
     for (const b of data.betOffers || []) {
-      const [name, ...rest] = flat(b.criterion && b.criterion.label).split(' - '), part = rest.join(' - ');
-      if (!title.test(name) || !(half ? /^1\.? ?a? (?:parte|mitad)$|^primer(?:a mitad| tiempo)$/ : /^$|^(?:prorroga incluida|incluyendo prorroga)$/).test(part)) continue;
+      if (!isMarket(b.criterion && b.criterion.label, want)) continue;
       const os = b.outcomes || [];
       if (b.suspended || os.length !== 2 || os.some((o) => o.status !== 'OPEN' || !(o.odds > 1000) || o.line == null)) continue;
       const first = os.find((o) => o.type === (want.kind === 'total' ? 'OT_OVER' : 'OT_ONE')), second = os.find((o) => o.type === (want.kind === 'total' ? 'OT_UNDER' : 'OT_TWO'));
@@ -212,5 +233,5 @@ globalThis.OHLines = (() => {
     const m = text.match(new RegExp('(?<![\\d.,])' + h + '(?!\\d)')) || text.match(want.kind === 'total' ? /mas de|over/ : /handicap/);
     return m ? text.slice(Math.max(0, m.index - 400), m.index + 900) : '';
   }
-  return { scan, sample, kambi };
+  return { scan, sample, kambi, section, slider };
 })();

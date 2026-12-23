@@ -1032,6 +1032,12 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.1.5 — Paf y Speedybet: abre sola la sección del slider
+
+Al llegar al partido desde una alerta se despliega «Partido» (o «Primer tiempo», si es de la primera parte), que es
+donde está el slider. Una vez por apuesta: si la cierras, no la vuelve a abrir. Si la mejor línea no está a la vista,
+el recuadro verde señala el slider que hay que mover.
+
 ### 2.1.4 — Paf y Speedybet: también las líneas del slider
 
 Su página enseña una línea y un control para cambiarla. La tarjeta las lee todas, sin mover nada, de donde las

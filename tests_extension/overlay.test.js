@@ -237,7 +237,7 @@ async function real(g, market, side) {
   oh.fail = 0;
   await sw.evaluate(async ([g, market, side]) => {
     await chrome.storage.local.remove(['cardPos', 'overlayMin', 'overlayDismissed', 'betSeen']);
-    const total = market === 'Totals', hdp = total ? g.total : g.hcp, fairs = {}; for (let h = hdp - 20; h <= hdp + 20; h += 0.5) fairs[h] = 1.7;
+    const total = /Totals/.test(market), hdp = total ? g.total : g.hcp, fairs = {}; for (let h = hdp - 20; h <= hdp + 20; h += 0.5) fairs[h] = 1.7;
     await chrome.storage.local.set({ pendingBet: { bookie: g.key, live: { id: g.id, home: g.home, away: g.away, sport: 'basketball', on: true, market, side, hdp, scores: null, clock: 'Q1' }, fair: 1.6, price: 1.85, eventId: g.ev,
       href: 'https://' + g.host + g.path, host: g.host, bookName: g.book, match: g.home + ' v ' + g.away, bet: 'x', ts: Date.now(),
       line: { kind: total ? 'total' : 'spread', side, hdp, goals: false, fairs }, rule: { kelly: 0.15, tiers: [[8, 2], [15, 3], [30, 5]], minEv: 2, unit: 10, push: 0 } } });
@@ -286,7 +286,7 @@ const LINES = () => JSON.parse(fs.readFileSync(path.join(__dirname, 'kambi_linea
 for (const name of ['Paf', 'Speedybet']) test('Slider de ' + name + ': todas las líneas, sin moverlo', async () => {
   const g = { ...REAL[name], total: 167.5, hcp: -2.5 }, was = REAL[name].pin;
   REAL[name].pin = [172.5, -5.5];                         // Pinnacle higher: the overs have value
-  Object.assign(kambi, { asked: [], fail: 0, data: LINES(), html: fs.readFileSync(path.join(__dirname, REAL.Paf.file), 'utf8').replaceAll('173.5', '167.5').replace('1.80</div></div></div></div></button></div><div class="KambiBC-outcomes-list__column"><button type="button" class="sc-aXZVg KambiBC-betty-outcome"><div class="sc-gEvEer"><div class="sc-eqUAAy"><div class="sc-fqkvVR">Panathinaikos</div><div class="sc-dcJsrY">+3.5', '1.85</div></div></div></div></button></div><div class="KambiBC-outcomes-list__column"><button type="button" class="sc-aXZVg KambiBC-betty-outcome"><div class="sc-gEvEer"><div class="sc-eqUAAy"><div class="sc-fqkvVR">Panathinaikos</div><div class="sc-dcJsrY">+2.5').replace('>-3.5<', '>-2.5<') });
+  Object.assign(kambi, { asked: [], fail: 0, data: LINES(), html: fs.readFileSync(path.join(__dirname, REAL.Paf.file), 'utf8').replaceAll('173.5', '167.5').replace('1.80</div></div></div></div></button></div><div class="KambiBC-outcomes-list__column"><button type="button" class="sc-aXZVg KambiBC-betty-outcome"><div class="sc-gEvEer"><div class="sc-eqUAAy"><div class="sc-fqkvVR">Panathinaikos</div><div class="sc-dcJsrY">+3.5', '1.85</div></div></div></div></button></div><div class="KambiBC-outcomes-list__column"><button type="button" class="sc-aXZVg KambiBC-betty-outcome"><div class="sc-gEvEer"><div class="sc-eqUAAy"><div class="sc-fqkvVR">Panathinaikos</div><div class="sc-dcJsrY">+2.5').replaceAll('>-3.5<', '>-2.5<').replaceAll('>+3.5<', '>+2.5<') });
   const more = (p) => p.evaluate(() => { const b = document.querySelector('#osc-card').shadowRoot.querySelector('.more'); if (!b.hidden && /líneas/.test(b.textContent)) b.click(); });
   const odds = (id, type) => Object.fromEntries(kambi.data.betOffers.filter((b) => b.criterion.id === id).map((b) => b.outcomes.find((o) => o.type === type)).map((o) => [o.line / 1000, o.odds / 1000]));
   const es = (n) => String(n).replace('.', ',');
@@ -298,7 +298,7 @@ for (const name of ['Paf', 'Speedybet']) test('Slider de ' + name + ': todas las
     let c = await until(p, (x) => x.rows.length > 6, 'todas');
     for (const x of c.rows) { const h = parseFloat(x.n.replace('Más ', '').replace(',', '.')); assert.equal(x.o, h === 167.5 ? '1,77' : want[h].toFixed(2).replace('.', ','), x.n); }
     assert.equal(c.rows.filter((x) => x.n === 'Más 167,5').length, 1);
-    assert.match(c.rows.find((x) => x.best).tag, /mueve la línea en la página/);
+    assert.match(c.rows.find((x) => x.best).tag, /mueve el slider/);
     assert.equal(kambi.asked[0].path, '/offering/v2018/' + (name === 'Paf' ? 'pafes' : 'pafspeedybetes') + '/betoffer/event/1028562685.json');
     await shot(p, 'slider-' + name);
     if (name === 'Paf') {
@@ -319,7 +319,7 @@ for (const name of ['Paf', 'Speedybet']) test('Slider de ' + name + ': todas las
     } else {
       // the casa closes the market, here and there: nothing to bet
       for (const b of kambi.data.betOffers) b.suspended = true;
-      await p.evaluate(() => { document.querySelector('.KambiBC-bet-offer-category__subcategories').innerHTML = ''; });
+      await p.evaluate(() => { document.querySelectorAll('.KambiBC-bet-offer-category__subcategories').forEach((x) => { x.innerHTML = ''; }); });
       c = await until(p, (x) => /cerrado/.test(x.say), 'cerrado');
       assert.ok(!best(c) && !c.copy);
       kambi.data = LINES();
@@ -349,5 +349,51 @@ test('Slider: ni equipos, ni cuartos, ni mitades, ni el equipo cambiado', async 
   assert.deepEqual(await run({ ...H, home: 'Real Madrid', away: 'Barcelona' }), []);
   const shut = LINES(); shut.betOffers.forEach((b) => { b.outcomes[0].status = 'SUSPENDED'; });
   assert.deepEqual(await run(T, shut), []);
+  await p.close();
+});
+
+test('Paf: abre «Partido» una vez, señala el slider, y no pulsa nada más', async () => {
+  const g = { ...REAL.Paf, total: 167.5 }, was = REAL.Paf.pin;
+  REAL.Paf.pin = [172.5, -5.5];
+  Object.assign(kambi, { asked: [], fail: 0, data: LINES(), html: fs.readFileSync(path.join(__dirname, REAL.Paf.file), 'utf8').replaceAll('173.5', '167.5') });
+  const state = (p) => p.evaluate(() => ({ pressed, open: [...document.querySelectorAll('[aria-expanded="true"] h2')].map((x) => x.textContent.trim()) }));
+  try {
+    let p = await real(g, 'Totals', 'a');
+    await p.waitForFunction(() => document.querySelector('.KambiBC-slider'), null, { timeout: 9000 });
+    const c = await until(p, (x) => /mueve el slider/.test((x.rows.find((r) => r.best) || {}).tag), 'la mejor, en el slider');
+    assert.deepEqual((await state(p)).open, ['Partido']);
+    // the slider's box is framed (the frame is in a closed shadow root: seen by where it is on a click)
+    await p.locator('#osc-card .ln.best').click();
+    await p.waitForTimeout(700);
+    assert.ok(await p.evaluate(() => { const b = document.querySelector('.KambiBC-slider-container').getBoundingClientRect(); return b.top > 0 && b.bottom < innerHeight; }), 'a la vista');
+    await shot(p, 'seccion');
+    // folded by you: it stays folded
+    await p.locator('button:has(h2:text("Partido"))').click();
+    await p.waitForTimeout(2500);
+    const s = await state(p);
+    assert.deepEqual(s.open, []);
+    assert.equal(s.pressed.length, 2, s.pressed.join(' | '));   // the extension's, and yours
+    assert.ok(c.rows.length > 1);
+    assert.deepEqual(p.errs, []);
+    await p.close();
+    // the first half's: its own section
+    p = await real(g, 'Totals HT', 'a');
+    await p.waitForFunction(() => document.querySelector('.KambiBC-slider'), null, { timeout: 9000 });
+    assert.deepEqual((await state(p)).open, ['Primer tiempo']);
+    await p.close();
+  } finally { REAL.Paf.pin = was; Object.assign(kambi, { data: null, html: '', fail: 0 }); }
+});
+test('Los números del slider no son líneas ni cuotas', async () => {
+  const p = await ctx.newPage(); await p.goto('https://www.winamax.es/x');
+  await p.setContent(fs.readFileSync(path.join(__dirname, REAL.Paf.file), 'utf8'));
+  await p.addScriptTag({ content: fs.readFileSync(path.join(EXT, 'lines.js'), 'utf8') });
+  const r = await p.evaluate(() => {
+    document.querySelector('.KambiBC-bet-offer-category__subcategories').remove();       // only the slider's section
+    OHLines.section({ kind: 'spread', market: 'Spread' }).button.click();
+    const chances = {}; for (let h = -20; h <= 20; h += 0.5) chances[h] = [0.5, 0];
+    const w = { market: 'Spread', kind: 'spread', home: 'Dubai', away: 'Panathinaikos', hdp: -3.5, chances };
+    return ['a', 'b'].map((side) => { const x = OHLines.scan({ ...w, side }); return [x.rows.map((y) => [y.hdp, y.odds]), x.why.length]; }).concat([[!!OHLines.slider(w), !!OHLines.slider({ kind: 'total', market: 'Totals HT' })]]);
+  });
+  assert.deepEqual(r, [[[[-3.5, 1.8]], 0], [[[-3.5, 1.82]], 0], [true, false]]);
   await p.close();
 });

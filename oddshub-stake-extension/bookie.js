@@ -1,7 +1,8 @@
 // Runs on the bookmakers (Retabet, PokerStars, Betfair, Luckia, Winamax, PAF, 888sport). Only READS the page: when you arrive from
 // an OddsHub link, it finds the odds in the bet slip, works out the stake and
 // hands it to the extension, which copies the amount to the clipboard and
-// fills OddsHub's Track bet. It never types, clicks or changes anything here.
+// fills OddsHub's Track bet. It never types, bets or changes anything here; its only
+// click is unfolding a section of the match (Paf / Speedybet, for an alert's bet).
 // It may scroll to a market and frame it (PokerStars cards) and, right after an
 // OddsHub link, reopen the bet's page (PAF / LeoVegas after logging in).
 (() => {
@@ -2374,6 +2375,17 @@
     }
     mergeRows();
   }
+  // Paf and Speedybet: the match's lines with their slider are in a folded section («Partido»).
+  // Unfolded once for each bet: if you fold it again, it stays so.
+  let unfolded = null;
+  function unfold() {
+    const key = pending.ts + '|' + location.href, kind = pending.line && pending.line.kind;
+    if (unfolded === key || !kind || !live.at || !onMatchPage(pending)) return;
+    const s = OHLines.section({ kind, market: pending.live.market });
+    if (!s) return;
+    unfolded = key;
+    if (!s.open) s.button.click();
+  }
   // Paf and Speedybet (Kambi) show one line, with a slider for the others: all of them, asked
   // to where their page gets them (public odds, nothing of your account; 4 KB each time)
   const KAMBI = { 'paf.es': 'pafes', 'speedybet.es': 'pafspeedybetes' };
@@ -2455,7 +2467,7 @@
         const s = usable && r.fair && p.rule ? alertStake(r.odds, p.rule, r) : null;
         const b = !!best && same(best.hdp, r.hdp), me = mine != null && same(mine, r.hdp);
         return { hdp: r.hdp, name: shortName(p, r.hdp), odds: r.odds, ev: r.ev, money: s && s.euros != null ? s.copyText + ' €' : '', ok: r.ev >= min - 1e-9, best: b, pick: me,
-          tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : r.far ? 'Apuesta a esta · mueve la línea en la página' : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : r.far ? 'Elegida por ti · mueve la línea en la página' : 'Elegida por ti') : '',
+          tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : r.far ? 'Apuesta a esta · mueve el slider' : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : r.far ? 'Elegida por ti · mueve el slider' : 'Elegida por ti') : '',
           title: r.fair ? 'Justa ' + comma(r.fair) + (r.exact ? ' (Pinnacle tiene esta línea)' : ' (calculada con las líneas de Pinnacle)') : '' };
       }) });
     const h = live.over != null ? live.over : mine != null ? mine : best ? best.hdp : null;
@@ -2479,11 +2491,19 @@
     showMark(hdp, scroll);
     if (window === window.top && document.querySelector('iframe, frame') && pending && pending.live) tellFrames({ scroll });
   }
+  // where a line is on the page; one that isn't in view: the slider to move
+  function placeOf(hdp) {
+    if (hdp == null) return null;
+    const row = (live.els || []).find((r) => same(r.hdp, hdp));
+    if (row) return row;
+    const L = pending && pending.live, el = L && live.rows.some((r) => r.far && same(r.hdp, hdp)) && OHLines.slider({ kind: pending.line && pending.line.kind, market: L.market });
+    return el ? { el } : null;
+  }
   function showMark(hdp, scroll) {
-    const row = hdp == null ? null : (live.els || []).find((r) => same(r.hdp, hdp));
+    const row = placeOf(hdp);
     if (!row) {
       if (mark) mark.host.style.display = 'none';
-      const near = scroll && hdp != null && (live.els || [])[0];        // on the slider: to its market
+      const near = scroll && hdp != null && (live.els || [])[0];        // not in view: to its market
       if (near) near.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       return;
     }
@@ -2500,7 +2520,7 @@
     if (mark.on) return;
     mark.on = true;
     const step = () => {
-      const r = live && live.marked != null && liveOn() && (live.els || []).find((x) => same(x.hdp, live.marked));
+      const r = live && live.marked != null && liveOn() && placeOf(live.marked);
       if (!r || !r.el.isConnected) { mark.on = false; mark.host.style.display = 'none'; return; }
       const b = r.el.getBoundingClientRect();
       Object.assign(mark.box.style, { left: b.left - 4 + 'px', top: b.top - 4 + 'px', width: b.width + 4 + 'px', height: b.height + 4 + 'px', display: b.width ? '' : 'none' });
@@ -2516,6 +2536,7 @@
   setInterval(() => {
     askLive();
     askCasa();
+    if (window === window.top && !document.hidden && liveOn()) unfold();
     if (!liveOn() || document.hidden) { if (mark) mark.host.style.display = 'none'; return; }
     if (Date.now() - scanAt > 2000) soon();                 // what changes without changing the page (a tab shown, its address)
     if (window === window.top && live.marked != null && (!mark || !mark.on)) showMark(live.marked, false);
