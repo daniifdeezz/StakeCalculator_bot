@@ -273,7 +273,7 @@ for (const where of ['Leer apuestas', 'la casa']) {
     const t = Date.now();
     if (where === 'la casa') {
       const box = await casa.evaluate(() => { const r = document.querySelector('[data-bt-panel]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
-      await casa.mouse.click(box.x + box.w / 2, box.y + box.h - 28);
+      await casa.mouse.click(box.x + box.w / 4, box.y + box.h - 28);   // the left one of the two
     } else await rig.page.evaluate(() => document.getElementById('stop').click());
     const r = (await rig.result()).PokerStars;
     assert.ok(Date.now() - t < 12e3, 'tarda ' + (Date.now() - t));
@@ -299,4 +299,29 @@ test('Deshacer: quita lo de la última lectura, y la siguiente lo vuelve a leer'
   assert.deepEqual(await rig.tracker.state(), was);
   assert.equal(await rig.page.locator('[data-undo]').count(), 0);
   assert.match((await rig.read('winamax')).Winamax.text, /26 nuevas · 1 resuelta/);
+});
+
+test('Ver estado: del cuadro de la casa a la página que está leyendo, sin abrir otra', async () => {
+  await rig.reset();
+  await rig.page.goto('about:blank');
+  rig.bets.pokerstars = Object.assign(settled(4), { slow: 300 });
+  const casa = await rig.ctx.newPage();
+  await casa.goto(PAGES.pokerstars.url);
+  const menu = await rig.ctx.newPage();
+  await menu.goto(rig.url('ajustes.html'));
+  const wait = rig.ctx.waitForEvent('page');
+  await menu.evaluate(async (u) => { const t = (await chrome.tabs.query({})).find((x) => (x.url || '').startsWith(u)); await chrome.runtime.sendMessage({ type: 'openLeer', tab: t.id }); }, PAGES.pokerstars.url);
+  const leer = await wait;
+  await casa.bringToFront();
+  await casa.waitForFunction(() => window.clicks >= 1, null, { timeout: 40e3 });
+  const b = await casa.evaluate(() => { const r = document.querySelector('[data-bt-panel]').getBoundingClientRect(); return { x: r.x + r.width * 0.75, y: r.bottom - 28 }; });
+  await casa.mouse.click(b.x, b.y);                    // the right one of the two
+  const front = () => menu.evaluate(async () => (await chrome.tabs.query({})).filter((t) => /leer\.html/.test(t.url || '')).map((t) => t.active));
+  for (let i = 0; i < 20 && !(await front())[0]; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await front(), [true]);
+  assert.match(await leer.evaluate(() => document.getElementById('sum').textContent), /Leyendo/);
+  assert.equal((await rig.result(leer)).PokerStars.state, 'ok');
+  await leer.goto(rig.url('leer.html'));               // opened again: how it ended
+  await leer.waitForFunction(() => /4 nuevas/.test((document.querySelector('.st') || {}).textContent || ''));
+  for (const p of [casa, menu, leer]) await p.close();
 });

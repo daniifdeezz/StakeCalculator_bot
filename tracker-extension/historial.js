@@ -122,6 +122,8 @@
     try { chrome.runtime.sendMessage({ type: "leerStop" }).catch(() => {}); } catch (_) { /* nobody there */ }
   }
   const STOP = ["Parar", stopNow, true];
+  const SHOW = ["Ver estado", () => { try { chrome.runtime.sendMessage({ type: "showLeer" }).catch(() => {}); } catch (_) { /* reloaded */ } }];
+  const running = () => (auto ? [STOP, SHOW] : [STOP]);        // copying by hand has no page of its own
   const showPanel = () => { if (!panelHost.isConnected) document.documentElement.appendChild(panelHost); };
   const closePanel = () => { panelHost.remove(); clearBadges(); };
 
@@ -1014,7 +1016,7 @@
     if (!a) return;
     autoLast = res.entries || [];
     msg(autoLast.length ? "📥 Leídas " + autoLast.length + ": las mando al tracker…" : "📥 Nada nuevo aquí.");
-    buttons([STOP]);
+    buttons([STOP, SHOW]);
     a.resolve(Object.assign({}, res, { entries: undefined, seen: [...a.seen],
       cards: autoLast.map((e) => ({ key: e.key, ref: e.ref, text: private_(e.text), open: e.settled === false })) }));
   }
@@ -1349,7 +1351,7 @@
         msg((r && r.text) || "Ábrelo en Tracker → «Leer apuestas de todas las casas» y pulsa ahí «deshacer la última lectura».");
         buttons([["Cerrar", closePanel]]);
       }];
-      buttons(last ? [["Cerrar", closePanel], ...(undo ? [back] : [])] : [STOP]);
+      buttons(last ? [["Cerrar", closePanel], SHOW, ...(undo ? [back] : [])] : [STOP, SHOW]);
     },
     stop() { state.stop = true; },
     // «📥 Leer y guardar»: the bets the tracker lacks and the ones that settled,
@@ -1388,7 +1390,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons([STOP]);
+      buttons(running());
       if (srv) msg(srv.all ? "Leyendo tus apuestas abiertas…" : "Buscando las que le faltan al tracker…");
       else if (known !== undefined) msg(known ? "Buscando las apuestas nuevas" + since(known) + "…"
                                          : "Primera copia en esta web: copio las " + count + " más recientes y me acuerdo de dónde llegué.");
@@ -1448,7 +1450,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons([STOP]);
+      buttons(running());
       const sig = await storageGet("sig:" + host);
       const t0 = Date.now();
       const texts = [], entries = [];
@@ -1526,7 +1528,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons([STOP]);
+      buttons(running());
       runLog = []; runT0 = Date.now();
       if (!flatCards().length) {
         if (auto) { flags.none = true; finishPages([], false, "", []); return; }
@@ -1583,7 +1585,7 @@
       const inOpen = !!(known && known.server && known.server.all);
       state.stop = false;
       showPanel();
-      buttons([STOP]);
+      buttons(running());
       const texts = [], entries = [];
       const walk = known ? walker(known) : null;
       const met = new Set();                                         // references seen on the pages before

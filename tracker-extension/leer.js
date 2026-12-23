@@ -426,6 +426,7 @@ async function runAll({ only = '', days = 0, here = null } = {}) {
     api('/api/ext/read-report', { running: true, casas: list.map((b) => ({ book: b, ...brief(results[b]) })) }).catch(() => {});
   }
   running = false;
+  await chrome.storage.local.set({ histLast: Object.fromEntries(Object.entries(results).map(([b, r]) => [b, r.kept || { ...brief(r), at: Date.now() }])) });
   if (!here) try { await chrome.tabs.update(me.id, { active: true }); } catch (_) { /* closed */ }
   const vals = list.map((b) => results[b]);
   const bad = vals.filter((r) => r && r.state !== 'ok').length;
@@ -506,7 +507,11 @@ $('addTab').addEventListener('click', async () => {
 });
 
 bindSince($('since'));
-load().then(() => {
+load().then(async () => {
+  // opened anew: how each casa's last reading ended
+  const { histLast } = await chrome.storage.local.get({ histLast: {} });
+  for (const [b, r] of Object.entries(histLast)) results[b] = { state: r.state, kept: r, text: new Date(r.at).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' · ' + r.text };
+  render();
   const q = new URLSearchParams(location.search);
   if (!q.get('tab') && q.get('auto') !== '1') return;
   history.replaceState(null, '', 'leer.html');          // a reload doesn't read again

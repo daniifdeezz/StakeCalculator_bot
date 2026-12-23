@@ -23,6 +23,11 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.0.2
+
+- «Ver estado» en el cuadro de la casa lleva a la página con lo que lleva leído cada una. El menú va a esa misma
+  página si ya está abierta, y al abrirla de nuevo enseña cómo acabó la última lectura.
+
 ### 1.0.1
 
 - PokerStars: antes de leer las abiertas comprueba que la lista es esa; si no cambia, no la lee y lo dice.

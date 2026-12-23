@@ -1,7 +1,7 @@
 // The toolbar popup of Tracker: the bets of the casa you are on.
 const $ = (id) => document.getElementById(id);
 const open = (page) => { chrome.tabs.create({ url: chrome.runtime.getURL(page) }); window.close(); };
-$('openLeer').addEventListener('click', () => open('leer.html'));
+$('openLeer').addEventListener('click', async () => { await chrome.runtime.sendMessage({ type: 'showLeer' }); window.close(); });
 bindSince($('since'));
 $('openAjustes').addEventListener('click', () => open('ajustes.html'));
 

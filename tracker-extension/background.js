@@ -138,7 +138,15 @@ async function openLeer(tab) {
   }
   await chrome.tabs.create({ url: 'leer.html?auto=1', active: true });
 }
+// How it goes, casa by casa: the page that is reading (another one would know nothing of it)
+async function showLeer() {
+  const [open] = await chrome.tabs.query({ url: chrome.runtime.getURL('leer.html') + '*' });
+  if (!open) { await chrome.tabs.create({ url: 'leer.html', active: true }); return; }
+  await chrome.tabs.update(open.id, { active: true });
+  await chrome.windows.update(open.windowId, { focused: true });
+}
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg && msg.type === 'showLeer' && sender.id === chrome.runtime.id) { showLeer().then(() => reply({ ok: true })); return true; }
   if (msg && msg.type === 'openLeer' && sender.id === chrome.runtime.id) { openLeer(msg.tab || 0).then(() => reply({ ok: true })); return true; }
 });
 
