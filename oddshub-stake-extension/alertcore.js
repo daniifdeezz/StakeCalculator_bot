@@ -4,7 +4,7 @@
 'use strict';
 const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
 // your bookmakers (Casas y saldos can switch one off; a closed one stays out)
-const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'speedybet'];
+const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'speedybet', 'sportium'];
 const CLOSED = ['leovegas'];
 // not yours (yet): left out even when OddsHub's own lists have them
 const NOT_MINE = ['betano', 'codere'];
@@ -289,6 +289,8 @@ function linkOf(r, rows) {
     if (m) href = 'https://madrid.retabet.es/' + m[1];
     // OddsHub's Retabet link is often just its sports page ("/apuestas"), not the match's
     if (/retabet\.es\/?(?:apuestas\/?)?(?:[?#].*)?$/i.test(href)) href = null;
+    // Sportium: a match has its number («/apuestas/inplay/events/20032103»); without it, only its sports page
+    if (k === 'sportium' && !/\d{5,}/.test(href)) href = null;
   }
   // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)
   if (k === 'speedybet' && !(href && /#event\/\d+/.test(href))) {
@@ -337,4 +339,5 @@ function openBet(r, ans, href, deep, unit) {
 // the casa's site when OddsHub gives no link to the bet itself
 const HOME = { betfair: 'https://www.betfair.es/sport/', retabet: 'https://madrid.retabet.es/', pokerstars: 'https://www.pokerstars.es/sports/',
   winamax: 'https://www.winamax.es/apuestas-deportivas', paf: 'https://www.paf.es/apuestas', luckia: 'https://www.luckia.es/apuestas/',
-  '888sport': 'https://www.888sport.es/', speedybet: 'https://www.speedybet.es/betting', leovegas: 'https://www.leovegas.es/apuestas' };
+  '888sport': 'https://www.888sport.es/', speedybet: 'https://www.speedybet.es/betting', leovegas: 'https://www.leovegas.es/apuestas',
+  sportium: 'https://www.sportium.es/apuestas' };

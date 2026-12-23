@@ -170,3 +170,25 @@ test('La alerta se marca sola con el recibo, y las siguientes de ese mercado lo 
   assert.deepEqual(errs, []);
   await a.close();
 });
+
+test('Sportium sale en las alertas, y «Apostar» abre su partido o, sin enlace, su página', async () => {
+  const a = await ctx.newPage(), errs = [];
+  a.on('pageerror', (e) => errs.push(e.message));
+  await a.goto(`chrome-extension://${id}/alertas.html`);
+  await a.waitForTimeout(400);
+  const run = (link) => a.evaluate(async (link) => {
+    const n = (window.n = (window.n || 100) + 1), at = new Date().toISOString(), k = (x) => [{ name: 'Totals', updatedAt: at, link, lines: [{ hdp: 155.5, a: x, b: 1.6, link }] }];
+    window.chime = () => {};
+    window.ohLookup = async (q, i, mine) => { window.asked = mine; return { event: { id: n, home: 'Dubai' + n, away: 'Panathinaikos' + n, sport: 'basketball', status: 'live', date: at }, at: Date.now(), searched: [], others: [],
+      books: { Pinnacle: k(1.9), 'Sportium ES': k(2.4) } }; };
+    add('🏀 Euro\nDubai' + n + ' vs Panathinaikos' + n + '\nTotal Over (155.5) bet365', Date.now(), false, 'A');
+    for (let t = 0; t < 40 && !cards[0].r; t++) await new Promise((r) => setTimeout(r, 100));
+    const el = document.getElementById('c-' + cards[0].id), go = el.querySelector('a.go');
+    return { asked: asked.includes('sportium'), book: el.querySelector('.bk').textContent, href: go.href, deep: go.dataset.deep };
+  }, link);
+  const ok = { asked: true, book: 'Sportium' };
+  assert.deepEqual(await run(URL_), { ...ok, href: URL_, deep: '1' });
+  for (const l of ['https://www.sportium.es/apuestas', 'https://www.sportium.es/', null]) assert.deepEqual(await run(l), { ...ok, href: 'https://www.sportium.es/apuestas', deep: '0' });
+  assert.deepEqual(errs, []);
+  await a.close();
+});

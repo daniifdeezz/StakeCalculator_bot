@@ -1032,6 +1032,12 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.1.9 — Sportium, entre tus casas
+
+- «📡 Alertas» y «Buscar en OddsHub» miran también las cuotas de Sportium, y salen en las alertas de Telegram. Se quita
+  desmarcándola como activa en «Casas y saldos». Si OddsHub no da el enlace del partido, «Apostar» abre Sportium y copia
+  un equipo para buscarlo.
+
 ### 2.1.8 — Sportium, y las alertas dicen si ya has apostado
 
 - **Sportium:** lee del boleto la línea, la cuota y el importe, y del recibo la apuesta hecha (simples). También las
