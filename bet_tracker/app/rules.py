@@ -44,7 +44,7 @@ class Lines:
 
     def take(self, rx, why=None):
         m = re.fullmatch(rx, self.peek(), re.I)
-        need(m, "%s: %r" % (why or rx, self.peek()))
+        need(m, "%s: «%s»" % (why or rx, self.peek()))
         self.i += 1
         return m
 
@@ -99,7 +99,7 @@ def side_named(name, home, away):
     if n == a != h:
         return "away"
     x, y = (SequenceMatcher(None, n, t).ratio() for t in (h, a))
-    need(max(x, y) >= 0.7 and abs(x - y) >= 0.25, "equipo %r" % name)
+    need(max(x, y) >= 0.7 and abs(x - y) >= 0.25, "equipo «%s»" % name)
     return "home" if x > y else "away"
 
 
@@ -153,14 +153,14 @@ def _bf_market(market, sel, home, away, score):
             local = said.group(1).lower() == "local"
             return (dict(football, market_type="TEAM_TOTAL", team_side=side, line=line, selection="%s %s" % (home if local else away, what)),
                     ("TOTAL", side, line, (score[0 if local else 1], 0)))
-        need(mk == "total de puntos prorroga incluida" and line >= 100 and min(score) >= 30, "mercado %r" % market)
+        need(mk == "total de puntos prorroga incluida" and line >= 100 and min(score) >= 30, "mercado «%s»" % market)
         return dict(sport="Basketball", market_type="TOTAL", team_side=side, line=line, selection=what), ("TOTAL", side, line, score)
     if mk == "handicap resultado del partido":
         m = need(re.fullmatch(r"(.+?) ([+-]%s)" % NUM, sel), "hándicap")
         side, line = side_named(m.group(1), home, away), num(m.group(2))
         need(total <= 15 and line == int(line), "hándicap")
         return dict(football, market_type="ASIAN_HANDICAP", team_side=side, line=line, selection=sel), ("ASIAN_HANDICAP", side, line, score)
-    need(mk in ("cuotas de partido", "descanso") and total <= 15, "mercado %r" % market)
+    need(mk in ("cuotas de partido", "descanso") and total <= 15, "mercado «%s»" % market)
     side = "draw" if norm_text(sel) in ("empate", "el empate") else side_named(sel, home, away)
     if mk == "descanso":                                # who leads at half time: the final score says nothing
         return dict(football, market_type="OTHER", team_side=side, selection="%s (descanso)" % sel), None
@@ -171,7 +171,7 @@ def betfair(lines):
     """A single, settled and with its details open."""
     t = Lines(lines)
     printed = t.next()
-    status = need(BF_STATUS.get(printed.lower()), "estado %r" % printed)
+    status = need(BF_STATUS.get(printed.lower()), "estado «%s»" % printed)
     odds = num(t.take(r"Simple @ (%s)" % NUM, "no es una simple").group(1))
     sel = t.next()
     t.take("Cantidad apostada")
@@ -243,12 +243,12 @@ def _rt_pick(market, sel, home, away):
         return dict(market_type="OTHER" if half else "TOTAL" if line * 2 == int(line * 2) else "ASIAN_TOTAL",
                     team_side="over" if ou.group(1) == "+" else "under", line=line,
                     selection="%s de %s%s" % ("Más" if ou.group(1) == "+" else "Menos", show(line), " (%s)" % half.group(1) if half else ""))
-    need(not half, "mercado %r" % market)
+    need(not half, "mercado «%s»" % market)
     if mk in ("ganador partido", "1 x 2") and sel in ("1", "X", "2"):
         return dict(market_type="MATCH_1X2", team_side={"1": "home", "X": "draw", "2": "away"}[sel],
                     selection={"1": home, "X": "Empate", "2": away}[sel])
     m = re.fullmatch(r"(.+) \(([+-]?%s)\)" % NUM, sel)
-    need(m and mk == "handicap" and m.group(1) in (home, away) and home != away, "mercado %r" % market)
+    need(m and mk == "handicap" and m.group(1) in (home, away) and home != away, "mercado «%s»" % market)
     line = num(m.group(2))
     return dict(market_type="ASIAN_HANDICAP", team_side="home" if m.group(1) == home else "away", line=line,
                 selection="%s %+g" % (m.group(1), line))
@@ -258,11 +258,11 @@ def retabet(lines):
     """A ticket on one match, open or settled."""
     t = Lines(_rt_lines(lines))
     printed = t.next()
-    status = need(RT_STATUS.get(printed.lower()), "estado %r" % printed)
+    status = need(RT_STATUS.get(printed.lower()), "estado «%s»" % printed)
     placed = _rt_date(t.take(RT_DATE, "fecha"))
     ref = t.take(r"N[º°o]\.? de boleto: (\d{5,})", "boleto").group(1)
     live = bool(t.maybe("LIVE"))
-    sport = need({norm_text(k): v for k, v in RT_SPORTS.items()}.get(norm_text(t.next())), "deporte")
+    sport = need({norm_text(k): v for k, v in RT_SPORTS.items()}.get(norm_text(t.next())), "deporte «%s»" % t.l[t.i - 1])
     league = t.next()
     kickoff = _rt_date(t.take(RT_DATE, "fecha del partido"))
     teams = t.next().split(" - ")
@@ -318,22 +318,22 @@ def _kb_leg(market, sel, under):
         b.update(line=line, team_side="over" if ou.group(2).lower() != "menos" else "under", sport="Football", market_type="OTHER")
         shots = {"disparos del jugador": "tiros", "disparos a puerta del jugador": "tiros a puerta"}.get(mk)
         if who:
-            return dict(b, market_type="PLAYER_PROP", selection="%s %s %s" % (who, what, need(shots, "mercado %r" % market)))
+            return dict(b, market_type="PLAYER_PROP", selection="%s %s %s" % (who, what, need(shots, "mercado «%s»" % market)))
         if mk == "total de tiros":
             return dict(b, selection=what + " tiros")
         of = re.fullmatch(r"Total de (Tiros de Esquina a favor|goles) de (.+)", market, re.I)
         if of:
             need(of.group(2) in pair, "equipo")
             goals = of.group(1).lower() == "goles"
-            need(not goals or line <= 5.5, "deporte")
+            need(not goals or line <= 5.5, "sin deporte «%s»" % market)
             return dict(b, market_type="TEAM_TOTAL" if goals else "OTHER", selection="%s %s%s" % (of.group(2), what, "" if goals else " córners"))
         if mk == "total de goles":
-            need(line <= 5.5, "deporte")                # (handball, futsal: more goals)
+            need(line <= 5.5, "sin deporte «%s»" % market)                # (handball, futsal: more goals)
             return dict(b, market_type="TOTAL" if line * 2 == int(line * 2) else "ASIAN_TOTAL", selection=what)
-        need(mk == "total de puntos prorroga incluida" and line >= 100, "mercado %r" % market)
+        need(mk == "total de puntos prorroga incluida" and line >= 100, "mercado «%s»" % market)
         return dict(b, sport="Basketball", market_type="TOTAL", selection=what)
     m = re.fullmatch(r"(.+) ([+-]%s)" % NUM, sel)
-    need(m and mk == "handicap de puntos prorroga incluida" and m.group(1) in pair and not NFL.search(under), "mercado %r" % market)
+    need(m and mk == "handicap de puntos prorroga incluida" and m.group(1) in pair and not NFL.search(under), "mercado «%s»" % market)
     return dict(b, sport="Basketball", market_type="ASIAN_HANDICAP", team_side="home" if m.group(1) == pair[0] else "away",
                 line=num(m.group(2)), selection=sel)
 
@@ -413,8 +413,10 @@ def _starts(lines):
     return sorted(out)
 
 
-def read(text):
-    """(bets, text left). Every bet carries `_rule`, and its place in `text` in `_at`."""
+def read(text, odd=None):
+    """(bets, text left). Every bet carries `_rule`, and its place in `text` in `_at`.
+    `odd`: a list that gets why each ticket left can't be read."""
+    odd = [] if odd is None else odd
     from .extract import CARD_MARK
     casas = [rule for rx, rule in CASAS if rx.search(text or "")]
     if len(casas) != 1:
@@ -433,11 +435,46 @@ def read(text):
         try:
             b, rest = casas[0](clean)
             need(not any(BETLIKE.search(l) for l in rest), "sobran líneas")
-        except Unknown as e:
-            log.info("ticket for the AI: %s", e)
+        except Exception as e:                          # a slip in a rule: that ticket to the AI, never the whole paste lost
+            log.log(logging.INFO if isinstance(e, Unknown) else logging.ERROR, "ticket for the AI: %s", e, exc_info=not isinstance(e, Unknown))
+            odd.append(str(e))
             left.append("\n".join(block).strip())
             continue
         bets.append(dict(b, _rule=True, _at=a))
     if not bets:
         return [], text
     return bets, ("\n\n%s\n\n" % CARD_MARK).join(left)
+
+
+# ── «Buscar las que no sé leer» ─────────────────────────────────────────
+
+RULED = ("Betfair", "Retabet", "Paf", "Speedybet")
+COMBINED = re.compile(r"^\W*(?:combinada|m[uú]ltiple|doble|triple|cu[aá]druple|qu[ií]ntuple|sistema|trixie|yankee|crea tu apuesta|bet ?builder)\b(?!\s+oportunidad)", re.I | re.M)
+FREE = re.compile(r"free ?bet|gratis|gratuita|\bbono\b", re.I)
+CASHED = re.compile(r"cash ?out|cobro anticipado|apuesta retirada", re.I)
+ODD = (("mercado", "mercado nuevo"), ("deporte", "deporte nuevo"), ("sin deporte", "no dice el deporte"), ("estado", "estado nuevo"))
+
+
+def review(text, ruled=True):
+    """One ticket, looked at and not saved: None when a rule reads it, else
+    {kind, detail}: what is odd about it. `ruled`: its casa has rules."""
+    odd = []
+    if ruled:
+        bets, _ = read(text, odd)
+        if bets and not odd:
+            return None
+    why = odd[0] if odd else ""
+    named = re.fullmatch(r"(.+?):? «(.*)»", why, re.S)
+    kind = named and dict(ODD).get(named.group(1))
+    detail = (named.group(2) if kind else why)[:120]
+    if COMBINED.search(text) or len(re.findall(r"^\W*cuota: ", text, re.I | re.M)) > 1:
+        return {"kind": "combinada", "detail": "%s: %s" % (kind, detail) if kind else detail if why == "varios partidos" else ""}
+    if FREE.search(text) and not kind:
+        return {"kind": "apuesta gratis", "detail": ""}
+    if CASHED.search(why if ruled else text):
+        return {"kind": "cash out", "detail": ""}
+    if not ruled:
+        return {"kind": "sin reglas", "detail": ""}
+    if why.startswith("el "):                           # "el cobro no cuadra", "el marcador 2-1 no da won"
+        return {"kind": "no cuadra", "detail": "el cobro" if "cobro" in why else "el resultado"}
+    return {"kind": kind or "formato nuevo", "detail": detail or "no veo dónde empieza la apuesta"}

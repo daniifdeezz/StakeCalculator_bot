@@ -123,12 +123,12 @@ async function rememberHistory(tab, msg) {
 }
 // the reading page, once (pressed in the web)
 // or `tab`: only the casa in that tab, where it is (the popup's «Leer y guardar»)
-async function openLeer(tab) {
+async function openLeer(tab, odd = '') {
   const url = chrome.runtime.getURL('leer.html');
   const [open] = await chrome.tabs.query({ url: url + '*' });
   if (tab) {                                           // that tab stays in front: its panel tells how it goes
-    if (open) chrome.runtime.sendMessage({ type: 'leerGo', tab }).catch(() => {});
-    else await chrome.tabs.create({ url: 'leer.html?tab=' + tab, active: false });
+    if (open) chrome.runtime.sendMessage({ type: 'leerGo', tab, odd }).catch(() => {});
+    else await chrome.tabs.create({ url: 'leer.html?tab=' + tab + (odd ? '&odd=' + odd : ''), active: false });
     return;
   }
   if (open) {
@@ -147,7 +147,7 @@ async function showLeer() {
 }
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.type === 'showLeer' && sender.id === chrome.runtime.id) { showLeer().then(() => reply({ ok: true })); return true; }
-  if (msg && msg.type === 'openLeer' && sender.id === chrome.runtime.id) { openLeer(msg.tab || 0).then(() => reply({ ok: true })); return true; }
+  if (msg && msg.type === 'openLeer' && sender.id === chrome.runtime.id) { openLeer(msg.tab || 0, /^20\d\d-\d\d-\d\d$/.test(msg.odd) ? msg.odd : '').then(() => reply({ ok: true })); return true; }
 });
 
 // ---- «Leer apuestas» pressed in the web: asked every 30 s

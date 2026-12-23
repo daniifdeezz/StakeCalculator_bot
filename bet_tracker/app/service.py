@@ -43,7 +43,7 @@ def split_by_bookmaker(text):
         return [(None, text)]
     out = [(None, text[:marks[0].start()])] if text[:marks[0].start()].strip() else []
     for m, nxt in zip(marks, marks[1:] + [None]):
-        out.append((m.group(1)[:40] or None, text[m.end():nxt.start() if nxt else len(text)]))
+        out.append((canonical_book(m.group(1)[:40]), text[m.end():nxt.start() if nxt else len(text)]))
     return out
 
 

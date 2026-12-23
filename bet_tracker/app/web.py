@@ -317,6 +317,24 @@ async def ext_check(request: Request):
     return {"results": await asyncio.to_thread(reading.check, uid, book, cards)}
 
 
+@router.post("/api/ext/odd")
+async def ext_odd(request: Request):
+    """«Buscar las que no sé leer»: which of a casa's bets no rule reads, and what is
+    odd about each. Neither the AI nor the database: nothing is spent or saved."""
+    _ext_user(request)
+    from . import books_fresh, rules
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    book = books_fresh.book_name(str(body.get("book") or "")[:40])
+    cards = body.get("cards")
+    if not book or not isinstance(cards, list) or not all(isinstance(c, str) for c in cards):
+        raise HTTPException(400, "Falta la casa o sus apuestas.")
+    if len(cards) > MAX_CHECK:
+        raise HTTPException(413, "Demasiadas apuestas de una vez.")
+    ruled = book.lower() in {b.lower() for b in rules.RULED}
+    return {"ruled": ruled, "results": await asyncio.to_thread(lambda: [rules.review(c[:20_000], ruled) for c in cards])}
+
+
 @router.post("/api/ext/undo")
 async def ext_undo(request: Request):
     """Take back all that the last reading of a casa saved."""

@@ -16,7 +16,7 @@ async function activeTab() {
 // The frame that holds the bets: Luckia shows its history inside a frame of
 // its own (the page around it has none), so the copier and the page saver go
 // in there. Elsewhere, the page itself (frame 0).
-const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"]';
+const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"], .KambiBC-my-bets-summary__coupon';
 async function betFrame(tabId) {
   try {
     const res = await chrome.scripting.executeScript({
@@ -55,6 +55,7 @@ const CASAS = [
   { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages', how: 'Mis apuestas → Resueltas' },
   { re: /versus\./, name: 'Versus', show: ['secFlat', 'secNew', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas. Las antiguas, en «Historial de apuestas completo»' },
   { re: /luckia\./, name: 'Luckia', show: ['secPage', 'secNew', 'secOpen', 'secHtml'], newOnly: 'run', how: 'Mis apuestas → Cerradas' },
+  { re: /(paf|speedybet|leovegas|retabet)\./, name: '', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas' },
 ];
 const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run', how: 'Mis apuestas, en las resueltas' };
 const hostName = (host) => (host.replace(/^www\./, '').split('.').slice(-2, -1)[0] || '').replace(/^./, (c) => c.toUpperCase());
@@ -62,7 +63,8 @@ let casa = OTHER;
 (async () => {
   let host = '';
   try { host = new URL((await activeTab()).url).hostname; } catch (_) {}
-  casa = CASAS.find((c) => c.re.test(host)) || { ...OTHER, name: hostName(host) };
+  casa = CASAS.find((c) => c.re.test(host)) || OTHER;
+  if (!casa.name) casa = { ...casa, name: hostName(host) };
   $('histCasa').textContent = casa.name ? 'Mis apuestas en ' + casa.name : 'Mis apuestas';
   $('histHow').textContent = casa.how;
   for (const id of casa.show) $(id).hidden = false;
@@ -94,7 +96,7 @@ $('histLearnNext').addEventListener('click', () => call('learnNext'));
 chrome.storage.local.get({ botCode: '' }, ({ botCode }) => {
   if (String(botCode).includes('#')) return;
   $('histSave').hidden = true;
-  $('openLeer').hidden = true;
+  $('openLeer').hidden = $('secOdd').hidden = true;
   $('noCode').hidden = false;
   $('histMore').open = true;
 });
@@ -102,6 +104,18 @@ $('histSave').addEventListener('click', async () => {
   try {
     const tab = await activeTab();
     await chrome.runtime.sendMessage({ type: 'openLeer', tab: tab.id });
+    window.close();
+  } catch (e) { $('hstatus').textContent = '❌ ' + (e.message || e); }
+});
+// «Buscar las que no sé leer», on this page: goes down to that date and saves nothing
+chrome.storage.local.get({ checkTo: '' }, ({ checkTo }) => { $('oddTo').value = checkTo || new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10); });
+$('histOdd').addEventListener('click', async () => {
+  const day = $('oddTo').value;
+  if (!/^20\d\d-\d\d-\d\d$/.test(day)) { $('hstatus').textContent = 'Pon hasta qué fecha buscar.'; return; }
+  try {
+    const tab = await activeTab();
+    await chrome.storage.local.set({ checkTo: day });
+    await chrome.runtime.sendMessage({ type: 'openLeer', tab: tab.id, odd: day });
     window.close();
   } catch (e) { $('hstatus').textContent = '❌ ' + (e.message || e); }
 });

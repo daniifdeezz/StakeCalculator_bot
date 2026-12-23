@@ -7,7 +7,7 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
-const { PAGES } = require('./casas.js');
+const { PAGES, FRAMES } = require('./casas.js');
 
 const SRC = path.join(__dirname, '..', 'tracker-extension');
 
@@ -43,6 +43,10 @@ async function start() {
   const [key, cert] = [path.join(dir, 'k.pem'), path.join(dir, 'c.pem')];
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=casas', '-keyout', key, '-out', cert], { stdio: 'ignore' });
   const casas = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
+    if (FRAMES[req.headers.host] && req.headers['sec-fetch-dest'] === 'iframe') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(FRAMES[req.headers.host](bets));
+      return;
+    }
     const casa = Object.keys(PAGES).find((k) => PAGES[k].host === req.headers.host);
     if (!casa || req.headers['sec-fetch-dest'] !== 'document') { res.writeHead(404).end(); return; }
     opened.push(casa);
@@ -98,13 +102,16 @@ async function start() {
       return this.result();
     },
     // «Comprobar que no falta ninguna» down to `day` on these casas
-    async check(day, ...casas) {
+    check(day, ...casas) { return this.down('#check', day, casas); },
+    // «Buscar las que no sé leer»
+    odd(day, ...casas) { return this.down('#odd', day, casas); },
+    async down(button, day, casas) {
       await store({ histSrc: Object.fromEntries(casas.map((c) => [PAGES[c].book, { url: PAGES[c].url, mode: PAGES[c].mode, at: 1 }])) });
       await page.goto('about:blank');
       await page.goto(url('leer.html'));
       await page.waitForTimeout(300);
       await page.fill('#checkTo', day);
-      await page.click('#check');
+      await page.click(button);
       return this.result();
     },
     async result(p = page) {

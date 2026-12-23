@@ -36,7 +36,7 @@
   summary { cursor: pointer; color: var(--accent); }
   .bet { display: grid; grid-template-columns: 84px 1fr; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
   .bet span:last-child { color: var(--muted); overflow-wrap: anywhere; }
-  .s-new, .s-updated { color: var(--good); } .s-dup, .s-have, .s-trash { color: var(--muted); } .s-unread, .s-stale, .s-maybe { color: var(--warn); } .s-failed, .s-shut, .s-absent { color: var(--bad); }
+  .s-new, .s-updated { color: var(--good); } .s-dup, .s-have, .s-trash { color: var(--muted); } .s-unread, .s-stale, .s-maybe, .s-odd { color: var(--warn); } .s-failed, .s-shut, .s-absent { color: var(--bad); }
 </style>
 </head>
 <body>
@@ -49,8 +49,10 @@
   </div>
   <div class="bar">
     <button id="check" type="button" title="Abre todas las apuestas y mira si están en el tracker. No guarda nada.">🔎 Comprobar que no falta ninguna</button>
+    <button id="odd" type="button" title="Abre todas las apuestas y dice cuáles no entienden las reglas: combinadas, deportes o mercados nuevos… No guarda nada.">🧪 Buscar las que no sé leer</button>
     <label class="since">desde hoy hasta el <input type="date" id="checkTo"></label>
     <span id="sum"></span>
+    <button id="oddCopy" type="button" hidden>📋 Copiar para Claude</button>
   </div>
   <section>
     <div id="list"></div>

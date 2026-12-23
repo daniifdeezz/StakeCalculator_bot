@@ -469,3 +469,70 @@ for (const [what, l, says, n] of [['pide un SMS', { sms: true }, /pide un códig
   assert.equal((await rig.tracker.bets()).length, 0);
   await closeCasas();
 });
+
+// ── Paf, Speedybet, Retabet as they show it all, and «Buscar las que no sé leer» ──
+for (const [casa, ref] of [['pafhoy', 'paf'], ['speedybet', 'paf'], ['retabet', 'retabet']]) {
+  const book = PAGES[casa].book;
+  test(`Sin desplegar, ${casa}: copia la lista entera, y repetir no duplica`, async () => {
+    await rig.reset();
+    rig.bets[casa] = settled(23);
+    const a = (await rig.read(casa))[book];
+    assert.equal(a.state, 'ok', a.text);
+    const bets = await rig.tracker.bets();
+    assert.deepEqual(nums(bets), range(1, 23));
+    assert.deepEqual(new Set(bets.map((b) => b.ticket_id)), new Set(range(1, 23).map(REF[ref])));
+    assert.deepEqual(new Set(bets.map((b) => b.bookmaker)), new Set([book]));
+    assert.match((await rig.read(casa))[book].text, /Nada nuevo/);
+  });
+}
+test('No sé leer: dice cuáles y por qué, hasta la fecha, sin guardar nada', async () => {
+  await rig.reset();
+  rig.bets.speedybet = settled(24).map((b) => ({ ...b,                       // the 24 is the newest; from the 9 down, older than a week
+    ...(b.n === 22 ? { kind: 'Doble', legs: [['Total de goles: Más de 2.5', 'Local22 - Visitante22'], ['Total de goles: Más de 1.5', 'Otro - Partido']] } : {}),
+    ...(b.n === 20 ? { legs: [['Número de break points: Más de 6.5', 'Local20 - Visitante20']] } : {}),
+    ...(b.n === 18 ? { legs: [['Total de goles: Más de 55.5', 'Local18 - Visitante18']] } : {}),
+    ...(b.n === 2 ? { legs: [['Mercado viejo: Sí', 'Local2 - Visitante2']] } : {}) }));
+  rig.bets.retabet = settled(6).map((b) => ({ ...b, ...(b.n === 5 ? { sport: 'Hockey' } : {}) }));
+  rig.bets.winamax = settled(5);
+  const res = await rig.odd(dayAgo(7), 'speedybet', 'retabet', 'winamax');
+  const s = res.Speedybet;
+  assert.equal(s.state, 'warn');
+  assert.match(s.text, /3 no las entienden las reglas/);
+  assert.equal(s.bets.length, 3, s.bets.join('\n'));
+  for (const [kind, n] of [['combinada', 22], ['mercado nuevo', 20], ['no dice el deporte', 18]]) {
+    assert.ok(s.bets.some((b) => b.startsWith(kind) && b.includes(REF.paf(n))), kind + ': ' + s.bets.join('\n'));
+  }
+  assert.match(s.bets.find((b) => /^mercado/.test(b)), /Número de break points →/);
+  assert.match(res.Retabet.bets.join('\n'), /^deporte nuevo.*Hockey/);
+  assert.equal(res.Retabet.bets.length, 1);
+  assert.match(res.Winamax.text, /aún no hay reglas para esta casa/);
+  assert.match(await rig.page.textContent('#sum'), /9 apuestas que no sé leer/);
+  assert.equal((await rig.tracker.bets()).length, 0);
+  assert.deepEqual(await rig.tracker.state(), {});
+  // to paste in the chat: one of each, without its number
+  await rig.page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.copied = t; }; });
+  await rig.page.click('#oddCopy');
+  const text = await rig.page.evaluate(() => window.copied);
+  assert.match(text, /## Speedybet: 3 de \d+[\s\S]*# mercado nuevo: Número de break points \(1\)\n---\nSencilla/);
+  assert.match(text, /## Winamax: 5 de 5 \(casa sin reglas\)/);
+  assert.ok(!/98765430|7450000|29677/.test(text), text);
+});
+test('No sé leer: desde el menú, en la página en la que estás, y no la mete en la lectura de todas', async () => {
+  await rig.reset();
+  rig.bets.retabet = settled(8);
+  const casa = await rig.ctx.newPage();
+  await casa.goto(PAGES.retabet.url);
+  const tab = await rig.page.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, PAGES.retabet.url);
+  await rig.page.goto(rig.url('popup.html'));
+  assert.ok(await rig.page.isVisible('#histOdd'));
+  const [leer] = await Promise.all([rig.ctx.waitForEvent('page'), rig.page.evaluate(([t, day]) => chrome.runtime.sendMessage({ type: 'openLeer', tab: t, odd: day }), [tab, dayAgo(30)])]);
+  const r = (await rig.result(leer)).Retabet;
+  assert.equal(r.state, 'ok', r.text);
+  assert.match(r.text, /8 vistas desde el .* las reglas las leen todas/);
+  assert.equal((await rig.tracker.bets()).length, 0);
+  assert.ok(!casa.isClosed());
+  assert.equal((await rig.page.evaluate(() => chrome.storage.local.get('histSrc'))).histSrc.Retabet.off, true);
+  await casa.close();
+  await leer.close();
+  await rig.page.goto(rig.url('leer.html'));
+});

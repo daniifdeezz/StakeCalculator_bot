@@ -24,6 +24,11 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
   nada. Dice cuáles faltan, cuáles siguen pendientes aquí y ya se resolvieron, y cuáles están en la Papelera.
   Las que faltan se pueden guardar desde ahí mismo. Una guardada sin referencia (de una captura) sale como
   «parecida» si coinciden cuota, importe, equipos y fecha: esas míralas tú. «comprobar», en cada casa, solo esa.
+- **Buscar las que no sé leer:** en el menú (la página en la que estás) o en «Leer apuestas» (todas las casas, o «no sé
+  leer» en una). Mira las apuestas desde hoy hasta la fecha y dice cuáles no entienden las reglas y por qué: combinada,
+  mercado o deporte nuevo, cash out, importes que no cuadran… No guarda nada ni usa la IA. Las casas sin reglas (de momento,
+  todas menos Betfair, Retabet, Paf y Speedybet) también salen. «Copiar para Claude» copia uno o dos ejemplos de cada tipo,
+  sin el número de la apuesta.
 - **Entrar solo:** en cada casa de «Leer apuestas», apagado si no lo activas. Con la sesión cerrada, espera a que
   Bitwarden (u otro gestor que rellene al cargar la página) ponga usuario y contraseña y pulsa «Entrar» una vez. No
   escribe, guarda ni envía la contraseña: solo mira si el campo está vacío. Si pide SMS, captcha o no entra, lo dice,
@@ -31,6 +36,11 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 - **Copiar a mano:** si no quieres usar el código del bot.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
+
+### 1.3.0
+
+- «Buscar las que no sé leer» (hace falta el tracker actualizado en Railway).
+- Paf, Speedybet y Retabet: si la lista ya lo enseña todo, se copia tal cual, sin desplegar.
 
 ### 1.2.0
 

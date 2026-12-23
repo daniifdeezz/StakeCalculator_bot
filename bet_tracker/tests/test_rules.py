@@ -271,3 +271,25 @@ def test_casa_written():
     assert service.casa_written("Pago: 14.70€ paf") == ("Paf", "Pago: 14.70€")
     for t in ("Pago: 14.70€", "Local - Visitante\nnada", "", "Real Madrid gana en bet365"):
         assert service.casa_written(t) == (None, t)
+
+
+@pytest.mark.parametrize("text, ruled, want", [
+    (KAMBI[4], True, None), (RT_OPEN, True, None),
+    (KAMBI[4].replace("Total de goles", "Break points"), True, ("mercado nuevo", "Break points")),
+    (KAMBI[4].replace("5.5", "55.5"), True, ("no dice el deporte", "Total de goles")),
+    (KAMBI[1].replace("Leeds United - Fulham\nDisparos del", "Otro - Partido\nDisparos del"), True, ("combinada", "varios partidos")),
+    (KAMBI[2].replace("32.00€", "30.00€"), True, ("no cuadra", "el cobro")),
+    (RT_OPEN.replace("Fútbol", "Hockey"), True, ("deporte nuevo", "HockeyTurquía Superliga")),
+    (RT_OPEN.replace("Activo", "Aplazado"), True, ("estado nuevo", "Aplazado")),
+    ("algo sin pies ni cabeza", True, ("formato nuevo", "no veo dónde empieza la apuesta")),
+    ("Simple\nLocal - Visitante\n1,80", False, ("sin reglas", "")), ("Múltiple\nA - B\nC - D", False, ("combinada", "")),
+    ("Simple\nDoble oportunidad\nA - B", False, ("sin reglas", "")),
+])
+def test_review_says_what_is_odd(text, ruled, want):
+    got = rules.review(text, ruled)
+    assert (got and (got["kind"], got["detail"])) == want
+
+
+def test_a_slip_in_a_rule_goes_to_the_ai(monkeypatch):
+    monkeypatch.setattr(rules, "KB_LEGS", {})
+    assert rules.read(KAMBI[4]) == ([], KAMBI[4])

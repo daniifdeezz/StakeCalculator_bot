@@ -338,3 +338,17 @@ def test_check_endpoint(client):
     assert client.post(url, json={"book": "PokerStars", "cards": ["x"]}, headers=auth).status_code == 400
     assert client.post(url, json={"book": "", "cards": []}, headers=auth).status_code == 400
     assert client.post(url, json={"book": "PokerStars", "cards": [{}] * 5001}, headers=auth).status_code == 413
+
+
+def test_odd_endpoint(client):
+    from app import web
+    auth = {"Authorization": "Bearer " + web.ext_code(UID).split("#", 1)[1]}
+    url = "/api/ext/odd"
+    card = ("Sencilla\n @ \n3.30\nPerdida\n20 dic 2026 • 15:45\nID del cupón: 10000000005\nTotal de goles: Más de 5.5\n"
+            "Academia del Balompie Boliviano - CD Mineros Potosi\nApuesta: \n9.00€")
+    assert client.post(url, json={"book": "Paf", "cards": []}).status_code == 401
+    r = client.post(url, json={"book": "Speedybet", "cards": [card, "x"]}, headers=auth).json()
+    assert r["ruled"] and r["results"][0] is None and r["results"][1]["kind"] == "formato nuevo"
+    assert client.post(url, json={"book": "Winamax", "cards": ["x"]}, headers=auth).json() == {"ruled": False, "results": [{"kind": "sin reglas", "detail": ""}]}
+    for bad, code in (({"book": "Paf", "cards": [{}]}, 400), ({"book": "", "cards": []}, 400), ({"book": "Paf", "cards": ["x"] * 5001}, 413)):
+        assert client.post(url, json=bad, headers=auth).status_code == code

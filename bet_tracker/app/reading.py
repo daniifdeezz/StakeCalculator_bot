@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from . import books_fresh, db, service, undo
-from .betlogic import bet_book, clean_extracted
+from .betlogic import bet_book, canonical_book, clean_extracted
 from .config import now_local
 from .extract import CARD_MARK, ExtractError
 
@@ -276,7 +276,7 @@ async def ingest(user_id, book, cards):
             r["ticket_id"] = c["ref"]                   # as the page prints it
         if c["open"]:
             r["status"], r["payout"] = "pending", None  # it is in its open bets
-        r["_book"], r["_told"] = book, True
+        r["_book"], r["_told"] = canonical_book(book), True      # ("Paf", as pasted by hand; "PAF" is only how it is shown)
         r["_src"] = ("txt", order[id(c)])
     ask = {}
     async with undo.action(user_id, "web"):
@@ -293,7 +293,7 @@ async def ingest(user_id, book, cards):
         for c in cards:
             f = fate[id(c)]
             if f["state"] == "unread":
-                f["id"] = service.keep_unread_card(user_id, book, c["ref"], c["text"])
+                f["id"] = service.keep_unread_card(user_id, canonical_book(book), c["ref"], c["text"])
     results = [{"ref": c["ref"], **fate[id(c)]} for c in every]
     n = lambda s: sum(1 for r in results if r["state"] == s)
     return {"results": results, "new": n("new"), "updated": n("updated"), "dups": n("dup"), "trashed": n("trash"),

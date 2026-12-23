@@ -72,8 +72,27 @@
   // page's code, goes in as "ID de la apuesta" (the tracker keeps it as the
   // ticket, and "Copiar apuestas nuevas" knows it next time).
   const FLAT_SEL = '[data-testid^="ta-BetView-"]';
-  const flatCards = () => [...document.querySelectorAll(FLAT_SEL)].filter((c) => c.getClientRects().length > 0);
+  // Paf, Speedybet (Kambi) and Retabet: the same, when the cards show it all
+  // without opening them. If they come folded, they are opened one by one.
+  const WHOLE_SEL = ".KambiBC-my-bets-summary__coupon, .userbets.jbet";
+  const onPage = (sel) => [...document.querySelectorAll(sel)].filter((c) => c.getClientRects().length > 0);
+  const isWhole = (t) => idsIn(t).length > 0 && /^\s*(Apuesta:|Importe apostado)/im.test(t) && /\S - \S/.test(t) && MONEYISH.test(t);
+  let whole = false;                                   // told once: a card still being drawn later on doesn't change it
+  function flatCards() {
+    const own = onPage(FLAT_SEL);
+    if (own.length) return own;
+    const cards = onPage(WHOLE_SEL);
+    whole = whole || (cards.length > 0 && cards.every((c) => isWhole(flatText(c))));
+    return whole ? cards : [];
+  }
+  // how this page is really read: nothing is opened when nothing needs to be
+  const realMode = (mode) => (mode === "run" && !SITE && flatCards().length ? "flat"
+    : mode === "flat" && !flatCards().length && onPage(WHOLE_SEL).length ? "run" : mode);
   function flatText(card) {
+    if (card.matches(WHOLE_SEL)) {                     // (side by side in the page: "Activo23/12/2026 - 16:31Nº de boleto: …")
+      return withNumber((card.innerText || "").split("\n").map((l) => l.trim()).filter(Boolean).join("\n")
+        .replace(/([a-záéíóú])(\d{2}\/\d{2}\/20\d{2})/gi, "$1\n$2").replace(/(\d{2}:\d{2})(N[º°o]\.? de boleto)/gi, "$1\n$2"), card);
+    }
     const id = (card.getAttribute("data-testid") || "").replace(/^ta-BetView-/, "");
     const lines = (card.innerText || "").split("\n").map((l) => l.trim())
       .filter((l) => l && !/^(compartir|share|reutilizar.*|repetir apuesta)$/i.test(l));
@@ -200,7 +219,7 @@
   // del cupón", Retabet "Nº de boleto", PokerStars "Código de la hoja de
   // apuesta", Luckia "PIN", any "ID de la apuesta: …" / "Ref: …").
   const ID_RES = [/\b[0-9A-Z]{8} ?\/ ?\d{9,}\b/g, /\b[A-Z]\/\d{6,}\/\d+\b/g,
-    /ID\s+del\s+cup[oó]n\s*[.:]?\s*(\d{5,})/gi, /\bN\s*[º°o]\.?\s*de\s+boleto\s*[.:]?\s*(\d{5,})/gi,
+    /ID\s+del\s+cup[oó]n\s*[.:]?\s*(\d{5,})/gi, /(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\s*[.:]?\s*(\d{5,})/gi,
     /(?:C[oó]digo|Detalle)\s+de\s+la\s+hoja\s+de\s+apuesta\s*[.:]?\s*([A-Z0-9]{8,40})/gi, /\bPIN\s*[.:]\s*(\d{10,})/g,
     /(?:ID de (?:la )?apuesta|Ref(?:erencia)?)\s*[.:]\s*([A-Z0-9][A-Z0-9\/\-]{5,40})/gi];
   // Casas that print a reference in every bet: a card without one is a bet
@@ -1325,6 +1344,7 @@
     info() { return { book: BOOK, host, top: topHost }; },
     // the bets this page shows, the way `mode` reads them (0: not loaded yet, or none)
     async probe(mode) {
+      mode = realMode(mode);
       if (mode === "flat") return flatCards().length;
       if (mode === "pages") return segments(pageText()).length || ((listRoot().innerText || "").match(MONEY) || []).length;
       return scan(await storageGet("sig:" + host)).length;
@@ -1369,6 +1389,7 @@
     // (/api/ext/known); `all`: the open bets' list, read whole.
     async auto(mode, opts = {}) {
       if (auto) return { error: "ya estaba leyendo esta página" };
+      mode = realMode(mode);
       // asked for the open ones and this is the list of the settled ones: not read
       if (opts.all && mode !== "pages" && mode !== "flat" && otherList("open", await storageGet("sig:" + host))) {
         return { cards: [], seen: [], shut: [], twins: [], wrong: true };
@@ -1528,9 +1549,9 @@
       finishPages(texts, state.stop, reason, entries, [reportButton(lastSig)]);
     },
 
-    // Versus: the cards of the list, read as they are (nothing to open).
+    // Versus, Paf, Speedybet, Retabet: the cards of the list, read as they are (nothing to open).
     // Going down: if the list loads more as you scroll, it scrolls to them
-    // (only scrolling, no clicks). New only: from the top until one already
+    // (Versus: only scrolling, no clicks). New only: from the top until one already
     // copied, as on the other casas.
     async flat(opts = {}) {
       curMode = "flat";
@@ -1547,16 +1568,21 @@
         buttons([reportButton(null), ["Cerrar", closePanel]]);
         return;
       }
-      msg(known ? "Buscando las apuestas nuevas" + since(known) + "…" : "Copiando las apuestas de la lista…");
+      msg(checking() ? "🔎 Mirando la lista, sin guardar nada…" : known ? "Buscando las apuestas nuevas" + since(known) + "…" : "Copiando las apuestas de la lista…");
       const walk = known ? walker(known) : null;
       const inOpen = !!(known && known.server && known.server.all);
-      const texts = [], entries = [], seen = new Set();
-      let reached = false, skipped = 0;
+      const texts = [], entries = [], seen = new Set(), half = new Map();
+      let reached = false, skipped = 0, waits = 0;
       for (let round = 0; round < (checking() ? 400 : 40) && !state.stop; round++) {
         const cards = flatCards();
         for (const card of cards) {
           const t = flatText(card), e = describe(t, inOpen), key = e.key;
           if (seen.has(key)) continue;                 // the same card again (the list redrawn)
+          if (whole && !isWhole(t)) {                  // still being drawn: the next time round
+            half.set(card, t);
+            continue;
+          }
+          half.delete(card);
           seen.add(key);
           if (walk) {
             const d = walk(e);
@@ -1576,8 +1602,22 @@
           await sleep(200);
           if (flatCards().length > n) { more = true; break; }
         }
+        if (!more && [...half.keys()].some((c) => c.isConnected) && waits++ < 3) continue;
+        if (!more && whole) {                          // «Mostrar más», or the next page
+          const next = await findNext();
+          if (next && !isDisabled(next)) {
+            if (next.__btPage) pageHint = next.__btPage;
+            msg("Voy por " + (texts.length + skipped) + " apuestas…");
+            next.click();
+            for (let w = 0; w < 30 && !more && !state.stop; w++) {
+              await sleep(200);
+              more = flatCards().some((c) => { const t = flatText(c); return isWhole(t) && !seen.has(cardKey(t)); });
+            }
+          }
+        }
         if (!more) { flags.ended = true; break; }
       }
+      flags.shut = [...half].filter(([c]) => c.isConnected).map(([, t]) => t);
       window.scrollTo(0, 0);
       let reason = known === null ? "primera copia en esta web: desde ahora me acuerdo de dónde llegué"
         : known && !texts.length ? "no hay apuestas nuevas ni resueltas" + since(known) : "";

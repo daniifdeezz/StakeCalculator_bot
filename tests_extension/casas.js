@@ -13,6 +13,7 @@ const REF = {
   winamax: (n) => '6KTB' + (1000 + n) + ' / ' + (2967710000 + n),
   pokerstars: (n) => 'ES01FQJH3I6HZNKUAO' + p2(n),
   paf: (n) => String(9876543000 + n),
+  retabet: (n) => String(745000000 + n),
 };
 const status = (b) => (b.open ? 'Pendiente' : b.won === false ? 'Perdida' : 'Ganada');
 
@@ -107,10 +108,56 @@ function paf(bets) {
     addEventListener('hashchange', () => setTimeout(draw, 80)); draw();`);
 }
 
+// Paf and Speedybet as they show the history now (Kambi): each coupon with all
+// it has, nothing to open; ten at first and «Mostrar más». `text`: another bet's own lines.
+const kambiCard = (b) => {
+  const d = at(b.days), legs = b.legs || [['Total de goles: Más de 2.5', `Local${b.n} - Visitante${b.n}`]];
+  return [b.kind || 'Sencilla', ' @ ', b.odds || '1.80', b.open ? 'Pendiente' : b.won === false ? 'Perdida' : 'Ganadas',
+    `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()} • ${iso(d).slice(11)}`, `ID del cupón: ${REF.paf(b.n)}`, ...legs.flat(),
+    'Apuesta: ', '10.00€', ...(b.open ? ['Pago Pot.:', '18.00€'] : b.won === false ? [] : ['Pago: ', '18.00€'])].map((l) => `<div>${l}</div>`).join('');
+};
+function kambi(bets) {
+  const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days).map(kambiCard);
+  return shell('<div id="l"></div><button id="mas">Mostrar más</button>', `
+    const L = { open: ${JSON.stringify(by(true))}, settled: ${JSON.stringify(by(false))} };
+    let n = 10;
+    function draw() {
+      const all = L[/open$/.test(location.hash) ? 'open' : 'settled'];
+      l.innerHTML = all.length ? all.slice(0, n).map((b) => '<div class="KambiBC-my-bets-summary__coupon">' + b + '</div>').join('') : '<p>No hay apuestas</p>';
+      mas.hidden = all.length <= n;
+    }
+    mas.onclick = () => setTimeout(() => { n += 10; draw(); }, 700);
+    addEventListener('hashchange', () => { n = 10; setTimeout(draw, 80); }); setTimeout(draw, 300);`);
+}
+
+// Retabet: its bits side by side ("Premiado22/12/2026 - 10:58Nº de boleto: …"), pages with numbers.
+function retabet(bets) {
+  const eur = (d) => iso(d).replace(/(\d+)-(\d+)-(\d+) /, '$3/$2/$1 - ');
+  const card = (b) => `<div class="userbets jbet" data-id="${REF.retabet(b.n)}"><div><span>${b.won === false ? 'No premiado' : 'Premiado'}</span><span>${eur(at(b.days))}</span><span>Nº de boleto: ${REF.retabet(b.n)}</span></div><ul>`
+    + [`<span>Live</span><span>${b.sport || 'Fútbol'}</span><span>Liga de prueba</span>`, eur(at(b.days)), `Local${b.n} - Visitante${b.n}`, 'Más/menos goles: + de 2,5',
+      `Resultado: ${b.won === false ? '-' : '+'} de 2,5`, 'Cuota: 1,80', '<span>Importe apostado</span><span>10,00 €</span>', `<span>Ganancia${b.won === false ? ' máxima' : ''}</span><span>18,00 €</span>`].map((x) => `<li>${x}</li>`).join('') + '</ul></div>';
+  const all = [...bets].sort((a, b) => a.days - b.days).map(card);
+  return shell('<div id="l"></div><div id="pg"></div>', `
+    const L = ${JSON.stringify(all)}, n = Math.ceil(L.length / 5);
+    let page = 1;
+    function draw() {
+      l.innerHTML = L.slice((page - 1) * 5, page * 5).join('');
+      pg.innerHTML = Array.from({ length: n }, (_, i) => '<button class="p" ' + (i + 1 === page ? 'aria-current="page"' : '') + '>' + (i + 1) + '</button>').join('');
+      document.querySelectorAll('.p').forEach((b) => (b.onclick = () => { page = +b.textContent; setTimeout(draw, 200); }));
+    }
+    draw();`);
+}
+// Speedybet: its history is in a frame, on a Paf address
+const framed = () => shell('<p>Speedybet</p><iframe src="https://sb.paf.es/historial#/bethistory/2026-01-01/settled" width="900" height="600"></iframe>', '');
+
 const PAGES = {
   betfair: { host: 'www.betfair.es', url: 'https://www.betfair.es/apuestas/mis-apuestas/liquidadas/', mode: 'run', html: betfair, book: 'Betfair' },
   winamax: { host: 'www.winamax.es', url: 'https://www.winamax.es/apuestas-deportivas/history', mode: 'pages', html: winamax, book: 'Winamax' },
   pokerstars: { host: 'www.pokerstars.es', url: 'https://www.pokerstars.es/apuestas-deportivas/mis-apuestas', mode: 'openPages', html: pokerstars, book: 'PokerStars' },
   paf: { host: 'www.paf.es', url: 'https://www.paf.es/apuestas#/bethistory/2026-01-01/settled', mode: 'run', html: paf, book: 'Paf' },
+  pafhoy: { host: 'apuestas.paf.es', url: 'https://apuestas.paf.es/apuestas#/bethistory/2026-01-01/settled', mode: 'run', html: kambi, book: 'Paf' },
+  speedybet: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/betting', mode: 'run', html: framed, book: 'Speedybet' },
+  retabet: { host: 'madrid.retabet.es', url: 'https://madrid.retabet.es/mis-apuestas', mode: 'run', html: retabet, book: 'Retabet' },
 };
-module.exports = { PAGES, REF };
+const FRAMES = { 'sb.paf.es': (bets) => kambi(bets.speedybet || []) };
+module.exports = { PAGES, REF, FRAMES };

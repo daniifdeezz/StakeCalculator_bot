@@ -66,6 +66,8 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
   varias selecciones de un mismo partido) se leen con reglas si encajan todas sus líneas y
   cuadra el cobro. Si algo no encaja, ese ticket lo lee la IA. En la web, «Probar lectura»
   dice cuántas se han leído de cada forma, sin guardar nada.
+- «Buscar las que no sé leer», en la extensión Tracker, dice qué apuestas no entienden las reglas y por qué,
+  sin guardar nada.
 - Paf y Speedybet copian lo mismo: escribe «speedy» en la primera línea o al final de lo
   que pegas; si no, se guardan como Paf.
 - Cuando se resuelvan, vuelve a mandar la captura/historial: se actualizan

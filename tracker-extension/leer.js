@@ -14,6 +14,9 @@
 // «Comprobar que no falta ninguna»: every bet down to a date is opened just the
 // same, but nothing is saved: the tracker only says which of them it has
 // (/api/ext/check). The ones missing can then be saved from what was seen.
+// «Buscar las que no sé leer»: the same way down, and the tracker says which bets no
+// rule reads and why (/api/ext/odd). Nothing is saved; an example of each kind can be
+// copied, without its number, to have the rules learn it.
 // It never types anything in a casa: one with its session closed is left open for
 // you and skipped. With «entrar solo» on in that casa (off unless you turn it on),
 // it presses «Entrar» once when your password manager has filled the form in
@@ -24,7 +27,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 const MODES = { run: 'abre cada apuesta', pages: 'pasa páginas', openPages: 'abre las apuestas y pasa páginas', flat: 'lee la lista' };
 // how a casa is read when you add its page from a tab (the popup's own choice)
 const MODE_BY_HOST = [[/winamax\./, 'pages'], [/pokerstars\./, 'openPages'], [/versus\./, 'flat']];
-const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"]';
+const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"], .KambiBC-my-bets-summary__coupon';
 const READ_MS = 16 * 60e3, CHECK_MS = 62 * 60e3;
 const BATCH = 20;                                      // bets in one upload
 // where a casa keeps its open bets when that is another page (not a tab beside the settled ones)
@@ -64,7 +67,7 @@ const STATES = { new: 'nueva', updated: 'resuelta', dup: 'ya estaba', unread: 's
 function details(bets, open, book) {
   if (!bets || !bets.length) return '';
   return `<details data-book="${esc(book)}" ${open ? 'open' : ''}><summary>${pl(bets.length, 'apuesta', 'apuestas')}, una a una</summary>${bets.map((b) =>
-    `<div class="bet"><span class="s-${b.state}">${esc(STATES[b.state] || b.state)}</span><span>${esc(b.what)}</span></div>`).join('')}</details>`;
+    `<div class="bet"><span class="s-${b.state}">${esc(b.say || STATES[b.state] || b.state)}</span><span>${esc(b.what)}</span></div>`).join('')}</details>`;
 }
 const putText = (cards) => (cards.length === 1 ? 'Guardarla en el tracker' : 'Guardar esas ' + cards.length + ' en el tracker');
 function render() {
@@ -78,14 +81,16 @@ function render() {
       <div><b>${esc(b)}</b> <span class="where">· ${esc(where)} · ${esc(MODES[s.mode] || s.mode)}</span>
         ${running ? '' : `<button class="link" data-again="${esc(b)}" type="button">releer 30 días</button>
         · <button class="link" data-check="${esc(b)}" type="button">comprobar</button>
+        · <button class="link" data-odd="${esc(b)}" type="button">no sé leer</button>
         · <button class="link" data-login="${esc(b)}" type="button" title="Con la sesión cerrada: si tu gestor de contraseñas (Bitwarden) rellena el formulario, pulsa «Entrar» una vez">${auto}</button>
         · <button class="link" data-forget="${esc(b)}" type="button">olvidar</button>${undos[b] ? `
         · <button class="link" data-undo="${esc(b)}" type="button">deshacer la última lectura</button>` : ''}`}</div>
       ${r ? `<div class="st ${r.state}">${esc(r.text)}${r.put && r.put.length && !running ? ` <button class="link" data-put="${esc(b)}" type="button">${putText(r.put)}</button>` : ''}</div>${details(r.bets, opened.has(b), b)}` : ''}</div>`;
   }).join('') : '<div class="empty">Añade la pestaña de «Mis apuestas» de una casa.</div>';
-  $('check').disabled = running || !books.some((b) => !srcs[b].off);
+  $('odd').disabled = $('check').disabled = running || !books.some((b) => !srcs[b].off);
   $('go').disabled = running || !books.some((b) => !srcs[b].off);
   $('stop').hidden = !running;
+  $('oddCopy').hidden = running || !Object.values(results).some((r) => r && r.odd && r.odd.length);
 }
 async function load() {
   ({ histSrc: srcs, histUndo: undos } = await chrome.storage.local.get({ histSrc: {}, histUndo: {} }));
@@ -108,6 +113,7 @@ $('list').addEventListener('click', async (e) => {
   if (e.target.dataset.again) { runAll({ only: e.target.dataset.again, days: 30 }); return; }
   if (e.target.dataset.undo) { undoLast(e.target.dataset.undo); return; }
   if (e.target.dataset.check) { startCheck(e.target.dataset.check); return; }
+  if (e.target.dataset.odd) { startCheck(e.target.dataset.odd, true); return; }
   if (e.target.dataset.put) { putMissing(e.target.dataset.put); return; }
   if (e.target.dataset.login) {
     const s = srcs[e.target.dataset.login];
@@ -294,7 +300,8 @@ async function limited(known) {
 
 // The bets of one casa. `here`: the tab you are on, read where it is.
 // `check`: a date; everything placed since is looked at and nothing is saved.
-async function readOne(book, s, me, { here = 0, days = 0, check = '' } = {}) {
+// `odd`: with it, not to compare them but to say which ones no rule reads.
+async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = false } = {}) {
   const set = (text) => { results[book] = { state: 'run', text }; render(); };
   const sum = { read: 0, new: 0, updated: 0, dups: 0, trashed: 0, unread: 0, failed: 0, shut: 0, bets: [], ask: new Set() };
   let tab = null, keep = !!here, frame = 0, mark = null;
@@ -311,6 +318,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '' } = {}) {
   let casaName = book;
   const compare = async (why) => {
     const met = new Set(), cards = all.filter((c) => !c.ref || (!met.has(c.ref) && met.add(c.ref)));
+    if (odd) return review(casaName, cards, notOpen, why, check, set);
     set('Comparando ' + pl(cards.length, 'apuesta', 'apuestas') + ' con el tracker…');
     const rows = cards.length ? (await apiAgain('/api/ext/check', { book: casaName,
       cards: cards.map(({ ref, text, open, placed }) => ({ ref, text: text.slice(0, 4000), open, placed })) })).results : [];
@@ -463,7 +471,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '' } = {}) {
     else if (w.n && !stopAll) r = await read({ known: narrowed(known, stillOpen) });
     else if (!w.empty) r = { cards: [], error: 'no veo sus apuestas resueltas' };
     if (stopAll) return ended();
-    if (check && r.loose) r.error = 'esta casa no enseña la referencia ni dónde acaba cada apuesta: no puedo compararlas';
+    if (check && r.loose) r.error = 'esta casa no enseña la referencia ni dónde acaba cada apuesta: no puedo ' + (odd ? 'mirarlas una a una' : 'compararlas');
     else if (r.loose) {                                     // a casa that prints no references: its text, as before
       set('📤 Subiendo su texto al tracker…');
       const up = await apiAgain('/api/ext/history', { book: name, run, text: r.loose, whole: false });
@@ -539,6 +547,69 @@ function checkText(cards, rows, notOpen, why, since) {
     put: cards.filter((_, i) => rows[i].state === 'absent' || rows[i].state === 'stale') };
 }
 
+// «Buscar las que no sé leer»: which ones, and what is odd about each
+async function review(name, cards, notOpen, why, since, set) {
+  const rows = [], texts = cards.map((c) => c.text.slice(0, 8000));
+  let ruled = true;
+  for (let i = 0; i < texts.length; i += 200) {
+    set('Mirando cómo se leen ' + pl(cards.length, 'apuesta', 'apuestas') + '…');
+    const up = await apiAgain('/api/ext/odd', { book: name, cards: texts.slice(i, i + 200) })
+      .catch((e) => { throw /404|not found/i.test(e.message) ? new Error('el tracker es de una versión anterior: actualízalo (Railway) y vuelve a probar') : e; });
+    ruled = up.ruled;
+    rows.push(...(up.results || []));
+  }
+  if (rows.length !== cards.length) throw new Error('el tracker no ha respondido apuesta por apuesta');
+  const odd = cards.map((c, i) => ({ ...c, ...rows[i], odd: !!rows[i] })).filter((c) => c.odd);
+  const kinds = {};
+  for (const c of odd) (kinds[c.kind] = kinds[c.kind] || []).push(c);
+  const order = Object.entries(kinds).sort((a, b) => b[1].length - a[1].length);
+  const from = ' desde el ' + dayOf(since), parts = [cards.length ? pl(cards.length, 'vista', 'vistas') + from : 'No hay apuestas' + from];
+  if (cards.length && !ruled) parts.push('⚠️ aún no hay reglas para esta casa: las lee la IA');
+  else if (odd.length) parts.push('⚠️ ' + pl(odd.length, 'no la entienden las reglas', 'no las entienden las reglas') + ': la' + (odd.length === 1 ? '' : 's') + ' lee la IA');
+  else if (cards.length) parts.push('las reglas las leen todas');
+  const count = order.filter(([k]) => k !== 'sin reglas').map(([k, l]) => k + ' ' + l.length).join(', ');
+  if (count) parts.push(count);
+  if (notOpen.length) parts.push('⚠️ ' + pl(notOpen.length, 'no se abrió', 'no se abrieron'));
+  if (why.length) parts.push('⚠️ No están todas miradas: ' + why.join('; '));
+  const ok = !odd.length && !notOpen.length && !why.length;
+  return { state: ok ? 'ok' : 'warn', text: (ok ? '✅ ' : '') + parts.join(' · ') + '.', check: true, book: name, odd, seen: cards.length, ruled,
+    bets: order.flatMap(([k, l]) => l.map((c) => ({ state: 'odd', say: k, what: (c.detail ? c.detail + ' → ' : '') + headline(c) })))
+      .concat(notOpen.map((t) => ({ state: 'shut', what: headline({ text: t }) }))) };
+}
+// An example or two of each kind, to paste in the chat: without the bets' numbers.
+const EXAMPLES = 2, EXAMPLES_NEW = 12;                 // (a casa without rules: more of them, to write its own)
+function oddText() {
+  const out = ['=== BetTracker · apuestas que las reglas no saben leer ==='];
+  for (const [b, r] of Object.entries(results)) {
+    if (!r || !r.odd || !r.odd.length) continue;
+    out.push('', '## ' + (r.book || b) + ': ' + r.odd.length + ' de ' + r.seen + (r.ruled ? '' : ' (casa sin reglas)'));
+    const groups = new Map();
+    for (const c of r.odd) { const k = c.kind + (c.detail ? ': ' + c.detail : ''); groups.set(k, (groups.get(k) || []).concat(c)); }
+    for (const [k, l] of [...groups].sort((x, y) => y[1].length - x[1].length)) {
+      out.push('', '# ' + k + ' (' + l.length + ')');
+      for (const c of l.slice(0, k === 'sin reglas' ? EXAMPLES_NEW : EXAMPLES)) out.push('---', noNumber(c).slice(0, 3000));
+    }
+  }
+  return out.join('\n') + '\n=== fin ===\n';
+}
+function noNumber(c) {
+  const zero = (x) => x.replace(/\d/g, '0');
+  const t = c.ref ? c.text.split(c.ref).join(zero(c.ref)) : c.text;
+  return t.replace(/\b[A-Z]\/\d{6,}\/\d+\b|\b\d{9,}\b/g, zero);
+}
+$('oddCopy').addEventListener('click', async () => {
+  const text = oddText();
+  try { await navigator.clipboard.writeText(text); $('oddCopy').textContent = '✓ Copiado: pégalo en el chat'; }
+  catch (_) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    a.download = 'apuestas_sin_leer.txt';
+    a.click();
+    $('oddCopy').textContent = '✓ Descargado: súbelo al chat';
+  }
+  setTimeout(() => { $('oddCopy').textContent = '📋 Copiar para Claude'; }, 4000);
+});
+
 // what the reading left, in one line
 function finalText(sum, why, gone = []) {
   const parts = [];
@@ -562,23 +633,26 @@ function finalText(sum, why, gone = []) {
 }
 
 // `only`: one casa; `days`: read again that far back; `here`: { tab, mode, book }
-async function runAll({ only = '', days = 0, here = null, check = '' } = {}) {
+async function runAll({ only = '', days = 0, here = null, check = '', odd = false } = {}) {
   if (running) return;
   await load();
-  if (here && !srcs[here.book]) srcs[here.book] = { url: here.url, mode: here.mode, at: Date.now(), off: false };
+  if (here && !srcs[here.book]) {
+    srcs[here.book] = { url: here.url, mode: here.mode, at: Date.now(), off: !!odd };
+    if (odd) await save();                             // in the list to see how it went, but not read with the others
+  }
   const list = here ? [here.book] : only ? [only] : Object.keys(srcs).filter((b) => !srcs[b].off).sort((a, b) => a.localeCompare(b));
   if (!list.length) return;
   running = true;
   stopAll = false;
   if (!only && !here) results = {};
-  $('sum').textContent = (check ? 'Comprobando ' : 'Leyendo ') + pl(list.length, 'casa', 'casas') + '…';
+  $('sum').textContent = (odd ? 'Mirando ' : check ? 'Comprobando ' : 'Leyendo ') + pl(list.length, 'casa', 'casas') + '…';
   render();
   const me = await chrome.tabs.getCurrent();
   const report = (body) => { if (!check) api('/api/ext/read-report', body).catch(() => {}); };   // the web shows how the readings went
   report({ running: true, casas: list.map((b) => ({ book: b, state: 'wait', text: 'En cola' })) });
   for (const book of list) {
-    if (stopAll) { results[book] = { state: 'warn', text: check ? 'Parado: sin comprobar.' : 'Parado: sin leer.' }; continue; }
-    try { results[book] = await readOne(book, here ? { ...srcs[book], mode: here.mode } : srcs[book], me, { here: here ? here.tab : 0, days, check }); }
+    if (stopAll) { results[book] = { state: 'warn', text: check ? 'Parado: sin mirar.' : 'Parado: sin leer.' }; continue; }
+    try { results[book] = await readOne(book, here ? { ...srcs[book], mode: here.mode } : srcs[book], me, { here: here ? here.tab : 0, days, check, odd }); }
     catch (e) { results[book] = { state: 'bad', text: '❌ ' + String((e && e.message) || e) + '. No la marco como leída.' }; }
     render();
     report({ running: true, casas: list.map((b) => ({ book: b, ...brief(results[b]) })) });
@@ -588,19 +662,22 @@ async function runAll({ only = '', days = 0, here = null, check = '' } = {}) {
   if (!here) try { await chrome.tabs.update(me.id, { active: true }); } catch (_) { /* closed */ }
   const vals = list.map((b) => results[b]);
   const bad = vals.filter((r) => r && r.state !== 'ok').length;
-  $('sum').textContent = bad ? '⚠️ ' + pl(bad, 'casa necesita', 'casas necesitan') + ' que la mires.' : check ? '✅ No falta ninguna.' : '✅ Todas al día.';
+  const strange = vals.reduce((n, r) => n + ((r && r.odd) || []).length, 0);
+  if (odd) $('sum').textContent = strange ? '⚠️ ' + pl(strange, 'apuesta', 'apuestas') + ' que no sé leer.' : bad ? '⚠️ No he podido mirarlas todas.' : '✅ Las sé leer todas.';
+  else $('sum').textContent = bad ? '⚠️ ' + pl(bad, 'casa necesita', 'casas necesitan') + ' que la mires.' : check ? '✅ No falta ninguna.' : '✅ Todas al día.';
   render();
   report({ running: false, casas: list.map((b) => ({ book: b, ...brief(results[b]) })) });
 }
 $('go').addEventListener('click', () => runAll());
 
 // «Comprobar»: down to the date beside the button
-function startCheck(only = '') {
+function startCheck(only = '', odd = false) {
   const day = $('checkTo').value;
-  if (!/^20\d\d-\d\d-\d\d$/.test(day)) { $('sum').textContent = 'Pon hasta qué fecha comprobar.'; $('checkTo').focus(); return; }
-  runAll({ only, check: day });
+  if (!/^20\d\d-\d\d-\d\d$/.test(day)) { $('sum').textContent = 'Pon hasta qué fecha.'; $('checkTo').focus(); return; }
+  runAll({ only, check: day, odd });
 }
 $('check').addEventListener('click', () => startCheck());
+$('odd').addEventListener('click', () => startCheck('', true));
 $('checkTo').addEventListener('change', () => chrome.storage.local.set({ checkTo: $('checkTo').value }));
 // the last one used; else the date the readings are limited to; else a month
 chrome.storage.local.get({ checkTo: '', histSince: '' }, (o) => {
@@ -674,7 +751,7 @@ async function undoLast(book) {
 chrome.runtime.onMessage.addListener((msg, from, reply) => {
   if (msg && msg.type === 'leerStop' && from.tab && from.tab.id === reading) halt();
   if (msg && msg.type === 'leerUndo') { undoLast(msg.book).then(reply); return true; }
-  if (msg && msg.type === 'leerGo') { if (msg.tab) readHere(+msg.tab); else runAll(); }
+  if (msg && msg.type === 'leerGo') { if (msg.tab) readHere(+msg.tab, msg.odd); else runAll(); }
 });
 
 // which casa a tab shows, and how it is read
@@ -687,9 +764,10 @@ async function hereOf(id) {
   return { tab: id, book: info.book, mode, url: cleanUrl(t.url) };
 }
 // «📥 Leer y guardar las nuevas» in the popup: the page you are on
-async function readHere(id) {
+async function readHere(id, odd = '') {
   if (running) return;
-  try { await load(); await runAll({ here: await hereOf(id) }); }
+  if (odd) $('checkTo').value = odd;
+  try { await load(); await runAll({ here: await hereOf(id), check: odd || '', odd: !!odd }); }
   catch (e) { $('sum').textContent = '❌ ' + String((e && e.message) || e); }
 }
 
@@ -722,6 +800,6 @@ load().then(async () => {
   const q = new URLSearchParams(location.search);
   if (!q.get('tab') && q.get('auto') !== '1') return;
   history.replaceState(null, '', 'leer.html');          // a reload doesn't read again
-  if (q.get('tab')) readHere(+q.get('tab')); else runAll();
+  if (q.get('tab')) readHere(+q.get('tab'), /^20\d\d-\d\d-\d\d$/.test(q.get('odd') || '') ? q.get('odd') : ''); else runAll();
 });
 listTabs();
