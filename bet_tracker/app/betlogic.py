@@ -71,7 +71,7 @@ def book_from_ticket(ticket):
 # Copied histories whose bookmaker the words of the page give away: Retabet's
 # tickets say "Nº de boleto: 742669873", Paf's "ID del cupón: 13430798391".
 TEXT_BOOKS = (
-    (re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\b", re.I), "Retabet"),
+    (re.compile(r"(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\b", re.I), "Retabet"),
     (re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I), "Paf"),
     (re.compile(r"\b(?:C[oó]digo|Detalle)\s+de\s+la\s+hoja\s+de\s+apuesta\b", re.I), "PokerStars"),
     # Luckia's ticket: "PIN:" / "1503024922154" … "Importe apostado:" / "Ganancias totales:"

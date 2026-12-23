@@ -146,7 +146,7 @@ def test_retabet(ai):
     # the result printed doesn't give the state, or a sport not known: not guessed
     for a, z in (("Resultado: - de 2,5", "Resultado: + de 2,5"), ("Fútbol", "Curling"), ("Más/menos goles", "Más/menos córners")):
         assert rules.read(KARVAN.replace(a, z)) == ([], KARVAN.replace(a, z))
-    assert rules.read(PAF)[0] == rules.read(RETABET_ONE_LINE)[0] == rules.read("")[0] == []
+    assert rules.read(RETABET_ONE_LINE)[0] == rules.read("")[0] == []
 
 
 def test_read_test_says_which_were_read_by_rule(ai):
@@ -156,3 +156,118 @@ def test_read_test_says_which_were_read_by_rule(ai):
     assert [b["rule"] for b in r["bets"]] == [True, False, True] and r["missing"] == [] and r["parts"][0]["rules"] == 2
     rep = readtest.report(r, text)
     assert "2 leída(s) con reglas" in rep and "[regla]" in rep and "[trozo 1]" in rep
+
+
+# as it comes from the page: what is side by side, together; the open ones, with links
+RT_OPEN = """Activo23/12/2026 - 16:31Nº de boleto: 700000001
+
+* [FútbolTurquía Superliga](https://madrid.retabet.es/deportes/futbol/x/39339233)
+* [15/01/2027 - 18:00](https://madrid.retabet.es/deportes/futbol/x/39339233)
+* [Gaziantep FK - Galatasaray](https://madrid.retabet.es/deportes/futbol/x/39339233)
+* [1-X-2: 1](https://madrid.retabet.es/deportes/futbol/x/39339233)
+* [Resultado: -](https://madrid.retabet.es/deportes/futbol/x/39339233)
+* [Cuota: 6,38](https://madrid.retabet.es/deportes/futbol/x/39339233)
+
+Cash Out: Vende tu boleto o parte de él
+CASH OUT2,97 €
+
+* Importe apostado3,00 €
+* Ganancia máxima19,14 €
+"""
+
+
+def rt(n, state, sport, teams, bet, came, odds, stake, back):
+    return "%s23/12/2026 - 11:00Nº de boleto: 7000001%02d\n\n* %s\n* 23/12/2026 - 13:02\n* %s\n* %s\n* Resultado: %s\n* Cuota: %s\n* Importe apostado%s €\n* %s%s €\n" % (
+        state, n, sport, teams, bet, came, odds, stake, "Ganancia" if state == "Premiado" else "Ganancia máxima", back)
+
+
+RT_DONE = "\n".join([
+    rt(1, "No premiado", "LiveBaloncestoFIBA Europe Cup", "Neftchi BC - Lokomotiv Plovdiv", "Más/menos puntos: - de 189,5", "+ de 189,5", "1,80", "10,00", "18,00"),
+    rt(2, "Premiado", "VoleibolVietnam A League", "Canh Sat Co Dong - Tre Bien Phong", "Ganador partido: 1", "1", "1,42", "16,00", "22,72"),
+    rt(3, "Premiado", "BaloncestoUruguay LUB", "Club Nacional - CS Larranaga", "Hándicap: Club Nacional (-15,5)", "Club Nacional (-15,5)", "1,99", "16,00", "31,84"),
+    rt(4, "Premiado", "LiveFútbolArgelia Liga Sub-20", "ES Setif - JSM Skikda", "1º tiempo: más/menos goles: + de 4,5", "+ de 4,5", "1,90", "10,00", "19,00"),
+    rt(5, "No premiado", "LiveFútbolArgelia Liga Sub-20", "ES Setif - JSM Skikda", "1º tiempo: más/menos goles: + de 4,5", "- de 4,5", "1,90", "10,00", "19,00"),
+    rt(6, "No premiado", "LiveFútbolJamaica Premier League", "Chapelton - Montego Bay United", "1-X-2: 2", "1", "3,10", "5,00", "15,50")])
+
+
+def test_retabet_as_the_page_copies_it(ai, fresh_db):
+    bets, _ = read(RT_OPEN + "\n" + RT_DONE)
+    assert ai.sent == [] and [brief(b) for b in bets] == [
+        ("Football", "Gaziantep FK vs Galatasaray", "MATCH_1X2", "home", None, "Gaziantep FK", 6.38, 3, "pending", None),
+        ("Basketball", "Neftchi BC vs Lokomotiv Plovdiv", "TOTAL", "under", 189.5, "Menos de 189.5", 1.8, 10, "lost", 0),
+        ("Volleyball", "Canh Sat Co Dong vs Tre Bien Phong", "MATCH_1X2", "home", None, "Canh Sat Co Dong", 1.42, 16, "won", 22.72),
+        ("Basketball", "Club Nacional vs CS Larranaga", "ASIAN_HANDICAP", "home", -15.5, "Club Nacional -15.5", 1.99, 16, "won", 31.84),
+        ("Football", "ES Setif vs JSM Skikda", "OTHER", "over", 4.5, "Más de 4.5 (1º tiempo)", 1.9, 10, "won", 19),
+        ("Football", "ES Setif vs JSM Skikda", "OTHER", "over", 4.5, "Más de 4.5 (1º tiempo)", 1.9, 10, "lost", 0),
+        ("Football", "Chapelton vs Montego Bay United", "MATCH_1X2", "away", None, "Montego Bay United", 3.1, 5, "lost", 0)]
+    assert [(b["competition"], b["is_live"], b["kickoff"]) for b in bets][:2] == [
+        ("Turquía Superliga", False, "2027-01-15 18:00"), ("FIBA Europe Cup", True, "2026-12-23 13:02")]
+    res = asyncio.run(service.ingest(UID, text=RT_OPEN + "\n" + RT_DONE))
+    rows = [db.get_bet(UID, i) for i in res["new"]]
+    assert len(rows) == 7 and {r["bookmaker"] for r in rows} == {"Retabet"} and not any(r["needs_review"] for r in rows)
+    # «Resultado: - de 4,5» of the lost one is not the bet's side
+    assert [r["team_side"] for r in rows if "tiempo" in r["selection"]] == ["over", "over"]
+    # it settles: the open one, updated
+    settled = RT_OPEN.replace("Activo", "Premiado").replace("Resultado: -", "Resultado: 1").replace("máxima", "").replace("Ganancia ", "Ganancia")
+    settled = "\n".join(l for l in settled.split("\n") if "ash" not in l and "ASH" not in l)
+    again = asyncio.run(service.ingest(UID, text=settled))
+    assert (len(again["updated"]), again["new"], ai.sent) == (1, [], [])
+
+
+def kb(n, kind, odds, state, legs, stake, back=None):
+    return "\n".join([kind, " @ ", odds, state, "20 dic 2026 • 15:45", "ID del cupón: 1000000%04d" % n, legs, "Apuesta: ", stake]
+                     + ([("Pago Pot.:\n " if state == "Pendiente" else "Pago: \n") + back] if back else []))
+
+
+SHOTS = "Disparos del jugador (Resuelta usando datos Opta): Harry Wilson - Más de 2.5\nLeeds United - Fulham"
+SOT = "Disparos a puerta del jugador (Resuelta usando Opta Data): Harry Wilson - Más de 0.5\nLeeds United - Fulham"
+TOT = "Total de Tiros (Resuelta usando Opta Data): Más de 25.5\nLeeds United - Fulham"
+SKI = "Mejor Posición Final: Michael Matt (Alex Vinatzer - Michael Matt)\nEslalom masculino Alta Badia (Copa del Mundo de la FIS 2026-27)"
+KAMBI = [
+    kb(1, "Triple", "1.82", "Perdida", "\n".join([SHOTS, SOT, TOT]), "18.00€"),
+    kb(2, "Doble", "4.00", "Perdida", SOT + "\n" + SHOTS, "5.00€ Apuesta gratuita"),
+    kb(3, "Sencilla", "2.00", "Ganadas", SKI, "16.00€", "32.00€"),
+    kb(4, "Sencilla", "2.50", "Pendiente", "Total de Tiros de Esquina a favor de LASK: Más de 3.5\nReal Madrid - LASK", "5.00€", "12.50€"),
+    kb(5, "Sencilla", "3.30", "Perdida", "Total de goles: Más de 5.5\nAcademia del Balompie Boliviano - CD Mineros Potosi", "9.00€"),
+    kb(6, "Sencilla", "1.82", "Perdida", "Total de puntos - Prórroga incluida: Más de 151.5\nBasketball Löwen Braunschweig - Ulm Basketball", "15.00€"),
+    kb(7, "Sencilla", "1.75", "Ganadas", "Hándicap de Puntos - Prórroga incluida: Bodrum Basketbol (F) +17.5\nKirklareli Fen Bilimleri (W) - Bodrum Basketbol (F)", "16.00€", "28.00€"),
+]
+
+
+def test_paf_and_speedybet(ai, fresh_db):
+    bets, _ = read("\n".join(KAMBI))
+    assert ai.sent == [] and [brief(b)[2:] for b in bets] == [
+        ("OTHER", "other", None, "Harry Wilson Más de 2.5 tiros + Harry Wilson Más de 0.5 tiros a puerta + Más de 25.5 tiros", 1.82, 18, "lost", 0),
+        ("OTHER", "other", None, "Harry Wilson Más de 0.5 tiros a puerta + Harry Wilson Más de 2.5 tiros", 4, 5, "lost", 0),
+        ("MATCH_1X2", "away", None, "Michael Matt", 2, 16, "won", 32),
+        ("OTHER", "over", 3.5, "LASK Más de 3.5 córners", 2.5, 5, "pending", None),
+        ("TOTAL", "over", 5.5, "Más de 5.5", 3.3, 9, "lost", 0),
+        ("TOTAL", "over", 151.5, "Más de 151.5", 1.82, 15, "lost", 0),
+        ("ASIAN_HANDICAP", "away", 17.5, "Bodrum Basketbol (F) +17.5", 1.75, 16, "won", 28)]
+    assert [b["sport"] for b in bets] == ["Football"] * 2 + ["Winter sports"] + ["Football"] * 2 + ["Basketball"] * 2
+    assert [(b["is_parlay"], len(b["legs"]), b["is_freebet"]) for b in bets][:3] == [(True, 3, False), (True, 2, True), (False, 0, False)]
+    assert (bets[2]["event"], bets[2]["placed_at"]) == ("Alex Vinatzer vs Michael Matt", "2026-12-20 15:45")
+    (nula,), left = rules.read(PAF)                             # the other one of that paste doesn't say its sport
+    assert brief(nula)[-4:] == (2.15, 8.69, "void", 8.69) and "13430798391" in left
+    # the casa, as you write it after or before what you paste
+    for text, book in (("\n".join(KAMBI[2:]) + " speedy.", "Speedybet"), ("speedybet\n" + KAMBI[0], "Speedybet"), (KAMBI[1], "Paf")):
+        rows = [db.get_bet(UID, i) for i in asyncio.run(service.ingest(UID, text=text))["new"]]
+        assert rows and {r["bookmaker"] for r in rows} == {book} and not any(r["needs_review"] for r in rows)
+    assert ai.sent == []
+
+
+@pytest.mark.parametrize("k, a, z", [
+    (2, "32.00€", "30.00€"), (2, "Eslalom masculino", "Biatlón"), (3, "favor de LASK", "favor de Otro"), (4, "Total de goles", "Apuesta sin empate"),
+    (4, "5.5", "55.5"), (6, "Kirklareli Fen Bilimleri (W) - ", "Dallas Cowboys - "), (0, "Triple", "Doble"), (3, "Pago Pot.:", "Otra cosa:"),
+    (1, "Leeds United - Fulham\nDisparos del", "Otro - Partido\nDisparos del"),
+])
+def test_kambi_not_guessed(k, a, z):
+    odd = KAMBI[k].replace(a, z, 1)
+    assert odd != KAMBI[k] and rules.read(odd) == ([], odd)
+
+
+def test_casa_written():
+    assert service.casa_written("x 5 €\nbetfair") == ("Betfair", "x 5 €")
+    assert service.casa_written("Pago: 14.70€ paf") == ("Paf", "Pago: 14.70€")
+    for t in ("Pago: 14.70€", "Local - Visitante\nnada", "", "Real Madrid gana en bet365"):
+        assert service.casa_written(t) == (None, t)

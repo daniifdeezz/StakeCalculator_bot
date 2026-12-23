@@ -12,7 +12,7 @@ from .config import OPENROUTER_MODEL, now_local
 
 # the references a page prints, to tell a ticket the AI skipped
 REFS = (
-    re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\s*:?\s*(\d{5,})", re.I),        # Retabet
+    re.compile(r"(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\s*:?\s*(\d{5,})", re.I),        # Retabet
     re.compile(r"\bID\s+del\s+cup[oó]n\s*:?\s*(\d{5,})", re.I),                # Paf
     re.compile(r"\bC[oó]digo\s+de\s+la\s+hoja\s+de\s+apuesta\s+([A-Z0-9]{8,})", re.I),   # PokerStars
     re.compile(r"\bPIN:\s*(\d{10,})"),                                            # Luckia
@@ -42,12 +42,14 @@ def _same_ref(a, b):
 
 
 async def run(text, note=""):
-    from .service import fill_missing_events, fix_printed_side, printed_placed, printed_sides, split_by_bookmaker
+    from .service import casa_written, fill_missing_events, fix_printed_side, printed_placed, printed_sides, split_by_bookmaker
     now = now_local()
     parts, raw = [], []
     for k, (book, part) in enumerate(split_by_bookmaker(text)):
         if not part.strip():
             continue
+        if not book:
+            book, part = casa_written(part)
         book = book or book_from_text(part)
         got, failed = await ex.extract(text=part, note=note)
         rules_n = sum(1 for r in got if r.get("_rule"))

@@ -47,6 +47,20 @@ def split_by_bookmaker(text):
     return out
 
 
+def casa_written(text):
+    """(casa or None, the text without it): written by hand on the first line of what
+    was pasted ("Speedybet", then the bets) or after it ("Ganancia 25,60 € speedy")."""
+    text = (text or "").strip()
+    name = lambda s: canonical_book(s) if s.lower() in BOOK_ALIASES else None
+    first, _, rest = text.partition("\n")
+    book = name(first.strip().rstrip(":"))
+    if book:
+        return book, rest
+    m = re.search(r"(?:\n|€)[ \t]*([^\W\d][\w ]{1,24}?)[ \t]*\.?$", text)
+    book = name(m.group(1)) if m else None
+    return (book, text[:m.start(1)].rstrip()) if book else (None, text)
+
+
 def import_oddshub(user_id, text):
     """An OddsHub CSV export, read directly (no AI). Its bets are tracked in
     OddsHub, so here they are only remembered (state 'oddshub', see db.OUTSIDE):
@@ -207,10 +221,8 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     # a casa named in the note ("speedybet"): Speedybet's history reads just like Paf's
     noted = book_named(note)
     for k, (book, part) in enumerate(split_by_bookmaker(text)):
-        # …or alone on the first line of what was pasted ("Speedybet", then the bets)
-        first = part.strip().split("\n", 1)
-        if not book and first[0].strip().lower().rstrip(":") in BOOK_ALIASES and len(first[0]) <= 25:
-            book, part = canonical_book(first[0].strip().rstrip(":")), (first[1] if len(first) > 1 else "")
+        if not book:
+            book, part = casa_written(part)
         book = book or noted
         if not part.strip() and (k or not images):
             continue
@@ -314,7 +326,7 @@ PAF_PLACED = re.compile(r"(\d{1,2})\s+([a-z]{3})[a-z]*\.?\s+(\d{4})\s*[•·\-,]
 
 # a ticket's reference, then its lines until the next one (Retabet, Paf)
 TICKET_REF = re.compile(r"(?:N\s*[º°o]\.?\s*de\s+boleto|ID\s+del\s+cup[oó]n)\s*:?\s*(\d{5,})", re.I)
-OU_LINE = re.compile(r"^\s*(?!resultado)([^:\n]{2,80}):\s*((?:\+|-|m[aá]s|menos|over|under)\s*(?:de\s+)?\d+(?:[.,]\d+)?)\s*$", re.I | re.M)
+OU_LINE = re.compile(r"^(?!\W*resultado)[ \t]*([^:\n]{2,80}):\s*((?:\+|-|m[aá]s|menos|over|under)\s*(?:de\s+)?\d+(?:[.,]\d+)?)\s*$", re.I | re.M)
 
 
 def printed_sides(text):
