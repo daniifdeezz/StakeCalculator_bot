@@ -52,6 +52,14 @@ def plan(user_id):
     return p
 
 
+def for_extension(user_id):
+    """The same plan for the extension, so that its stakes are the bot's: what
+    is None (no bankroll nor unit told) it takes from OddsHub's plan."""
+    p = plan(user_id)
+    return {"bank": p["bank"], "unit": p["unit_eur"], "min_ev": p["min_ev"],
+            **{k: {"kelly": p[k]["kelly"], "tiers": sorted(p[k]["tiers"])} for k in ("pre", "live")}}
+
+
 def _save(user_id, p):
     db.set_setting(user_id, KEY, json.dumps({k: p[k] for k in ("bank", "pre", "live", "min_ev") if k in p}))
 

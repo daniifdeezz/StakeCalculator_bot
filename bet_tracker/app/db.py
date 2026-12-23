@@ -195,6 +195,8 @@ MIGRATIONS = [
     # the OddsHub export's own row (JSON: stake and profit in units, odds, EV,
     # fair odds, profile...), for the OddsHub graphs
     ("bets", "oh", "ALTER TABLE bets ADD COLUMN oh TEXT"),
+    # a bet placed from an alert, saved by the extension (alert_bets.py): its id there
+    ("bets", "alert_id", "ALTER TABLE bets ADD COLUMN alert_id TEXT"),
 ]
 
 

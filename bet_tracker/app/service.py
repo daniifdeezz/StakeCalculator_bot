@@ -381,6 +381,7 @@ def printed_placed(text):
 
 
 def _store_read(user_id, raw, failed, since, source, text, images):
+    from . import alert_bets
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     ask_hcap = {}                                      # bookmaker -> a bet: how is its handicap?
@@ -443,6 +444,8 @@ def _store_read(user_id, raw, failed, since, source, text, images):
         same_shot = {bid for bid, s in inserted_from.items()
                      if s == srcs[i] or (is_text and isinstance(s, tuple) and s[0] == "txt")}
         old = db.find_existing(user_id, b, exclude=matched | same_shot)
+        if not old:                                    # placed from an alert and saved then, its teams written otherwise
+            old = alert_bets.twin(user_id, b, matched | same_shot)
         if not old and source == TYPED and b["status"] != "pending":
             old = _typed_result_of(user_id, b, matched | same_shot)
         if not old:

@@ -154,8 +154,28 @@ async def ext_inbox(request: Request):
     except ValueError:
         body = None
     who = body.get("for") if isinstance(body, dict) else None
-    return {"alerts": [] if who == "read" else live_alerts.take_inbox(uid),
-            "read": False if who == "alerts" else _take_read_request(uid)}
+    out = {"alerts": [] if who == "read" else live_alerts.take_inbox(uid),
+           "read": False if who == "alerts" else _take_read_request(uid)}
+    if who == "alerts":
+        from . import staking
+        out["stake"] = staking.for_extension(uid)      # one stake rule: the bot's /stake
+    return out
+
+
+@router.post("/api/ext/bet")
+async def ext_bet(request: Request):
+    """A bet placed from an alert (the casa's receipt, or «La he metido»): saved
+    with its odds and stake. The same id again corrects it; {id, remove}, out."""
+    uid = _ext_user(request)
+    from . import alert_bets
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Falta la apuesta.")
+    try:
+        async with undo.action(uid, "web"):
+            return alert_bets.remove(uid, body.get("id")) if body.get("remove") else alert_bets.save(uid, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 # ── «📥 Leer apuestas»: the extension reads every casa's new bets ─────────
