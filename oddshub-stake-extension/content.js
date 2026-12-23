@@ -836,11 +836,9 @@
 
   // The bet clicked: while its row is on OddsHub's page, its price and fair go to the
   // bookmaker's card as they change (the same bet: its ts is kept).
-  let rowWatch = null;
-  function watchRow(el, ts) {
-    clearInterval(rowWatch);
+  function watchRow(el, ts, slot) {
     let last = null;
-    rowWatch = setInterval(() => {
+    const rowWatch = setInterval(() => {
       if (!el.isConnected || Date.now() - ts > 30 * 60e3) { clearInterval(rowWatch); return; }
       const bc = betContext(el);
       const price = priceOf(el);
@@ -850,10 +848,11 @@
       if (sig === last) return;
       last = sig;
       try {
-        chrome.storage.local.get({ pendingBet: null }, (o) => {
-          const p = o.pendingBet;
-          if (!p || p.ts !== ts) { clearInterval(rowWatch); return; }      // another bet clicked since
-          chrome.storage.local.set({ pendingBet: { ...p, fair: bc.fair, price: Math.round(price * 1000) / 1000, upd: Date.now() } });
+        // the last one clicked, or the one its casa keeps (several casas open)
+        chrome.storage.local.get(['pendingBet', slot], (o) => {
+          const k = ['pendingBet', slot].find((x) => o[x] && o[x].ts === ts), p = o[k];
+          if (!p) { clearInterval(rowWatch); return; }      // another bet clicked for that casa since
+          chrome.storage.local.set({ [k]: { ...p, fair: bc.fair, price: Math.round(price * 1000) / 1000, upd: Date.now() } });
         });
       } catch (e) { clearInterval(rowWatch); }      // the extension reloaded
     }, 1500);
@@ -893,7 +892,7 @@
       eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, host: el.host,
       ...info, searchTerms, ts,
     } });
-    watchRow(el, ts);
+    watchRow(el, ts, 'bet:' + (bookie && bookie !== 'kambi' ? bookie : el.host.toLowerCase().split('.').slice(-2)[0]));
     note({ step: 'guardado', track, bookie: bookie || el.host, fair: bc.fair });
   }
 

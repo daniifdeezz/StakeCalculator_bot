@@ -116,10 +116,9 @@ function unmark(id) {
 }
 const unmarked = new Set();     // receipts whose mark you took off: not put back
 // the casa's receipt: its bet is marked by itself, with the real odds and stake
-async function onPlaced(x) {
+function onPlaced(x) {
   if (unmarked.has(x.pendingTs)) return;
-  const { pendingBet: p } = await chrome.storage.local.get('pendingBet');
-  const L = p && p.ts === x.pendingTs && p.live;       // (opened from the match's page or from OddsHub: no card of its own)
+  const L = x.live;                                    // (opened from the match's page or from OddsHub: no card of its own)
   const c = cards.find((k) => k.opened && k.opened[x.pendingTs]) || (L && cards.find((k) => k.r && k.r.event.id === L.id && k.side.market === L.market && k.side.side === L.side && marketOf(k).endsWith('||')));
   const o = (c && c.opened && c.opened[x.pendingTs]) || L, side = c ? c.side : L;
   if (!o || !side) return;
@@ -297,13 +296,8 @@ function pushBet(c) {
   const sig = JSON.stringify([r ? r.odds : 'gone', fair, line && line.fairs]);
   if (sig === b.sig) return;
   b.sig = sig;
-  chrome.storage.local.get({ pendingBet: null }, (o) => {
-    const p = o.pendingBet;
-    if (!p || p.ts !== b.ts) { c.bet = null; return; }          // another bet opened since
-    const keep = line || p.line;
-    chrome.storage.local.set({ pendingBet: r ? { ...p, fair, price: r.odds, line: keep, upd: Date.now(), gone: false }
-      : { ...p, line: keep, gone: true, upd: Date.now() } });
-  });
+  updateBet(b.ts, b.slot, (p) => (r ? { ...p, fair, price: r.odds, line: line || p.line, upd: Date.now(), gone: false } : { ...p, line: line || p.line, gone: true, upd: Date.now() }))
+    .then((ok) => { if (!ok && c.bet === b) c.bet = null; });          // another one opened at that casa since
 }
 
 // ---- the bot (as the background tabs did): it decides whether to send it
@@ -368,7 +362,7 @@ function onGo(e) {
   const p = openBet(r, c.r, a.href, a.dataset.deep === '1', unit);
   const ts = p.ts;
   // kept: its price and fair go on to the casa's card as this card is read again
-  c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts };
+  c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts, slot: betSlot(p) };
   c.opened = c.opened || {};
   c.opened[ts] = { key: slipKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   c.bet.sig = JSON.stringify([r.odds, p.fair, p.line && p.line.fairs]);

@@ -629,6 +629,17 @@
   const forThisSite = (p) => !!p && ((bookieKey && p.bookie === bookieKey) ||
     (p.host && baseDomain(p.host) === baseDomain(location.hostname)));
 
+  // Several casas open for a bet: each keeps its own (`bet:<casa>`, written by background.js
+  // from the last one opened, `pendingBet`), so its card stays when you open another.
+  const slotOf = (key, host) => (key && key !== 'kambi' ? key : baseDomain(host).split('.')[0]);
+  const SLOT = slotOf(bookieKey, location.hostname), slotKey = (k) => k + ':' + SLOT;
+  const isMine = (p) => !!p && slotOf(p.bookie, p.host) === SLOT;
+  let lastBet = null, ownBet = null;     // the last one opened, anywhere; this casa's
+  function chooseBet(last, own) {
+    const p = isMine(last) && !(own && own.ts > last.ts) ? last : own;
+    return p && (pendingAge(p) <= PENDING_MAX_AGE || !forThisSite(last)) ? p : last;
+  }
+
   let cfg = null;
   let pending = null;
   let lastSent = '';
@@ -739,9 +750,9 @@
     if (base && base.pendingTs === pending.ts) return base.loaded;
     const pts = pending.ts;
     base = { pendingTs: pts, ids: new Set(), start: null, loaded: false, missing: new Map(), created: Date.now() };
-    chrome.storage.local.get('slipBaseline', (o) => {
+    chrome.storage.local.get(slotKey('slipBaseline'), (o) => {
       if (!base || base.pendingTs !== pts) return;
-      const sb = o.slipBaseline;
+      const sb = o[slotKey('slipBaseline')];
       if (sb && sb.pendingTs === pts) {
         sb.ids.forEach((i) => base.ids.add(i));
         base.start = sb.start;
@@ -752,7 +763,7 @@
   }
 
   function saveBase() {
-    chrome.storage.local.set({ slipBaseline: { pendingTs: base.pendingTs, start: base.start, ids: [...base.ids] } });
+    chrome.storage.local.set({ [slotKey('slipBaseline')]: { pendingTs: base.pendingTs, start: base.start, ids: [...base.ids] } });
   }
 
   // Returns true while still collecting (nothing is copied meanwhile).
@@ -1389,7 +1400,7 @@
           currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
           match: pending.match || '', bet: pending.bet || '',
           ts: Date.now(), pendingTs: pending.ts, pick: rc.pick || '',
-          slipHdp: slipLine && slipLine.ts === pending.ts ? slipLine.hdp : null,
+          slipHdp: slipLine && slipLine.ts === pending.ts ? slipLine.hdp : null, live: pending.live || null, book: pending.bookName || '',
         },
       });
     }
@@ -1519,7 +1530,7 @@
     q('.x').addEventListener('click', (e) => {
       e.stopPropagation();
       dismissedTs = pending.ts;
-      chrome.storage.local.set({ overlayDismissed: pending.ts });
+      chrome.storage.local.set({ [slotKey('overlayDismissed')]: pending.ts });
       removeOverlay();
     });
     el.copy.addEventListener('click', () => {
@@ -1872,7 +1883,8 @@
     // Odds field: the slip's odds if read, else OddsHub's price, until the user types.
     if (!ov.edited) {
       const pr = !slipOdds && p.live ? (rowsNow().find((r) => cl && Math.abs(r.hdp - cl.hdp) < 1e-9) || {}).odds : null;
-      const want = slipOdds || pr || pending.price;
+      const want = slipOdds || pr || (p.guess ? null : pending.price);
+      if (!want && p.guess && ov.el.input.value) ov.el.input.value = '';
       if (want && parseNum(ov.el.input.value) !== want) ov.el.input.value = fmtN(want);
     }
     // Where the odds come from, or why the slip could not be read.
@@ -1898,7 +1910,7 @@
         'suspendida': 'Selección suspendida en el boleto',
         'buscando': 'Añade la apuesta al boleto',
       }[st] || (cfg.bookieCopy === false ? 'Lectura del boleto desactivada en el icono' : 'Añade la apuesta al boleto');
-      src.textContent = why + (p.live ? '' : ' · usando la cuota de ' + (p.rule ? 'la alerta' : 'OddsHub'));
+      src.textContent = why + (p.guess ? ' o escribe la cuota que ves' : p.live ? '' : ' · usando la cuota de ' + (p.rule ? 'la alerta' : 'OddsHub'));
       if (st === 'previa' || st === 'otro-evento' || st === 'suspendida') src.classList.add('warn');
     }
     // PAF / LeoVegas: back to the bet's page after logging in.
@@ -1984,8 +1996,8 @@
   let betSeen = null;                                   // { ts: the bet's, url }
   if (ABROAD[SITE]) {
     try {
-      chrome.storage.local.get('betSeen', (o) => { betSeen = betSeen || (o && o.betSeen) || null; });
-      chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.betSeen) betSeen = ch.betSeen.newValue || null; });
+      chrome.storage.local.get(slotKey('betSeen'), (o) => { betSeen = betSeen || (o && o[slotKey('betSeen')]) || null; });
+      chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch[slotKey('betSeen')]) betSeen = ch[slotKey('betSeen')].newValue || null; });
     } catch (e) { /* orphaned */ }
   }
   const seenUrl = (p) => (p && betSeen && betSeen.ts === p.ts ? betSeen.url : null);
@@ -1994,7 +2006,7 @@
     if (!ABROAD[SITE] || !p || !cfg || Date.now() - p.ts > PENDING_MAX_AGE || seenUrl(p) === location.href || !betUrlFor(p)) return;
     if (AUTH_URL.test(location.pathname) || onHomePage() || !onMatchPage(p)) return;
     betSeen = { ts: p.ts, url: location.href };
-    try { chrome.storage.local.set({ betSeen }); } catch (e) { /* orphaned */ }
+    try { chrome.storage.local.set({ [slotKey('betSeen')]: betSeen }); } catch (e) { /* orphaned */ }
   }
   function betUrlFor(p) {
     if (!p || !p.href || NO_RETURN.has(SITE)) return null;
@@ -2031,15 +2043,15 @@
   function tryReturn(onLoad) {
     if (window !== window.top || returnBusy) return;
     returnBusy = true;
-    chrome.storage.local.get(['pendingBet', 'betReturn', 'overlayDismissed', 'readRequest'], (o) => {
+    chrome.storage.local.get(['pendingBet', slotKey('bet'), slotKey('betReturn'), slotKey('overlayDismissed'), 'readRequest'], (o) => {
       returnBusy = false;
       const now = Date.now();
-      const p = o.pendingBet, url = betUrlFor(p);
+      const p = chooseBet(o.pendingBet, o[slotKey('bet')]), url = betUrlFor(p), back = o[slotKey('betReturn')];
       const readTs = (o.readRequest || {})[SITE] || 0;
       const go = (ts, target) => {
-        const r = o.betReturn && o.betReturn.ts === ts ? o.betReturn : { ts, n: 0, last: 0 };
+        const r = back && back.ts === ts ? back : { ts, n: 0, last: 0 };
         if (r.n >= 2 || now - r.last < 5000) return;
-        chrome.storage.local.set({ betReturn: { ts, n: r.n + 1, last: now } }, () => location.replace(target));
+        chrome.storage.local.set({ [slotKey('betReturn')]: { ts, n: r.n + 1, last: now } }, () => location.replace(target));
       };
       // The latest of the two wins: a "Leer" after opening the bet is about Mis apuestas.
       if (readTs > ((p && p.ts) || 0)) {
@@ -2050,7 +2062,7 @@
       }
       // the link itself may end at the home page: only back to a match it did open
       if (ABROAD[SITE] && !seenUrl(p)) return;
-      if (!url || now - p.ts > RETURN_WINDOW || onBetPage(p) || o.overlayDismissed === p.ts) return;
+      if (!url || now - p.ts > RETURN_WINDOW || onBetPage(p) || o[slotKey('overlayDismissed')] === p.ts) return;
       if (AUTH_URL.test(location.pathname + location.search + location.hash) || loggingIn()) return;
       if (!(onLoad && RETURN_SITES.has(SITE)) && !onHomePage()) return;
       go(p.ts, url);
@@ -2279,13 +2291,14 @@
     cardsRule: true, cardsRuleStake: true, houseRules: [], roundEuros: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
-  chrome.storage.local.get(['pendingBet', 'ohPlan', 'overlayDismissed', 'overlayMin', 'cardPos', 'splitPlaced'], (o) => {
+  chrome.storage.local.get(['pendingBet', slotKey('bet'), 'ohPlan', slotKey('overlayDismissed'), 'overlayMin', 'cardPos', 'splitPlaced'], (o) => {
     splitPlaced = o.splitPlaced || {};
     pos = { ...POS_DEFAULT, ...((o.cardPos || {})[SITE] || {}) };
-    pending = o.pendingBet || null;
+    lastBet = o.pendingBet || null; ownBet = o[slotKey('bet')] || null;
+    pending = chooseBet(lastBet, ownBet) || null;
     newLive();
     setPlan(o.ohPlan);
-    dismissedTs = o.overlayDismissed || 0;
+    dismissedTs = o[slotKey('overlayDismissed')] || 0;
     minimized = !!o.overlayMin;
   });
   chrome.storage.onChanged.addListener((ch, area) => {
@@ -2293,18 +2306,41 @@
     if (area === 'sync' && (ch.houseRules || ch.cardsRule || ch.cardsRuleStake || ch.roundEuros) && ov) ov.pendingTs = null;
     if (area === 'local' && ch.ohPlan) { setPlan(ch.ohPlan.newValue); lastSent = ''; }
     if (area === 'local' && ch.splitPlaced) { splitPlaced = ch.splitPlaced.newValue || {}; lastSent = ''; if (ov) updateCalc(); }
-    if (area === 'local' && ch.pendingBet) {
-      const nv = ch.pendingBet.newValue || null;
+    if (area === 'local' && (ch.pendingBet || ch[slotKey('bet')])) {
+      if (ch.pendingBet) lastBet = ch.pendingBet.newValue || null;
+      if (ch[slotKey('bet')]) ownBet = ch[slotKey('bet')].newValue || null;
+      if (isMine(lastBet) && !(ownBet && ownBet.ts > lastBet.ts)) ownBet = lastBet;
+      const nv = chooseBet(lastBet, ownBet) || null;
       const same = !!(nv && pending && nv.ts === pending.ts);    // the same bet, its price / fair updated live
       pending = nv;
       if (!same) { lastSent = ''; slipOdds = null; if (nv && nv.live) slipLine = null; newLive(); }
       applyLive();
     }
-    if (area === 'local' && ch.overlayDismissed) dismissedTs = ch.overlayDismissed.newValue || 0;
+    if (area === 'local' && ch[slotKey('overlayDismissed')]) dismissedTs = ch[slotKey('overlayDismissed')].newValue || 0;
     if (area === 'local' && ch.overlayMin) minimized = !!ch.overlayMin.newValue;
     if (area === 'local' && ch.lastCopy) lastCopy = ch.lastCopy.newValue || null;
     if (area === 'local' && ch.cardPos) pos = { ...POS_DEFAULT, ...((ch.cardPos.newValue || {})[SITE] || {}) };
     if (cfg && !document.hidden) renderOverlay();
+  });
+  // A casa you opened yourself, on the page of the match whose bet you opened last at
+  // another one: the same bet, here (its odds: this page's, never the other casa's).
+  function adoptBet() {
+    const l = lastBet;
+    if (window !== window.top || document.hidden || !cfg || !cfg.enabled || cfg.overlay === false || !l || isMine(l) || !(l.fair > 1) || pendingAge(l) > PENDING_MAX_AGE) return;
+    if (ownBet && (ownBet.from === l.ts || (pendingAge(ownBet) <= PENDING_MAX_AGE && onMatchPage(ownBet)))) return;
+    if (!onMatchPage({ ...l, eventId: l.bookie === 'kambi' && bookieKey === 'kambi' ? l.eventId : null, href: null })) return;
+    const ev = bookieKey === 'kambi' ? (location.href.match(/event\/(\d{6,})/) || [])[1] || null : null;
+    // its own number: the same in this casa's tabs and frames, another in each casa
+    const n = [...SLOT].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 97, 7) + 1;
+    ownBet = { ...l, ts: l.ts + n / 100, from: l.ts, bookie: bookieKey, host: location.hostname, href: location.href, eventId: ev, searchTerms: null,
+      bookName: DOMAIN_NAMES[SITE] || bookie.name || SITE, guess: true };
+    chrome.storage.local.set({ [slotKey('bet')]: ownBet });
+  }
+  if (window === window.top) setInterval(() => { try { adoptBet(); } catch (e) { /* next time */ } }, 1000);
+  // back at this casa's tab after reading another's slip: this one's odds and stake count again
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !lastSent || !pending) return;
+    try { chrome.storage.local.get('bookieReading', (o) => { if (o.bookieReading && pending && o.bookieReading.pendingTs !== pending.ts && placedFor !== pending.ts) lastSent = ''; }); } catch (e) { /* orphaned */ }
   });
   // ---------- the alert's bet, live ----------
   // The card asks OddsHub (background.js) for the score and Pinnacle's chances every 2 s
@@ -2368,7 +2404,7 @@
     const fairs = {};
     for (const [k, c] of Object.entries(live.chances)) fairs[k] = Math.round((1 - c[1]) / c[0] * 1000) / 1000;
     const own = live.casa.find((r) => same(r.hdp, pending.live.hdp)), f = fairs[key4(pending.live.hdp)];
-    pending = { ...pending, upd: live.at, gone: false, fair: f || pending.fair, price: own ? own.odds : pending.price, line: pending.line ? { ...pending.line, fairs } : pending.line };
+    pending = { ...pending, upd: live.at, gone: false, fair: f || pending.fair, price: own ? own.odds : pending.price, guess: pending.guess && !own, line: pending.line ? { ...pending.line, fairs } : pending.line };
     if (slipLine && fairs[key4(slipLine.hdp)]) slipLine = { ...slipLine, fair: fairs[key4(slipLine.hdp)], push: pushAt(slipLine.hdp) };
   }
   async function askLive() {

@@ -336,6 +336,15 @@ function openBet(r, ans, href, deep, unit) {
   return p;
 }
 
+// where a casa keeps its bet (bookie.js: slotOf); and that bet updated, be it the last one opened or not
+const betSlot = (p) => { const s = p.bookie && p.bookie !== 'kambi' ? p.bookie : String(p.host || '').toLowerCase().split('.').slice(-2)[0]; return s ? 'bet:' + s : null; };
+async function updateBet(ts, slot, change) {
+  const o = await chrome.storage.local.get(['pendingBet', slot]), k = ['pendingBet', slot].find((x) => o[x] && o[x].ts === ts);
+  if (!k) return false;
+  await chrome.storage.local.set({ [k]: change(o[k]) });
+  return true;
+}
+
 // the casa's site when OddsHub gives no link to the bet itself
 const HOME = { betfair: 'https://www.betfair.es/sport/', retabet: 'https://madrid.retabet.es/', pokerstars: 'https://www.pokerstars.es/sports/',
   winamax: 'https://www.winamax.es/apuestas-deportivas', paf: 'https://www.paf.es/apuestas', luckia: 'https://www.luckia.es/apuestas/',

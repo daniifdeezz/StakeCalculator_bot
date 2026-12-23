@@ -154,7 +154,12 @@ chrome.runtime.onInstalled.addListener(() => {});
 // A new bookmaker link was opened from OddsHub: clear the previous figure.
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'local') return;
-  if (ch.pendingBet) chrome.action.setBadgeText({ text: '' });
+  if (ch.pendingBet) {
+    chrome.action.setBadgeText({ text: '' });
+    // each casa keeps its own bet (bookie.js: slotOf), so its card stays when another is opened
+    const p = ch.pendingBet.newValue, k = p && betSlot(p);
+    if (k) chrome.storage.local.set({ [k]: p });
+  }
   // Slip without the linked event, or with it suspended: the last figure no
   // longer applies.
   const st = ch.bookieStatus && ch.bookieStatus.newValue;

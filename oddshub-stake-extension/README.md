@@ -1032,6 +1032,13 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.2.0 — La tarjeta, en varias casas a la vez
+
+- Cada casa guarda su apuesta: al abrir otra, la tarjeta de la anterior sigue ahí (también al recargar o al volver de
+  iniciar sesión). Cerrarla en una casa no la cierra en las demás.
+- **Casas abiertas a mano:** al entrar en la página del partido de la última apuesta que has abierto (en los últimos 30 min),
+  sale la tarjeta con las cuotas de esa casa y lee su boleto. En listas de partidos o en otro partido, no.
+
 ### 2.1.9 — Sportium, entre tus casas
 
 - «📡 Alertas» y «Buscar en OddsHub» miran también las cuotas de Sportium, y salen en las alertas de Telegram. Se quita

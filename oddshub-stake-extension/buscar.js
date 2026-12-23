@@ -299,7 +299,7 @@ function onGo(e) {
   const r = (shown.from && rowsFor(last).find((x) => rowKey(x) === shown.from)) || shown;
   const p = openBet(r, last, a.href, a.dataset.deep === '1', unit);
   opened[p.ts] = { key: rowKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
-  lastOpen = { key: rowKey(r), ts: p.ts, sig: '' };
+  lastOpen = { key: rowKey(r), ts: p.ts, sig: '', slot: betSlot(p) };
   for (const tr of document.querySelectorAll('tr.open')) tr.classList.remove('open');
   const tr = a.closest('tr'); if (tr) tr.classList.add('open');
 }
@@ -316,13 +316,9 @@ function pushBet() {
   const sig = JSON.stringify([r ? r.odds : 'gone', fair, line && line.fairs]);
   if (sig === lastOpen.sig) return;
   lastOpen.sig = sig;
-  chrome.storage.local.get({ pendingBet: null }, (o) => {
-    const p = o.pendingBet;
-    if (!p || p.ts !== lastOpen.ts) { lastOpen = null; return; }          // another bet opened since
-    const f3 = fair ? Math.round(fair * 1000) / 1000 : p.fair;
-    chrome.storage.local.set({ pendingBet: r ? { ...p, fair: f3, price: r.odds, line: line || p.line, upd: Date.now(), gone: false }
-      : { ...p, line: line || p.line, gone: true, upd: Date.now() } });
-  });
+  const o = lastOpen;
+  updateBet(o.ts, o.slot, (p) => (r ? { ...p, fair: fair ? Math.round(fair * 1000) / 1000 : p.fair, price: r.odds, line: line || p.line, upd: Date.now(), gone: false }
+    : { ...p, line: line || p.line, gone: true, upd: Date.now() })).then((ok) => { if (!ok && lastOpen === o) lastOpen = null; });      // another one opened at that casa since
 }
 // the casa's reading of a bet opened here: its odds in the box, the stake it worked out, and the bot told
 chrome.storage.onChanged.addListener((ch, area) => {
