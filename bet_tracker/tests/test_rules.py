@@ -294,14 +294,106 @@ def test_paf_and_speedybet(ai, fresh_db):
 
 
 @pytest.mark.parametrize("k, a, z", [
-    (2, "32.00€", "30.00€"), (2, "Eslalom masculino", "Biatlón"), (3, "favor de LASK", "favor de Otro"), (4, "Total de goles: Más de 5.5", "Apuesta sin empate: CD Mineros Potosi"),
-    (4, "5.5", "55.5"), (6, "Kirklareli Fen Bilimleri (W) - ", "Dallas Cowboys - "), (0, "Triple", "Doble"), (3, "Pago Pot.:", "Otra cosa:"),
+    (2, "32.00€", "30.00€"), (2, "Eslalom masculino Alta Badia (Copa del Mundo de la FIS 2026-27)", "Gran Premio de Mónaco"), (3, "favor de LASK", "favor de Otro"), (4, "Total de goles: Más de 5.5", "Apuesta sin empate: CD Mineros Potosi"),
+    (4, "5.5", "8.5"), (6, "Kirklareli Fen Bilimleri (W) - ", "Dallas Cowboys - "), (0, "Triple", "Doble"), (3, "Pago Pot.:", "Otra cosa:"),
  (7, "FC Barcelona\n", "Otro\n"), (7, "Cuotas:\n27.79\n", ""),
     (7, "Total de goles: Menos de 3.5", "Total de puntos - Prórroga incluida: Más de 151.5"),
 ])
 def test_kambi_not_guessed(k, a, z):
     odd = KAMBI[k].replace(a, z, 1)
     assert odd != KAMBI[k] and rules.read(odd) == ([], odd)
+
+
+# ── Paf unfolded: it says the sport ──
+
+def kbo(n, odds, state, leg, stake, back=None, sport="Fútbol / Inglaterra / National League", more="Resultado: 2", at="21 dic 2026, 23:00 - Campo Neutral"):
+    """A single, unfolded as the page shows it: under it, the selection again with the match's own data."""
+    return kb(n, "Sencilla", odds, state, leg, stake, back) + "\n" + "\n".join(
+        ["1", leg.split("\n")[0] + " @ " + odds, leg.split("\n")[1], at, sport, more, "Mostrar historial de transacciones"])
+
+
+BALONMANO, BASKET, HIELO = "Balonmano / Alemania / Bundesliga", "Baloncesto / NCAAB", "Hockey sobre Hielo / Suecia / Hockeyettan"
+UNFOLDED = [  # (ticket, sport, market_type, team_side, line, home_handicap, selection)
+    (kbo(20, "1.79", "Ganadas", "Hándicap de Puntos - Prórroga incluida: Washington Huskies +13.5\n(21) BYU Cougars - Washington Huskies", "10.00€", "17.90€", BASKET),
+     "Basketball", "ASIAN_HANDICAP", "away", 13.5, None, "Washington Huskies +13.5"),
+    (kbo(21, "4.20", "Ganadas", "Hándicap de Puntos - Prórroga incluida: Cincinnati Bengals -3.5\nCincinnati Bengals - Kansas City Chiefs", "12.00€", "50.40€", "Fútbol Americano / NFL"),
+     "American football", "ASIAN_HANDICAP", "home", -3.5, None, "Cincinnati Bengals -3.5"),
+    (kbo(22, "3.55", "Perdida", "Resultado Final: Solihull Moors\nHartlepool United - Solihull Moors", "4.60€"),
+     "Football", "MATCH_1X2", "away", None, None, "Solihull Moors"),
+    (kbo(23, "3.70", "Ganadas", "Resultado Final: Empate\nAl Salt - Al-Faisaly (JOR)", "7.00€", "25.90€"), "Football", "MATCH_1X2", "draw", None, None, "Empate"),
+    (kbo(24, "1.47", "Ganadas", "Apuesta sin empate: SC DHFK Leipzig\nSC DHFK Leipzig - VFL Potsdam", "10.00€", "14.70€", BALONMANO),
+     "Handball", "DNB", "home", None, None, "SC DHFK Leipzig sin empate (DNB)"),
+    (kbo(25, "1.57", "Cobro de apuesta confirmado", "Resultado Final: Gazelle de Garoua\nGazelle de Garoua - Aigle Royal de la Menoua", "20.00€", "20.00€"),
+     "Football", "MATCH_1X2", "home", None, None, "Gazelle de Garoua"),
+    (kbo(26, "4.50", "Perdida", "Cuotas del partido: Isabella Barrera Aguirre\nLuciana Moyano - Isabella Barrera Aguirre", "2.85€", sport="Tenis / ITF femenino / Lima"),
+     "Tennis", "MATCH_1X2", "away", None, None, "Isabella Barrera Aguirre"),
+    (kbo(27, "3.70", "Perdida", "Ganador - Prórroga incluida: Leuven Bears\nHubo Limburg United - Leuven Bears", "10.00€", sport="Baloncesto / BNXT League"),
+     "Basketball", "MATCH_1X2", "away", None, None, "Leuven Bears"),
+    (kbo(28, "2.00", "Perdida", "Doble Oportunidad: Coquimbo Unido o Empate\nO'Higgins - Coquimbo Unido", "10.00€"),
+     "Football", "DOUBLE_CHANCE", "draw_away", None, None, "Coquimbo Unido o Empate"),
+    (kbo(29, "2.28", "Ganadas", "Doble Oportunidad: US Castanet o Empate\nUS Castanet - Pau", "15.00€", "34.20€"),
+     "Football", "DOUBLE_CHANCE", "home_draw", None, None, "US Castanet o Empate"),
+    (kbo(30, "2.12", "Perdida", "Descanso: Empate\nNorthampton Town - Exeter", "8.92€"), "Football", "OTHER", "draw", None, None, "Empate (descanso)"),
+    (kbo(31, "1.82", "Ganadas", "Hándicap 3-Way, Comienza 0-2: Johor Darul Takzim\nJohor Darul Takzim - Shan United FC", "9.14€", "16.63€"),
+     "Football", "EURO_HANDICAP", "home", None, -2, "Johor Darul Takzim (-2) EH"),
+    (kbo(32, "1.94", "Perdida", "Hándicap - 1.ª parte: Montana Grizzlies +12.5\nArizona State Sun Devils - Montana Grizzlies", "5.31€", sport=BASKET),
+     "Basketball", "OTHER", "away", 12.5, None, "Montana Grizzlies +12.5 (1ª parte)"),
+]
+FOLDED = [    # these say the sport by themselves: nothing to unfold
+    (kb(40, "Sencilla", "1.87", "Ganadas", "Total de goles: Menos de 66.5\nTMS Ringsted - Skive FH", "11.49€", "21.49€"), "Handball", "TOTAL", "under", 66.5, None, "Menos de 66.5"),
+    (kb(41, "Sencilla", "2.28", "Perdida", "Apuesta sin empate - Tiempo reglamentario: Surahammars IF\nSurahammars IF - Väsby IK HK", "15.50€"),
+     "Ice hockey", "DNB", "home", None, None, "Surahammars IF sin empate (DNB)"),
+    (kb(42, "Sencilla", "2.30", "Ganadas", "Más Tarjetas: 1. FC Union Berlin\n1. FC Union Berlin - TSG Hoffenheim", "1.92€", "4.42€"),
+     "Football", "OTHER", "home", None, None, "1. FC Union Berlin más tarjetas"),
+    (kb(43, "Sencilla", "2.02", "Perdida", "Marca o da una asistencia (resuelta usando datos Opta): Florian Wirtz - Sí\nLiverpool - Leeds United", "5.00€"),
+     "Football", "PLAYER_PROP", "yes", None, None, "Florian Wirtz marca o da una asistencia"),
+    (kb(44, "Sencilla", "(1.72)", "Nula", "Total asiático: Menos de 4\nAGF Aarhus - Brabrand", "8.68€", "8.68€"), "Football", "TOTAL", "under", 4, None, "Menos de 4"),
+    (kb(45, "Sencilla", "3.50", "Ganadas", "Ambos Equipos Marcarán - 1.ª parte: Sí\nEverton - Liverpool", "5.00€", "17.50€"),
+     "Football", "OTHER", "yes", None, None, "Ambos marcan: Sí (1ª parte)"),
+    (kb(46, "Sencilla", "1.74", "Perdida", "Mejor Posición Final: Natalia Terenteva (Caterina Ganz - Natalia Terenteva)\n5 km salida en grupo libre femenina Davos (Copa del Mundo de la FIS 2026-2027)", "13.50€"),
+     "Winter sports", "MATCH_1X2", "away", None, None, "Natalia Terenteva"),
+    (kb(47, "Sencilla", "1.90", "Perdida", "Mejor Posición Final: Justus Strelow (Emilien Claude - Justus Strelow)\n15 km salida en grupo masculina Le Grand Bornand (Copa del Mundo de la IBU 2026-27)", "16.00€"),
+     "Winter sports", "MATCH_1X2", "away", None, None, "Justus Strelow"),
+]
+
+
+@pytest.mark.parametrize("text, sport, kind, side, line, start, says", UNFOLDED + FOLDED)
+def test_kambi_markets(text, sport, kind, side, line, start, says):
+    assert rules.review(text) is None
+    (b,), left = rules.read(text)
+    assert left == "" and (b["sport"], b["market_type"], b["team_side"], b["line"], b["home_handicap"], b["selection"]) == (sport, kind, side, line, start, says)
+    assert all(set(extract.BET_SCHEMA["required"]) <= set(b) for b in (b,))
+
+
+def test_kambi_unfolded_whole(ai, fresh_db):
+    text = "\n".join(t[0] for t in UNFOLDED + FOLDED)
+    rows = [db.get_bet(UID, i) for i in asyncio.run(service.ingest(UID, text="BETTRACKER_CASA: Paf\n\n" + text))["new"]]
+    assert len(rows) == len(UNFOLDED + FOLDED) and ai.sent == [] and not any(r["needs_review"] for r in rows), [r["review_reasons"] for r in rows if r["needs_review"]]
+    assert {r["placed_at"] for r in rows} == {"2026-12-20 15:45"} and [r["sport"] for r in rows] == [t[1] for t in UNFOLDED + FOLDED]
+    assert (rows[0]["kickoff"], rows[0]["competition"], rows[0]["is_live"]) == ("2026-12-21 23:00", "NCAAB", 0)
+    assert (rows[5]["status"], rows[5]["payout"]) == ("cashout", 20)
+    # placed after it began: in play
+    assert rules.read(UNFOLDED[2][0].replace("21 dic 2026, 23:00", "20 dic 2026, 15:00"))[0][0]["is_live"] is True
+
+
+@pytest.mark.parametrize("a, z, why", [
+    ("Fútbol / Inglaterra", "Petanca / Inglaterra", ("deporte nuevo", "Petanca")), ("Fútbol / Inglaterra / National League\n", "", ("no dice el deporte", "Resultado Final")),
+    ("Resultado: 2", "Resultado: 2\nReembolso 3.00€", None), ("Hartlepool United - Solihull Moors\n21", "Otro - Solihull Moors\n21", None)])
+def test_kambi_unfolded_not_guessed(a, z, why):
+    text = UNFOLDED[2][0].replace(a, z, 1)
+    got = rules.review(text)
+    assert text != UNFOLDED[2][0] and got and (why is None or (got["kind"], got["detail"]) == why), got
+
+
+def test_kambi_combined_unfolded():
+    legs = [("Ganador - Prórroga incluida: Philadelphia 76ers\nPhiladelphia 76ers - Miami Heat", "Baloncesto / NBA"),
+            ("Ganador - Prórroga incluida: New York Knicks\nNew York Knicks - Cleveland Cavaliers", "Baloncesto / NBA")]
+    folded = "DoblePerdida\n26 Nov 2026 • 00:55\nID Del Cupón: 10000000050\n" + "\n".join(l for l, _ in legs) + "\nCuotas:\n2.27\nApuesta:\n5.00€"
+    under = lambda legs: "".join("\n%d\n%s\n@ 1.50\n%s\n26 nov 2026, 01:00\n%s\nResultado:\n1" % (k, *l.split("\n"), s) for k, (l, s) in enumerate(legs, 1))
+    assert rules.review(folded)["detail"] == "no dice el deporte: Ganador - Prórroga incluida"
+    (b,), left = rules.read(folded + under(legs))
+    assert (left, b["sport"], len(b["legs"]), b["odds"]) == ("", "Basketball", 2, 2.27)
+    assert rules.review(folded + under([legs[0], (legs[1][0], "Hockey sobre Hielo / NHL")]))["detail"] == "varios deportes"
 
 
 def test_casa_written():
@@ -314,7 +406,7 @@ def test_casa_written():
 @pytest.mark.parametrize("text, ruled, want", [
     (KAMBI[4], True, None), (RT_OPEN, True, None),
     (KAMBI[4].replace("Total de goles", "Break points"), True, ("mercado nuevo", "Break points")),
-    (KAMBI[4].replace("5.5", "55.5"), True, ("no dice el deporte", "Total de goles")),
+    (KAMBI[4].replace("5.5", "8.5"), True, ("no dice el deporte", "Total de goles")),
     (KAMBI[1].replace("Leeds United - Fulham\nDisparos del", "Otro - Partido\nDisparos del"), True, None),
     (SEPTUPLE.replace("Total de goles: Menos de 3.5", "Total de puntos - Prórroga incluida: Más de 151.5"), True, ("combinada", "varios deportes")),
     (SEPTUPLE.replace("Resultado Final: Real Madrid", "Rebotes: Real Madrid"), True, ("combinada", "mercado nuevo: Rebotes")),

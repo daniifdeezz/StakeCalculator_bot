@@ -22,6 +22,8 @@ const REAL = {
   Speedybet: { host: 'www.speedybet.es', file: 'kambi_partido.html', path: '/es/apuestas#event/1028562685', key: 'kambi', book: 'SpeedyBet ES', id: 91, home: 'Dubai', away: 'Panathinaikos',
     ev: '1028562685', pin: [170.5, -5.5], total: 173.5, hcp: -3.5, want: ['Más 173,5 1,77', 'Menos 173,5 1,83', '-3,5 1,80', '+3,5 1,82'] },
 };
+// Winamax's page of a match, as copied from it (its own test: the lines are behind a button)
+const WINA = { host: 'www.winamax.es', file: 'winamax_partido.html', path: '/apuestas-deportivas/match/72902340', key: 'winamax', book: 'Winamax ES', id: 92, home: 'London Lions', away: 'U-BT Cluj-Napoca', ev: '72902340', pin: [156.5, -6.5], total: 148.5, hcp: -4.5 };
 const kambi = { asked: [], data: null, html: '', fail: 0 };      // Paf's and Speedybet's own source of odds
 const PAGE = { html: '', title: 'Lakers - Celtics' };
 before(async () => {
@@ -41,7 +43,7 @@ before(async () => {
       if (u.pathname.startsWith('/api/')) oh.asked.push({ p: u.pathname, at: Date.now() });
       if (oh.fail) return json({}, oh.fail);
       const L = (l) => l.map(([hdp, over, under]) => ({ hdp, over, under }));
-      const g = Object.values(REAL).find((x) => u.pathname === '/api/odds/' + x.id);
+      const g = [...Object.values(REAL), WINA].find((x) => u.pathname === '/api/odds/' + x.id);
       if (g) return json({ id: g.id, home: g.home, away: g.away, status: 'live', sport: { slug: 'basketball' }, bookmakers: {      // (OddsHub without this casa's handicap: the page's is read all the same)
         Pinnacle: [{ name: 'Totals', updatedAt: new Date().toISOString(), odds: L([[g.pin[0], 1.9, 1.9]]) }, { name: 'Spread', updatedAt: new Date().toISOString(), odds: [{ hdp: g.pin[1], home: 1.9, away: 1.9 }] }],
         [g.book]: [{ name: 'Totals', odds: L([[g.pin[0], 1.8, 1.9]]) }] } });
@@ -56,7 +58,7 @@ before(async () => {
       return kambi.data && !kambi.fail ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(kambi.data) }) : r.fulfill({ status: kambi.fail || 404, body: '{}' });
     }
     if (kambi.html && /^www\.(paf|speedybet)\.es$/.test(u.host)) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: kambi.html });
-    const real = Object.values(REAL).find((x) => x.host === u.host);
+    const real = Object.values(REAL).find((x) => x.host === u.host) || (u.host === WINA.host && u.pathname === WINA.path && WINA);
     if (real) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(__dirname, real.file), 'utf8') });
     if (u.host === 'www.winamax.es') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: u.pathname === '/marco' ? PAGE.frame : '<title>' + PAGE.title + '</title><body style="font:14px sans-serif">' + PAGE.html });
     return r.fulfill({ status: 404, body: '' });
@@ -258,6 +260,32 @@ for (const [name, g] of Object.entries(REAL)) test(name + ', su página: el tota
     assert.deepEqual(p.errs, []);
     await p.close();
   }
+});
+test('Winamax: abre la lista y «Más selecciones» una vez, y no pulsa ninguna cuota', async () => {
+  for (const [market, side, n, sample] of [['Totals', 'a', 12, 'Más 154,5 2,10'], ['Spread', 'b', 5, '+5,5 1,80']]) {
+    const p = await real(WINA, market, side);
+    const c = await until(p, (x) => x.src && x.rows.length >= Math.min(n, 5), 'todas las líneas');
+    assert.deepEqual(await p.evaluate(() => [pressed, bets]), [['lista', 'más'], 0]);
+    const more = await p.evaluate(() => { const b = document.querySelector('#osc-card').shadowRoot.querySelector('.more'); if (b && !b.hidden && /líneas/.test(b.textContent)) b.click(); return true; });
+    const all = await until(p, (x) => x.rows.some((r) => (r.n.replace(/^.* (?=[+-])/, '') + ' ' + r.o) === sample), sample);
+    assert.equal(more && all.rows.length, n, JSON.stringify(all.rows));
+    await shot(p, 'winamax-' + market);
+    // back to the slider by you: it stays
+    await p.evaluate((t) => { [...document.querySelectorAll('.IiKRJ')].find((r) => r.querySelector('.jLgdGi').textContent === t).querySelector('.tabs-wrapper').children[1].onclick(); }, market === 'Totals' ? 'Número total de puntos' : 'Hándicap de puntos (handicap)');
+    await p.waitForTimeout(2000);
+    assert.deepEqual(await p.evaluate(() => [pressed.length, bets]), [2, 0]);
+    assert.deepEqual(p.errs, []);
+    await p.close();
+  }
+});
+test('Winamax: mientras cambia una cuota, la nueva y no la de antes', async () => {
+  const p = await ctx.newPage(); await p.goto('https://www.winamax.es' + WINA.path);
+  await p.addScriptTag({ content: fs.readFileSync(path.join(EXT, 'lines.js'), 'utf8') });
+  const run = () => p.evaluate((w) => { const chances = {}; for (let h = -200; h <= 200; h += 0.5) chances[h] = [0.7, 0]; return OHLines.scan({ kind: 'total', side: 'a', market: 'Totals', home: w.home, away: w.away, hdp: 148.5, chances }).rows.map((r) => [r.hdp, r.odds]); }, WINA);
+  assert.deepEqual(await run(), [[148.5, 1.23]]);          // the match's: neither a team's (75,5) nor a quarter's (35,5)
+  await p.evaluate(() => { for (const v of document.querySelectorAll('.odd-button-value')) { const s = v.lastElementChild.cloneNode(true); if (s.textContent === '1,23') { s.textContent = '1,30'; v.prepend(s); } } });
+  assert.deepEqual(await run(), [[148.5, 1.23]]);
+  await p.close();
 });
 test('Betfair: cambia la cuota, la línea, la versión del mercado, y el boleto', async () => {
   const p = await real(REAL.Betfair, 'Totals', 'b');

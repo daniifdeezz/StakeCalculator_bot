@@ -99,6 +99,60 @@
       .filter((l) => l && !/^(compartir|share|reutilizar.*|repetir apuesta)$/i.test(l));
     return lines.join("\n") + (/^\d+$/.test(id) ? "\nID de la apuesta: " + id : "");
   }
+  // Paf and Speedybet: folded, a bet doesn't say its sport («Resultado Final» is
+  // football's and handball's); unfolded, under it, it does: "Baloncesto / NCAAB",
+  // with the match's date. Each one that is copied is unfolded by its first line.
+  // Never by a button: «Cobrar apuesta» is one.
+  const COUPON = ".KambiBC-my-bets-summary__coupon";
+  const TOLD = /^\p{L}[\p{L}\p{N} .\-]*(?:\/\p{L}+)? \/ \S/mu;
+  const told = (t) => { const at = t.search(/^\s*Apuesta:/im); return at >= 0 && TOLD.test(t.slice(at)); };
+  let foldBy = null, foldFails = 0;
+  function unfoldedText(card) {
+    const base = flatText(card);
+    if (told(base)) return base;
+    // its details may be beside the card and not in it: up to the next one
+    let box = card;
+    while (box.parentElement && box.parentElement !== document.body && box.parentElement.querySelectorAll(COUPON).length === 1) box = box.parentElement;
+    let extra = "";
+    for (let x = card; x; x = x === box ? null : x.parentElement) {
+      for (let n = x.nextElementSibling; n && !n.matches(COUPON) && !n.querySelector(COUPON); n = n.nextElementSibling) extra += "\n" + (n.innerText || "");
+      if (TOLD.test(extra)) break;
+    }
+    const lines = extra.split("\n").map((l) => l.trim()).filter(Boolean);
+    const end = lines.findIndex((l) => /historial de transacciones$/i.test(l));
+    return TOLD.test(lines.join("\n")) ? base + "\n" + lines.slice(0, end < 0 ? 40 : end + 1).join("\n") : base;
+  }
+  function foldTargets(card) {
+    const safe = (el) => el && !navigates(el) && !/cobrar|cash|historial|compartir|repetir/i.test((el.closest("button, a, [role=button]") || {}).innerText || (el === card ? "" : el.innerText) || "");
+    const deepest = (re) => [...card.querySelectorAll("*")].reverse().find((el) => re.test((el.innerText || "").trim()) && visible(el));
+    const all = { flecha: card.querySelector('[aria-expanded="false"]'), cabecera: deepest(/^(sencilla|combinada|doble|triple|cu[aá]druple|qu[ií]ntuple|s[eé]xtuple|s[eé]ptuple|[oó]ctuple|sistema)(?!\s+oportunidad)/i), tarjeta: card };
+    return Object.entries(all).filter(([k, el], i, a) => safe(el) && a.findIndex(([, o]) => o === el) === i && (!foldBy || foldBy === k));
+  }
+  async function unfold(card, folded) {
+    if (!card.matches(COUPON) || foldFails >= 2) return folded;
+    const key = cardKey(folded);
+    const now = () => {                                // (the list may be drawn again)
+      const c = card.isConnected ? card : onPage(COUPON).find((x) => cardKey(flatText(x)) === key);
+      return c ? unfoldedText(c) : folded;
+    };
+    let t = now();
+    if (told(t)) return t;
+    for (const [how, el] of foldTargets(card)) {
+      const size = t.length;
+      synthClick(el);
+      for (const t0 = Date.now(), ms = foldBy ? 4000 : 2000; Date.now() - t0 < ms && !state.stop;) {
+        await sleep(60);
+        const was = t;
+        t = now();
+        if (told(t) && t === was) { foldBy = how; foldFails = 0; return t; }    // whole: twice the same
+      }
+      if (state.stop) break;
+      if (t.length > size + 10) break;                 // it opened, and says no sport: not to be shut again
+    }
+    foldFails++;
+    logLine("no veo el deporte al desplegar " + key + (foldFails >= 2 ? ": no despliego más" : ""));
+    return folded;
+  }
   // Debug log of the last run: what was clicked, what opened, what loaded.
   // Copied with "🩺 Copiar informe" so a failure can be fixed in one go.
   let runLog = [], runT0 = Date.now();
@@ -1157,12 +1211,26 @@
     }
     return parts.join("|");
   }
+  // The site's own bar of pages, when it says it is one (PokerStars): its «next» only
+  // says so to screen readers ("go to next page"), at its right end.
+  const pagerButtons = () => {
+    const bars = [...document.querySelectorAll('[aria-label*="pagina" i], [aria-label*="página" i], [role=navigation][class*="pagina" i], nav[class*="pagina" i]')].filter((el) => visible(el));
+    const bar = bars.reverse().find((el) => [...el.querySelectorAll("button, a")].some((b) => /^\d{1,4}$/.test((b.innerText || "").trim())));
+    return bar ? [...bar.querySelectorAll("button, a")] : [];
+  };
+  function pagerNext() {
+    const all = pagerButtons().filter((el) => !leavesPage(el));
+    const says = (el) => [el.innerText, el.textContent, el.getAttribute("aria-label"), el.getAttribute("title")].join(" ");
+    return all.reverse().find((el) => NEXT_LABEL.test(says(el)) && !/\d/.test(el.innerText || "")) || null;
+  }
   function currentPage() {
-    const cur = document.querySelector('[aria-current="page"], [aria-current="true"]');
-    if (cur && /^\s*\d{1,4}\s*$/.test(cur.innerText || "")) return parseInt(cur.innerText, 10);
+    for (const cur of document.querySelectorAll('[aria-current="page"], [aria-current="true"]')) {      // (a menu's link has it too)
+      if (/^\s*\d{1,4}\s*$/.test(cur.innerText || "") && visible(cur)) return parseInt(cur.innerText, 10);
+    }
     for (const el of document.querySelectorAll("button, a, li, span")) {
       const t = (el.innerText || "").trim();
-      const cls = typeof el.className === "string" ? el.className : "";
+      // «disabled:bg-[--color-page-active]» is how it would look, not how it is
+      const cls = (typeof el.className === "string" ? el.className : "").split(/\s+/).filter((c) => !/[:[(]/.test(c)).join(" ");
       if (/^\d{1,4}$/.test(t) && /(active|selected|current)/i.test(cls) && visible(el)) return +t;
     }
     const row = pageRow();
@@ -1183,6 +1251,8 @@
   // One page only, with no buttons to turn it: the open bets, or a handful.
   const shortList = (known, page, n) => page === 1 && !pageRow().length && (n < 8 || !!(known && known.server && known.server.all));
   async function findNext() {
+    const bar = pagerNext();
+    if (bar) return bar;
     const taught = await storageGet("next:" + host);
     if (taught) {
       const f = bySignature(taught).filter((el) => !leavesPage(el));
@@ -1526,7 +1596,7 @@
           break;
         }
         if (next.__btPage) pageHint = next.__btPage;
-        logLine("paso de página: pulso «" + ((next.innerText || next.getAttribute("aria-label") || "").trim().slice(0, 20)) + "»"
+        logLine("paso de página: pulso «" + ((next.innerText || next.textContent || next.getAttribute("aria-label") || "").trim().slice(0, 20)) + "»"
                 + (next.__btPage ? " (la " + next.__btPage + ")" : ""));
         // two pages of closed cards can read the same word for word: also turned
         // when the cards are others, or the page's number is
@@ -1579,10 +1649,15 @@
       const inOpen = !!(known && known.server && known.server.all);
       const texts = [], entries = [], seen = new Set(), half = new Map();
       let reached = false, skipped = 0, waits = 0, wheel = false;
+      const unfolds = !checking() || !!known.server.odd;     // «Comprobar» only needs their reference
+      foldFails = 0;
       for (let round = 0; round < (checking() ? 400 : 40) && !state.stop; round++) {
         const cards = flatCards();
         for (const card of cards) {
-          const t = flatText(card), e = describe(t, inOpen), key = e.key;
+          if (state.stop) break;
+          if (!card.isConnected) continue;             // drawn again meanwhile: the next time round
+          let t = flatText(card);
+          const e = describe(t, inOpen), key = e.key;
           if (seen.has(key)) continue;                 // the same card again (the list redrawn)
           if (whole && !isWhole(t)) {                  // still being drawn: the next time round
             half.set(card, t);
@@ -1594,6 +1669,10 @@
             const d = walk(e);
             if (d === "stop") { reached = true; break; }
             if (d === "skip") { skipped++; continue; }
+          }
+          if (unfolds) {
+            if (card.matches(COUPON) && texts.length % 10 === 9) msg("Abriendo cada apuesta para ver su deporte: voy por " + (texts.length + 1) + "…");
+            t = e.text = await unfold(card, t);
           }
           texts.push(t);
           entries.push(e);
@@ -1630,7 +1709,7 @@
             const last = flatCards().pop();
             if (more || !last || state.stop) break;
             const r = last.getBoundingClientRect();
-            const res = await chrome.runtime.sendMessage(/rueda/.test(how) ? { trustedWheel: { x: r.left + r.width / 2, y: r.top + r.height / 2, dy: 3000 } } : { outerEnd: true })
+            const res = await chrome.runtime.sendMessage(/rueda/.test(how) ? { trustedWheel: { x: r.left + r.width / 2, y: r.top + r.height / 2, dy: 3000 } } : { outerEnd: Math.max(1, Math.round(r.bottom)) })
               .catch((e) => ({ ok: false, error: String(e) }));
             wheel = wheel || /rueda/.test(how);
             await come(res && res.ok ? 2500 : 0);

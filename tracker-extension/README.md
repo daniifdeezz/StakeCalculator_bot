@@ -37,6 +37,17 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.4.0
+
+- **PokerStars:** pasa de página con su barra de abajo; se quedaba en las primeras.
+- **Speedybet:** a veces daba la lista por acabada en las 10 primeras. Su marco puede ser más alto que la lista y se pasaba de largo la última; ahora para en ella.
+- **Paf y Speedybet:** abre cada apuesta que copia, pulsando su primera línea, para leer el deporte, la competición y la fecha del partido
+  («Baloncesto / NCAAB»). No pulsa ningún botón («Cobrar apuesta» tampoco). Si en dos seguidas no aparece el deporte, deja de abrirlas y
+  las copia como están. «Comprobar» no las abre.
+- **Reglas** (servidor): el deporte lo dice la apuesta abierta. Mercados nuevos: «Cuotas del partido», «Ganador - Prórroga incluida»,
+  «Doble Oportunidad», «Hándicap 3-Way», «Descanso», «Hándicap - 1.ª parte», «Total asiático», «Más Tarjetas», «Marca o da una asistencia»,
+  «Ambos Equipos Marcarán», «Pago Anticipado», hockey en tiempo reglamentario, fondo y biatlón, y «Cobro de apuesta confirmado».
+
 ### 1.3.1
 
 - «Buscar las que no sé leer» sale siempre en el menú; sin el código del bot, lleva a Configuración.

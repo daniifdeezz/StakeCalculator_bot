@@ -2569,10 +2569,20 @@
   }
   // Paf and Speedybet: the match's lines with their slider are in a folded section («Partido»).
   // Unfolded once for each bet: if you fold it again, it stays so.
-  let unfolded = null;
+  let unfolded = null, opening = null;
   function unfold() {
     const key = pending.ts + '|' + location.href, kind = pending.line && pending.line.kind;
     if (unfolded === key || !kind || !live.at || !onMatchPage(pending)) return;
+    if (baseDomain(location.hostname) === 'winamax.es') {     // the list instead of the slider, and all of it
+      const w = OHLines.winamax({ kind, market: pending.live.market }), was = opening && opening.key === key ? opening : null;
+      if (!w) return;
+      if (!was) opening = { key, did: [], at: Date.now() };
+      if (w.step && !opening.did.includes(w.step)) {
+        opening.did.push(w.step); opening.at = Date.now();
+        w.el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      } else if (opening.did.includes('más') || Date.now() - opening.at > 1500) unfolded = key;
+      return;
+    }
     const s = OHLines.section({ kind, market: pending.live.market });
     if (!s) return;
     unfolded = key;

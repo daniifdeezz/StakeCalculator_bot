@@ -47,6 +47,7 @@ async function start() {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(FRAMES[req.headers.host](bets, req.url));
       return;
     }
+    if (req.url === '/cobrar') pressed.push(req.url);
     const casa = Object.keys(PAGES).find((k) => PAGES[k].host === req.headers.host && (!/^\/(fin|rueda)/.test(req.url) || PAGES[k].url.endsWith(req.url)));
     if (!casa || req.headers['sec-fetch-dest'] !== 'document') { res.writeHead(404).end(); return; }
     opened.push(casa);

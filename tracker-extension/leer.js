@@ -415,7 +415,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
     set(check ? 'Preguntando al tracker…' : 'Preguntando al tracker cuáles le faltan…');
     let known = await apiAgain('/api/ext/known', { book: name, days: days || undefined });
     if (!known.floor) throw new Error('el tracker al que apunta el código del bot es de una versión anterior: actualízalo (Railway) y vuelve a probar');
-    known = check ? { ...known, check: true, since: check + ' 00:00', floor: check + ' 00:00', base: null } : await limited(known);
+    known = check ? { ...known, check: true, odd, since: check + ' 00:00', floor: check + ' 00:00', base: null } : await limited(known);
     const seen = [];
     const read = async (opts) => {
       const r = await withTimeout(inPage(tab.id, frame, (m, o) => window.__betTracker.auto(m, o), [s.mode, opts]), check ? CHECK_MS : READ_MS);

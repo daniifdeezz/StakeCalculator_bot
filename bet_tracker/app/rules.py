@@ -289,61 +289,146 @@ def retabet(lines):
 
 # ── Paf, Speedybet (Kambi) ──────────────────────────────────────────────
 
-KB_STATUS = {"ganada": "won", "perdida": "lost", "nula": "void", "pendiente": "pending"}
+KB_STATUS = {"ganada": "won", "perdida": "lost", "nula": "void", "pendiente": "pending", "cobro de apuesta confirmado": "cashout"}
 KB_LEGS = {"sencilla": 1, "doble": 2, "triple": 3, "cuádruple": 4, "quíntuple": 5, "séxtuple": 6, "séptuple": 7, "óctuple": 8}
 # (bets on several games print the odds below, "Cuotas: 27.79")
 KB_HEAD = r"(%s) ?(?:@ ?\(?(%s)\)?)? ?•? ?(%s)s?" % ("|".join(KB_LEGS), NUM, "|".join(KB_STATUS))
-KB_SKI = re.compile(r"\b(?:slalom|eslalom|super ?-?g|descenso|downhill|combinada alpina)\b.*\b(?:fis|copa del mundo|world cup)\b", re.I)
+KB_SKI = re.compile(r"\b(?:slalom|eslalom|super ?-?g|descenso|downhill|combinada alpina)\b.*\b(?:copa del mundo|world cup)\b|\b(?:FIS|IBU)\b", re.I)
+# the sport, as an unfolded bet says it ("Baloncesto / NCAAB")
+KB_SPORTS = {"futbol": "Football", "baloncesto": "Basketball", "tenis": "Tennis", "tenis de mesa": "Table tennis", "e sports": "Esports", "esports": "Esports",
+             "esports baloncesto": "Esports", "balonmano": "Handball", "bandy": "Other", "bolos": "Other", "deportes gaelicos": "Other", "lacrosse": "Other",
+             "vela": "Other", "boxeo": "Boxing", "beisbol": "Baseball", "ciclismo": "Cycling", "criquet": "Cricket", "dardos": "Darts",
+             "deportes de motor": "Motorsport", "formula 1": "Motorsport", "deportes invierno": "Winter sports", "deportes de invierno": "Winter sports",
+             "floorball": "Floorball", "futbol americano": "American football", "futbol australiano": "Aussie rules", "futbol sala": "Futsal", "golf": "Golf",
+             "hockey sobre hielo": "Ice hockey", "rugby league": "Rugby", "rugby union": "Rugby", "snooker": "Snooker", "ufc mma": "MMA",
+             "voleibol": "Volleyball", "badminton": "Badminton", "waterpolo": "Water polo"}
 NFL = re.compile(r"\b(?:cardinals|falcons|ravens|bills|panthers|bears|bengals|browns|cowboys|broncos|lions|packers|texans|colts|jaguars|"
                  r"chiefs|raiders|chargers|rams|dolphins|vikings|patriots|saints|giants|jets|eagles|steelers|49ers|seahawks|buccaneers|"
                  r"titans|commanders)\b", re.I)
 
 
-def _kb_leg(market, sel, under):
+def _kb_leg(market, sel, under, told=None):
     """One selection: {sport, event, home, away, market_type, team_side, line, selection}.
-    The page doesn't print the sport: None when the market is of more than one."""
+    `told`: its sport, when the bet was unfolded. If not, the market's, or None
+    when that market is of more than one (handball and football print the same words)."""
     mk = norm_text(re.sub(r"\(Resuelta usando [^)]*\)", "", market, flags=re.I))
+    new = "mercado «%s»" % market
     m = re.fullmatch(r"(.+?) \((.+)\)", sel)
     if mk == "mejor posicion final":                    # two racers, who ends better; under it, the race
         pair = need(m, "carrera").group(2).split(" - ")
-        need(len(pair) == 2 and pair.count(m.group(1)) == 1 and KB_SKI.search(under), "carrera")
-        return dict(sport="Winter sports", competition=under, home=pair[0], away=pair[1], market_type="MATCH_1X2",
+        need(len(pair) == 2 and pair.count(m.group(1)) == 1 and (told or KB_SKI.search(under)), "carrera")
+        return dict(sport=told or "Winter sports", competition=under, home=pair[0], away=pair[1], market_type="MATCH_1X2",
                     team_side="home" if m.group(1) == pair[0] else "away", line=None, selection=m.group(1))
     pair = under.split(" - ")
     need(len(pair) == 2 and all(pair) and pair[0] != pair[1], "equipos")
-    b = dict(home=pair[0], away=pair[1])
+    b = dict(home=pair[0], away=pair[1], sport=told or "Football", line=None)
     ou = re.fullmatch(r"(?:(.+) - )?(Más|Menos) de (%s)" % NUM, sel, re.I)
     if ou:
         who, line = ou.group(1), num(ou.group(3))
         what = "%s de %s" % (ou.group(2).capitalize(), show(line))
-        b.update(line=line, team_side="over" if ou.group(2).lower() != "menos" else "under", sport="Football", market_type="OTHER")
+        b.update(line=line, team_side="over" if ou.group(2).lower() != "menos" else "under", market_type="OTHER")
         shots = {"disparos del jugador": "tiros", "disparos a puerta del jugador": "tiros a puerta"}.get(mk)
         if who:
-            return dict(b, market_type="PLAYER_PROP", selection="%s %s %s" % (who, what, need(shots, "mercado «%s»" % market)))
-        if mk == "total de tiros":
-            return dict(b, selection=what + " tiros")
-        of = re.fullmatch(r"Total de (Tiros de Esquina a favor|goles) de (.+)", market, re.I)
+            return dict(b, market_type="PLAYER_PROP", selection="%s %s %s" % (who, what, need(shots, new)))
+        count = {"total de tiros": "tiros", "total de tarjetas": "tarjetas", "total de tiros de esquina": "córners"}.get(mk)
+        if count:
+            return dict(b, selection="%s %s" % (what, count))
+        # (more goals than football's: futsal, floorball, bandy… or, that many, only handball)
+        goals = lambda few, many: told or ("Football" if line <= few else "Handball" if line >= many else None)
+        of = re.fullmatch(r"Total de (Tiros de Esquina a favor|goles|puntos) (?:de|por) (.+?)( - Prórroga incluida| - Incluyendo prórroga)?", market, re.I)
         if of:
-            need(of.group(2) in pair, "equipo")
-            goals = of.group(1).lower() == "goles"
-            if goals and line > 5.5:
-                b["sport"] = None
-            return dict(b, market_type="TEAM_TOTAL" if goals else "OTHER", selection="%s %s%s" % (of.group(2), what, "" if goals else " córners"))
+            kind = of.group(1).lower()
+            need(of.group(2) in pair and bool(of.group(3)) == (kind == "puntos"), "equipo")
+            if kind.startswith("tiros"):
+                return dict(b, selection="%s %s córners" % (of.group(2), what))
+            return dict(b, sport=told if kind == "puntos" else goals(5.5, 20), market_type="TEAM_TOTAL", selection="%s %s" % (of.group(2), what))
+        total = "TOTAL" if line * 2 == int(line * 2) else "ASIAN_TOTAL"
         if mk == "total de goles":
-            if line > 5.5:                              # (handball, futsal: more goals)
-                b["sport"] = None
-            return dict(b, market_type="TOTAL" if line * 2 == int(line * 2) else "ASIAN_TOTAL", selection=what)
-        need(mk == "total de puntos prorroga incluida" and line >= 100, "mercado «%s»" % market)
-        return dict(b, sport="Basketball", market_type="TOTAL", selection=what)
-    if mk in ("resultado final", "apuesta sin empate"):  # (handball prints them with the same words)
-        draw = mk == "resultado final" and sel.lower() == "empate"
-        need(draw or sel in pair, "equipo")
-        return dict(b, sport=None, market_type="DNB" if mk == "apuesta sin empate" else "MATCH_1X2", line=None,
-                    team_side="draw" if draw else "home" if sel == pair[0] else "away", selection=sel + (" sin empate (DNB)" if mk == "apuesta sin empate" else ""))
+            return dict(b, sport=goals(5.5, 40), market_type=total, selection=what)
+        if mk == "total asiatico":                      # (football only)
+            return dict(b, market_type=total, selection=what)
+        need(mk == "total de puntos prorroga incluida" and (told or line >= 100), new)
+        return dict(b, sport=told or "Basketball", market_type="TOTAL", selection=what)
+
+    yes = {"si": "yes", "no": "no"}
+    if mk in ("ambos equipos marcaran", "ambos equipos marcaran 1 a parte"):
+        half = mk.endswith("parte")
+        return dict(b, market_type="OTHER" if half else "BTTS", team_side=need(yes.get(norm_text(sel)), new),
+                    selection="Ambos marcan: %s%s" % (sel, " (1ª parte)" if half else ""))
+    if mk == "marca o da una asistencia":
+        m = need(re.fullmatch(r"(.+) - (Sí|No)", sel, re.I), new)
+        return dict(b, market_type="PLAYER_PROP", team_side=yes[norm_text(m.group(2))],
+                    selection="%s marca o da una asistencia%s" % (m.group(1), "" if yes[norm_text(m.group(2))] == "yes" else ": No"))
+    if mk == "doble oportunidad":
+        both = {frozenset((x, y)): side for x, y, side in ((pair[0], "Empate", "home_draw"), (pair[0], pair[1], "home_away"), ("Empate", pair[1], "draw_away"))}
+        side = next((v for k, v in both.items() if sel in (" o ".join(k), " o ".join(reversed(list(k))))), None)
+        return dict(b, sport=told, market_type="DOUBLE_CHANCE", team_side=need(side, "equipo"), selection=sel)
+
     m = re.fullmatch(r"(.+) ([+-]%s)" % NUM, sel)
-    need(m and mk == "handicap de puntos prorroga incluida" and m.group(1) in pair and not NFL.search(under), "mercado «%s»" % market)
-    return dict(b, sport="Basketball", market_type="ASIAN_HANDICAP", team_side="home" if m.group(1) == pair[0] else "away",
-                line=num(m.group(2)), selection=sel)
+    if m:                                               # a handicap of points
+        half = mk == "handicap 1 a parte"
+        need((half or mk == "handicap de puntos prorroga incluida") and m.group(1) in pair and (told or not NFL.search(under)), new)
+        return dict(b, sport=told or (None if half else "Basketball"), market_type="OTHER" if half else "ASIAN_HANDICAP",
+                    team_side="home" if m.group(1) == pair[0] else "away", line=num(m.group(2)), selection=sel + (" (1ª parte)" if half else ""))
+
+    # …and the ones of a team, or the draw
+    side = "home" if sel == pair[0] else "away" if sel == pair[1] else "draw" if sel.lower() == "empate" else None
+    b["team_side"] = side
+    m = re.fullmatch(r"Hándicap 3-Way, Comienza (\d+)-(\d+)", market, re.I)
+    if m:                                               # "0-2": the home team starts two goals down
+        up = int(m.group(1)) - int(m.group(2))
+        who = "%s (%%+d)" % (pair[0] if side == "draw" else sel) % (-up if side == "away" else up)
+        return dict(b, sport=told, market_type="EURO_HANDICAP", team_side=need(side, "equipo"), home_handicap=up,
+                    selection=("Empate (%s) EH" % who.replace(" (", " ").rstrip(")") if side == "draw" else who + " EH"))
+    # market: (type, its sport when it is only one's, whether it has a draw, what goes after the name)
+    kind, sport, draw, after = need({
+        "resultado final": ("MATCH_1X2", None, True, ""), "resultado final pago anticipado 2 goles": ("MATCH_1X2", "Football", True, ""),
+        "apuesta sin empate": ("DNB", None, False, " sin empate (DNB)"),
+        "apuesta sin empate tiempo reglamentario": ("DNB", "Ice hockey", False, " sin empate (DNB)"),
+        "cuotas del partido": ("MATCH_1X2", None, False, ""), "cuotas del partido tiempo reglamentario": ("MATCH_1X2", "Ice hockey", True, ""),
+        "ganador prorroga incluida": ("MATCH_1X2", None, False, ""), "descanso": ("OTHER", None, True, " (descanso)"),
+        "mas tarjetas": ("OTHER", "Football", True, " más tarjetas"), "mas tiros de esquina": ("OTHER", "Football", True, " más córners"),
+    }.get(mk), new)
+    need(side and (draw or side != "draw"), "equipo")
+    return dict(b, sport=told or sport, market_type=kind, selection=sel + (": " + after.strip() if side == "draw" and "más" in after else after))
+
+
+def _kb_unfolded(t, printed):
+    """What a bet says once unfolded, under the rest: each selection again, with the
+    match's date, its sport and what came out. [{sport, competition, kickoff}]"""
+    out, at = [{} for _ in printed], None
+    head = lambda l: next((k for k, (market, sel, _) in enumerate(printed) if not out[k] and re.fullmatch(
+        re.escape("%s: %s" % (market, sel)) + r"(?: ?@ ?\(?%s\)?)?" % NUM, l, re.I)), None)
+    while t.peek():
+        l = t.peek()
+        k = head(l)
+        if k is not None:
+            t.next()
+            t.maybe(r"@ ?\(?%s\)?" % NUM)
+            need(t.next() == printed[k][2], "detalle")
+            at, out[k] = k, {"seen": True}
+        elif re.fullmatch(r"\d{1,2}", l) and head(t.peek(1)) is not None or re.fullmatch(r"(?:Mostrar|Ocultar) (?:historial de transacciones|detalles)", l, re.I):
+            t.next()
+        elif at is None:
+            break
+        else:
+            date = re.match(r"(\d{1,2}) ([a-z]{3,4})\.? (\d{4}), (\d{1,2}):(\d{2})(?: - |$)", l, re.I)
+            sport = re.fullmatch(r"([^/]+(?:/[^/ ]+)?) / (.+)", l)
+            if date and "kickoff" not in out[at]:
+                out[at]["kickoff"] = "%s-%02d-%02d %02d:%s" % (date.group(3), need(MONTHS.get(date.group(2)[:3].lower()), "mes"),
+                                                               int(date.group(1)), int(date.group(4)), date.group(5))
+            elif sport and "sport" not in out[at]:
+                out[at].update(sport=need(KB_SPORTS.get(norm_text(sport.group(1))), "deporte «%s»" % sport.group(1)), competition=sport.group(2))
+                if out[at]["sport"] == "Football" and re.search(r"\bfutsal\b|f[uú]tbol sala", l, re.I):
+                    out[at]["sport"] = "Futsal"
+            elif re.fullmatch(r"(?:Resultado|Marcador)[^:€]*:", l, re.I):
+                t.next()                                # its value, on the next line
+                need(len(t.peek()) <= 40 and "€" not in t.peek(), "detalle")
+            elif BETLIKE.search(l) and not re.match(r"(?:Resultado|Marcador)[^:€]*: [^€]+$", l, re.I):
+                break
+            if t.peek():
+                t.next()
+    return out
 
 
 def kambi(lines):
@@ -357,18 +442,11 @@ def kambi(lines):
     m = t.take(r"(\d{1,2}) ([a-z]{3,4}) (\d{4}) • (\d{1,2}):(\d{2})", "fecha")
     placed = "%s-%02d-%02d %02d:%s" % (m.group(3), need(MONTHS.get(m.group(2)[:3].lower()), "mes"), int(m.group(1)), int(m.group(4)), m.group(5))
     ref = t.take(r"ID del cup[oó]n: (\d{5,})", "cupón").group(1)
-    printed, legs = [], []
+    printed = []
     while not re.match(r"(?:Apuesta|Cuotas):", t.peek(), re.I):
         m = t.take(r"([^:]+): (.+)", "mercado")
-        printed.append(m.group())
-        legs.append(_kb_leg(m.group(1), m.group(2), t.next()))
-    need(len(legs) == KB_LEGS[head.group(1).lower()], "selecciones")
-    # a combined bet's sport: the one of the selections that say it
-    sports = {l["sport"] for l in legs if l["sport"]}
-    need(sports, "sin deporte «%s»" % printed[0].split(": ")[0])
-    need(len(sports) == 1, "varios deportes")
-    first = dict(legs[0], sport=sports.pop())
-    games = list(dict.fromkeys("%s vs %s" % (l["home"], l["away"]) for l in legs))
+        printed.append((m.group(1), m.group(2), t.next()))
+    need(len(printed) == KB_LEGS[head.group(1).lower()], "selecciones")
     m = re.match(r"Cuotas:", t.peek(), re.I)
     need(bool(m) != bool(odds), "cuota")
     if m:
@@ -392,11 +470,22 @@ def kambi(lines):
     else:
         payout = money(amount("Pago:").group(1))
         need(not free and pays(status, odds, stake, payout), "el cobro no cuadra")
-    b = dict(first, market_raw=printed[0].split(": ")[0])
+    more = _kb_unfolded(t, printed)
+    legs = [_kb_leg(*p, told=d.get("sport")) for p, d in zip(printed, more)]
+    # a combined bet's sport: the one of the selections that say it
+    sports = {l["sport"] for l in legs if l["sport"]}
+    need(sports, "sin deporte «%s»" % printed[0][0])
+    need(len(sports) == 1, "varios deportes")
+    games = list(dict.fromkeys("%s vs %s" % (l["home"], l["away"]) for l in legs))
+    b = dict(legs[0], sport=sports.pop(), market_raw=printed[0][0])
+    if len(games) == 1 and more[0].get("kickoff"):
+        b.update(kickoff=more[0]["kickoff"], is_live=placed >= more[0]["kickoff"])
+    if len(games) == 1 and more[0].get("competition") and not b.get("competition"):
+        b["competition"] = more[0]["competition"]
     if len(legs) > 1:
         if len(games) > 1:
             b.update(home=None, away=None)
-        b.update(market_type="OTHER", team_side="other", line=None, is_parlay=True, market_raw=" + ".join(printed)[:300],
+        b.update(market_type="OTHER", team_side="other", line=None, is_parlay=True, market_raw=" + ".join("%s: %s" % p[:2] for p in printed)[:300],
                  selection=" + ".join(l["selection"] for l in legs)[:200],
                  legs=[{"event": "%s vs %s" % (l["home"], l["away"]), "selection": l["selection"], "odds": None} for l in legs])
     event = games[0] if len(games) == 1 else ("Combinada: " + ", ".join(g.replace(" vs ", "/") for g in games))[:200]

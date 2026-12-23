@@ -1036,6 +1036,16 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.0 — «Buscar en OddsHub» como «📡 Alertas», y Winamax con todas las líneas
+
+- «Buscar en OddsHub» usa la misma ficha que «📡 Alertas» (`feed.css`, compartido): una fila por casa con valor, con su mejor línea, el EV,
+  el stake y «Apostar»; las demás líneas en «Más líneas» y las casas sin valor en «Sin valor» (abierto si no hay ninguna con valor).
+- La cuota se escribe en la propia fila. La que abres o cambias se queda a la vista aunque pierda el valor.
+
+- Con la apuesta de una alerta, en el partido de Winamax: pone el total o el hándicap en lista en vez de slider y pulsa «Más selecciones».
+  Una vez por apuesta: si lo cierras, así se queda. No pulsa ninguna cuota.
+- Mientras una cuota cambia, Winamax escribe la de antes y la nueva: se lee la nueva.
+
 ### 2.4.0 — La misma apuesta en dos casas, una sola en OddsHub
 
 - La tarjeta de la segunda casa dice cuánto llevas, dónde y a qué cuota, y tras apostar, el total y la cuota media.

@@ -14,8 +14,11 @@ let books = MINE.slice();
 let notMine = NOT_MINE.concat(CLOSED);
 
 const fmt = (x, d = 2) => (x == null || isNaN(x) ? '–' : (+x).toFixed(d));
-const pct = (x) => (x > 0 ? '+' : '') + (x * 100).toFixed(1) + ' %';
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const n2 = (x) => (x == null || isNaN(x) ? '–' : (+x).toFixed(2).replace('.', ','));
+const nl = (x) => String(x).replace('.', ',');
+const pctTxt = (e) => (e > 0 ? '+' : e < 0 ? '−' : '') + (Math.abs(e) * 100).toFixed(1).replace('.', ',') + ' %';
+const ICON = { basketball: '🏀', football: '⚽', tennis: '🎾', 'ice-hockey': '🏒', 'american-football': '🏈', handball: '🤾', volleyball: '🏐' };
 const sgn = (h) => (h > 0 ? '+' : '') + h;
 const ago = (t) => {
   let s = Math.round((Date.now() - Date.parse(t)) / 1000);
@@ -84,31 +87,43 @@ async function search(text, eventId, tries = 0) {
 }
 
 
-function render(r) {
-  const ev = r.event;
-  const live = ev.status === 'live';
-  const sc = ev.scores && ev.scores.home != null ? ev.scores.home + ':' + ev.scores.away : '';
-  const clock = clockOf(ev);
-  const when = live ? '<span class="live">● En directo ' + esc(sc) + (clock ? ' · ' + esc(clock) : '') + '</span>'
-    : 'Empieza ' + new Date(ev.date).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  let html = '<section class="ev"><h2>' + esc(ev.home) + ' – ' + esc(ev.away) + '</h2><div class="meta">' + esc(ev.league || '') +
-    ' · ' + when + '</div>';
-  if (asked && asked.home) {
-    html += '<div class="meta">Alerta: ' + esc(asked.home + ' – ' + asked.away) + (asked.what ? ' · ' + esc(asked.what) : '') +
-      (r.fit != null && r.fit < 85 ? ' · <span class="old">nombres parecidos (' + r.fit + ' %): comprueba que es este</span>' : '') + '</div>';
+// the card of the match: as one of «📡 Alertas» (its bar, the match, what to bet, a row per casa)
+function headOf(r) {
+  const ev = r.event, live = ev.status === 'live', s = asked && asked.home ? alertSide($('q').value) : { market: null };
+  const sc = live && ev.scores && ev.scores.home != null ? ev.scores.home + ':' + ev.scores.away : 'vs';
+  const day = new Date(ev.date), today = day.toDateString() === new Date().toDateString();
+  const when = live ? '⏱ ' + esc(clockOf(ev) || 'directo')
+    : '⏰ ' + esc(day.toLocaleString('es-ES', { ...(today ? {} : { weekday: 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit' }));
+  const gone = following ? following.gone : asked && asked.gone;
+  let h = '<div class="top"><span>' + (gone ? '🔴' : '') + (ICON[ev.sport] || '') + ' ' + esc(ev.league || '') + '</span><span class="clock">' + when + '</span>' +
+    '<span class="when" data-at="' + new Date(r.at).toISOString() + '">' + ago(new Date(r.at).toISOString()) + '</span></div>' +
+    '<div class="match">' + esc(ev.home) + ' <span class="sc">' + esc(sc) + '</span> ' + esc(ev.away) + '</div>';
+  if (s.market) {
+    const pin = s.pin != null ? (s.market === 'Spread' ? sgn(s.pin) : String(s.pin)) : '';
+    h += '<div class="target">🎯 ' + (s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos') : esc(s.side === 'a' ? ev.home : ev.away)) +
+      (pin ? ' <span class="pin">Pinnacle <b>' + esc(nl(pin)) + '</b></span>' : '') + '</div>';
+  }
+  if (asked && asked.home && r.fit != null && r.fit < 85) {
+    h += '<div class="note warn">⚠️ La alerta dice ' + esc(asked.home + ' – ' + asked.away) + ': comprueba que es este</div>';
   }
   const others = (r.others || []).filter((o) => o.id !== ev.id);
   if (others.length) {
-    html += '<div class="others">¿No es este? ' + others.map((o) => '<button data-id="' + esc(o.id) + '">' + esc(o.home + ' – ' + o.away) +
-      ' <span class="small">' + esc(o.status === 'live' ? 'directo' : new Date(o.date).toLocaleDateString('es-ES')) + '</span></button>').join('') + '</div>';
+    h += '<div class="others">¿No es este? ' + others.map((o) => '<button data-id="' + esc(o.id) + '">' + esc(o.home + ' – ' + o.away) +
+      ' <span class="muted">' + esc(o.status === 'live' ? 'directo' : new Date(o.date).toLocaleDateString('es-ES')) + '</span></button>').join('') + '</div>';
   }
-  html += '</section>';
-  html += casasBlock(r);
+  return h;
+}
+
+function render(r) {
+  const live = r.event.status === 'live';
+  const casas = casasBlock(r);
+  let html = '<article class="card ' + (casas.value ? 'valor' : '') + ((following ? following.gone : asked && asked.gone) ? ' gone' : '') + '">' + headOf(r) + casas.html +
+    (unit > 0 ? '' : '<div class="note warn">Sin valor de unidad: ponlo en Configuración para ver el stake.</div>') + '</article>';
   html += '<details id="allm"' + (allOpen ? ' open' : '') + '><summary>Todas las líneas, por mercado</summary>';
 
   const markets = lineMarkets(r);
   const ctx = ctxOf(r, markets);
-  if (!markets.length) html += '<section>Ninguna de tus casas tiene líneas (hándicap o totales) de este partido en OddsHub.</section>';
+  if (!markets.length) html += '<div class="note">Sin líneas</div>';
   for (const [name, x] of markets) {
     const kind = EVM.kindOf(name);
     const m = modelOf(name, kind, x, ctx);
@@ -116,14 +131,14 @@ function render(r) {
       : m.mu != null ? 'justa: Pinnacle sin margen; otras líneas por modelo (±' + m.sd.toFixed(0) + ' pts)'
         : 'justa: Pinnacle sin margen, solo en sus mismas líneas';
     const [ha, hb] = kind === 'spread' ? ['Local', 'Visitante'] : ['Más', 'Menos'];
-    html += '<section><h3>' + esc(name) + ' <span class="small">· ' + how + '</span></h3><div class="wrap"><table><tr><th>Casa</th><th>Línea</th><th>' +
+    html += '<section class="card"><h3>' + esc(name) + ' <span class="muted">· ' + how + '</span></h3><div class="wrap"><table><tr><th>Casa</th><th>Línea</th><th>' +
       ha + '</th><th>' + hb + '</th><th class="hide-sm">Hace</th></tr>';
     const label = (h) => (kind === 'spread' ? sgn(h) + ' / ' + sgn(-h) : String(h));
     for (const l of x.pin.slice().sort((p, q) => p.hdp - q.hdp)) {
       const p = EVM.noVig(l.a, l.b);
-      html += '<tr class="pin"><td class="bk">Pinnacle</td><td>' + esc(label(l.hdp)) + '</td><td>' + fmt(l.a) +
-        (p ? ' <span class="small">justa ' + fmt(1 / p) + '</span>' : '') + '</td><td>' + fmt(l.b) +
-        (p ? ' <span class="small">justa ' + fmt(1 / (1 - p)) + '</span>' : '') + '</td><td class="hide-sm small" data-at="' + esc(x.pinAt) + '">' + esc(ago(x.pinAt)) + '</td></tr>';
+      html += '<tr class="pin"><td class="bk">Pinnacle</td><td>' + esc(nl(label(l.hdp))) + '</td><td>' + n2(l.a) +
+        (p ? ' <span class="muted">justa ' + n2(1 / p) + '</span>' : '') + '</td><td>' + n2(l.b) +
+        (p ? ' <span class="muted">justa ' + n2(1 / (1 - p)) + '</span>' : '') + '</td><td class="hide-sm muted" data-at="' + esc(x.pinAt) + '">' + esc(ago(x.pinAt)) + '</td></tr>';
     }
     const rows = [];
     for (const c of x.casas) {
@@ -132,24 +147,21 @@ function render(r) {
         const cell = (side, odds) => {
           if (!(odds > 1)) return { html: '–', ev: -9 };
           const pr = EVM.prob(m, side, l.hdp);
-          if (!pr) return { html: '<span class="o">' + fmt(odds) + '</span>', ev: -9 };
+          if (!pr) return { html: '<span class="o">' + n2(odds) + '</span>', ev: -9 };
           const e = EVM.ev(pr, odds);
           const s = EVM.stake(pr, odds, live, unit);
-          return { ev: e, hit: !!s && s.eur > 0, html: '<span class="o">' + fmt(odds) + '</span> <span class="' + (e > 0 ? 'pos' : 'neg') + '">' + pct(e) + '</span>' +
-            (pr.how === 'modelo' ? '<span class="small"> ~</span>' : '') + (s && s.eur > 0 ? '<span class="st">' + s.eur + ' €' + (s.capped ? ' tope' : '') + '</span>' : '') };
+          return { ev: e, hit: !!s && s.eur > 0, html: '<span class="o">' + n2(odds) + '</span> <span class="' + (e > 0 ? 'pos' : 'neg') + '">' + pctTxt(e) + '</span>' +
+            (pr.how === 'modelo' ? '<span class="muted"> ~</span>' : '') + (s && s.eur > 0 ? '<span class="st">' + s.eur + ' €' + (s.capped ? ' tope' : '') + '</span>' : '') };
         };
         const a = cell('a', l.a), b = cell('b', l.b);
-        rows.push({ best: Math.max(a.ev, b.ev), html: '<tr><td class="bk">' + esc(c.book) + '</td><td>' + esc(label(l.hdp)) + '</td><td' + (a.hit ? ' class="hit"' : '') + '>' + a.html +
-          '</td><td' + (b.hit ? ' class="hit"' : '') + '>' + b.html + '</td><td class="hide-sm small" data-at="' + esc(c.at) + '">' + esc(ago(c.at)) + '</td></tr>' });
+        rows.push({ best: Math.max(a.ev, b.ev), html: '<tr><td class="bk">' + esc(c.book) + '</td><td>' + esc(nl(label(l.hdp))) + '</td><td' + (a.hit ? ' class="hit"' : '') + '>' + a.html +
+          '</td><td' + (b.hit ? ' class="hit"' : '') + '>' + b.html + '</td><td class="hide-sm muted" data-at="' + esc(c.at) + '">' + esc(ago(c.at)) + '</td></tr>' });
       }
     }
     rows.sort((p, q) => q.best - p.best);
     html += rows.map((x) => x.html).join('') + '</table></div></section>';
   }
-  html += '</details>';
-  html += '<p class="small">EV con la justa de Pinnacle; «~» = línea distinta de las de Pinnacle (modelo, aproximado). Stake: Kelly ' +
-    (live ? '15 %' : '25 %') + ' sobre 100 u, tope por EV (8–15 %: ' + (live ? '2' : '3') + ' u, 15–30 %: ' + (live ? '3' : '5') + ' u, más de 30 %: ' +
-    (live ? '5' : '10') + ' u)' + (unit > 0 ? ', 1 u = ' + unit + ' €.' : '. <span class="old">Sin valor de unidad: ponlo en Configuración para ver el stake.</span>') + '</p>';
+  html += '<p class="muted">≈ y ~: línea que Pinnacle no tiene, por modelo. Stake: Kelly ' + (live ? '15 %' : '25 %') + ' con tope por EV.</p></details>';
   const fe = document.activeElement;
   const cls = fe && ['od', 'ol', 'oo'].find((c) => fe.classList.contains(c));
   const focus = cls ? { cls, k: fe.dataset.k || fe.dataset.book, at: fe.selectionStart } : null;
@@ -159,7 +171,7 @@ function render(r) {
     if (el) { el.focus(); try { el.setSelectionRange(focus.at, focus.at); } catch (e) { /* number field */ } }
   }
   pushBet();
-  for (const td of $('out').querySelectorAll('td[data-at]')) td.classList.toggle('old', Date.now() - Date.parse(td.dataset.at) > 300000);
+  for (const td of $('out').querySelectorAll('[data-at]')) td.classList.toggle('old', Date.now() - Date.parse(td.dataset.at) > 300000);
   $('out').querySelectorAll('.others button').forEach((b) => b.addEventListener('click', () => search('', b.dataset.id)));
 }
 
@@ -173,6 +185,7 @@ const slip = {};           // row key -> { odds, oh, at, euros }: what the casa'
 const opened = {};         // pendingBet ts -> { key, hdp, oh }
 let lastOpen = null;       // the last bet opened here: { key, ts }
 let allOpen = false;
+const openBoxes = new Map();   // the lists you have folded or unfolded: a casa's lines, or '*' = «Sin valor»
 const SLIP_KEEP = 20 * 60e3;
 const fairOf = (r) => (r.win > 0 ? (1 - (r.push || 0)) / r.win : null);
 const lineTxt = (r, ev) => (r.kind === 'spread'
@@ -200,44 +213,48 @@ function rowCalc(r, live) {
   const e = EVM.ev(r, odds);
   return { k, odds, e, st: EVM.stake(r, odds, live, unit) };
 }
+// what stays in sight whatever its EV: the bet opened here, a box you typed in, or the one you are typing in
+function heldAt(book) {
+  const fe = document.activeElement, on = fe && fe.closest && fe.closest('.casa');
+  const k = fe && fe.classList.contains('od') ? fe.dataset.k : null;
+  return { row: (x) => !!((lastOpen && lastOpen.key === (x.r.from || x.c.k)) || edits[x.c.k] > 1 || x.c.k === k), casa: !!(on && on.dataset.book === book && fe.tagName === 'INPUT') };
+}
+const lineShort = (r) => (r.kind === 'spread' ? sgn(r.side === 'a' ? r.hdp : -r.hdp) : String(r.hdp));
+const stTxt = (st) => (st && st.eur > 0 ? st.eur + ' €' : unit > 0 ? '0 €' : '–');
+const evTxt = (r, e) => (r.how === 'modelo' ? '≈' : '') + pctTxt(e);
+const isOpen = (k, else_) => ((openBoxes.has(k) ? openBoxes.get(k) : else_) ? ' open' : '');
+function betRow(x, small, ev, side, rows) {
+  const { r, c } = x, name = (y) => nl(side.market ? lineShort(y) : lineTxt(y, ev));
+  const l = linkOf(r, rows), s = slip[r.from || c.k], mine = edits[c.k] > 1;
+  const oh = r.slip ? r.oh : r.odds;
+  const sub = [Math.abs(c.odds - oh) > 1e-9 && r.was == null ? 'OddsHub ' + n2(oh) : '', r.was != null ? 'OddsHub: ' + name({ ...r, hdp: r.was }) + ' @' + n2(r.oh) : '', 'justa ' + n2(fairOf(r))].filter(Boolean).join(' · ');
+  return '<div class="bet' + (small ? ' sm' : '') + (c.st && c.st.eur > 0 ? '' : ' zero') + (lastOpen && lastOpen.key === (r.from || c.k) ? ' open' : '') + '" data-k="' + esc(c.k) + '">' +
+    '<span class="bk">' + esc(r.book.replace(/ ES$/, '')) + '</span>' +
+    '<span class="ln">' + esc(name(r)) + ' <b>@</b><input class="od' + (mine ? ' mine' : '') + '" data-k="' + esc(c.k) + '" inputmode="decimal" aria-label="Cuota en la casa" title="Escribe la cuota que ves en la casa" value="' +
+      esc(n2(mine ? edits[c.k] : r.odds)) + '"> <span class="muted">' + esc(sub) + '</span></span>' +
+    '<span class="ev' + (c.e > 0 ? '' : ' neg') + '">' + evTxt(r, c.e) + '</span>' +
+    '<span class="st"' + (c.st && c.st.capped ? ' title="Con el tope por EV"' : '') + '>' + stTxt(c.st) + '</span>' +
+    (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-k="' + esc(c.k) + '" data-deep="' + (l.deep ? 1 : 0) + '"' + (l.deep ? '' : ' title="Abre la portada de la casa"') + '>Apostar</a>' : '<span></span>') + '</div>' +
+    (s ? '<div class="slip">🧾 En el boleto: @' + n2(s.odds) + (s.euros > 0 ? ' · stake <b>' + s.euros + ' €</b>' : s.novalue ? ' · <b>sin valor</b>' : '') + '</div>' : '');
+}
+// -> { html, value }: a row per casa with value, best first; the rest under «Sin valor»
 function casasBlock(ans) {
   const ev = ans.event, live = ev.status === 'live';
   const { rows, side } = wanted(ans);
-  if (!rows.length) return '';
+  if (!rows.length) return { html: '<div class="note">Sin línea en tus casas</div>', value: false };
   const by = new Map();
   for (const r of rows) { if (!by.has(r.book)) by.set(r.book, []); by.get(r.book).push({ r, c: rowCalc(r, live) }); }
   const casas = [...by.entries()].map(([book, list]) => {
     list.sort((p, q) => q.c.e - p.c.e);
-    return { book, list, best: list[0].c.e };
+    const held = heldAt(book), top = list.filter((x, i) => i === 0 || held.row(x));
+    const value = list[0].c.e * 100 >= EVM.MIN_EV;
+    return { book, base: list[0].r, top, more: list.filter((x) => !top.includes(x)), best: list[0].c.e, value, shown: value || held.casa || top.some(held.row) };
   }).sort((p, q) => q.best - p.best);
-  const one = (x) => {
-    const { r, c } = x;
-    const f = fairOf(r);
-    const l = linkOf(r, rows);
-    const s = slip[r.from || c.k];
-    const mine = edits[c.k] > 1;
-    return '<tr data-k="' + esc(c.k) + '"' + (lastOpen && lastOpen.key === (r.from || c.k) ? ' class="open"' : '') + '><td class="ln">' + esc(lineTxt(r, ev)) +
-      (r.was != null ? ' <span class="small">(en el boleto; OddsHub ' + esc(lineTxt({ ...r, hdp: r.was }, ev)) + ')</span>' : '') + '</td>' +
-      '<td>' + fmt(r.slip ? r.oh : r.odds) + '</td>' +
-      '<td class="fair">' + fmt(f) + (r.how === 'modelo' ? '<span class="small">~</span>' : '') + '</td>' +
-      '<td><input class="od' + (mine ? ' mine' : '') + '" data-k="' + esc(c.k) + '" inputmode="decimal" value="' + esc(mine ? String(edits[c.k]) : fmt(r.odds)) + '"></td>' +
-      '<td class="evc ' + (c.e > 0 ? 'pos' : 'neg') + '">' + pct(c.e) + '</td>' +
-      '<td class="stc">' + (c.st && c.st.eur > 0 ? '<span class="st">' + c.st.eur + ' €' + (c.st.capped ? ' tope' : '') + '</span>' : unit > 0 ? '0 €' : '–') + '</td>' +
-      '<td>' + (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-k="' + esc(c.k) + '" data-deep="' + (l.deep ? 1 : 0) + '">Apostar' + (l.deep ? '' : ' <span class="small">(portada)</span>') + '</a>' : '') + '</td></tr>' +
-      (s ? '<tr class="slip"><td colspan="7">🧾 En el boleto de ' + esc(r.book.replace(/ ES$/, '')) + ': @' + fmt(s.odds) +
-        (s.euros > 0 ? ' · stake <b>' + s.euros + ' €</b>' : s.novalue ? ' · <b>sin valor</b>' : '') + '</td></tr>' : '');
-  };
-  const head = '<tr><th>Apuesta</th><th>OddsHub</th><th>Justa</th><th>Cuota ahora</th><th>EV</th><th>Stake</th><th></th></tr>';
-  let h = '<section class="casas"><h3>Por casa' + (side.market ? ' <span class="small">· la apuesta de la alerta</span>' : '') +
-    ' <span class="small">· escribe la cuota que ves en la casa y se recalcula</span></h3>';
-  for (const k of casas) {
-    const top = k.list.slice(0, 4), more = k.list.slice(4);
-    h += '<div class="casa' + (k.best * 100 >= EVM.MIN_EV ? ' val' : '') + '"><div class="cn">' + esc(k.book.replace(/ ES$/, '')) +
-      ' <span class="' + (k.best > 0 ? 'pos' : 'neg') + '">' + pct(k.best) + '</span></div><div class="wrap"><table>' + head + top.map(one).join('') + '</table>' +
-      (more.length ? '<details><summary>' + more.length + ' líneas más</summary><table>' + more.map(one).join('') + '</table></details>' : '') +
-      otherLine(k.book, k.list[0].r, ev) + '</div></div>';
-  }
-  return h + '</section>';
+  const one = (k) => '<div class="casa" data-book="' + esc(k.book) + '">' + k.top.map((x, i) => betRow(x, i > 0, ev, side, rows)).join('') +
+    '<details class="weak" data-box="' + esc(k.book) + '"' + isOpen(k.book) + '><summary>' + (k.more.length ? 'Más líneas (' + k.more.length + ')' : 'Otra línea') + '</summary>' +
+    k.more.map((x) => betRow(x, true, ev, side, rows)).join('') + otherLine(k.book, k.base, ev) + '</details></div>';
+  const up = casas.filter((k) => k.shown), weak = casas.filter((k) => !k.shown), value = casas.some((k) => k.value);
+  return { value, html: up.map(one).join('') + (weak.length ? '<details class="weak" data-box="*"' + isOpen('*', !up.length) + '><summary>Sin valor (' + weak.length + ')</summary>' + weak.map(one).join('') + '</details>' : '') };
 }
 // ---- the line the casa has now, typed with its odds («-16,5» @ «1,85»): Pinnacle's fair for it, EV and stake
 const otherIn = {};       // casa -> { line, odds } typed
@@ -246,7 +263,7 @@ function otherLine(book, base, ev) {
   const o = otherIn[book] || {};
   const what = base.kind === 'spread' ? (base.side === 'a' ? ev.home : ev.away) : base.side === 'a' ? 'Más de' : 'Menos de';
   return '<div class="other" data-book="' + esc(book) + '">Otra línea: ' + esc(what) +
-    ' <input class="ol" data-book="' + esc(book) + '" inputmode="decimal" placeholder="' + esc(base.kind === 'spread' ? sgn(base.side === 'a' ? base.hdp : -base.hdp) : String(base.hdp)) +
+    ' <input class="ol" data-book="' + esc(book) + '" inputmode="decimal" placeholder="' + esc(nl(lineShort(base))) +
     '" value="' + esc(o.line || '') + '"> @ <input class="oo" data-book="' + esc(book) + '" inputmode="decimal" placeholder="cuota" value="' + esc(o.odds || '') + '">' +
     ' <span class="res">' + otherCalc(book, base, ev) + '</span></div>';
 }
@@ -258,10 +275,10 @@ function otherCalc(book, base, ev) {
   const r = atLine(last, base, hdp);
   if (!r) return '<span class="old">sin modelo para esa línea</span>';
   const fair = fairOf(r);
-  if (!(odds > 1)) return 'justa <b>' + fmt(fair) + '</b>';
+  if (!(odds > 1)) return 'justa <b>' + n2(fair) + '</b>';
   const e = EVM.ev(r, odds), st = EVM.stake(r, odds, ev.status === 'live', unit);
-  return 'justa <b>' + fmt(fair) + '</b> · EV <b class="' + (e > 0 ? 'pos' : 'neg') + '">' + pct(e) + '</b> · ' +
-    (st && st.eur > 0 ? 'stake <b class="st">' + st.eur + ' €' + (st.capped ? ' tope' : '') + '</b>' : unit > 0 ? 'stake 0 €' : '');
+  return 'justa <b>' + n2(fair) + '</b> · EV <b class="' + (e > 0 ? 'pos' : 'neg') + '">' + pctTxt(e) + '</b> · ' +
+    (st && st.eur > 0 ? 'stake <b class="pos">' + st.eur + ' €' + '</b>' : unit > 0 ? 'stake 0 €' : '');
 }
 document.addEventListener('input', (e) => {
   const el = e.target.closest && e.target.closest('input.ol, input.oo');
@@ -282,12 +299,13 @@ document.addEventListener('input', (e) => {
   if (v > 1) edits[el.dataset.k] = v; else delete edits[el.dataset.k];
   el.classList.toggle('mine', v > 1);
   const r = liveRows(last).find((x) => rowKey(x) === el.dataset.k);
-  const tr = el.closest('tr');
-  if (!r || !tr) return;
+  const row = el.closest('.bet');
+  if (!r || !row) return;
   const c = rowCalc(r, last.event.status === 'live');
-  tr.querySelector('.evc').textContent = pct(c.e);
-  tr.querySelector('.evc').className = 'evc ' + (c.e > 0 ? 'pos' : 'neg');
-  tr.querySelector('.stc').innerHTML = c.st && c.st.eur > 0 ? '<span class="st">' + c.st.eur + ' €' + (c.st.capped ? ' tope' : '') + '</span>' : unit > 0 ? '0 €' : '–';
+  row.querySelector('.ev').textContent = evTxt(r, c.e);
+  row.querySelector('.ev').classList.toggle('neg', !(c.e > 0));
+  row.querySelector('.st').textContent = stTxt(c.st);
+  row.classList.toggle('zero', !(c.st && c.st.eur > 0));
 });
 // «Apostar»: the casa's stake reader gets the bet (as from OddsHub)
 function onGo(e) {
@@ -300,12 +318,18 @@ function onGo(e) {
   const p = openBet(r, last, a.href, a.dataset.deep === '1', unit, { text: $('q').value.trim() });
   opened[p.ts] = { key: rowKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   lastOpen = { key: rowKey(r), ts: p.ts, sig: '', slot: betSlot(p) };
-  for (const tr of document.querySelectorAll('tr.open')) tr.classList.remove('open');
-  const tr = a.closest('tr'); if (tr) tr.classList.add('open');
+  for (const x of document.querySelectorAll('.bet.open')) x.classList.remove('open');
+  const row = a.closest('.bet'); if (row) row.classList.add('open');
 }
 document.addEventListener('click', onGo);
 document.addEventListener('auxclick', (e) => { if (e.button === 1) onGo(e); });
-document.addEventListener('toggle', (e) => { if (e.target.id === 'allm') allOpen = e.target.open; }, true);
+document.addEventListener('toggle', (e) => { 
+  if (e.target.id === 'allm') allOpen = e.target.open;
+}, true);
+document.addEventListener('click', (e) => {
+  const d = e.target.closest && e.target.closest('summary') && e.target.closest('details');
+  if (d && d.dataset.box) openBoxes.set(d.dataset.box, !d.open);
+});
 // the bet opened here, kept up to date for the casa's card as Pinnacle moves (as «📡 Alertas» does)
 function pushBet() {
   if (!lastOpen || !last || lastOpen.adopted) return;
@@ -473,7 +497,7 @@ function setAuto(on) {
 $('f').addEventListener('submit', (e) => { e.preventDefault(); search($('q').value.trim()); history.replaceState(null, '', '?q=' + encodeURIComponent($('q').value.trim())); });
 // «Hace» counts up every second (a price older than 5 min turns orange)
 setInterval(() => {
-  for (const td of document.querySelectorAll('td[data-at]')) {
+  for (const td of document.querySelectorAll('[data-at]')) {
     td.textContent = ago(td.dataset.at);
     td.classList.toggle('old', Date.now() - Date.parse(td.dataset.at) > 300000);
   }

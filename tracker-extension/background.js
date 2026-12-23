@@ -33,22 +33,29 @@ async function frameOffset(tabId, sender) {
   } catch (_) { /* below */ }
   return { dx: 0, dy: 0 };
 }
-async function outerEnd(tabId, sender) {
+async function outerEnd(tabId, sender, y) {      // y: where the list ends in the frame, which may be taller than it
   if (!sender.frameId) return false;
   const res = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
-    func: async (url) => {
+    func: async (url, y) => {
       const origin = new URL(url).origin, size = (f) => { const r = f.getBoundingClientRect(); return r.width * r.height; };
       const mine = [...document.querySelectorAll('iframe')].filter((f) => size(f) > 0)
         .map((f) => { let same = false; try { same = new URL(f.src, location.href).origin === origin; } catch (_) { /* none */ } return { f, same, s: size(f) }; })
         .sort((a, b) => b.same - a.same || b.s - a.s)[0];
       if (!mine) return false;
       mine.f.scrollIntoView({ block: 'start', behavior: 'instant' });
-      await new Promise((ok) => setTimeout(ok, 150));
+      await new Promise((ok) => setTimeout(ok, 500));   // the list has to notice that its end went out of sight
+      if (y > 0) {
+        const was = mine.f.style.scrollMarginTop;
+        mine.f.style.scrollMarginTop = Math.round(innerHeight * 0.6 - y) + 'px';
+        mine.f.scrollIntoView({ block: 'start', behavior: 'instant' });
+        mine.f.style.scrollMarginTop = was;
+        await new Promise((ok) => setTimeout(ok, 500));
+      }
       mine.f.scrollIntoView({ block: 'end', behavior: 'instant' });
       return true;
     },
-    args: [sender.url || ''],
+    args: [sender.url || '', y || 0],
   });
   return res.some((r) => r.result);
 }
@@ -88,7 +95,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return;
   }
   if (msg.outerEnd) {                              // a list in a frame: the page around it, down to where the frame ends
-    outerEnd(tabId, sender).then((ok) => reply({ ok }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
+    outerEnd(tabId, sender, +msg.outerEnd).then((ok) => reply({ ok }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
     return true;
   }
   if (!msg.trustedClick && !msg.trustedWheel) return;

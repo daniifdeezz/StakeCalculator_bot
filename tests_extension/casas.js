@@ -73,7 +73,7 @@ function pokerstars(bets) {
   const head = (b) => `<div>Apuesta total: 10,00€</div><div>${b.open ? 'Ganancias potenciales: 18,00€' : b.won === false ? 'No has ganado' : 'Ganancia: 18,00€'}</div>`;
   const body = (b) => `<div>Local${b.n} - Visitante${b.n}</div><div>Más de 2,5 @ 1.80</div>${b.open ? '' : b.won === false ? '<div>Ganancia potencial: 18,00€</div>' : '<div>Has ganado 18,00€</div>'}<div>placed ${iso(at(b.days))}</div><div>Código de la hoja de apuesta ${REF.pokerstars(b.n)}</div>${bets.nodate ? '' : `<div>Fecha de venta ${slashed(at(b.days))}</div>`}`;
   const data = (l) => l.map((b) => ({ head: head(b), body: body(b) }));
-  return shell(`<nav><button data-active-tab="true" id="t0">Abiertas</button><button data-active-tab="false" id="t1">Resueltas</button></nav><div id="l"></div><button id="nx">Siguiente</button>`, `
+  return shell(`<nav><a href="#" aria-current="page">Mis apuestas</a><button data-active-tab="true" id="t0">Abiertas</button><button data-active-tab="false" id="t1">Resueltas</button></nav><style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}</style><div id="l"></div><div aria-label="pagination" id="pg" style="display:flex"></div>`, `
     const L = { 0: ${JSON.stringify(data(by(true)))}, 1: ${JSON.stringify(data(by(false)))} };
     let tab = ${bets.tab ? 1 : 0}, page = 1, opened = -1, clicks = 0;
     const HOW = '${bets.tab || ''}', SLOW = ${bets.slow || 40};
@@ -81,11 +81,15 @@ function pokerstars(bets) {
       const all = L[HOW === 'stuck' ? 1 : tab], n = Math.max(1, Math.ceil(all.length / 10));
       l.innerHTML = all.length ? all.slice((page - 1) * 10, page * 10).map((b, i) => '<div data-qa="mybets-card">' + b.head
         + '<button class="d" data-i="' + i + '">' + (i === opened ? 'Ocultar detalle' : 'Ver detalle') + '</button>' + (i === opened ? '<section>' + b.body + '</section>' : '') + '</div>').join('') : '<p>No tienes apuestas abiertas</p>';
-      nx.hidden = n < 2; nx.disabled = page >= n;
+      // its bar: arrows that only say so to a screen reader, and «active» in the class of every number
+      const num = (k) => '<button type="button" class="tw-fr-bg-transparent disabled:!tw-fr-bg-[var(--color-page-active)] disabled:tw-fr-text-[var(--color-page-active-text)]" ' + (k === page ? 'disabled aria-current="page"' : '') + '>' + k + '</button>';
+      const arrow = (to, off) => '<button type="button" class="tw-fr-bg-transparent" ' + (off ? 'disabled' : '') + '><i style="display:block;width:24px;height:24px"></i><span class="sr-only">' + to + '</span></button>';
+      const shown = [...new Set([1, page - 1, page, page + 1, n])].filter((k) => k > 0 && k <= n);
+      pg.innerHTML = n < 2 ? '' : arrow('go previous page', page === 1) + shown.map((k, i) => (i && k > shown[i - 1] + 1 ? '<span>…</span>' : '') + num(k)).join('') + arrow('go to next page', page >= n);
+      pg.querySelectorAll('button').forEach((b) => (b.onclick = () => { const k = +b.innerText; page = k || page + (/next/.test(b.innerText) ? 1 : -1); opened = -1; setTimeout(draw, 60); }));
       t0.dataset.activeTab = tab === 0; t1.dataset.activeTab = tab === 1;
       document.querySelectorAll('.d').forEach((b) => (b.onclick = () => { const i = +b.dataset.i; opened = opened === i ? -1 : i; window.clicks = ++clicks; setTimeout(draw, SLOW); }));
     }
-    nx.onclick = () => { page++; opened = -1; setTimeout(draw, 60); };
     t0.onclick = (e) => { if (HOW === 'real' && !e.isTrusted) return; tab = 0; page = 1; opened = -1;
       if (HOW === 'late') { document.querySelector('header').textContent = 'Cargando…'; t0.dataset.activeTab = true; t1.dataset.activeTab = false; }
       setTimeout(draw, HOW === 'late' ? 2500 : 60); }; t1.onclick = () => { tab = 1; page = 1; opened = -1; setTimeout(draw, 60); };
@@ -110,20 +114,35 @@ function paf(bets) {
 
 // Paf and Speedybet as they show the history now (Kambi): each coupon with all
 // it has, nothing to open; ten at first and «Mostrar más». `text`: another bet's own lines.
+// Folded it doesn't say its sport; its first line unfolds it, under the bet or inside. `mudo`: it never says it.
+const kambiMore = (b) => {
+  const legs = b.legs || [['Total de goles: Más de 2.5', `Local${b.n} - Visitante${b.n}`]], d = at(b.days);
+  return b.mudo ? '' : legs.map(([m, p], k) => [k + 1, `${m} @ ${b.odds || '1.80'}`, p, `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}, 23:59 - Campo`, b.sport || 'Fútbol / Liga de prueba', 'Resultado: 2'])
+    .flat().concat('Mostrar historial de transacciones').map((l) => `<div>${l}</div>`).join('');
+};
 const kambiCard = (b) => {
   const d = at(b.days), legs = b.legs || [['Total de goles: Más de 2.5', `Local${b.n} - Visitante${b.n}`]];
   return [b.kind || 'Sencilla', ' @ ', b.odds || '1.80', b.open ? 'Pendiente' : b.won === false ? 'Perdida' : 'Ganadas',
     `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()} • ${iso(d).slice(11)}`, `ID del cupón: ${REF.paf(b.n)}`, ...legs.flat(),
     'Apuesta: ', '10.00€', ...(b.open ? ['Pago Pot.:', '18.00€'] : b.won === false ? [] : ['Pago: ', '18.00€'])].map((l) => `<div>${l}</div>`).join('');
 };
-function kambi(bets) {
-  const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days).map(kambiCard);
+function kambi(bets, beside) {                    // beside: its details next to it, and only one open at a time
+  const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days)
+    .map((b) => [kambiCard(b) + (b.open ? '<div>Cobrar apuesta</div><div>9.00€</div><button onclick="fetch(\'/cobrar\')">Cobrar apuesta</button>' : ''), kambiMore(b)]);
   return shell('<div id="l"></div><button id="mas">Mostrar más</button>', `
     const L = { open: ${JSON.stringify(by(true))}, settled: ${JSON.stringify(by(false))} };
     let n = 10;
     function draw() {
       const all = L[/open$/.test(location.hash) ? 'open' : 'settled'];
-      l.innerHTML = all.length ? all.slice(0, n).map((b) => '<div class="KambiBC-my-bets-summary__coupon">' + b + '</div>').join('') : '<p>No hay apuestas</p>';
+      l.innerHTML = all.length ? all.slice(0, n).map(([b]) => '<div class="KambiBC-my-bets-summary__coupon">' + b + '</div>').join('') : '<p>No hay apuestas</p>';
+      document.querySelectorAll('.KambiBC-my-bets-summary__coupon').forEach((c, i) => (c.onclick = (e) => {
+        if (e.target.closest('button, .more')) return;
+        const was = c.more && c.more.isConnected;
+        if (${beside ? 'true' : 'was'}) document.querySelectorAll('.more').forEach((m) => { if (${beside ? 'true' : 'm === c.more'}) m.remove(); });
+        if (was || !all[i][1]) return;
+        c.more = document.createElement('section'); c.more.className = 'more';
+        setTimeout(() => { c.more.innerHTML = all[i][1]; c.${beside ? 'after' : 'append'}(c.more); }, 120);
+      }));
       mas.hidden = all.length <= n;
     }
     mas.onclick = () => setTimeout(() => { n += 10; draw(); }, 700);
@@ -158,6 +177,7 @@ const PAGES = {
   pafhoy: { host: 'apuestas.paf.es', url: 'https://apuestas.paf.es/apuestas#/bethistory/2026-01-01/settled', mode: 'run', html: kambi, book: 'Paf' },
   speedybet: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/betting', mode: 'run', html: framed, book: 'Speedybet' },
   speedyfin: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/fin', mode: 'run', html: () => around('fin'), book: 'Speedybet' },
+  speedyalto: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/alto', mode: 'run', html: () => around('fin/alto', 2300), book: 'Speedybet' },
   speedyrueda: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/rueda', mode: 'run', html: () => around('rueda'), book: 'Speedybet' },
   retabet: { host: 'madrid.retabet.es', url: 'https://madrid.retabet.es/mis-apuestas', mode: 'run', html: retabet, book: 'Retabet' },
 };
@@ -172,8 +192,9 @@ const endless = (bets, wheel) => shell('<div id="l"></div><div id="fin" style="h
     const next = () => { if (n < L.length) setTimeout(draw, 400); };
     ${wheel ? "let at = 0; addEventListener('wheel', (e) => { if (e.isTrusted && Date.now() - at > 600) { at = Date.now(); next(); } });"
     : "new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) next(); }).observe(fin);"}`);
-const around = (path) => shell('<p>Speedybet</p><iframe src="https://sb.paf.es/' + path + '" width="900" height="600"></iframe><div style="height:1500px">Pie</div>',
-  "addEventListener('message', (e) => { if (e.data.tall) document.querySelector('iframe').style.height = e.data.tall + 40 + 'px'; });");
+const around = (path, spare = 40) =>                     // spare: how much taller than the list its frame is
+  shell('<p>Speedybet</p><iframe src="https://sb.paf.es/' + path + '" width="900" height="600"></iframe><div style="height:1500px">Pie</div>',
+  `addEventListener('message', (e) => { if (e.data.tall) document.querySelector('iframe').style.height = e.data.tall + ${spare} + 'px'; });`);
 
-const FRAMES = { 'sb.paf.es': (bets, url) => (/^\/(fin|rueda)/.test(url) ? endless(bets.speedybet || [], /rueda/.test(url)) : kambi(bets.speedybet || [])) };
+const FRAMES = { 'sb.paf.es': (bets, url) => (/^\/(fin|rueda)/.test(url) ? endless(bets.speedybet || [], /rueda/.test(url)) : kambi(bets.speedybet || [], true)) };
 module.exports = { PAGES, REF, FRAMES };

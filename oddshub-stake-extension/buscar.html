@@ -4,90 +4,85 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Buscar en OddsHub</title>
+<link rel="stylesheet" href="feed.css">
 <style>
-  :root {
-    --bg: #0f1114; --card: #161a1f; --card2: #1b2026; --line: rgba(255,255,255,.06); --line2: rgba(255,255,255,.1);
-    --muted: #8b949e; --text: #e6e6e6; --accent: #3ec5e0; --good: #3ecf8e; --bad: #ff6b6b; --warn: #f5a623;
-    --field: #0c0e11; --radius: 12px;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
-  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
-  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
-  .sub { color: var(--muted); margin: 0 0 16px; font-size: 13px; }
-  form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
-  select { background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 9px 10px; font: inherit; }
-  textarea { resize: vertical; flex: 1; min-width: 200px; background: var(--field); color: var(--text); border: 1px solid var(--line2);
-    border-radius: 8px; padding: 9px 12px; font: inherit; font-size: 15px; }
-  textarea:focus, select:focus, input:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.2); }
-  button { background: var(--card2); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; }
-  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-  label.chk { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
-  #status { font-size: 13px; color: var(--muted); min-height: 20px; margin-bottom: 12px; }
   #status.err { color: var(--bad); }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 14px; }
-  .ev h2 { font-size: 17px; margin: 0; }
-  .ev .meta { color: var(--muted); font-size: 13px; }
-  .live { color: var(--good); font-weight: 600; }
-  .others { margin-top: 8px; font-size: 12px; color: var(--muted); }
-  .others button { padding: 2px 8px; font-size: 12px; margin: 2px 4px 0 0; }
-  h3 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
-  h3 .small { font-weight: 400; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 700; padding: 0 18px; }
+  button.primary:hover { background: #1d4ed8; }
+  #f { display: flex; gap: 8px; margin-bottom: 14px; }
+  #f textarea, #f select { background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; font: inherit; }
+  #f textarea { flex: 1; min-width: 0; resize: vertical; }
+  textarea:focus-visible, select:focus-visible, input:focus-visible { outline: none; border-color: var(--blue) !important; }
+  .others { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .others button { margin: 2px 4px 0 0; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .bet .ln .muted { white-space: nowrap; }
+  @media (min-width: 601px) { .bet { grid-template-columns: minmax(96px, 1fr) minmax(230px, 1.8fr) 84px 72px auto; } }
+  .bet .ev, .bet .st { white-space: nowrap; }
+  .bet input.od { margin-left: 4px; }
+  .bet .ev.neg { color: var(--muted); }
+  .bet.zero .st { color: var(--muted); }
+  .bet.open { border-color: var(--blue); }
+  .bet input, .other input { width: 66px; padding: 3px 6px; background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 7px; font: inherit; font-weight: 700; text-align: right; }
+  .bet input.mine { border-color: var(--warn); }
+  .bet.sm { padding: 6px 8px 6px 14px; margin-top: 6px; grid-template-columns: minmax(120px, 2.2fr) 84px 72px auto; grid-template-areas: "ln ev st go"; }
+  .bet.sm .bk { display: none; }
+  .bet.sm .ln, .bet.sm .ln input { font-size: 15px; }
+  .bet.sm .ev, .bet.sm .st { font-size: 15px; }
+  .bet.sm a.go { padding: 6px 14px; font-size: 13px; }
+  .slip { margin: 4px 0 0 14px; font-size: 13px; color: var(--good); }
+  .weak .casa { padding: 0; margin-top: 10px; }
+  .weak .casa .weak, .weak .casa .weak div { padding-left: 0; }
+  .casa > .weak { margin: 4px 0 0 14px; }
+  .weak .casa .bet, .weak .casa .bet.sm { padding: 6px 8px 6px 14px; }
+  .weak .casa .bet .bk { font-size: 16px; }
+  .weak .casa .bet .ln, .weak .casa .bet .ln input, .weak .casa .bet .ev, .weak .casa .bet .st { font-size: 15px; }
+  .weak .casa a.go { padding: 6px 14px; font-size: 13px; background: var(--card2); border: 1px solid var(--line2); }
+  .weak .casa b { color: inherit; }
+  .other { padding-top: 8px !important; }
+  .other input { font-weight: 400; }
+  .pos { color: var(--good) !important; }
+  .old { color: var(--warn) !important; }
+  #allm { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; }
+  #allm > summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; user-select: none; margin-bottom: 12px; }
+  #allm h3 { font-size: 15px; margin: 0 0 8px; }
+  #allm h3 .muted { font-weight: 400; }
   .wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th, td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
   th { font-size: 12px; color: var(--muted); font-weight: 500; }
   th:first-child, td:first-child { text-align: left; }
   tr:last-child td { border-bottom: 0; }
-  tr.pin td { background: rgba(62,197,224,.06); }
-  .bk { font-weight: 600; }
-  .small { font-size: 12px; color: var(--muted); }
-  .o { font-weight: 600; }
-  .pos { color: var(--good); }
-  .neg { color: var(--muted); }
+  tr.pin td { background: rgba(255,255,255,.03); }
+  td.bk, td .o { font-weight: 600; }
+  td .neg { color: var(--muted); }
   td.hit { background: rgba(62,207,142,.12); }
-  .st { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--good); color: #062; font-weight: 700; font-size: 12px; }
-  .old { color: var(--warn); }
-  details { margin-top: 6px; }
-  summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-  .casas table { table-layout: fixed; }
-  .casas th:nth-child(1) { width: 30%; } .casas th:nth-child(2), .casas th:nth-child(3) { width: 10%; }
-  .casas th:nth-child(4) { width: 13%; } .casas th:nth-child(5) { width: 10%; } .casas th:nth-child(6) { width: 12%; }
-  .casas td.ln { white-space: normal; }
-  .casas .casa { border-top: 1px solid var(--line); padding: 10px 0 4px; }
-  .casas .casa:first-of-type { border-top: 0; }
-  .casas .cn { font-weight: 650; font-size: 15px; margin-bottom: 4px; }
-  .casas .casa:not(.val) { opacity: .6; }
-  .casas td.ln { text-align: left; font-weight: 600; }
-  .casas td.fair { color: var(--accent); }
-  .casas input.od { width: 66px; background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 6px;
-    padding: 4px 6px; font: inherit; text-align: right; }
-  .casas input.od.mine { border-color: var(--warn); }
-  .casas a.go { display: inline-block; padding: 3px 10px; border-radius: 6px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; }
-  .casas tr.open td { background: rgba(37,99,235,.12); }
-  .casas .other { font-size: 13px; padding: 4px 0 2px; color: var(--text); }
-  .casas .other input { width: 62px; background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 6px; padding: 2px 6px; }
-  .casas tr.slip td { text-align: left; font-size: 13px; color: var(--text); background: rgba(62,207,142,.08); }
-  #allm > summary { margin: 4px 0 12px; }
-  @media (max-width: 560px) { th, td { padding: 6px 5px; } .hide-sm { display: none; } }
+  td .st { margin-left: 6px; color: var(--good); font-weight: 700; }
+  @media (max-width: 600px) {
+    #f { flex-wrap: wrap; } #f textarea { flex-basis: 100%; } #f button { padding: 8px 18px; }
+    th, td { padding: 6px 5px; } .hide-sm { display: none; }
+    .bet.sm { grid-template-columns: 1fr auto auto; grid-template-areas: "ln ev st" "ln go go"; }
+    .bet .go { text-align: right; } .bet a.go { text-align: center; }
+  }
 </style>
 </head>
 <body>
-<main>
+<header>
   <h1>🔎 Buscar en OddsHub</h1>
-  <p class="sub">Con una pestaña de OddsHub abierta.</p>
+  <div id="status" role="status"></div>
+  <label><input type="checkbox" id="auto"> Actualizar cada 20 s</label>
+  <button type="button" id="follow" title="Manda la alerta al bot con dónde meterla y la va actualizando (necesita el código de /extension en Configuración → Bot)">📨 Mandar al bot y seguir</button>
+  <button type="button" id="copy" title="Copia el resultado en texto (para pegárselo a Claude si algo sale raro)">Copiar</button>
+</header>
+<main>
   <form id="f">
     <textarea id="q" rows="2" placeholder="Equipo o partido (debreceni kormend), o pega la alerta entera" autocomplete="off"></textarea>
     <select id="sport" title="Deporte (si pegas la alerta, sale de su emoji)">
       <option value="">Cualquier deporte</option><option value="basketball">🏀 Baloncesto</option><option value="football">⚽ Fútbol</option>
     </select>
     <button class="primary" type="submit">Buscar</button>
-    <label class="chk"><input type="checkbox" id="auto"> Actualizar cada 20 s</label>
-    <button type="button" id="follow" title="Manda la alerta al bot con dónde meterla y la va actualizando (necesita el código de /extension en Configuración → Bot)">📨 Mandar al bot y seguir</button>
-    <button type="button" id="copy" title="Copia el resultado en texto (para pegárselo a Claude si algo sale raro)">Copiar</button>
   </form>
-  <div id="status"></div>
-  <div id="out"></div>
+  <div id="out"><p class="empty">Deja abierto OddsHub en otra pestaña.</p></div>
 </main>
 <script src="evmath.js"></script>
 <script src="alertcore.js"></script>

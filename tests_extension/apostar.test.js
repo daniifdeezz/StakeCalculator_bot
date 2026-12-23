@@ -204,3 +204,89 @@ test('Alertas: OddsHub pide esperar, o es nuestra cola: qué se para y qué dice
   assert.ok(r.placed > 50e3, 'ya apostada: ' + r.placed);
   await page.close();
 });
+
+// «Buscar en OddsHub» with a match read: the same cards as «📡 Alertas»
+async function buscar(q, odds = {}) {
+  const page = await ctx.newPage(), errs = [];
+  page.on('pageerror', (e) => errs.push(e.message));
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.goto(`chrome-extension://${id}/buscar.html`);
+  await page.waitForTimeout(300);
+  await page.evaluate((o) => {
+    const at = new Date().toISOString(), tot = (...l) => [{ name: 'Totals', at, lines: l.map(([hdp, a, b]) => ({ hdp, a, b })) }];
+    unit = 10;
+    window.ODDS = { win: 2.3, ...o };
+    lookup = async () => ({ event: { id: 77, home: 'Lakers', away: 'Celtics', league: 'NBA', sport: 'basketball', status: 'live', date: at, scores: { home: 51, away: 48 }, clock: { statusDetail: '3rd Quarter' } },
+      at: Date.now(), bookCount: 40, searched: [], fit: 100, others: [{ id: 78, home: 'Lakers B', away: 'Celtics B', status: 'pending', date: at }],
+      books: { Pinnacle: tot([180.5, 1.85, 1.97], [181.5, 1.91, 1.91]), 'Winamax ES': tot([181.5, window.ODDS.win, 1.7], [180.5, 2.12, 1.75], [182.5, 2.32, 1.7]), 'Retabet ES': tot([181.5, 1.8, 1.9]), 'Paf ES': tot([181.5, window.ODDS.paf || 2.2, 1.7]) } });
+  }, odds);
+  await page.fill('#q', q);
+  await page.press('#q', 'Enter');
+  await page.waitForSelector('.card .match');
+  return { page, errs };
+}
+const ALERT = '🏀 NBA\nLakers vs Celtics\nTotal Over 181.5';
+
+test('Buscar en OddsHub: como «📡 Alertas»: una fila por casa con valor, y lo demás plegado', async () => {
+  const { page, errs } = await buscar(ALERT);
+  const see = () => page.evaluate(() => [...document.querySelectorAll('#out .bet')].filter((x) => x.checkVisibility()).map((x) => x.querySelector('.bk').textContent + ' ' + x.dataset.k.split('|')[2]));
+  assert.deepEqual((await see()).map((x) => x.split(' ')[0]), ['Winamax', 'Paf']);
+  assert.match(await page.textContent('.match'), /Lakers 51:48 Celtics/);
+  assert.match(await page.textContent('.target'), /Más/);
+  assert.match(await page.textContent('details[data-box="*"] > summary'), /Sin valor \(1\)/);
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/buscar.png', fullPage: true });
+
+  // the odds you see at the casa, typed: EV and stake at once, and it stays in sight as OddsHub is read again
+  const box = page.locator('.casa[data-book="Winamax ES"] input.od').first();
+  const ev = () => page.textContent('.casa[data-book="Winamax ES"] .ev');
+  const was = await ev();
+  await box.fill('1,5');
+  assert.notEqual(await ev(), was);
+  assert.equal(await page.textContent('.casa[data-book="Winamax ES"] .st'), '0 €');
+  await page.evaluate(() => search('', 77));
+  assert.equal(await page.evaluate(() => document.activeElement.value), '1,50', 'sigues escribiendo ahí');
+  assert.ok(await box.isVisible());
+
+  // unfolded stays unfolded
+  await page.click('details[data-box="*"] > summary');
+  await page.click('.casa[data-book="Retabet ES"] details > summary');
+  await page.evaluate(() => search('', 77));
+  assert.ok((await see()).some((x) => /^Retabet/.test(x)));
+  await page.fill('.other[data-book="Retabet ES"] .ol', '180,5');
+  await page.fill('.other[data-book="Retabet ES"] .oo', '2,2');
+  assert.match(await page.textContent('.other[data-book="Retabet ES"] .res'), /justa .*EV \+.*stake \d+ €/);
+  await page.click('#allm > summary');
+  assert.equal(await page.locator('#allm tr.pin').count(), 2);
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/buscar-abierto.png', fullPage: true });
+  assert.deepEqual(errs, []);
+  await page.close();
+});
+
+test('Buscar en OddsHub: sin valor en ninguna, se ven igual; y si lo pliegas, plegado se queda', async () => {
+  const { page, errs } = await buscar(ALERT, { win: 1.9, paf: 1.95 });
+  await page.evaluate(() => { window.L = lookup; lookup = async () => { const r = await window.L(); r.books['Winamax ES'][0].lines = [{ hdp: 181.5, a: 1.9, b: 1.7 }]; return r; }; return search('', 77); });
+  assert.equal(await page.locator('.card.valor').count(), 0);
+  assert.ok(await page.locator('.casa[data-book="Paf ES"] .bet').isVisible());
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/buscar-nada.png', fullPage: true });
+  await page.click('details[data-box="*"] > summary');
+  await page.evaluate(() => search('', 77));
+  assert.equal(await page.locator('.casa[data-book="Paf ES"] .bet').isVisible(), false);
+  assert.deepEqual(errs, []);
+  await page.close();
+});
+
+test('Buscar en OddsHub: la que abres queda señalada, con lo que dice su boleto', async () => {
+  const { page, errs } = await buscar('Lakers');
+  await page.evaluate(() => document.addEventListener('click', (e) => { if (e.target.closest('a.go')) e.preventDefault(); }));
+  assert.match(await page.textContent('.casa[data-book="Winamax ES"] .ln'), /Más de 18\d,5/, 'sin alerta, el nombre entero');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/buscar-mano.png', fullPage: true });
+  await page.click('.casa[data-book="Winamax ES"] a.go');
+  assert.equal(await page.locator('.bet.open').count(), 1);
+  await page.evaluate(() => chrome.storage.local.set({ bookieReading: { pendingTs: lastOpen.ts, odds: 1.6, ev: -0.2, euros: 0 } }));
+  await page.waitForSelector('.casa[data-book="Winamax ES"] .slip');
+  assert.match(await page.textContent('.slip'), /En el boleto: @1,60 · sin valor/);
+  assert.ok(await page.locator('.bet.open').isVisible(), 'aunque ya no tenga valor, no se esconde');
+  if (process.env.SHOTS) { await page.setViewportSize({ width: 480, height: 900 }); await page.screenshot({ path: process.env.SHOTS + '/buscar-movil.png', fullPage: true }); }
+  assert.deepEqual(errs, []);
+  await page.close();
+});

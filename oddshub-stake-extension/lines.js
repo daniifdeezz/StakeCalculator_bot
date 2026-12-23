@@ -35,7 +35,7 @@ globalThis.OHLines = (() => {
   const RE_HCP = new RegExp('(?<![\\d.,])([+−–-]\\s?' + N + ')' + S + O, 'g');
   const HALF1 = /(?:1\s?(?:a|o|er|ª|º|st)?|primer[ao]?)\s*(?:mitad|parte|tiempo|half)|\bht\b|al descanso/;
   const OTHER = /mitad|parte\b|\btiempo\b|cuarto|periodo|period|quarter|\bhalf\b|\bset\b|\bht\b|descanso|jugador|player|equipo|local|visitante|corner|saque|tarjeta|card|remate|tiros?|faltas?|rebote|asistencia|triple|robos|impar|ambos|marcador|intervalo|minuto|ventaja exacta|europeo|3 opciones|empate/;
-  const NOT = { total: /handicap|spread/, spread: /total|mas\s*\/\s*menos/ };
+  const NOT = { total: /handicap|spread|ganador/, spread: /total|mas\s*\/\s*menos/ };
   const KIND = { total: /total|puntos|goles|mas\s*\/\s*menos|mas de\s*\/|over|linea|\bjuegos\b/, spread: /handicap|spread|linea/ };
   const FILL = /ver (?:mas|menos|todos?)|mostrar (?:mas|menos)|cash\s?out|cerrar|principal(?:es)?|en (?:directo|vivo)|suspendid[oa]s?|\bmas\b|\bmenos\b|\bde\b|over|under|puntos|goles/g;
 
@@ -50,7 +50,10 @@ globalThis.OHLines = (() => {
   }
   // Kambi (Paf, Speedybet): «Cuenta de puntos actual: 28» under each title isn't a title, and
   // the slider's own numbers («-7.5» «2.5» «4.5») aren't a line and its odds
-  const NOTE = '.KambiBC-bet-offer-info-wrapper, [class*="KambiBC-betoffer-line-slider"], [class*="KambiBC-slider-"], [data-testid="ta-RangeInput"] ~ *';
+  const NOTE = '.KambiBC-bet-offer-info-wrapper, [class*="KambiBC-betoffer-line-slider"], [class*="KambiBC-slider-"], [data-testid="ta-RangeInput"] ~ *, '
+    // Winamax: its slider's number, how many people bet it, and the odds just before (while they
+    // change it writes both, the old ones first)
+    + '.bet-group-template .slider-wrapper, [data-testid^="hot-outcome-"], .odd-button-value > span:not(:last-child)';
   // the page's text and where each piece is
   function read(root) {
     const parts = [], at = [];
@@ -167,7 +170,7 @@ globalThis.OHLines = (() => {
       if (book < 0.995 || book > 1.25) { no('las dos cuotas no cuadran'); continue; }
       const p = 1 / o.odds / book, q = pr[0] / (1 - pr[1] || 1);
       if (Math.abs(p - q) > 0.22) { no('demasiado lejos de Pinnacle'); continue; }
-      const btn = el.closest('button, a, [role="button"], li, label');
+      const btn = el.closest('button, a, [role="button"], li, label, .odd-button-wrapper');
       const row = { hdp: o.hdp, odds: o.odds, other: pair.odds, el: btn && btn.textContent.length < 120 ? btn : el };
       // the same line twice on the page: the lower odds
       const was = out.rows.findIndex((x) => Math.abs(x.hdp - o.hdp) < 1e-9);
@@ -198,6 +201,28 @@ globalThis.OHLines = (() => {
       if (!h || !(isHalf(want) ? /^primer(?:a (?:parte|mitad)| tiempo)$|^1\.? ?a? (?:parte|mitad)$/ : /^partido$/).test(flat(h.textContent))) continue;
       const box = button.closest('[aria-expanded]');
       return { button, open: !box || box.getAttribute('aria-expanded') !== 'false' };
+    }
+    return null;
+  }
+  // Winamax shows one line with a slider; its other button lists some, and «Más selecciones» all of
+  // them. The market's next one to press -> { step: 'lista' | 'más', el }, { step: '' } when they
+  // are all in view, or null (it isn't on the page). Never one with odds.
+  function winamax(want, root = document) {
+    for (const g of root.querySelectorAll('.bet-group-template')) {
+      let head = null;                                  // its title: what is written just before
+      for (let x = g; x && !head && x !== root && x.querySelectorAll('.bet-group-template').length < 2; x = x.parentElement) {
+        for (let p = x.previousElementSibling; p && !head; p = p.previousElementSibling) if (/[a-z]{4}/i.test(p.textContent)) head = p;
+        if (head) head = { box: x.parentElement, el: head };
+      }
+      if (!head || !seen(g)) continue;
+      const w = document.createTreeWalker(head.el, NodeFilter.SHOW_TEXT), t = w.nextNode();
+      const parts = flat(t && t.nodeValue).replace(/ \(handicap\)$/, '').split(' - '), name = parts.pop(), part = parts.join(' - ');
+      if (!(want.kind === 'total' ? /^numero total de (?:puntos|goles|juegos)$/ : /^handicap(?: asiatico)?(?: de (?:puntos|goles|juegos))?$/).test(name)) continue;
+      if (!(isHalf(want) ? /^1\.? ?a? (?:parte|mitad)$|^primera (?:parte|mitad)$/ : /^$/).test(part)) continue;
+      const list = [...head.box.querySelectorAll('.tabs-wrapper svg')].find((s) => !s.querySelector('ellipse, circle')), more = head.box.querySelector('.expand-button');
+      if (g.querySelector('.slider-wrapper') && list) return { step: 'lista', el: list };
+      if (more && /^mas /.test(flat(more.textContent))) return { step: 'más', el: more.querySelector('div') || more };
+      return { step: '' };
     }
     return null;
   }
@@ -246,5 +271,5 @@ globalThis.OHLines = (() => {
     const m = text.match(new RegExp('(?<![\\d.,])' + h + '(?!\\d)')) || text.match(want.kind === 'total' ? /mas de|over/ : /handicap/);
     return m ? text.slice(Math.max(0, m.index - 400), m.index + 900) : '';
   }
-  return { scan, sample, kambi, section, slider, slide };
+  return { scan, sample, kambi, section, slider, slide, winamax };
 })();

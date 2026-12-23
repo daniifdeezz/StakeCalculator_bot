@@ -485,7 +485,21 @@ for (const [casa, ref] of [['pafhoy', 'paf'], ['speedybet', 'paf'], ['retabet', 
     assert.match((await rig.read(casa))[book].text, /Nada nuevo/);
   });
 }
-for (const [casa, how] of [['speedyfin', 'la página de fuera'], ['speedyrueda', 'la rueda del ratón']]) {
+for (const casa of ['pafhoy', 'speedybet']) {
+  test(`Desplegando, ${casa}: el deporte de cada una, sin IA y sin tocar «Cobrar apuesta»`, async () => {
+    await rig.reset({ rules: 1 });
+    const own = { 1: 'Balonmano / Alemania / Bundesliga', 3: 'Fútbol / Inglaterra / National League', 4: 'Bandy / Suecia / Elitserien' };
+    rig.bets[casa] = settled(14).map((b) => ({ ...b, open: b.n > 12 && casa === 'pafhoy', ...(own[b.n] ? { sport: own[b.n], legs: [['Resultado Final: Empate', `Local${b.n} - Visitante${b.n}`]] } : {}) }));
+    const a = (await rig.read(casa))[PAGES[casa].book];
+    assert.equal(a.state, 'ok', a.text);
+    const bets = await rig.tracker.bets(), of = Object.fromEntries(bets.map((b) => [+/Local(\d+)/.exec(b.event)[1], b]));
+    assert.deepEqual(nums(bets), range(1, 14));
+    assert.deepEqual([1, 2, 3, 4].map((n) => of[n].sport), ['Handball', 'Football', 'Football', 'Other']);
+    assert.equal(of[1].competition, 'Alemania / Bundesliga');
+    assert.deepEqual(rig.pressed, []);
+  });
+}
+for (const [casa, how] of [['speedyfin', 'la página de fuera'], ['speedyalto', 'la página de fuera, con un marco más alto que la lista'], ['speedyrueda', 'la rueda del ratón']]) {
   test('Speedybet carga más al bajar: ' + how, async () => {
     await rig.reset();
     rig.bets.speedybet = settled(34);
@@ -497,9 +511,9 @@ for (const [casa, how] of [['speedyfin', 'la página de fuera'], ['speedyrueda',
 test('No sé leer: dice cuáles y por qué, hasta la fecha, sin guardar nada', async () => {
   await rig.reset();
   rig.bets.speedybet = settled(24).map((b) => ({ ...b,                       // the 24 is the newest; from the 9 down, older than a week
-    ...(b.n === 22 ? { kind: 'Doble', legs: [['Total de goles: Más de 2.5', 'Local22 - Visitante22'], ['Total de puntos - Prórroga incluida: Más de 151.5', 'Otro - Partido']] } : {}),
+    ...(b.n === 22 ? { kind: 'Doble', legs: [['Total de goles: Más de 2.5', 'Local22 - Visitante22'], ['Total de puntos - Prórroga incluida: Más de 151.5', 'Otro - Partido']], mudo: true } : {}),
     ...(b.n === 20 ? { legs: [['Número de break points: Más de 6.5', 'Local20 - Visitante20']] } : {}),
-    ...(b.n === 18 ? { legs: [['Total de goles: Más de 55.5', 'Local18 - Visitante18']] } : {}),
+    ...(b.n === 18 ? { legs: [['Total de goles: Más de 8.5', 'Local18 - Visitante18']], mudo: true } : {}),
     ...(b.n === 2 ? { legs: [['Mercado viejo: Sí', 'Local2 - Visitante2']] } : {}) }));
   rig.bets.retabet = settled(6).map((b) => ({ ...b, ...(b.n === 5 ? { sport: 'Hockey' } : {}) }));
   rig.bets.winamax = settled(5);

@@ -40,6 +40,8 @@ def read(card):
 
 
 async def fake_ai(images=(), text="", note="", typed=False):
+    if AI.get("rules"):                        # the real reader: its rules, and no AI behind them
+        return await REAL(images=images, text=text, note=note, typed=typed)
     if AI["down"]:
         AI["down"] -= 1
         raise extract.ExtractError("caído")
@@ -49,6 +51,7 @@ async def fake_ai(images=(), text="", note="", typed=False):
     return [{k: v for k, v in b.items() if k != "n"} for b in out], 0
 
 
+REAL = extract.extract
 service.extract = fake_ai
 db.init()
 app = FastAPI()
@@ -60,13 +63,13 @@ async def reset(request: Request):
     db.wipe_all(UID)
     db.set_setting(UID, "read_state", "{}")
     db.set_setting(UID, "read_runs", "{}")
-    AI.update({"skip": [], "never": [], "down": 0}, **(await request.json()))
+    AI.update({"skip": [], "never": [], "down": 0, "rules": 0}, **(await request.json()))
     return {}
 
 
 @app.get("/_test/bets")
 async def bets():
-    keys = ("ticket_id", "event", "status", "state", "bookmaker", "placed_at")
+    keys = ("ticket_id", "event", "status", "state", "bookmaker", "placed_at", "sport", "competition")
     return [{k: b.get(k) for k in keys} for b in db.bets_where(UID, order="id")]
 
 
