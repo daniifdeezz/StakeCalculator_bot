@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Apostar",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "OddsHub, el cuadro del stake en las casas, alertas de Telegram y casas y saldos.",
   "permissions": [
     "storage",

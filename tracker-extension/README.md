@@ -37,6 +37,14 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.3.1
+
+- «Buscar las que no sé leer» sale siempre en el menú; sin el código del bot, lleva a Configuración.
+- **Speedybet:** su lista va en un marco y puede cargar más al bajar la página de fuera: ahora baja la lista, luego esa página y, si no,
+  gira la rueda del ratón de verdad (Brave avisa de la depuración un momento).
+- **Reglas de Paf y Speedybet** (servidor): pendientes con «Cobrar apuesta», combinadas de varios partidos (de doble a óctuple, con «Cuotas:»),
+  «Resultado Final» y «Apuesta sin empate» dentro de ellas. Sueltas, estas dos no dicen si es fútbol o balonmano: siguen yendo a la IA.
+
 ### 1.3.0
 
 - «Buscar las que no sé leer» (hace falta el tracker actualizado en Railway).

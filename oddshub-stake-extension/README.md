@@ -1032,6 +1032,15 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.3.1 — Menos esperas de OddsHub
+
+- El historial de Pinnacle del terminal vuelve a contar en el tope de peticiones que comparte con las alertas (desde la 2.1.0 iba aparte
+  y entre los dos se pasaban), y se calla cuando OddsHub pide esperar.
+- «OddsHub nos frena» salía también cuando solo estaba llena la cola de la extensión, y lo paraba todo. Ahora esa tarjeta espera su turno y
+  las demás siguen. Las peticiones van repartidas en el minuto.
+- Las ya apostadas se leen una vez por minuto.
+- En una alerta en directo con cuotas de hace más de 30 s, lo dice encima de ellas.
+
 ### 2.3.0 — Las apuestas de alertas, solas al tracker
 
 Necesita el tracker de Railway actualizado (`/api/ext/bet`); mientras no lo esté, se guardan aquí y se mandan después.

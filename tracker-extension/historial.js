@@ -91,7 +91,8 @@
   function flatText(card) {
     if (card.matches(WHOLE_SEL)) {                     // (side by side in the page: "Activo23/12/2026 - 16:31Nº de boleto: …")
       return withNumber((card.innerText || "").split("\n").map((l) => l.trim()).filter(Boolean).join("\n")
-        .replace(/([a-záéíóú])(\d{2}\/\d{2}\/20\d{2})/gi, "$1\n$2").replace(/(\d{2}:\d{2})(N[º°o]\.? de boleto)/gi, "$1\n$2"), card);
+        .replace(/([a-záéíóú])(\d{2}\/\d{2}\/20\d{2})/gi, "$1\n$2").replace(/(\d{2}:\d{2})(N[º°o]\.? de boleto)/gi, "$1\n$2")
+        .replace(/^([a-záéíóú]{5,11}(?:a|e))(Ganadas?|Perdidas?|Pendientes?|Nulas?)$/gm, "$1\n$2"), card);     // («SéptuplePerdida»)
     }
     const id = (card.getAttribute("data-testid") || "").replace(/^ta-BetView-/, "");
     const lines = (card.innerText || "").split("\n").map((l) => l.trim())
@@ -669,6 +670,15 @@
   let scrollBoxes = null;
   const boxes = () => scrollBoxes || (scrollBoxes = scrollables());
 
+  // The end of the list into view: lists that load on reaching it only notice
+  // when it comes in again, so up a little and back to the bottom.
+  async function toEnd() {
+    const all = scrollables();
+    for (const sc of all) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight - 400);
+    await sleep(120);
+    for (const sc of all) sc.scrollTop = sc.scrollHeight;
+  }
+
   // ── the run: bets start..start+count-1, one at a time ───────────────────
   // Several bets are clicked in a row and then awaited together (the site
   // loads each one's details over the network: waiting one by one was the
@@ -906,11 +916,7 @@
         // not enough bets on the page yet: load more
         const more = byText(LOAD_MORE);
         for (const b of more) b.click();
-        // up a little and back to the bottom: lists that load on reaching the
-        // end only notice when the end comes into view again
-        for (const sc of scrollables()) { sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight - 400); }
-        await sleep(120);
-        for (const sc of scrollables()) sc.scrollTop = sc.scrollHeight;
+        await toEnd();
         await sleep(more.length ? 1200 : 800);
         const len = document.body.innerText.length;
         idle = len === lastLen && !more.length ? idle + 1 : 0;
@@ -1572,7 +1578,7 @@
       const walk = known ? walker(known) : null;
       const inOpen = !!(known && known.server && known.server.all);
       const texts = [], entries = [], seen = new Set(), half = new Map();
-      let reached = false, skipped = 0, waits = 0;
+      let reached = false, skipped = 0, waits = 0, wheel = false;
       for (let round = 0; round < (checking() ? 400 : 40) && !state.stop; round++) {
         const cards = flatCards();
         for (const card of cards) {
@@ -1598,10 +1604,16 @@
         const n = cards.length;
         cards[n - 1].scrollIntoView({ block: "end" });
         let more = false;
-        for (let w = 0; w < 10 && !state.stop; w++) {
-          await sleep(200);
-          if (flatCards().length > n) { more = true; break; }
-        }
+        // more cards, or others in their place (lists that take away the ones above)
+        const come = async (ms) => {
+          for (let w = 0; w < ms && !more && !state.stop; w += 200) {
+            await sleep(200);
+            const now = flatCards();
+            more = now.length > n || now.some((c) => { const t = flatText(c); return !seen.has(cardKey(t)) && (!whole || isWhole(t)); });
+          }
+          return more;
+        };
+        if (!(await come(600))) { await toEnd(); await come(1600); }
         if (!more && [...half.keys()].some((c) => c.isConnected) && waits++ < 3) continue;
         if (!more && whole) {                          // «Mostrar más», or the next page
           const next = await findNext();
@@ -1609,14 +1621,25 @@
             if (next.__btPage) pageHint = next.__btPage;
             msg("Voy por " + (texts.length + skipped) + " apuestas…");
             next.click();
-            for (let w = 0; w < 30 && !more && !state.stop; w++) {
-              await sleep(200);
-              more = flatCards().some((c) => { const t = flatText(c); return isWhole(t) && !seen.has(cardKey(t)); });
-            }
+            await come(6000);
+          }
+        }
+        // in a frame (Speedybet) what scrolls may be the page around it; at last, a real turn of the wheel
+        if (!more && window !== window.top) {
+          for (const how of ["la página de fuera", "la rueda del ratón"]) {
+            const last = flatCards().pop();
+            if (more || !last || state.stop) break;
+            const r = last.getBoundingClientRect();
+            const res = await chrome.runtime.sendMessage(/rueda/.test(how) ? { trustedWheel: { x: r.left + r.width / 2, y: r.top + r.height / 2, dy: 3000 } } : { outerEnd: true })
+              .catch((e) => ({ ok: false, error: String(e) }));
+            wheel = wheel || /rueda/.test(how);
+            await come(res && res.ok ? 2500 : 0);
+            logLine("bajo con " + how + ": " + (more ? "cargan más" : res && res.ok ? "nada nuevo" : (res && res.error) || "no puedo"));
           }
         }
         if (!more) { flags.ended = true; break; }
       }
+      if (wheel) chrome.runtime.sendMessage({ trustedDone: true }).catch(() => {});
       flags.shut = [...half].filter(([c]) => c.isConnected).map(([, t]) => t);
       window.scrollTo(0, 0);
       let reason = known === null ? "primera copia en esta web: desde ahora me acuerdo de dónde llegué"

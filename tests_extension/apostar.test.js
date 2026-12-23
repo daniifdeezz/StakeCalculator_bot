@@ -164,3 +164,43 @@ test('Alertas: la misma apuesta de dos canales es una tarjeta; «Ya apostada» l
   assert.deepEqual(errs, []);
   await page.close();
 });
+
+test('Alertas: OddsHub pide esperar, o es nuestra cola: qué se para y qué dice', async () => {
+  const page = await ctx.newPage();
+  await page.goto(`chrome-extension://${id}/alertas.html`);
+  await page.waitForTimeout(400);
+  const r = await page.evaluate(async () => {
+    const at = new Date().toISOString(), out = {};
+    let answer = null;
+    window.chime = () => {};
+    window.ohLookup = async () => answer || ({ event: { id: 5, home: 'Lakers', away: 'Celtics', sport: 'basketball', status: 'live', date: at }, at: Date.now(), searched: [], others: [],
+      books: { Pinnacle: [{ name: 'Totals', updatedAt: at, lines: [{ hdp: 181.5, a: 1.9, b: 1.9 }] }], 'Winamax ES': [{ name: 'Totals', updatedAt: at, lines: [{ hdp: 181.5, a: 2.4, b: 1.5 }] }] } });
+    add('🏀 NBA\nLakers vs Celtics\nTotal Over 181.5', Date.now());
+    const c = cards[0], text = () => document.getElementById('c-' + c.id).textContent;
+    for (let i = 0; i < 40 && !c.r; i++) await new Promise((ok) => setTimeout(ok, 100));
+    out.fresh = text();
+    answer = { error: 'x', limited: true, own: true, until: Date.now() + 5e3 };
+    await refresh(c);
+    out.own = [text(), pauseUntil, c.next > Date.now() + 4e3];
+    answer = { error: 'x', limited: true, own: false, until: Date.now() + 40e3 };
+    await refresh(c);
+    out.said = pauseUntil - answer.until;
+    c.readAt = Date.now() - 35e3;                                     // 35 s without reading
+    await new Promise((ok) => setTimeout(ok, 1300));
+    out.old = text();
+    pauseUntil = 0; answer = null;
+    await refresh(c);
+    out.again = text();
+    markPlaced(c, 'x', { ids: ['1#1'] });
+    await refresh(c);
+    out.placed = c.next - Date.now();
+    return out;
+  });
+  assert.ok(/Winamax/.test(r.fresh) && !/Cuotas de hace|esperar/.test(r.fresh));
+  assert.deepEqual([/Cuotas de hace|frena|esperar/.test(r.own[0]), r.own[1], r.own[2]], [false, 0, true]);
+  assert.equal(r.said, 0);
+  assert.match(r.old, /⏳ Cuotas de hace 3\d s: OddsHub pide esperar hasta las \d/);
+  assert.ok(!/Cuotas de hace/.test(r.again));
+  assert.ok(r.placed > 50e3, 'ya apostada: ' + r.placed);
+  await page.close();
+});

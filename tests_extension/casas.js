@@ -157,7 +157,23 @@ const PAGES = {
   paf: { host: 'www.paf.es', url: 'https://www.paf.es/apuestas#/bethistory/2026-01-01/settled', mode: 'run', html: paf, book: 'Paf' },
   pafhoy: { host: 'apuestas.paf.es', url: 'https://apuestas.paf.es/apuestas#/bethistory/2026-01-01/settled', mode: 'run', html: kambi, book: 'Paf' },
   speedybet: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/betting', mode: 'run', html: framed, book: 'Speedybet' },
+  speedyfin: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/fin', mode: 'run', html: () => around('fin'), book: 'Speedybet' },
+  speedyrueda: { host: 'www.speedybet.es', url: 'https://www.speedybet.es/rueda', mode: 'run', html: () => around('rueda'), book: 'Speedybet' },
   retabet: { host: 'madrid.retabet.es', url: 'https://madrid.retabet.es/mis-apuestas', mode: 'run', html: retabet, book: 'Retabet' },
 };
-const FRAMES = { 'sb.paf.es': (bets) => kambi(bets.speedybet || []) };
+// …and as it may really be: no button, ten more only when the end of the list is seen, the frame as tall as
+// the list and the page around it what scrolls (with a tall foot); or only a real wheel loads them
+const endless = (bets, wheel) => shell('<div id="l"></div><div id="fin" style="height:20px"></div>', `
+    const L = ${JSON.stringify([...bets].sort((a, b) => a.days - b.days).map(kambiCard))};
+    let n = 0;
+    const draw = () => { n += 10; l.innerHTML = L.slice(0, n).map((b) => '<div class="KambiBC-my-bets-summary__coupon">' + b + '</div>').join('');
+      parent.postMessage({ tall: document.documentElement.offsetHeight }, '*'); };
+    draw();
+    const next = () => { if (n < L.length) setTimeout(draw, 400); };
+    ${wheel ? "let at = 0; addEventListener('wheel', (e) => { if (e.isTrusted && Date.now() - at > 600) { at = Date.now(); next(); } });"
+    : "new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) next(); }).observe(fin);"}`);
+const around = (path) => shell('<p>Speedybet</p><iframe src="https://sb.paf.es/' + path + '" width="900" height="600"></iframe><div style="height:1500px">Pie</div>',
+  "addEventListener('message', (e) => { if (e.data.tall) document.querySelector('iframe').style.height = e.data.tall + 40 + 'px'; });");
+
+const FRAMES = { 'sb.paf.es': (bets, url) => (/^\/(fin|rueda)/.test(url) ? endless(bets.speedybet || [], /rueda/.test(url)) : kambi(bets.speedybet || [])) };
 module.exports = { PAGES, REF, FRAMES };

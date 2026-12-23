@@ -300,7 +300,7 @@ RETABET_HEAD = re.compile(r"^\s*([A-Za-zÁÉÍÓÚáéíóúÑñ ]{3,20}|[\d/:\s
 # Paf: "Sencilla @ 4.50 • Perdida" (or "Sencilla" alone, the rest below) ...
 # "ID del cupón: 13430798391"
 PAF_REF = re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I)
-PAF_START = re.compile(r"^\s*(sencilla|combinada|doble|triple|cu[aá]druple|qu[ií]ntuple|sistema)\b(?!\s+oportunidad)", re.I)
+PAF_START = re.compile(r"^\s*(sencilla|combinada|doble|triple|cu[aá]druple|qu[ií]ntuple|s[eé]xtuple|s[eé]ptuple|[oó]ctuple|sistema)(?:\b|(?=(?:ganad|perdid|pendient|nula|abiert)))(?!\s+oportunidad)", re.I)
 
 
 # PokerStars (copied by the extension, one ticket per bet): "Apuesta total:"

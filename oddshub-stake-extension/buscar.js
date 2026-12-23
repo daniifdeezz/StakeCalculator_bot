@@ -73,7 +73,7 @@ async function search(text, eventId, tries = 0) {
     // OddsHub said 429 (too many requests): not "not found"; the search again in a while
     if (e.limited && !eventId && tries < 6) {
       const wait = Math.min(10e3 * 2 ** tries, 60e3);
-      status('⏳ OddsHub nos frena (demasiadas peticiones): vuelvo a buscar en ' + wait / 1000 + ' s…');
+      status('⏳ Espero turno en OddsHub: vuelvo a buscar en ' + wait / 1000 + ' s…');
       await new Promise((r) => setTimeout(r, wait));
       return search(text, null, tries + 1);
     }

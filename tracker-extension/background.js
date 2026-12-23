@@ -33,6 +33,25 @@ async function frameOffset(tabId, sender) {
   } catch (_) { /* below */ }
   return { dx: 0, dy: 0 };
 }
+async function outerEnd(tabId, sender) {
+  if (!sender.frameId) return false;
+  const res = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    func: async (url) => {
+      const origin = new URL(url).origin, size = (f) => { const r = f.getBoundingClientRect(); return r.width * r.height; };
+      const mine = [...document.querySelectorAll('iframe')].filter((f) => size(f) > 0)
+        .map((f) => { let same = false; try { same = new URL(f.src, location.href).origin === origin; } catch (_) { /* none */ } return { f, same, s: size(f) }; })
+        .sort((a, b) => b.same - a.same || b.s - a.s)[0];
+      if (!mine) return false;
+      mine.f.scrollIntoView({ block: 'start', behavior: 'instant' });
+      await new Promise((ok) => setTimeout(ok, 150));
+      mine.f.scrollIntoView({ block: 'end', behavior: 'instant' });
+      return true;
+    },
+    args: [sender.url || ''],
+  });
+  return res.some((r) => r.result);
+}
 chrome.debugger.onDetach.addListener((src) => debugged.delete(src.tabId));
 chrome.tabs.onRemoved.addListener((tabId) => {
   debugged.delete(tabId);
@@ -68,6 +87,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     debugged.delete(tabId);
     return;
   }
+  if (msg.outerEnd) {                              // a list in a frame: the page around it, down to where the frame ends
+    outerEnd(tabId, sender).then((ok) => reply({ ok }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
   if (!msg.trustedClick && !msg.trustedWheel) return;
   (async () => {
     try {
@@ -85,7 +108,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       const pt = msg.trustedClick || msg.trustedWheel;
       const { dx, dy } = await frameOffset(tabId, sender);
-      const x = pt.x + dx, y = pt.y + dy;
+      let x = pt.x + dx, y = pt.y + dy;
+      if (msg.trustedWheel) {                     // over what is seen of the list, wherever its card is
+        const [v] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: () => [innerWidth, innerHeight] });
+        const [w, h] = (v && v.result) || [800, 600];
+        x = Math.min(Math.max(x, 20), w - 40); y = Math.min(Math.max(y, h * 0.3), h * 0.7);
+      }
       const send = (type, extra) => chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent',
         Object.assign({ type, x, y }, extra));
       await send('mouseMoved', {});

@@ -10,8 +10,8 @@
 // match, usually one or two), then one request a refresh.
 (() => {
   'use strict';
-  if (window.__oscLookupV === 15) return;      // a newer extension: its own version replaces the old one
-  window.__oscLookupV = 15;
+  if (window.__oscLookupV === 16) return;      // a newer extension: its own version replaces the old one
+  window.__oscLookupV = 16;
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim();
   const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
@@ -20,11 +20,14 @@
   // most BUDGET a minute; the same answer shared for a few seconds (several cards or tabs on one
   // match ask once); after a 429, nobody asks until OddsHub's wait is over (each time longer).
   // The bet you have open at a casa (`prio`, its card asks every 2 s) goes first, but leaves
-  // OTHERS a minute for the alerts if they are waiting.
-  const GAP = 700, BUDGET = 40, OTHERS = 12, MAX_WAIT = 20e3;
+  // OTHERS a minute for the alerts if they are waiting. From EVEN in the last minute on, what is
+  // left of the budget is spread until the oldest one expires: never a burst and then nothing.
+  const GAP = 700, BUDGET = 40, OTHERS = 12, EVEN = 16, MAX_WAIT = 20e3;
   const TTL = (url) => (/^\/api\/odds\//.test(url) ? 4e3 : /status=live/.test(url) ? 10e3 : 20e3);
   const net = window.__oscNet15 = window.__oscNet15 || { queue: [], on: false, sent: [], pause: (window.__oscNet || {}).pause || 0, backoff: 15e3, cache: new Map(), inflight: new Map() };
-  const limitedErr = (url) => new Error(url.split('?')[0] + ' → 429');
+  // pinnhook.js (the terminal's Pinnacle history) counts what it asks here too (`page`)
+  // «→ 429»: ask again at `until`. `own`: our own queue is full, OddsHub hasn't complained
+  const limitedErr = (url, own) => Object.assign(new Error(url.split('?')[0] + ' → 429'), { own: !!own, until: own ? Date.now() + 5e3 : net.pause });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function ask(url) {
     const r = await fetch(url, { credentials: 'include', cache: 'no-store', headers: window.__oscApiHdrs || undefined });   // always fresh, never the browser's copy
@@ -49,11 +52,16 @@
         const t = Date.now();
         net.sent = net.sent.filter((x) => t - x.at < 60e3);
         if (t < net.pause) { for (const q of net.queue.splice(0)) q.no(limitedErr(q.url)); break; }   // OddsHub asked us to wait: nobody asks
-        const others = net.sent.filter((x) => !x.prio), mine = net.sent.filter((x) => x.prio);
+        const others = net.sent.filter((x) => !x.prio && !x.page), taken = net.sent.length - others.length;
         const rest = net.queue.find((q) => !q.prio), first = net.queue.find((q) => q.prio);
-        const job = first && !(rest && others.length < OTHERS && mine.length >= BUDGET - OTHERS) ? first : rest || first;
-        const wait = Math.max(0, (net.sent.length ? net.sent[net.sent.length - 1].at : 0) + GAP - t, net.sent.length >= BUDGET ? net.sent[0].at + 60e3 - t : 0);
-        if (t - job.at + wait > MAX_WAIT) { net.queue.splice(net.queue.indexOf(job), 1); job.no(limitedErr(job.url)); continue; }   // too long a queue: the page tries later
+        // their turn: the budget's rest is theirs, or (busy) none of the last three was
+        const turn = taken >= BUDGET - OTHERS || (net.sent.length >= EVEN && !net.sent.slice(-3).some((x) => !x.prio && !x.page));
+        const job = first && !(rest && others.length < OTHERS && turn) ? first : rest || first;
+        const n = net.sent.length, left = n ? net.sent[0].at + 60e3 - t : 0;
+        const even = n < EVEN ? GAP : Math.max(GAP, left / Math.max(1, BUDGET - n + 1));
+        const gap = !job.prio ? even : rest ? Math.min(even, 60e3 / BUDGET) : GAP;      // (the open bet, at once when nobody else waits)
+        const wait = Math.max(0, (n ? net.sent[n - 1].at : 0) + gap - t, n >= BUDGET ? left : 0);
+        if (t - job.at + wait > MAX_WAIT) { net.queue.splice(net.queue.indexOf(job), 1); job.no(limitedErr(job.url, true)); continue; }   // too long a queue: the page tries later
         if (wait) { await sleep(Math.min(wait, 500)); continue; }    // (looked at again: the open bet may have come in)
         net.queue.splice(net.queue.indexOf(job), 1);
         net.sent.push({ at: Date.now(), prio: job.prio });
@@ -264,6 +272,7 @@
 
   // req: { words: [...] } (what you typed) or { home, away } (an alert's
   // teams), with { sport } (its slug) when known
+  const slow = (e) => ({ error: e.own ? 'Esperando turno para leer OddsHub.' : 'OddsHub nos frena: demasiadas peticiones (429).', limited: true, own: !!e.own, until: e.until || Date.now() + 10e3 });
   let skip = new Set();                     // casas you don't have (or switched off), even if OddsHub lists them
   window.__oscLookup = async (req, want, eventId, notMine) => {
     skip = new Set((notMine || []).map(bookKey));
@@ -281,7 +290,7 @@
       const qs = queries(req);
       if (!qs.length) return { error: 'Escribe el nombre de un equipo.' };
       const searched = [];
-      let limited = false;                  // OddsHub said 429 (too many requests): no more asking now
+      let limited = null;                   // OddsHub said 429 (too many requests): no more asking now
       const found = new Map();
       const now = Date.now();
       const ok = (ev) => ev.status !== 'settled' && (!req.sport || !ev.sport || ev.sport.slug === req.sport);
@@ -311,7 +320,7 @@
             for (const ev of arr) if (ev && ev.id && !found.has(ev.id)) found.set(ev.id, ev);
           } catch (e) {
             searched.push({ q, status: st || '(todos)', error: String(e.message || e) });
-            if (/→ 429/.test(String(e.message))) { limited = true; break search; }
+            if (/→ 429/.test(String(e.message))) { limited = e; break search; }
           }
           if ([...found.values()].some((ev) => ok(ev) && (fit(ev, req) >= 0.85 || strong(ev, req)))) break search;
         }
@@ -320,7 +329,7 @@
         .sort((x, y) => score(y) - score(x) || Math.abs(Date.parse(x.date) - now) - Math.abs(Date.parse(y.date) - now));
       const others = ranked.slice(0, 6).map((ev) => ({ id: ev.id, home: ev.home, away: ev.away, date: ev.date,
         status: ev.status, league: ev.league && ev.league.name, sport: ev.sport && ev.sport.slug, fit: Math.round(fit(ev, req) * 100) }));
-      if (!ranked.length && limited) return { error: 'OddsHub nos frena: demasiadas peticiones (429).', limited: true, searched };
+      if (!ranked.length && limited) return { ...slow(limited), searched };
       if (!ranked.length) {
         // what it did see, for the diagnostic: every match found, with how well it fits
         const seen = [...found.values()].map((ev) => ({ home: ev.home, away: ev.away, date: ev.date, status: ev.status,
@@ -335,7 +344,7 @@
       return { ...out, searched, others, fit: others[0].fit };
     } catch (e) {
       const msg = String(e.message || e);
-      return { error: msg, limited: /→ 429/.test(msg) };
+      return /→ 429/.test(msg) ? slow(e) : { error: msg, limited: false };
     }
   };
 })();

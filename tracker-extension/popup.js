@@ -96,7 +96,7 @@ $('histLearnNext').addEventListener('click', () => call('learnNext'));
 chrome.storage.local.get({ botCode: '' }, ({ botCode }) => {
   if (String(botCode).includes('#')) return;
   $('histSave').hidden = true;
-  $('openLeer').hidden = $('secOdd').hidden = true;
+  $('openLeer').hidden = true;
   $('noCode').hidden = false;
   $('histMore').open = true;
 });
@@ -110,6 +110,8 @@ $('histSave').addEventListener('click', async () => {
 // «Buscar las que no sé leer», on this page: goes down to that date and saves nothing
 chrome.storage.local.get({ checkTo: '' }, ({ checkTo }) => { $('oddTo').value = checkTo || new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10); });
 $('histOdd').addEventListener('click', async () => {
+  const { botCode } = await chrome.storage.local.get({ botCode: '' });
+  if (!String(botCode).includes('#')) { open('ajustes.html'); return; }        // the tracker is who tells them: its code first
   const day = $('oddTo').value;
   if (!/^20\d\d-\d\d-\d\d$/.test(day)) { $('hstatus').textContent = 'Pon hasta qué fecha buscar.'; return; }
   try {

@@ -91,12 +91,14 @@
     if (typeof m.url !== 'string' || !/^\/api\/realtime\/detail\?[\w%=&.+,\-]*$/.test(m.url)) return;
     // the alerts' readings (ohlookup.js) keep OddsHub's budget here: OddsHub asked us to
     // wait, or most of the minute's requests are taken → this one waits for the next turn
-    const net = window.__oscNet;
+    // (PAGE a minute at most while the alerts are reading)
+    const net = window.__oscNet15, PAGE = 10;
     if (net) {
       const t = Date.now();
-      net.sent = net.sent.filter((x) => t - x < 60e3);
-      if (t < net.pause || net.sent.length >= 30) { post({ type: 'answer', id: m.id, error: 'pausa (OddsHub)' }); return; }
-      net.sent.push(t);
+      net.sent = net.sent.filter((x) => t - x.at < 60e3);
+      const mine = net.sent.filter((x) => x.page).length;
+      if (t < net.pause || net.sent.length >= 30 || (mine >= PAGE && net.sent.length > mine)) { post({ type: 'answer', id: m.id, error: 'pausa (OddsHub)' }); return; }
+      net.sent.push({ at: t, page: true });
     }
     ofetch(m.url, { credentials: 'include', headers: hdrs || undefined })
       .then((r) => {

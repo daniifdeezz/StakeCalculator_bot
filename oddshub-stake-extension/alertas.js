@@ -10,6 +10,7 @@ const SHOW_EV = 7;              // casas shown: more EV than this (%)
 const LIVE_MS = 8000;           // a live match read again every…
 const BET_MS = 4000;            // …the one whose bet you opened (its casa's card follows it)
 const PRE_MS = 30000;           // …and one not started
+const PLACED_MS = 60e3;         // …and one you have bet already (only the bot's message uses it)
 const WAIT_VALUE = 120e3;       // a line without value: watched this long for it
 const GONE_MS = 5 * 60e3;       // after the channel turns it red
 const MAX_CARDS = 40;
@@ -21,15 +22,20 @@ const SCORE_MS = 45e3;          // a live match's score asked again at most this
 let unit = 0, books = MINE.slice(), notMine = NOT_MINE.concat(CLOSED), botCode = '';
 const cards = [];               // newest first
 let running = 0;
-// OddsHub said 429 (too many requests): nobody asks until then; each time longer
-let pauseUntil = 0, backoff = 10e3;
-function slowDown(c) {
-  pauseUntil = Date.now() + backoff;
-  c.warn = '⏳ OddsHub nos frena (demasiadas peticiones): vuelvo a probar a las ' + hms(pauseUntil);
-  c.retryAt = pauseUntil;
-  backoff = Math.min(backoff * 2, 120e3);
+// OddsHub said 429 (too many requests): nobody asks until it may be asked again (ohlookup.js
+// says when: `until`). Only our own queue was full (`own`): this card, a little later.
+let pauseUntil = 0;
+function slowDown(c, r) {
+  if (!r.own) pauseUntil = Math.max(pauseUntil, r.until);
+  c.warn = c.r ? '' : 'espera';                        // (already read: oldNote says how old its odds are)
+  c.retryAt = r.until;
   render(c);
 }
+// a live match's odds from a while ago, for whatever reason: said in its card, above them
+const OLD_MS = 30e3;
+const isOld = (c) => !!(c.r && !c.done && c.r.event.status === 'live' && Date.now() - c.readAt > OLD_MS);
+const oldNote = (c) => (!(c.old = isOld(c)) ? '' : '<div class="note warn">⏳ Cuotas de hace <span data-at="' + c.readAt + '">' + ago(c.readAt) + '</span>' +
+  (Date.now() < pauseUntil ? ': OddsHub pide esperar hasta las ' + hms(pauseUntil) : '') + '</div>');
 
 const n2 = (x) => (+x).toFixed(2).replace('.', ',');
 const nl = (x) => String(x).replace('.', ',');
@@ -118,7 +124,7 @@ function unmark(id) {
   if (b && (b.ids || b.pickId)) chrome.runtime.sendMessage({ type: 'dropBets', ids: [...(b.ids || []), b.pickId].filter(Boolean) }).catch(() => {});      // and out of the tracker
   forms.delete(id);
   bets = bets.filter((x) => x.id !== id);
-  for (const c of cards) if (c.placed === id) c.placed = '';
+  for (const c of cards) if (c.placed === id) { c.placed = ''; c.next = 0; }
   saveBets();
   renderAll();
 }
@@ -230,7 +236,7 @@ async function refresh(c) {
     if (!c.r) {
       const p = c.parsed;
       r = await ohLookup({ words: p.words, home: p.home, away: p.away, sport: p.sport, live: p.live }, null, books, notMine);
-      if (r.limited) { slowDown(c); return; }          // not "not found": asked again later
+      if (r.limited) { slowDown(c, r); return; }       // not "not found": asked again later
       if (r.error) {
         c.state = 'notfound'; c.err = r; c.done = true;
         render(c);
@@ -247,13 +253,12 @@ async function refresh(c) {
       const again = c.r.event.status === 'live' && now - (c.scoreAt || 0) >= SCORE_MS ? { q: c.r.event.home } : null;
       if (again) c.scoreAt = now;
       r = await ohLookup(again, c.r.event.id, books, notMine);
-      if (r.limited) { slowDown(c); return; }
+      if (r.limited) { slowDown(c, r); return; }
       if (r.error) { c.warn = r.error; render(c); return; }
       if (!again) { r.event.scores = r.event.scores || c.r.event.scores; r.event.clock = r.event.clock || c.r.event.clock; }
       r.searched = c.found.searched; r.others = c.found.others;
     }
     c.warn = '';
-    backoff = 10e3;
     c.r = r;
     c.readAt = Date.now();
     c.rawRows = rowsFor(r);
@@ -271,9 +276,9 @@ async function refresh(c) {
     running--;
     const live = c.r && c.r.event.status === 'live';
     // many cards at once: each a little less often (OddsHub limits how much is asked)
-    const active = cards.filter((x) => !x.done).length;
+    const active = cards.filter((x) => !x.done && !x.placed).length;
     // the one you're betting: more often (its casa's card follows it)
-    const every = c.bet && Date.now() - c.bet.ts < 15 * 60e3 ? (live ? BET_MS : LIVE_MS) : Math.max(live ? LIVE_MS : PRE_MS, active * 1000);
+    const every = c.bet && Date.now() - c.bet.ts < 15 * 60e3 ? (live ? BET_MS : LIVE_MS) : c.placed ? PLACED_MS : Math.max(live ? LIVE_MS : PRE_MS, active * 1000);
     c.next = Math.max(c.retryAt || 0, Date.now() + (c.r ? every : 5000));
     c.retryAt = 0;
   }
@@ -531,7 +536,7 @@ function body(c) {
   if (c.state === 'buscando') return '<div class="note">' + (c.warn ? '⏳ OddsHub va lento, reintento…' : 'Buscando…') + '</div>';
   if (c.state === 'error') return '<div class="note warn">❌ ' + esc(c.warn) + '</div>';
   if (c.state === 'notfound') return '<div class="note warn">❓ No está en OddsHub <button data-diag="' + c.id + '">🔬 Diagnóstico</button></div>';
-  let h = '';
+  let h = oldNote(c);
   const pk = c.pick;
   if (pk && pk.best.length) {
     const live = c.r.event.status === 'live';
@@ -615,7 +620,10 @@ function renderAll() {
   for (const c of cards) c.isNew = false;
 }
 // a card whose 2 minutes with value are over goes down
-setInterval(() => { if (cards.some((c) => c.where !== placeOf(c))) renderAll(); }, 1000);
+setInterval(() => {
+  if (cards.some((c) => c.where !== placeOf(c))) renderAll();
+  for (const c of cards) if (c.where === 'feed' && isOld(c) !== !!c.old) render(c);
+}, 1000);
 
 // the not-found diagnostic: what was searched in OddsHub and what came back
 function diagText(c) {

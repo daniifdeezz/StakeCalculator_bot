@@ -234,9 +234,46 @@ KAMBI = [
 ]
 
 
+SEPTUPLE = """SéptuplePerdida
+18 Dic 2026 • 15:06
+ID Del Cupón: 10000000008
+Total de Tiros (Resuelta usando Opta Data): Menos de 34.5
+Frosinone - Lazio
+Disparos del jugador (Resuelta usando datos Opta): Fisayo Dele-Bashiru - Más de 1.5
+Frosinone - Lazio
+Total de goles: Menos de 3.5
+Frosinone - Lazio
+Resultado Final: FC Barcelona
+FC Barcelona - Real Sociedad
+Resultado Final: Real Madrid
+Deportivo A Coruña - Real Madrid
+Total de goles: Menos de 2.5
+Getafe - Levante
+Total de goles: Más de 2.5
+Celta Vigo - Atlético Madrid
+Cuotas:
+27.79
+Apuesta:
+4.00€"""
+KAMBI.append(SEPTUPLE)
+
+
+def test_kambi_combined_and_cash_out_button(ai, fresh_db):
+    offer = KAMBI[3] + "\nCobrar apuesta\n5.00€\nCobrar apuesta"
+    (a, b), left = rules.read(offer + "\n" + SEPTUPLE)
+    assert left == "" and (a["status"], a["payout"], a["stake"]) == ("pending", None, 5)
+    assert (b["odds"], b["stake"], b["status"], b["is_parlay"], len(b["legs"]), b["sport"], b["home"]) == (27.79, 4, "lost", True, 7, "Football", None)
+    assert b["legs"][3] == {"event": "FC Barcelona vs Real Sociedad", "selection": "FC Barcelona", "odds": None}
+    assert b["event"].startswith("Combinada: Frosinone/Lazio, FC Barcelona/Real Sociedad, Deportivo")
+    won = SEPTUPLE.replace("Perdida", "\nGanadas") + "\nPago:\n%s€"
+    assert rules.read(won % "111.16")[0][0]["payout"] == 111.16 and rules.read(won % "99.00")[0] == []
+    rows = [db.get_bet(UID, i) for i in asyncio.run(service.ingest(UID, text=offer + "\n" + SEPTUPLE + "\nspeedybet"))["new"]]
+    assert len(rows) == 2 and ai.sent == [] and not any(r["needs_review"] for r in rows)
+
+
 def test_paf_and_speedybet(ai, fresh_db):
     bets, _ = read("\n".join(KAMBI))
-    assert ai.sent == [] and [brief(b)[2:] for b in bets] == [
+    assert ai.sent == [] and [brief(b)[2:] for b in bets][:7] == [
         ("OTHER", "other", None, "Harry Wilson Más de 2.5 tiros + Harry Wilson Más de 0.5 tiros a puerta + Más de 25.5 tiros", 1.82, 18, "lost", 0),
         ("OTHER", "other", None, "Harry Wilson Más de 0.5 tiros a puerta + Harry Wilson Más de 2.5 tiros", 4, 5, "lost", 0),
         ("MATCH_1X2", "away", None, "Michael Matt", 2, 16, "won", 32),
@@ -244,7 +281,7 @@ def test_paf_and_speedybet(ai, fresh_db):
         ("TOTAL", "over", 5.5, "Más de 5.5", 3.3, 9, "lost", 0),
         ("TOTAL", "over", 151.5, "Más de 151.5", 1.82, 15, "lost", 0),
         ("ASIAN_HANDICAP", "away", 17.5, "Bodrum Basketbol (F) +17.5", 1.75, 16, "won", 28)]
-    assert [b["sport"] for b in bets] == ["Football"] * 2 + ["Winter sports"] + ["Football"] * 2 + ["Basketball"] * 2
+    assert [b["sport"] for b in bets] == ["Football"] * 2 + ["Winter sports"] + ["Football"] * 2 + ["Basketball"] * 2 + ["Football"]
     assert [(b["is_parlay"], len(b["legs"]), b["is_freebet"]) for b in bets][:3] == [(True, 3, False), (True, 2, True), (False, 0, False)]
     assert (bets[2]["event"], bets[2]["placed_at"]) == ("Alex Vinatzer vs Michael Matt", "2026-12-20 15:45")
     (nula,), left = rules.read(PAF)                             # the other one of that paste doesn't say its sport
@@ -257,9 +294,10 @@ def test_paf_and_speedybet(ai, fresh_db):
 
 
 @pytest.mark.parametrize("k, a, z", [
-    (2, "32.00€", "30.00€"), (2, "Eslalom masculino", "Biatlón"), (3, "favor de LASK", "favor de Otro"), (4, "Total de goles", "Apuesta sin empate"),
+    (2, "32.00€", "30.00€"), (2, "Eslalom masculino", "Biatlón"), (3, "favor de LASK", "favor de Otro"), (4, "Total de goles: Más de 5.5", "Apuesta sin empate: CD Mineros Potosi"),
     (4, "5.5", "55.5"), (6, "Kirklareli Fen Bilimleri (W) - ", "Dallas Cowboys - "), (0, "Triple", "Doble"), (3, "Pago Pot.:", "Otra cosa:"),
-    (1, "Leeds United - Fulham\nDisparos del", "Otro - Partido\nDisparos del"),
+ (7, "FC Barcelona\n", "Otro\n"), (7, "Cuotas:\n27.79\n", ""),
+    (7, "Total de goles: Menos de 3.5", "Total de puntos - Prórroga incluida: Más de 151.5"),
 ])
 def test_kambi_not_guessed(k, a, z):
     odd = KAMBI[k].replace(a, z, 1)
@@ -277,7 +315,10 @@ def test_casa_written():
     (KAMBI[4], True, None), (RT_OPEN, True, None),
     (KAMBI[4].replace("Total de goles", "Break points"), True, ("mercado nuevo", "Break points")),
     (KAMBI[4].replace("5.5", "55.5"), True, ("no dice el deporte", "Total de goles")),
-    (KAMBI[1].replace("Leeds United - Fulham\nDisparos del", "Otro - Partido\nDisparos del"), True, ("combinada", "varios partidos")),
+    (KAMBI[1].replace("Leeds United - Fulham\nDisparos del", "Otro - Partido\nDisparos del"), True, None),
+    (SEPTUPLE.replace("Total de goles: Menos de 3.5", "Total de puntos - Prórroga incluida: Más de 151.5"), True, ("combinada", "varios deportes")),
+    (SEPTUPLE.replace("Resultado Final: Real Madrid", "Rebotes: Real Madrid"), True, ("combinada", "mercado nuevo: Rebotes")),
+    (KAMBI[4].replace("Total de goles: Más de 5.5", "Resultado Final: Empate"), True, ("no dice el deporte", "Resultado Final")),
     (KAMBI[2].replace("32.00€", "30.00€"), True, ("no cuadra", "el cobro")),
     (RT_OPEN.replace("Fútbol", "Hockey"), True, ("deporte nuevo", "HockeyTurquía Superliga")),
     (RT_OPEN.replace("Activo", "Aplazado"), True, ("estado nuevo", "Aplazado")),

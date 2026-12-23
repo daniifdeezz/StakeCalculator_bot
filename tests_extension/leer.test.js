@@ -485,10 +485,19 @@ for (const [casa, ref] of [['pafhoy', 'paf'], ['speedybet', 'paf'], ['retabet', 
     assert.match((await rig.read(casa))[book].text, /Nada nuevo/);
   });
 }
+for (const [casa, how] of [['speedyfin', 'la página de fuera'], ['speedyrueda', 'la rueda del ratón']]) {
+  test('Speedybet carga más al bajar: ' + how, async () => {
+    await rig.reset();
+    rig.bets.speedybet = settled(34);
+    const a = (await rig.read(casa)).Speedybet;
+    assert.equal(a.state, 'ok', a.text);
+    assert.deepEqual(nums(await rig.tracker.bets()), range(1, 34));
+  });
+}
 test('No sé leer: dice cuáles y por qué, hasta la fecha, sin guardar nada', async () => {
   await rig.reset();
   rig.bets.speedybet = settled(24).map((b) => ({ ...b,                       // the 24 is the newest; from the 9 down, older than a week
-    ...(b.n === 22 ? { kind: 'Doble', legs: [['Total de goles: Más de 2.5', 'Local22 - Visitante22'], ['Total de goles: Más de 1.5', 'Otro - Partido']] } : {}),
+    ...(b.n === 22 ? { kind: 'Doble', legs: [['Total de goles: Más de 2.5', 'Local22 - Visitante22'], ['Total de puntos - Prórroga incluida: Más de 151.5', 'Otro - Partido']] } : {}),
     ...(b.n === 20 ? { legs: [['Número de break points: Más de 6.5', 'Local20 - Visitante20']] } : {}),
     ...(b.n === 18 ? { legs: [['Total de goles: Más de 55.5', 'Local18 - Visitante18']] } : {}),
     ...(b.n === 2 ? { legs: [['Mercado viejo: Sí', 'Local2 - Visitante2']] } : {}) }));
@@ -535,4 +544,14 @@ test('No sé leer: desde el menú, en la página en la que estás, y no la mete 
   await casa.close();
   await leer.close();
   await rig.page.goto(rig.url('leer.html'));
+});
+test('No sé leer: sin el código del bot el botón sale igual, y lleva a Configuración', async () => {
+  await rig.reset();
+  await rig.page.evaluate(() => chrome.storage.local.remove('botCode'));
+  const menu = await rig.ctx.newPage();
+  await menu.goto(rig.url('popup.html'));
+  assert.ok(await menu.isVisible('#histOdd') && await menu.isVisible('#noCode') && !(await menu.isVisible('#histSave')));
+  const [conf] = await Promise.all([rig.ctx.waitForEvent('page'), menu.click('#histOdd')]);
+  await conf.waitForURL(/ajustes\.html/);
+  await conf.close();
 });

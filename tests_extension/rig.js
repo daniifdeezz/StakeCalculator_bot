@@ -44,10 +44,10 @@ async function start() {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=casas', '-keyout', key, '-out', cert], { stdio: 'ignore' });
   const casas = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
     if (FRAMES[req.headers.host] && req.headers['sec-fetch-dest'] === 'iframe') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(FRAMES[req.headers.host](bets));
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(FRAMES[req.headers.host](bets, req.url));
       return;
     }
-    const casa = Object.keys(PAGES).find((k) => PAGES[k].host === req.headers.host);
+    const casa = Object.keys(PAGES).find((k) => PAGES[k].host === req.headers.host && (!/^\/(fin|rueda)/.test(req.url) || PAGES[k].url.endsWith(req.url)));
     if (!casa || req.headers['sec-fetch-dest'] !== 'document') { res.writeHead(404).end(); return; }
     opened.push(casa);
     const l = login[casa], html = (h) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(h);
