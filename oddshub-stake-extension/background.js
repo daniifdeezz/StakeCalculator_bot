@@ -1,4 +1,4 @@
-importScripts('evmath.js', 'alertcore.js');      // coreOf, ohLookup and Pinnacle's chances, as in the pages
+importScripts('evmath.js', 'alertcore.js', 'split.js');      // coreOf, ohLookup and Pinnacle's chances, as in the pages
 
 // Receives the stake worked out on the bookmaker: stores it for OddsHub's
 // Track bet, copies the amount to the clipboard and shows it on the icon.
@@ -42,6 +42,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       chrome.storage.local.set({ bookieReading: { ...r, betEuros: msg.euros, ts: Date.now() } });
     });
   }
+  // a bet's parts at several casas (split.js)
+  if (msg.type === 'splitAdd' && msg.part) { editParts((l) => SPLIT.add(l, msg.part)); return; }
+  if (msg.type === 'splitSaved') { editParts((l) => l.map((x) => ((msg.ids || []).includes(x.id) ? { ...x, saved: !!msg.saved } : x))); return; }
+  if (msg.type === 'splitForget') { editParts((l) => l.filter((x) => !(msg.ids || []).includes(x.id))); return; }
   if (msg.type === 'saveBet' && msg.id && msg.body) { logBet(msg.id, msg.body); return; }
   if (msg.type === 'dropBets') { editLog((log) => { for (const e of log) if ((msg.ids || []).includes(e.id)) Object.assign(e, { state: 'drop', err: '' }); }).then(sendBets); return; }
   // "Leer todas" in Casas y saldos: tabs opened here, closed once read.
@@ -63,8 +67,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
+let partsTurn = Promise.resolve();
+function editParts(fn) {
+  partsTurn = partsTurn.then(async () => {
+    const { splitParts = [] } = await chrome.storage.local.get('splitParts'), next = fn(splitParts);
+    if (JSON.stringify(next) !== JSON.stringify(splitParts)) await chrome.storage.local.set({ splitParts: next });
+  }).catch(() => {});
+  return partsTurn;
+}
+
 async function handleReading(r) {
   const evTxt = (r.ev * 100).toFixed(1) + '%';
+  // (the part first: OddsHub's page fills Track as soon as it sees the reading)
+  if (r.placed && r.part) await editParts((l) => SPLIT.add(l, r.part));
   chrome.storage.local.set({ bookieReading: r });
   // Read from the receipt of a bet already placed: the stake goes to OddsHub
   // as it is, nothing is copied.

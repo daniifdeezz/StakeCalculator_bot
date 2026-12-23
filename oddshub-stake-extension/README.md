@@ -133,13 +133,17 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
   realizada con éxito»): la cuota y la cantidad apostada que salen ahí son las
   que pasan a OddsHub («✓ Apuesta hecha: 14 € a 2.3»), aunque escribieras el
   importe y apostaras tan rápido que la tarjeta no llegara a leerlo.
-- **Una apuesta repartida entre casas:** lo que ya pusiste en una casa (con su
-  justificante leído o su Track guardado, en las últimas 6 horas; rellenar el
-  Track sin guardarlo no cuenta) se resta en la siguiente: la tarjeta dice
-  «tienes 0,5u en Retabet: esto es lo que falta» y copia solo el resto. Nunca
-  bloquea: si lo de la otra casa ya cubre el stake, te da el stake entero
-  igualmente, y «No la metí» olvida lo apuntado. Cada parte queda en OddsHub
-  como un Track de su casa, con su cuota.
+- **Una apuesta repartida entre casas** (Paf y luego Speedybet, por ejemplo): lo que
+  ya pusiste en una (con su justificante leído o su Track guardado, en las últimas
+  6 horas) se resta en la siguiente: la tarjeta dice «Ya llevas 5 € en PAF a 2,5» y
+  copia solo el resto. Nunca bloquea: si ya cubre el stake, te da el stake entero
+  igualmente, y «No la metí» olvida lo apuntado.
+  A OddsHub pasa **una sola apuesta**, en la casa del Track que tengas abierto, con los
+  importes sumados y la cuota media según lo que pusiste en cada una (5 € a 2,50 y 4 € a
+  2,40 = 9 € a 2,456). Lo que ya guardaste en otro Track no se suma otra vez: lo dice, y
+  «Sumar aquí también» lo suma si aquel no llegó a guardarse o lo vas a borrar.
+  Si la línea es distinta en cada casa, no se suman. Cada boleto sigue
+  entrando en BetTracker por separado, con su casa, su cuota y su importe.
 
 Funciona en las casas españolas habituales (Winamax, PAF, Betsson, Codere,
 888, LeoVegas, DAZN Bet, Speedybet…). La tarjeta va en un contenedor aislado y
@@ -1031,6 +1035,12 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.4.0 — La misma apuesta en dos casas, una sola en OddsHub
+
+- La tarjeta de la segunda casa dice cuánto llevas, dónde y a qué cuota, y tras apostar, el total y la cuota media.
+- El Track de OddsHub se rellena con la suma y la cuota media, y no repite lo ya guardado en otro Track.
+- Antes había que guardar el Track de la primera casa para que contara; ahora basta con su recibo.
 
 ### 2.3.1 — Menos esperas de OddsHub
 

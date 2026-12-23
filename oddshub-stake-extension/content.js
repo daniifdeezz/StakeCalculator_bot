@@ -637,7 +637,7 @@
 
   function removeMoneyField(input) {
     const rec = moneyFields.get(input);
-    if (rec) rec.wrap.remove();
+    if (rec) { rec.wrap.remove(); if (rec.split) rec.split.remove(); }
     moneyFields.delete(input);
   }
 
@@ -704,7 +704,7 @@
   const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i, sportium: /(^|\.)sportium\.es$/i };
   const READING_MAX_AGE = 30 * 60 * 1000;
   let lastReading = null;   // { bookie, odds, fair, units, euros, ts }
-  let appliedReading = '';  // a reading fills Track bet only once (re-sends included)
+  let appliedReading = '', appliedTo = null;  // a reading fills Track bet only once (re-sends included), and the field it filled
 
   // fair and price of the row (or Track bet dialog) a clicked element is in.
   function betContext(el) {
@@ -993,32 +993,67 @@
     try { chrome.storage.local.set({ trackFill: { state, ts: Date.now() } }); } catch (e) { /* orphaned */ }
   }
 
+  // The bet you come back with, and what else of it you put at other casas and isn't in a saved
+  // Track yet: OddsHub gets it once, with all the money and the odds that pay the same.
+  // -> { odds, euros, ids, parts, tentative, key } | null: nothing to fill
+  function toFill(r, ctx) {
+    const mine = SPLIT.of(splitParts, r).filter((x) => x.placed && !!x.alert === !!r.fromAlert);
+    let parts = mine.filter((x) => !x.saved && (r.placed || !(x.pendingTs === r.pendingTs && x.book === r.name)));
+    if (r.placed && r.part) {
+      parts = parts.filter((x) => x.moved === r.part.moved);
+      if (!mine.some((x) => x.id === r.part.id)) parts.push(r.part);
+    }
+    const saved = mine.filter((x) => x.saved);
+    if (r.placed && !parts.length) return { done: true, saved };
+    const cash = parts.length > 0 && unitValue() > 0;
+    // still to be placed, at a casa whose receipt is read: not in the sum until it is
+    const own = r.placed ? null : { book: r.name, odds: r.odds, euros: r.betEuros > 0 ? r.betEuros : r.units > 0 ? r.euros : null };
+    if (cash) {
+      const all = own && !r.readsReceipt && own.euros > 0 ? [...parts, own] : parts, t = SPLIT.sum(all);
+      const step = parseNum(ctx.oddsInput.step), dec = step > 0 && step < 1 ? Math.min(4, decimalsOf(String(ctx.oddsInput.step))) : 3;
+      return { odds: parseFloat(t.odds.toFixed(dec)), euros: t.euros, parts: all, ids: parts.map((x) => x.id), own: all.length > parts.length ? own : null, saved,
+        waits: own && all.length === parts.length ? own.book : '' };
+    }
+    return { odds: r.odds, euros: r.betEuros > 0 && unitValue() > 0 ? r.betEuros : r.units > 0 ? r.euros : null, units: r.units, parts: [], ids: r.placed && r.part ? [r.part.id] : [], own, saved, waits: '' };
+  }
+
+  let splitParts = [], oddsTry = { key: '', n: 0 };
   function applyReading(input, ctx) {
     const r = lastReading;
-    const rKey = r && r.pendingTs + '|' + r.odds + '|' + r.units + '|' + r.euros + '|' + r.betEuros;
-    if (!r || rKey === appliedReading || Date.now() - r.ts > READING_MAX_AGE) return false;
+    if (!r || Date.now() - r.ts > READING_MAX_AGE) return false;
     if (!ctx || !ctx.oddsInput) { fillNote('Track abierto pero sin campo de cuota reconocible'); return false; }
     if (!(ctx.fair > 1)) { fillNote('Track abierto pero no encuentro su "fair"'); return false; }
-    if (Math.abs(ctx.fair - r.fair) > Math.max(0.006, 0.01 * r.fair)) {
-      fillNote('el Track abierto es de otra apuesta (fair ' + ctx.fair + ', la lectura es de fair ' + r.fair + ')');
-      return false;
+    // the window's bet: by its fair (the reading's, or another part's), or by its names if the fair has moved
+    const near = (f) => f > 1 && Math.abs(ctx.fair - f) <= Math.max(0.006, 0.01 * f);
+    if (!near(r.fair)) {
+      const here = { ...betInfo(input), fair: ctx.fair };
+      if (!SPLIT.sameBet(here, { match: r.match, bet: r.bet, fair: r.fair })) {
+        fillNote('el Track abierto es de otra apuesta (fair ' + ctx.fair + ', la lectura es de fair ' + r.fair + ')');
+        splitLine(input, null);
+        return false;
+      }
     }
-    if (Math.abs(parseNum(ctx.oddsInput.value) - r.odds) > 1e-9) {
-      setSiteInput(ctx.oddsInput, String(r.odds));
-      return true;
+    const f = toFill(r, ctx);
+    splitLine(input, f);
+    if (f.done) { fillNote('esa apuesta ya está en un Track guardado'); return false; }
+    const rKey = [r.pendingTs, f.odds, f.euros, f.units, f.ids.join(',')].join('|');
+    // filled once; again only in another window of this same bet, with what is placed and not saved
+    if (rKey === appliedReading && (appliedTo === input || !f.ids.length ||
+      !SPLIT.sameBet({ ...betInfo(input), fair: ctx.fair }, { match: r.match, bet: r.bet, fair: r.fair }))) return false;
+    if (Math.abs(parseNum(ctx.oddsInput.value) - f.odds) > 1e-9) {
+      if (oddsTry.key !== rKey) oddsTry = { key: rKey, n: 0 };
+      if (oddsTry.n++ < 4) { setSiteInput(ctx.oddsInput, String(f.odds)); return true; }      // (then: OddsHub keeps fewer decimals)
     }
-    appliedReading = rKey;
+    appliedReading = rKey; appliedTo = input; oddsTry = { key: '', n: 0 };
     // What you typed in the casa's slip, if it was read; else the amount copied.
-    const bet = r.betEuros > 0 && unitValue() > 0 ? r.betEuros : r.units > 0 ? r.euros : null;
-    fillNote('rellenado: cuota ' + r.odds + (r.betEuros > 0 ? ', ' + r.betEuros + ' del boleto' : r.units > 0 ? ', ' + r.units + 'u' : ', sin valor'));
-    if (bet != null || r.units > 0) {
-      const units = bet != null && unitValue() > 0 ? bet / unitValue() : r.units;
+    const bet = f.euros;
+    fillNote('rellenado: cuota ' + f.odds + (f.parts.length > 1 ? ', ' + f.euros + ' de ' + f.parts.length + ' casas' : r.betEuros > 0 ? ', ' + f.euros + ' del boleto' : bet != null ? ', ' + bet : ', sin valor'));
+    if (bet != null || f.units > 0) {
+      const units = bet != null && unitValue() > 0 ? bet / unitValue() : f.units;
       const v = unitsText(units);
-      // Filling Track is not betting: what goes on this bet at this casa
-      // counts for the next casa only once placed (its receipt was read) or
-      // Track is saved. Else (odds dropped, not placed) nothing is noted.
-      if (r.placed) rememberSplit(r, units);
-      else trackSplit = { r, ts: Date.now() };
+      // Filling Track is not betting: at a casa whose receipt isn't read, what goes on this bet
+      // counts for the next casa once Track is saved. Else nothing is noted.
+      trackSplit = { r, ids: f.ids, own: f.own, ts: Date.now() };
       const sr = stakeRec(input);
       sr.user = v; // the amount really bet: never resized
       sr.ours = null;
@@ -1030,21 +1065,57 @@
     return true;
   }
 
+  // Under the money box: what the sum is made of, and what is in another Track already.
+  // (never the words this script looks for in the window: «stake», «fair»)
+  function splitLine(input, f) {
+    const mf = moneyFields.get(input);
+    if (!mf) return;
+    const text = [];
+    if (f && f.parts && (f.parts.length > 1 || f.waits)) text.push('Suma: ' + SPLIT.say(f.parts, currency()) + (f.waits ? ' (' + f.waits + ', sin apostar aún)' : ''));
+    if (f && f.saved.length) text.push('Ya guardado en otro Track: ' + SPLIT.say(f.saved, currency()));
+    const t = text.join(' · ');
+    if (!mf.split) {
+      if (!t) return;
+      mf.split = document.createElement('div');
+      mf.split.setAttribute('data-osc', 'split');
+      mf.split.style.cssText = 'margin-top:4px;font-size:12px;opacity:.9;';
+      mf.wrap.insertAdjacentElement('afterend', mf.split);
+    }
+    if (mf.split.dataset.text === t) return;
+    mf.split.dataset.text = t;
+    mf.split.textContent = t;
+    if (!f || !f.saved.length) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('data-osc', 'split');
+    b.textContent = 'Sumar aquí también';
+    b.title = 'Si no llegó a guardarse, o vas a borrar el otro Track';
+    b.style.cssText = 'margin-left:6px;text-decoration:underline;cursor:pointer;background:none;border:0;color:inherit;font:inherit;';
+    const ids = f.saved.map((x) => x.id);
+    b.addEventListener('click', () => tell({ type: 'splitSaved', ids, saved: false }));
+    mf.split.append(b);
+  }
+  const tell = (m) => { try { chrome.runtime.sendMessage(m, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ } };
+
   // Units for a money amount: 4 decimals, so 10 € at 6 €/u is 1.6667u and
   // OddsHub shows 10,00 € (with 2 decimals, 1.67u, it showed 10,02 €).
   function unitsText(units) { return String(parseFloat(units.toFixed(4))); }
 
-  // Track filled from a casa's slip, waiting to be saved: saving it is what
-  // says the bet went in at that casa (with the stake Track has then).
+  // Track filled from a casa's slip, waiting to be saved: saving it says those parts are in
+  // OddsHub, and that the bet went in at a casa whose receipt wasn't read.
   let trackSplit = null;
   function trackSaved(target) {
     if (!trackSplit || Date.now() - trackSplit.ts > 30 * 60 * 1000) return;
     const stake = document.getElementById('track-stake');
     const box = stake && (stake.closest('[role=dialog]') || stake.closest('form'));
     if (!box || !box.contains(target)) return;
-    const units = parseNum(stake.value);
-    if (units > 0) rememberSplit(trackSplit.r, units);
+    const { r, ids, own } = trackSplit, units = parseNum(stake.value);
     trackSplit = null;
+    if (ids.length) tell({ type: 'splitSaved', ids, saved: true });
+    if (!own || !(units > 0) || !r.bet) return;
+    const euros = ids.length ? own.euros : unitValue() > 0 ? Math.round(units * unitValue() * 100) / 100 : null;
+    tell({ type: 'splitAdd', part: { id: 'track|' + r.pendingTs + '|' + r.name, ts: Date.now(), pendingTs: r.pendingTs, match: r.match, bet: r.bet, live: null, moved: null, fair: r.fair,
+      book: r.name, odds: own.odds, euros, units: euros > 0 ? null : units, placed: false, alert: !!r.fromAlert, saved: true } });
   }
   document.addEventListener('submit', (e) => trackSaved(e.target), true);
   document.addEventListener('click', (e) => {
@@ -1053,24 +1124,6 @@
     const label = ((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).trim();
     if (b.form && b.type === 'submit' ? !/cancel|close|cerrar/i.test(label) : /^(track|save|add|confirm|guardar|añadir)\b/i.test(label)) trackSaved(b);
   }, true);
-
-  // A bet split between casas: what was put at each casa on this bet (match
-  // and selection), so the next casa's card asks only for the rest.
-  function rememberSplit(r, units) {
-    if (!r.bet || !(units > 0)) return;
-    const key = (String(r.match || '') + '|' + String(r.bet)).toLowerCase().replace(/\s+/g, ' ').trim();
-    try {
-      chrome.storage.local.get('splitPlaced', (o) => {
-        const all = o.splitPlaced || {};
-        const now = Date.now();
-        for (const k of Object.keys(all)) { all[k] = all[k].filter((x) => now - x.ts < 6 * 3600 * 1000); if (!all[k].length) delete all[k]; }
-        const list = (all[key] || []).filter((x) => x.book !== r.name);
-        list.push({ book: r.name, units: parseFloat(units.toFixed(4)), ts: now });
-        all[key] = list;
-        chrome.storage.local.set({ splitPlaced: all });
-      });
-    } catch (e) { /* orphaned */ }
-  }
 
   // ---------- My Bets: history and what is in play, for "Casas y saldos" ----------
 
@@ -1426,8 +1479,9 @@
 
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
     chrome.storage.sync.get(DEFAULTS, applySettings);
-    chrome.storage.local.get(['bookieReading', 'ohPlan'], (o) => {
+    chrome.storage.local.get(['bookieReading', 'ohPlan', 'splitParts'], (o) => {
       lastReading = o.bookieReading || null;
+      splitParts = o.splitParts || [];
       setPlan(o.ohPlan);
       restoreAll();
       scan();
@@ -1439,6 +1493,7 @@
         restoreAll();
         schedule();
       }
+      if (area === 'local' && changes.splitParts) { splitParts = changes.splitParts.newValue || []; schedule(); }
       if (area === 'local' && changes.bookieReading) {
         lastReading = changes.bookieReading.newValue || null;
         schedule();

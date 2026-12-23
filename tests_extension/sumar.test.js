@@ -1,0 +1,144 @@
+// The same bet at two casas (Paf, then Speedybet): the second one's card says what is already on
+// it, and OddsHub's Track gets one bet with the sum and the odds that pay the same.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const EXT = path.join(__dirname, '../oddshub-stake-extension'), SHOTS = process.env.SHOTS;
+const FAIR = { v: '2.00' };
+const row = (book, href, odds) => `<tr data-row="1|Totals|a|2.5|${book}" data-event-id="1"><td><button aria-label="Track: Over 2.5 at ${book}" onclick="track('${book}')">Track</button>
+  <span aria-label="Price for Lakers v Celtics">fair <i class="f"></i></span></td>
+  <td><a data-testid="bet-at" target="_blank" data-price="${odds}" aria-label="Bet at ${book}, opens in a new tab" href="${href}">${book} ${odds}</a></td></tr>`;
+// OddsHub's page: two rows, and its Track window (ids track-odds, track-stake), like the real one
+const OH = () => `<title>OddsHub</title><body style="font:14px sans-serif"><table>${row('PAF ES', 'https://www.paf.es/apuestas#event/1001', '2.50')}${row('Speedybet ES', 'https://www.speedybet.es/betting#event/1001', '2.40')}
+  ${row('Codere ES', 'https://www.codere.es/partido', '2.30')}</table><div id="d"></div><script>
+  window.saved = []; const fair = '${FAIR.v}'; document.querySelectorAll('.f').forEach((x) => { x.textContent = fair; });
+  function track(book) { d.innerHTML = '<div role="dialog" style="width:360px;padding:12px;border:1px solid #999"><div><p>Lakers v Celtics</p><p>NBA · 23 Dec</p><p>Over 2.5 <span>Totals</span></p><b>fair ' + fair + '</b></div>'
+    + '<div><div><label for="track-odds">Odds taken</label><input id="track-odds" value="2.50"></div><div><label for="track-stake">Stake</label><input id="track-stake" value="1"></div></div><button id="save">Track bet</button><button id="close">Close</button></div>';
+    save.onclick = () => { saved.push([book, +document.getElementById('track-odds').value, +document.getElementById('track-stake').value]); d.innerHTML = ''; }; close_(); }
+  function close_() { document.getElementById('close').onclick = () => { d.innerHTML = ''; }; }</script>`;
+// a Kambi casa: the slip with the bet, and its receipt once placed
+const CASA = `<title>Lakers - Celtics</title><body style="font:14px sans-serif"><h1>Lakers - Celtics</h1><div id="s"></div><script>
+  window.receipt = (odds, euros) => { s.innerHTML = '<div class="mod-KambiBC-betslip__receipt"><p>¡Tu apuesta se ha realizado!</p><ul><li class="mod-KambiBC-receipt__outcome"><a href="#/event/1001">Más de 2.5</a><span class="mod-KambiBC-receipt-outcome-item__odds">' + odds + '</span></li></ul><span class="mod-KambiBC-betslip-receipt__stake">' + euros + '€</span></div>'; };</script>`;
+let ctx, dir, sw;
+before(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_su_'));
+  fs.cpSync(EXT, path.join(dir, 'ext'), { recursive: true });
+  const b = path.join(dir, 'ext/bookie.js'), src = fs.readFileSync(b, 'utf8');
+  fs.writeFileSync(b, src.replace("host.attachShadow({ mode: 'closed' });\n    root.innerHTML = `<style>${CSS}", "host.attachShadow({ mode: 'open' }); host.id = 'osc-card';\n    root.innerHTML = `<style>${CSS}"));
+  ctx = await chromium.launchPersistentContext(path.join(dir, 'p'), { channel: 'chromium', headless: true, viewport: { width: 1000, height: 700 }, deviceScaleFactor: SHOTS ? 2 : 1,
+    args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server'] });
+  sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  await ctx.route(/^https?:\/\//, (r) => {
+    const u = new URL(r.request().url()), html = (body) => r.fulfill({ contentType: 'text/html; charset=utf-8', body });
+    if (u.host === 'oddshub.io' && !u.pathname.startsWith('/api/')) return html(OH());
+    if (/^www\.(paf|speedybet|codere)\.es$/.test(u.host)) return html(CASA);
+    return r.fulfill({ status: 404, body: '' });
+  });
+});
+after(async () => { if (ctx) await ctx.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+
+async function until(f, ok, what, ms = 9000) { let v; for (const t = Date.now(); Date.now() - t < ms;) { v = await f().catch(() => null); if (v != null && ok(v)) return v; await new Promise((r) => setTimeout(r, 100)); } assert.fail(what + ': ' + JSON.stringify(v)); }
+const card = (p) => p.evaluate(() => { const r = document.querySelector('#osc-card')?.shadowRoot; return r ? { split: r.querySelector('.split').textContent, own: r.querySelector('.own').textContent, res: r.querySelector('.res').textContent } : null; });
+const box = (oh) => oh.evaluate(() => { const o = document.getElementById('track-odds'); return o && { odds: +o.value, units: +document.getElementById('track-stake').value, note: document.querySelector('[data-osc="split"]')?.textContent || '' }; });
+async function start() {
+  for (const p of ctx.pages()) if (/^https/.test(p.url())) await p.close();
+  FAIR.v = '2.00';
+  await sw.evaluate(async () => { await chrome.storage.local.clear(); await chrome.storage.local.set({ ohPlan: { bankroll: 100, kelly: 25, maxUnits: 5, unitValue: 10, currency: '€' } }); });
+  const oh = await ctx.newPage(); oh.errs = []; oh.on('pageerror', (e) => oh.errs.push(e.message));
+  await oh.goto('https://oddshub.io/'); await oh.waitForTimeout(700);
+  return oh;
+}
+// a row's link pressed (OddsHub opens its Track too), and that casa's page with its card
+async function go(oh, book) {
+  await oh.bringToFront();
+  const link = oh.locator('a[data-testid="bet-at"]', { hasText: book }), href = await link.getAttribute('href');
+  const [tab] = await Promise.all([ctx.waitForEvent('page'), link.click()]);
+  await tab.close();                                       // (its first request goes out before it can be answered here)
+  const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
+  await p.goto(href);
+  await until(() => card(p), () => true, 'la tarjeta de ' + book);
+  await p.waitForTimeout(1200);
+  return p;
+}
+const place = async (p, odds, euros) => { await p.evaluate(([o, e]) => receipt(o, e), [odds, euros]); return until(() => card(p), (c) => /Apuesta hecha/.test(c.own), 'el recibo'); };
+const saved = (oh) => oh.evaluate(() => window.saved);
+
+test('Paf y luego Speedybet: la tarjeta dice lo que llevas y OddsHub recibe una sola, sumada', async () => {
+  const oh = await start(), paf = await go(oh, 'PAF');
+  assert.equal((await card(paf)).split, '');
+  await place(paf, '2.50', '5.00');
+  assert.match((await card(paf)).own, /pasará a OddsHub$/);
+  const sp = await go(oh, 'Speedybet');
+  const c = await until(() => card(sp), (x) => x.split, 'lo que llevas');
+  assert.match(c.split, /^Ya llevas 5 € en PAF a 2,5\. /);
+  if (SHOTS) await sp.screenshot({ path: SHOTS + '/speedy_antes.png' });
+  // not placed here yet: Track keeps what is really on it
+  await oh.bringToFront();
+  assert.deepEqual(await until(() => box(oh), (b) => b.units === 0.5, 'solo Paf').then((b) => [b.odds, b.units]), [2.5, 0.5]);
+  await sp.bringToFront();
+  const own = (await place(sp, '2.40', '4.00')).own;
+  assert.match(own, /4 € a 2[.,]4\. En total 9 € a 2,46 de media — pasará a OddsHub sumado/);
+  if (SHOTS) await sp.screenshot({ path: SHOTS + '/speedy_despues.png' });
+  await oh.bringToFront();
+  const b = await until(() => box(oh), (x) => x.units === 0.9, 'sumada');
+  assert.equal(b.odds, 2.456);                             // (5·2,5 + 4·2,4) / 9
+  assert.equal(b.note, 'Suma: 5 € en PAF a 2,5 + 4 € en Speedybet a 2,4');
+  await until(() => oh.textContent('label[for=track-stake]'), (t) => /0\.9u · 9€/.test(t), 'la etiqueta, al día');
+  if (SHOTS) await oh.screenshot({ path: SHOTS + '/track.png' });
+  await oh.click('#save');
+  assert.deepEqual(await saved(oh), [['Speedybet ES', 2.456, 0.9]]);
+  // the same window again: not filled twice, and it can be put in all the same
+  await oh.waitForTimeout(400);
+  await oh.evaluate(() => track('PAF ES'));
+  const again = await until(() => box(oh), (x) => /Ya guardado en otro Track/.test(x.note), 'ya guardada');
+  assert.notEqual(again.units, 0.9);
+  await oh.click('button[data-osc="split"]');
+  await until(() => box(oh), (x) => x.units === 0.9 && x.odds === 2.456, 'sumar igualmente');
+  assert.deepEqual([...oh.errs, ...paf.errs, ...sp.errs], []);
+});
+
+test('Lo de Paf ya guardado en su Track: con Speedybet pasa solo lo nuevo', async () => {
+  const oh = await start(), paf = await go(oh, 'PAF');
+  await place(paf, '2.50', '5.00');
+  await oh.bringToFront();
+  await until(() => box(oh), (x) => x.units === 0.5 && x.odds === 2.5, 'Paf');
+  await oh.click('#save');
+  const sp = await go(oh, 'Speedybet');
+  await until(() => card(sp), (x) => /Ya llevas 5 €/.test(x.split), 'lo que llevas');
+  assert.match((await place(sp, '2.40', '4.00')).own, /PAF ya está guardado: a OddsHub pasa el resto/);
+  await oh.bringToFront();
+  const b = await until(() => box(oh), (x) => x.units === 0.4 && x.odds === 2.4, 'solo lo nuevo');
+  assert.match(b.note, /^Ya guardado en otro Track: 5 € en PAF a 2,5/);
+});
+
+test('El fair se mueve entre una y otra, y «No la metí» olvida lo anterior', async () => {
+  let oh = await start();
+  const paf = await go(oh, 'PAF');
+  await place(paf, '2.50', '5.00');
+  FAIR.v = '2.06';
+  await oh.reload(); await oh.waitForTimeout(700);
+  const sp = await go(oh, 'Speedybet');
+  await until(() => card(sp), (x) => /Ya llevas 5 €/.test(x.split), 'lo que llevas');
+  await place(sp, '2.50', '4.00');
+  await oh.bringToFront();
+  await until(() => box(oh), (x) => x.units === 0.9 && x.odds === 2.5, 'misma cuota, sumada');
+  await sp.bringToFront();
+  await sp.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.forget').click());
+  await until(() => card(sp), (x) => x.split === '', 'olvidada');
+  await oh.bringToFront();
+  await until(() => box(oh), (x) => x.units === 0.4 && x.odds === 2.5, 'solo Speedybet');
+});
+
+test('Qué es la misma apuesta', async () => {
+  require(path.join(EXT, 'split.js'));
+  const a = { match: 'Lakers v Celtics', bet: 'Over 2.5', fair: 2 }, same = (x) => SPLIT.sameBet(a, { ...a, ...x });
+  assert.ok(same({}) && same({ bet: 'Over 2.5 · Totals', fair: 2.03 }) && same({ match: 'Lakers vs Celtics' }));
+  for (const x of [{ bet: 'Under 2.5' }, { bet: 'Over 3.5' }, { match: 'Lakers v Bulls' }, { bet: 'Over 2.5 1st half', fair: 5 }, { fair: 3 }]) assert.ok(!same(x), JSON.stringify(x));
+  assert.ok(!SPLIT.sameBet({ ...a, bet: 'Celtics -5.5' }, { ...a, bet: 'Celtics +5.5' }) && !SPLIT.sameBet({ ...a, bet: 'Lakers +5.5' }, { ...a, bet: 'Celtics +5.5' }));
+  const t = SPLIT.sum([{ euros: 5, odds: 2.5 }, { euros: 4, odds: 2.4 }]);
+  assert.ok(Math.abs(t.euros * t.odds - (5 * 2.5 + 4 * 2.4)) < 1e-9);
+});
