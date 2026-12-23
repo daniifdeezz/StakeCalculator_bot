@@ -688,6 +688,7 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
     </nav>
     <span class="spacer"></span>
     <button class="iconbtn" id="undo-btn" title="Deshacer: tus últimos cambios" aria-label="Deshacer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span class="lbl">Deshacer <kbd>Ctrl Z</kbd></span></button>
+    <button class="iconbtn" id="dev-btn" title="Dispositivos: códigos de la extensión y widget" aria-label="Dispositivos"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="M11.5 11.5L20 3M16 7l3 3"/></svg><span class="lbl">Dispositivos</span></button>
     <button class="iconbtn" id="theme-btn" title="Cambiar entre claro y oscuro" aria-label="Cambiar tema"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg><span class="lbl">Tema</span></button>
     <button class="iconbtn" id="logout" title="Salir" aria-label="Salir"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l4-4-4-4M14 12H4"/></svg><span class="lbl">Salir</span></button>
   </div>
@@ -708,6 +709,21 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
       <button class="btn" id="undo-close">Cerrar</button>
     </div>
     <div id="undo-list"></div>
+  </div>
+  <div class="card" id="dev-panel" hidden style="margin-bottom:16px">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <b>Códigos de la extensión</b>
+      <button class="btn" id="dev-close">Cerrar</button>
+    </div>
+    <div id="dev-list"></div>
+    <form class="row" id="dev-form" style="margin-top:10px">
+      <input type="text" id="dev-name" maxlength="40" placeholder="Portátil, sobremesa…" aria-label="Nombre del dispositivo" required>
+      <button class="btn">Crear código</button>
+      <span class="grow"></span>
+      <button class="btn danger" type="button" id="dev-all" hidden>Revocar todos</button>
+    </form>
+    <div id="dev-code"></div>
+    <div id="dev-widget" style="margin-top:18px"></div>
   </div>
   <!-- SUBIR -->
   <section id="tab-upload" hidden>
@@ -1111,6 +1127,65 @@ $("#undo-btn").addEventListener("click", () => {
   if (!p.hidden) { loadUndo(); p.scrollIntoView({behavior: "smooth", block: "start"}); }
 });
 $("#undo-close").addEventListener("click", () => { $("#undo-panel").hidden = true; });
+// The extension's codes, one per device, and the widget's address
+let access = null;
+const whenEpoch = s => new Date(s * 1000).toLocaleString("es-ES", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+const secretBox = (value, note) => `<div class="row" style="margin-top:10px"><input type="text" readonly value="${esc(value)}" aria-label="${esc(note)}" style="flex:1;min-width:200px;font-family:var(--mono)"><button class="btn primary" type="button" data-copy>Copiar</button></div><p class="muted small" style="margin:6px 0 0">${esc(note)}</p>`;
+function drawAccess() {
+  const ds = access.devices, w = access.widget;
+  $("#dev-list").innerHTML = ds.length ? `<div class="tablewrap" style="box-shadow:none;border:1px solid var(--border)"><table class="cards"><tbody>` + ds.map(d => `<tr>
+      <td class="wide" data-label="Dispositivo">${esc(d.name)}</td>
+      <td class="small muted">creado el ${esc(whenEpoch(d.made))}</td>
+      <td class="small muted">${d.seen ? "usado el " + esc(whenEpoch(d.seen)) : "sin usar"}</td>
+      <td><button class="btn" data-revoke="${esc(d.id)}">Revocar</button></td></tr>`).join("") + `</tbody></table></div>`
+    : `<p class="muted" style="margin:0">Aún no hay ninguno. Los que ya usas salen aquí en cuanto la extensión se conecte.</p>`;
+  $("#dev-all").hidden = !ds.length;
+  $("#dev-widget").innerHTML = w === null ? "" : `<b>Widget del móvil</b>` + (w
+    ? secretBox(w, "Dirección con clave: ponla en el widget. Sin ella no enseña nada.") + `<p style="margin:8px 0 0"><button class="link" type="button" data-widget>Cambiar la clave</button></p>`
+    : `<p class="muted small" style="margin:6px 0 8px">Ahora cualquiera que tenga su dirección ve tus totales.</p><button class="btn" type="button" data-widget>Protegerlo con clave</button>`);
+}
+async function loadAccess() { try { access = await getJSON("/api/access"); drawAccess(); } catch (_) {} }
+async function revokeDevice(id, ask) {
+  if (!confirm(ask)) return;
+  try { await api("/api/access/revoke", {method: "POST", json: {id}}); $("#dev-code").innerHTML = ""; await loadAccess(); toast("Revocado."); }
+  catch (e) { if (e.message !== "401") toast(esc(e.message), 7000); }
+}
+$("#dev-btn").addEventListener("click", () => {
+  const p = $("#dev-panel");
+  p.hidden = !p.hidden;
+  $("#dev-code").innerHTML = "";
+  if (!p.hidden) { loadAccess(); p.scrollIntoView({behavior: "smooth", block: "start"}); }
+});
+$("#dev-close").addEventListener("click", () => { $("#dev-panel").hidden = true; $("#dev-code").innerHTML = ""; });
+$("#dev-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    const r = await getJSON("/api/access/device", {method: "POST", json: {name: $("#dev-name").value}});
+    $("#dev-name").value = "";
+    $("#dev-code").innerHTML = secretBox(r.code, "Pégalo en Apostar y Tracker de ese dispositivo (Configuración → Bot). Solo se enseña ahora.");
+    await loadAccess();
+  } catch (x) { if (x.message !== "401") toast(esc(x.message), 7000); }
+});
+$("#dev-all").addEventListener("click", () => revokeDevice("all", "¿Revocar todos los códigos? La extensión deja de conectar en todos los dispositivos hasta que pongas uno nuevo."));
+$("#dev-panel").addEventListener("click", async e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.revoke) {
+    const d = access.devices.find(x => x.id === b.dataset.revoke);
+    return revokeDevice(d.id, `¿Revocar «${d.name}»? La extensión que lo use deja de conectar.`);
+  }
+  if ("copy" in b.dataset) {
+    const i = b.parentElement.querySelector("input");
+    i.select();
+    try { await navigator.clipboard.writeText(i.value); toast("Copiado."); } catch (_) { toast("Pulsa Ctrl C para copiarlo."); }
+    return;
+  }
+  if ("widget" in b.dataset) {
+    if (!confirm("El widget dejará de enseñar datos hasta que le pongas la dirección nueva. ¿Seguir?")) return;
+    try { access.widget = (await getJSON("/api/access/widget", {method: "POST", json: {}})).widget; drawAccess(); }
+    catch (x) { if (x.message !== "401") toast(esc(x.message), 7000); }
+  }
+});
 // Ctrl Z (⌘ Z) opens the list of your last changes, unless you are typing
 document.addEventListener("keydown", e => {
   if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z" || $("#app").hidden) return;

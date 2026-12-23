@@ -2346,13 +2346,14 @@ async def cmd_stake(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_extension(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/extension: the code to paste in the extension (Configuración → Bot), so
-    it can send you the alerts it follows in OddsHub."""
+    it can send you the alerts it follows in OddsHub. /extension portátil: with
+    the device's name, to revoke it later in the web."""
     if not PUBLIC_URL:
         await reply(update.message, "Necesita el dominio público de Railway (Settings → Networking → Generate Domain).")
         return
     await reply(update.message,
-                "Pega esto en las extensiones Apostar y Tracker (⚙️ Configuración → <b>Bot</b>). Vale un año; no lo compartas:\n\n<code>%s</code>%s" % (
-                    esc(web.ext_code(update.message.from_user.id)),
+                "Pega esto en las extensiones Apostar y Tracker (⚙️ Configuración → <b>Bot</b>). Vale un año; no lo compartas. Uno por dispositivo: se revocan en la web, en Dispositivos:\n\n<code>%s</code>%s" % (
+                    esc(web.ext_code(update.message.from_user.id, " ".join(context.args or []))),
                     "\n\nAbre el bot de alertas y pulsa Iniciar una vez." if ALERTS_BOT_TOKEN else
                     ""))
 

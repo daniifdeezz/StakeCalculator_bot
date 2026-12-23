@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 
-from . import browse, db, doubts, picks, service, stats, undo
+from . import browse, db, devices, doubts, picks, service, stats, undo
 from .betlogic import OU_MARKETS, STATUSES, MONEY_EPS, deduced_note, dedup_key, ou_side, parse_date, realized_profit, split_reasons
 from .config import ALLOWED_USERS, BOT_TOKEN, PUBLIC_URL, now_local
 from .equivalence import fit_label
@@ -58,7 +58,8 @@ SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/che
                 "/api/casa/moves"}
 # (Exporting is tracked: marking the bets as exported can be undone if the
 # file never got to Bet-Analytix.)
-UNTRACKED = {"/api/logout", "/api/undo", "/api/readtest", "/api/readtest/report", "/api/books/order"}
+UNTRACKED = {"/api/logout", "/api/undo", "/api/readtest", "/api/readtest/report", "/api/books/order",
+             "/api/access/device", "/api/access/revoke", "/api/access/widget"}
 
 
 class TrackedRoute(APIRoute):
@@ -113,18 +114,24 @@ def _verify(token, kind):
 EXT_TTL = 365 * 24 * 3600
 
 
-def ext_code(user_id):
+def ext_code(user_id, name=""):
     """What /extension gives you to paste in the extension: the tracker's
-    address and a token (a year) that only lets it send alerts here."""
-    token = _sign("ext:%d:%d:%s" % (user_id, time.time() + EXT_TTL, secrets.token_hex(4)))
+    address and a token (a year) that only lets it send alerts and bets here.
+    Each one is a device of its own (devices.py), to revoke it alone."""
+    token = _sign("ext:%d:%d:%s" % (user_id, time.time() + EXT_TTL, devices.add(user_id, name)))
     return PUBLIC_URL.rstrip("/") + "#" + token
 
 
 def _ext_user(request: Request):
     auth = request.headers.get("authorization", "")
-    uid = _verify(auth[7:].strip() if auth.lower().startswith("bearer ") else "", "ext")
-    if uid is None or uid not in ALLOWED_USERS:
-        raise HTTPException(status_code=401, detail="Código de la extensión no válido: pide otro con /extension en el bot.")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    uid = _verify(token, "ext")
+    ok = uid is not None and uid in ALLOWED_USERS
+    if ok:
+        _, _, exp, device = token.rsplit(".", 1)[0].split(":")[:4]
+        ok = devices.allowed(uid, device, int(exp) - EXT_TTL)
+    if not ok:
+        raise HTTPException(status_code=401, detail="Código de la extensión no válido o revocado: pide otro con /extension en el bot.")
     return uid
 
 
@@ -1175,9 +1182,48 @@ async def get_stats(tipster: int = 0, month: str = "", sport: str = "", uid: int
     return rep
 
 
+# ── dispositivos con la extensión ───────────────────────────────────────
+
+@router.get("/api/access")
+async def access(uid: int = Depends(current_user)):
+    return {"devices": devices.active(uid), "widget": _widget_url(uid) if _widget_user() == uid else None}
+
+
+@router.post("/api/access/device")
+async def access_device(body: dict, uid: int = Depends(current_user)):
+    if not PUBLIC_URL:
+        raise HTTPException(400, "Falta el dominio público de Railway (Settings → Networking → Generate Domain).")
+    return {"code": ext_code(uid, body.get("name"))}
+
+
+@router.post("/api/access/revoke")
+async def access_revoke(body: dict, uid: int = Depends(current_user)):
+    return {"revoked": devices.revoke(uid, str(body.get("id") or ""))}
+
+
+@router.post("/api/access/widget")
+async def access_widget(uid: int = Depends(current_user)):
+    """A key for the widget, or another one: the address used until now stops."""
+    if _widget_user() != uid:
+        raise HTTPException(400, "Define WIDGET_USER en Railway.")
+    devices.new_widget(uid)
+    return {"widget": _widget_url(uid)}
+
+
 # ── widget del iPhone: solo totales, sin login ──────────────────────────
-# Público a propósito (el widget no puede iniciar sesión). No devuelve
-# apuestas, tipsters ni casas: solo beneficio, yield y la curva resumida.
+# El widget no puede iniciar sesión: su dirección lleva una clave (hasta que se
+# crea, abierta como antes). No devuelve apuestas, tipsters ni casas: solo
+# beneficio, yield y la curva resumida.
+
+def _widget_key(uid):
+    n = devices.widget_id(uid)
+    return n and _sign("widget:%d:%s" % (uid, n)).rsplit(".", 1)[1][:32]
+
+
+def _widget_url(uid):
+    k = _widget_key(uid)
+    return PUBLIC_URL.rstrip("/") + "/api/widget?k=" + k if k else ""
+
 
 def _widget_user():
     env = os.environ.get("WIDGET_USER", "").strip()
@@ -1187,10 +1233,13 @@ def _widget_user():
 
 
 @router.get("/api/widget")
-async def widget_summary():
+async def widget_summary(k: str = ""):
     uid = _widget_user()
     if uid is None:
         raise HTTPException(404, "Define WIDGET_USER en Railway.")
+    key = _widget_key(uid)
+    if key and not hmac.compare_digest(key.encode(), k.encode()):
+        raise HTTPException(401, "Falta la clave: copia su dirección en la web, en Dispositivos.")
     settled, pending = stats.units(uid)
     oh_s, oh_p, _ = stats.oddshub_as_tipster(uid)       # OddsHub's bets too, as in the web's stats
     settled = sorted(settled + oh_s, key=lambda u: u["date"])
