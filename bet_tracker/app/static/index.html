@@ -2916,7 +2916,7 @@ $("#rt-go").addEventListener("click", async () => {
   if (!text) return flash($("#rt-msg"), "Pega primero el historial.", true);
   const btn = $("#rt-go");
   btn.disabled = true; $("#rt-out").hidden = true;
-  flash($("#rt-msg"), "Leyendo con la IA… (puede tardar un minuto)");
+  flash($("#rt-msg"), "Leyendo…");
   try {
     rtText = text; rtNote = $("#rt-note").value.trim();
     rtRes = await getJSON("/api/readtest", {method: "POST", json: {text, note: rtNote}});
@@ -2927,9 +2927,9 @@ $("#rt-go").addEventListener("click", async () => {
 });
 function renderReadTest() {
   const r = rtRes, books = [...new Set(r.parts.map(p => p.book || "¿?"))].join(", ");
-  const chunks = r.parts.reduce((a, p) => a + p.chunks.length, 0);
+  const chunks = r.parts.reduce((a, p) => a + p.chunks.length, 0), rules = r.bets.filter(b => b.rule).length;
   $("#rt-head").innerHTML = `Casa: <b>${esc(books)}</b> · ${pl(r.bets.length, "apuesta leída", "apuestas leídas")}`
-    + (r.refs ? ` de ${r.refs} referencias en el texto` : "") + ` · ${pl(chunks, "trozo", "trozos")}`
+    + (r.refs ? ` de ${r.refs} referencias en el texto` : "") + (rules ? ` · ${rules} con reglas, ${r.bets.length - rules} con IA` : ` · ${pl(chunks, "trozo", "trozos")}`)
     + (r.missing.length ? `<div class="rt-warn">Sin leer: ${r.missing.map(esc).join(", ")}</div>` : "")
     + (r.repeated.length ? `<div class="rt-warn">Repetidas: ${r.repeated.map(esc).join(", ")}</div>` : "");
   const num = v => v == null ? "—" : String(v);

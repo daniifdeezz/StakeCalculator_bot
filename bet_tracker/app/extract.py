@@ -11,7 +11,8 @@ import re
 
 import httpx
 
-from .betlogic import MARKET_TYPES, STATUSES, TEAM_SIDES
+from . import rules
+from .betlogic import MARKET_TYPES, STATUSES, TEAM_SIDES, book_named
 from .config import OPENROUTER_API_KEY, OPENROUTER_MODEL, now_local
 from .export_betanalytix import SPORTS
 
@@ -425,12 +426,17 @@ def split_half(chunk):
 
 async def extract(images=(), text="", note="", typed=False):
     """(bets, failed_requests) for the given images (list of (bytes, mime))
-    and/or text. Each image and each text chunk is one request, run
+    and/or text. The tickets of a copied history that a casa's rules account for
+    whole are read without the AI (rules.py, `_rule`); the rest: each image and each text chunk is one request, run
     concurrently; raises ExtractError only if every request failed.
 
     Every bet carries `_src`: ("img", n) for the n-th image, ("txt", n) for
     the n-th piece of text. A text piece the model can't finish is halved and
     retried rather than lost."""
+    # (a note may say something of the bets: then the AI reads it with them)
+    ruled, whole = [], text
+    if text and not typed and (not (note or "").strip() or book_named(note)):
+        ruled, text = rules.read(text)
     jobs = []
     hint = ("Nota del usuario sobre estas apuestas: " + note.strip() + "\n") if note and note.strip() else ""
     for data, mime in images:
@@ -441,7 +447,7 @@ async def extract(images=(), text="", note="", typed=False):
         ]))
     pieces = chunk_text(text) if text and text.strip() else []
     if not jobs and not pieces:
-        return [], 0
+        return _in_order(ruled, [], whole), 0
     sem = asyncio.Semaphore(CONCURRENCY)
     async with httpx.AsyncClient() as client:
         async def call(content, max_tokens=16000):
@@ -472,11 +478,27 @@ async def extract(images=(), text="", note="", typed=False):
             for b in r:
                 b["_src"] = src          # which screenshot / text piece it came from
             bets.extend(r)
-    if errors and not bets:
+    if errors and not bets and not ruled:
         raise errors[0] if isinstance(errors[0], ExtractError) else ExtractError(str(errors[0]))
     for e in errors:
         log.warning("partial extraction failure: %s", e)
-    return bets, len(errors)
+    return _in_order(ruled, bets, whole), len(errors)
+
+
+def _in_order(ruled, bets, text):
+    """The bets read by rule among the AI's, as they come in the text (by where
+    their reference is; one without it, after the one before it)."""
+    if not ruled:
+        return bets
+    squash = lambda s: re.sub(r"\s+", "", s or "").upper()
+    flat = squash(text)
+    out, last = [], -1
+    for b in ruled + bets:
+        b.setdefault("_src", ("rule", 0))
+        at = flat.find(squash(b.get("ticket_id"))) if b.get("ticket_id") else -1
+        last = at if at >= 0 else last
+        out.append((last, len(out), b))
+    return [b for _, _, b in sorted(out, key=lambda x: x[:2])]
 
 
 # ── tipsters' picks ─────────────────────────────────────────────────────

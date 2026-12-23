@@ -61,6 +61,10 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
 
 - Manda capturas (una o un álbum), pega el historial o manda un `.txt`.
 - Elige el tipster con los botones (o "➕ Nuevo tipster").
+- **Con reglas, sin IA** (`app/rules.py`): los tickets de **Betfair** (simples resueltas con
+  el detalle abierto) y **Retabet** se leen con reglas si encajan todas sus líneas y
+  cuadran el cobro y el resultado. Si algo no encaja, ese ticket lo lee la IA. En la web,
+  «Probar lectura» dice cuántas se han leído de cada forma, sin guardar nada.
 - Cuando se resuelvan, vuelve a mandar la captura/historial: se actualizan
   solas.
 - **Historial completo**: copia toda la página de "Mis apuestas" de la web de
