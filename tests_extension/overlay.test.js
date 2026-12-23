@@ -231,7 +231,7 @@ test('«Apostar» en las alertas abre la tarjeta en directo', async () => {
     await new Promise((ok) => setTimeout(ok, 200));
     return (await chrome.storage.local.get('pendingBet')).pendingBet;
   });
-  assert.deepEqual(b.live, { id: 9, home: 'Lakers', away: 'Celtics', sport: 'basketball', on: true, market: 'Totals', side: 'a', hdp: 178.5, scores: { home: 1, away: 2 }, clock: 'Fin Q2' });
+  assert.deepEqual(b.live, { id: 9, home: 'Lakers', away: 'Celtics', sport: 'basketball', on: true, market: 'Totals', side: 'a', hdp: 178.5, scores: { home: 1, away: 2 }, clock: 'Fin Q2', league: '' });
   await p.close();
 });
 

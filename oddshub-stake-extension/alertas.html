@@ -72,6 +72,13 @@
   .mini button[data-diag] { margin-left: 6px; padding: 2px 8px; }
   .top button[data-placed], .mini button[data-placed] { padding: 2px 8px; }
   .mini.placed .why { color: var(--good); white-space: normal; }
+  .mini .sv { color: var(--good); }
+  .mini .no { color: var(--warn); }
+  .mini form.sv { color: var(--text); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  form.sv input, form.sv select { width: auto; min-width: 0; padding: 3px 6px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+  form.sv input { width: 64px; text-align: right; }
+  form.sv option { color: #000; background: #fff; }
+  form.sv button, .mini button[data-save] { padding: 2px 8px; }
   .ya { color: var(--good); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   .card .ya { display: block; margin-top: 4px; }
   .from { color: var(--muted); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }

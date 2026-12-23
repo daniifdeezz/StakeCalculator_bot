@@ -197,6 +197,8 @@ MIGRATIONS = [
     ("bets", "oh", "ALTER TABLE bets ADD COLUMN oh TEXT"),
     # a bet placed from an alert, saved by the extension (alert_bets.py): its id there
     ("bets", "alert_id", "ALTER TABLE bets ADD COLUMN alert_id TEXT"),
+    # a pick kept by the extension: the bets and marks it was kept for (JSON list of their ids there)
+    ("picks", "made_for", "ALTER TABLE picks ADD COLUMN made_for TEXT"),
 ]
 
 

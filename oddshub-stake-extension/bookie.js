@@ -59,7 +59,7 @@
   // bet before (another event) is not this one.
   function retabetReceipt(p) {
     const rc = document.querySelector('.ticket__content--receipt');
-    if (!rc || !visible(rc)) return null;
+    if (!rc || !visible(rc) || !seenSince(rc, p.ts)) return null;
     const items = rc.querySelectorAll('.userbets__bet-item');
     if (items.length !== 1) return null;
     const link = items[0].querySelector('a[href]');
@@ -166,7 +166,7 @@
     if (!stakes.length) return null;
     let box = stakes[0].parentElement;
     for (let i = 0; box && i < 12 && !/apuesta realizada/i.test(box.textContent); i++) box = box.parentElement;
-    if (!box || !/apuesta realizada/i.test(box.textContent)) return null;
+    if (!box || !/apuesta realizada/i.test(box.textContent) || !seenSince(box, p.ts)) return null;
     // the bet of the OddsHub link: one of its team names is on the receipt
     const txt = plain(box.textContent);
     const teams = String(p.match || '').split(/\s+(?:v|vs\.?|-)\s+/i).map((t) => plain(t).split(' ').filter((w) => w.length >= 4)[0]).filter(Boolean);
@@ -307,7 +307,7 @@
   // a link without the id: one that showed up after it, at odds near OddsHub's.
   function kambiReceipt(p) {
     const rc = document.querySelector('.mod-KambiBC-betslip__receipt');
-    if (!rc || !visible(rc)) return null;
+    if (!rc || !visible(rc) || !seenSince(rc, p.ts)) return null;
     const outs = rc.querySelectorAll('.mod-KambiBC-receipt__outcome');
     if (outs.length !== 1) return null;
     const a = outs[0].querySelector('a[href*="event/"]');
@@ -323,7 +323,6 @@
     const euros = st ? parseMoney(st.textContent.replace(/ /g, ' ')) : NaN;
     if (!(odds > 1) || !(euros > 0)) return null;
     if (want && ev) return want[1] === ev[1] ? { odds, euros } : null;
-    if (!seenSince(rc, p.ts)) return null;
     if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
     return { odds, euros };
   }
@@ -846,7 +845,7 @@
     let capU = R.tiers[0][1];
     for (const [at, u] of R.tiers) if (ev * 100 >= at) capU = u;
     const uv = R.unit > 0 ? R.unit : plan.unitValue > 0 ? plan.unitValue : cfg.unitValue;
-    const k = 100 * uv * R.kelly * kel;
+    const k = (R.bank > 0 ? R.bank : 100 * uv) * R.kelly * kel;
     let euros = ev * 100 >= R.minEv - 1e-9 && uv > 0 ? Math.round(Math.min(k, capU * uv)) : 0;
     let units = euros > 0 ? euros / uv : 0;
     const done = pending.bet ? placedElsewhere(pending) : { units: 0, books: [] };
@@ -1309,7 +1308,7 @@
       return;
     }
     const rc = bookie.receipt ? bookie.receipt(pending) : null;
-    if (rc) { placedReading(rc); return; }
+    if (rc) { slipBack = 0; placedReading(rc); return; }
     placedFor = null;
     let odds = null;
     let known = { none: true };
@@ -1322,6 +1321,11 @@
       }
       known = pickSelection(pending, sels, base.ids);
       if (known.none && (bookie.noGeneric || document.querySelector(bookie.slipWidget))) known = { empty: true };
+    }
+    // the bet in the slip again after its receipt, for a while: the next receipt is another bet
+    if (puts && puts.ts === pending.ts && puts.st === 'receipt' && (known.odds || known.leftover)) {
+      if (!slipBack) slipBack = Date.now();
+      else if (Date.now() - slipBack > 1500) savePuts({ ...puts, st: 'closed' });
     }
     // the slip emptied, with the live card: back to the best line of the page
     if (known.empty && pending.live && slipOdds) { slipOdds = null; slipLine = null; lastSent = ''; if (ov) ov.fairKey = null; renderOverlay(); }
@@ -1348,6 +1352,7 @@
       return;
     }
     const ln = lineIn(known.text, pending) || lineByOdds(known);
+    if (ln) seenLine = { ts: pending.ts, hdp: ln.hdp };
     const was = slipLine;
     slipLine = ln ? { ts: pending.ts, ...ln, push: pushAt(ln.hdp), id: known.id } : null;
     if (JSON.stringify(was) !== JSON.stringify(slipLine) && ov) ov.fairKey = null;     // the card's fair and EV again
@@ -1382,30 +1387,96 @@
   }
   // The bet is placed: its receipt's odds and stake go to OddsHub.
   let placedFor = null;     // pending.ts of a bet whose receipt was read
-  function placedReading(rc) {
+  // Which of the bets placed from this link a receipt is (kept: the page may be loaded again
+  // with it still there): the same one until the slip had the bet again. By hand («La he
+  // metido»), a receipt read after it is that same bet, with its real numbers.
+  let puts;                 // undefined: not loaded; null | { ts, n, st: receipt | manual | closed }
+  let slipBack = 0, seenLine = null;
+  const savePuts = (x) => { puts = x; chrome.storage.local.set({ [slotKey('puts')]: x }); };
+  function putNo(manual) {
+    const p = puts && puts.ts === pending.ts ? puts : { ts: pending.ts, n: 0, st: 'closed' };
+    const n = manual || p.st === 'closed' ? p.n + 1 : p.n, st = manual ? 'manual' : 'receipt';
+    if (p.n !== n || p.st !== st) savePuts({ ts: p.ts, n, st });
+    return p.ts + '#' + n;
+  }
+  function placedReading(rc, manual) {
+    if (puts === undefined) return;
+    const betId = putNo(manual);
+    const inPick = rc.pick ? lineIn(rc.pick, pending) : null;
+    const hdp = rc.hdp != null ? rc.hdp : inPick ? inPick.hdp : seenLine && seenLine.ts === pending.ts ? seenLine.hdp
+      : live && live.pick != null ? live.pick : pending.live ? pending.live.hdp : null;
     placedFor = pending.ts;
     status('leida', 'apuesta hecha: cuota ' + rc.odds + ', ' + rc.euros + ' €');
     slipOdds = rc.odds;
     renderOverlay();
     const s = computeStake(rc.odds);
-    const key = 'placed|' + rc.odds + '|' + rc.euros + '|' + pending.ts;
+    const key = 'placed|' + rc.odds + '|' + rc.euros + '|' + betId;
     if (key !== lastSent) {
       lastSent = key;
       lastStake = rc.euros;
       chrome.runtime.sendMessage({
         type: 'bookieReading',
         reading: {
-          bookie: bookieKey, name: bookie.name, odds: rc.odds, fair: pending.fair,
+          bookie: bookieKey, name: bookie.name || pending.bookName || SITE, odds: rc.odds, fair: pending.fair,
           ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText, betEuros: rc.euros, placed: true,
           currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
           match: pending.match || '', bet: pending.bet || '',
           ts: Date.now(), pendingTs: pending.ts, pick: rc.pick || '',
-          slipHdp: slipLine && slipLine.ts === pending.ts ? slipLine.hdp : null, live: pending.live || null, book: pending.bookName || '',
+          slipHdp: hdp, live: pending.live || null, book: pending.bookName || '', betId, alert: pending.alert || null,
         },
       });
     }
     showOwnStake(rc.euros, s, true);
   }
+  // «La he metido»: for the casas whose receipt isn't read (or when it wasn't): the line, the
+  // odds and the stake, as in the slip, to correct them before saving
+  function drawPut() {
+    const box = ov.el.put, p = pending, on = !!(p.alert && p.live) && puts !== undefined;
+    const mine = on && puts && puts.ts === p.ts && puts.st !== 'closed' ? puts : null;
+    const e = mine && betLog.find((x) => x.id === mine.ts + '#' + mine.n);
+    const key = !on ? '' : ov.putOpen === p.ts ? 'form' : mine ? 'in|' + (e ? e.state + '|' + (e.err || '') + '|' + (e.tipster || '') : '') : 'btn';
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.textContent = '';
+    if (!key) return;
+    const btn = (t, f, c) => { const b = document.createElement('button'); b.textContent = t; if (c) b.className = c; b.addEventListener('click', f); return b; };
+    const open = () => { ov.putOpen = p.ts; drawPut(); };
+    if (key === 'btn') { box.append(btn('La he metido', open)); return; }
+    if (key !== 'form') {
+      const d = document.createElement('div');
+      d.className = 'sv' + (e && e.state === 'ok' ? ' ok' : '');
+      d.textContent = !e ? 'Guardando en el tracker…' : e.state === 'ok' ? '✓ En el tracker' + (e.tipster ? ' (' + e.tipster + ')' : ', sin tipster') : e.state === 'bad' ? 'No guardada en el tracker: ' + e.err
+        : e.state === 'wait' ? 'Sin guardar aún en el tracker' + (e.err ? ': ' + e.err : '…') : 'Quitada del tracker';
+      box.append(d);
+      if (mine.st === 'manual') box.append(btn('He metido otra', open, 'lnk'));
+      return;
+    }
+    const away = /spread/i.test(p.live.market) && p.live.side === 'b', cl = lineNow(), s = slipStake();
+    const h = cl ? cl.hdp : seenLine && seenLine.ts === p.ts ? seenLine.hdp : p.live.hdp, o = parseNum(ov.el.input.value), c = o > 1 ? computeStake(o) : null;
+    const f = document.createElement('form'), inp = {};
+    for (const [k, t, v] of [['line', 'Línea', h == null ? '' : (away ? -h || 0 : h)], ['odds', 'Cuota', o > 1 ? o : ''], ['eur', '€', s || (c && c.euros) || '']]) {
+      const l = document.createElement('label'), i = inp[k] = document.createElement('input');
+      i.name = k; i.inputMode = 'decimal'; i.autocomplete = 'off'; i.value = v === '' ? '' : String(v).replace('.', ',');
+      l.append(t, i); f.append(l);
+    }
+    const bad = document.createElement('div'); bad.className = 'sv';
+    const ok = btn('Guardar', () => {}); ok.type = 'submit';
+    f.append(ok, btn('Cancelar', (x) => { x.preventDefault(); ov.putOpen = null; drawPut(); }, 'lnk'), bad);
+    f.addEventListener('submit', (x) => {
+      x.preventDefault();
+      const num = (i) => { const t = i.value.replace(/[\s€+]/g, '').replace(/\u2212/g, '-').replace(',', '.'); return /^-?\d+(\.\d+)?$/.test(t) ? +t : NaN; };
+      const line = num(inp.line), odds = num(inp.odds), euros = num(inp.eur);
+      bad.textContent = Number.isNaN(line) ? 'Falta la línea' : !(odds > 1) ? 'Falta la cuota' : !(euros > 0) ? 'Falta el importe' : '';
+      if (bad.textContent || pending !== p && pending.ts !== p.ts) return;
+      ov.putOpen = null;
+      placedReading({ odds, euros, hdp: away ? -line || 0 : line }, true);
+      renderOverlay();
+    });
+    // what you type is for this form, not for the casa's keyboard shortcuts
+    for (const t of ['keydown', 'keyup', 'keypress']) f.addEventListener(t, (x) => x.stopPropagation());
+    box.append(f);
+  }
+  let betLog = [];
   function showOwnStake(typed, s, placed) {
     if (placed && ov && ov.el.own) {
       ov.el.own.textContent = '✓ Apuesta hecha: ' + fmtN(typed) + ' ' + (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency) +
@@ -1482,6 +1553,17 @@
     .cp:empty { display: none; }
     .own { font-size: 12px; font-weight: 600; color: #3ec5e0; }
     .own:empty { display: none; }
+    .put:empty { display: none; }
+    .put button { all: unset; cursor: pointer; box-sizing: border-box; display: block; width: 100%; text-align: center; padding: 6px 8px; border: 1px solid #3a414c; border-radius: 6px; color: #fff; font-weight: 600; font-size: 12px; }
+    .put button:hover { background: #232833; }
+    .put button.lnk:hover { background: none; color: #c8cdd6; }
+    .put button:focus-visible, .put input:focus { outline: 2px solid #3ec5e0; outline-offset: 1px; }
+    .put button.lnk { border: 0; width: auto; padding: 2px 0; font-weight: 400; color: #8a93a3; text-decoration: underline; }
+    .put form { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; align-items: end; margin: 0; }
+    .put form > button, .put form .sv { grid-column: 1 / -1; }
+    .put label { display: grid; gap: 2px; font-size: 11px; color: #9aa3ad; min-width: 0; }
+    .put input { all: unset; box-sizing: border-box; width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid #3a414c; border-radius: 6px; background: #0e1014; color: #fff; font-size: 14px; text-align: right; }
+    .put .sv { font-size: 12px; color: #f5a623; } .put .sv.ok { color: #3ecf8e; } .put .sv:empty { display: none; }
     .find { font-size: 12px; color: #9aa3ad; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .find button { all: unset; cursor: pointer; padding: 2px 8px; border-radius: 999px; background: #232833; color: #fff; font-weight: 600; }
     .find button:hover { background: #2f3644; }
@@ -1511,12 +1593,12 @@
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
       <div class="bd"><div class="live"></div><div class="bet"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div><div class="rule"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
-      <div class="src"></div><div class="res"></div><div class="cp"></div><div class="own"></div><div class="hint"></div><button class="copy">Copiar importe</button><button class="snap" title="Copia cómo es el boleto de esta casa (sin saldo, usuario ni datos personales) para mandárselo a Claude y que lo lea bien">Copiar boleto (diagnóstico)</button></div></div>
+      <div class="src"></div><div class="res"></div><div class="cp"></div><div class="own"></div><div class="put"></div><div class="hint"></div><button class="copy">Copiar importe</button><button class="snap" title="Copia cómo es el boleto de esta casa (sin saldo, usuario ni datos personales) para mandárselo a Claude y que lo lea bien">Copiar boleto (diagnóstico)</button></div></div>
       <div class="pill"></div>`;
     const q = (s) => root.querySelector(s);
     const el = { card: q('.card'), t: q('.t'), bet: q('.bet'), match: q('.match'), ref: q('.ref'), rule: q('.rule'),
       input: q('input'), res: q('.res'), hint: q('.hint'), src: q('.src'), copy: q('.copy'), pill: q('.pill'), find: q('.find'), go: q('.go'), cards: q('.cards'),
-      cp: q('.cp'), own: q('.own'), snap: q('.snap'), live: q('.live') };
+      cp: q('.cp'), own: q('.own'), put: q('.put'), snap: q('.snap'), live: q('.live') };
     const o = { host, root, el, pendingTs: null, edited: false, copyText: null };
     o.live = OHLive.mount(el.live, { pick: pickLine, over: (h) => markLine(h, false) });
     el.input.addEventListener('input', () => { o.edited = true; updateCalc(); });
@@ -1877,7 +1959,7 @@
       const minOdds = fairFor(p) * (1 + (evMin > 0 ? evMin / 100 : 0));
       ov.el.hint.textContent = 'Cuota mínima para apostar: ' + fmtN(minOdds) +
         (evMin > 0 ? ' (EV ' + evMin + ' %)' : '') + '.' + (p.rule ? ' Stake de la alerta (Kelly ' + Math.round(p.rule.kelly * 100) +
-        ' % sobre 100 u, tope por EV), no el plan de OddsHub.' : '');
+        ' % sobre ' + (p.rule.bank > 0 ? 'tu banca' : '100 u') + ', tope por EV), no el plan de OddsHub.' : '');
       if (p.live) ov.el.hint.textContent = 'Mínima para apostar a ' + lineName(p, cl ? cl.hdp : p.live.hdp) + ': ' + fmtN(minOdds).replace('.', ',') + ' (EV ' + evMin + ' %)';
     }
     // Odds field: the slip's odds if read, else OddsHub's price, until the user types.
@@ -1893,7 +1975,7 @@
     if (ov.edited) {
       src.textContent = 'Cuota escrita por ti';
     } else if (slipOdds) {
-      src.textContent = p.live && slipLine ? '✓ En tu boleto: ' + lineName(p, slipLine.hdp) : placedFor === p.ts ? '✓ Cuota de tu recibo' : bookieKey ? '✓ Cuota leída del boleto' : '✓ Cuota leída de la página (compruébala)';
+      src.textContent = p.live && slipLine ? '✓ En tu boleto: ' + lineName(p, slipLine.hdp) : placedFor === p.ts ? (puts && puts.st === 'manual' ? '✓ Cuota que has apuntado' : '✓ Cuota de tu recibo') : bookieKey ? '✓ Cuota leída del boleto' : '✓ Cuota leída de la página (compruébala)';
       src.classList.add('ok');
       if (p.live && !slipLine && fromPage() && placedFor !== p.ts) {
         src.textContent = 'No sé qué línea has metido: púlsala en la lista';
@@ -1965,6 +2047,7 @@
       }
     }
     updateCalc();
+    drawPut();
     ov.el.card.style.display = minimized ? 'none' : '';
     ov.el.pill.style.display = minimized ? '' : 'none';
     applyPos();
@@ -2291,7 +2374,9 @@
     cardsRule: true, cardsRuleStake: true, houseRules: [], roundEuros: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
-  chrome.storage.local.get(['pendingBet', slotKey('bet'), 'ohPlan', slotKey('overlayDismissed'), 'overlayMin', 'cardPos', 'splitPlaced'], (o) => {
+  chrome.storage.local.get(['pendingBet', slotKey('bet'), 'ohPlan', slotKey('overlayDismissed'), 'overlayMin', 'cardPos', 'splitPlaced', slotKey('puts'), 'betLog'], (o) => {
+    puts = o[slotKey('puts')] || null;
+    betLog = o.betLog || [];
     splitPlaced = o.splitPlaced || {};
     pos = { ...POS_DEFAULT, ...((o.cardPos || {})[SITE] || {}) };
     lastBet = o.pendingBet || null; ownBet = o[slotKey('bet')] || null;
@@ -2317,6 +2402,8 @@
       applyLive();
     }
     if (area === 'local' && ch[slotKey('overlayDismissed')]) dismissedTs = ch[slotKey('overlayDismissed')].newValue || 0;
+    if (area === 'local' && ch[slotKey('puts')]) puts = ch[slotKey('puts')].newValue || null;
+    if (area === 'local' && ch.betLog) betLog = ch.betLog.newValue || [];
     if (area === 'local' && ch.overlayMin) minimized = !!ch.overlayMin.newValue;
     if (area === 'local' && ch.lastCopy) lastCopy = ch.lastCopy.newValue || null;
     if (area === 'local' && ch.cardPos) pos = { ...POS_DEFAULT, ...((ch.cardPos.newValue || {})[SITE] || {}) };

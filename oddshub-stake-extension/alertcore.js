@@ -315,7 +315,8 @@ const betLabel = (r, ev) => {
 // A bet opened from one of the extension's pages: the casa's stake reader (bookie.js) gets
 // it as when you click it in OddsHub. r: the row (rowsFor), ans: the OddsHub answer,
 // href/deep: linkOf's. -> the pendingBet written (its ts identifies the casa's readings)
-function openBet(r, ans, href, deep, unit) {
+// alert: { text, channel } it came from: placed, the bet goes to the tracker with its tipster (background.js)
+function openBet(r, ans, href, deep, unit, alert) {
   let host = '';
   try { host = new URL(href).host; } catch (err) { /* no link */ }
   const bookie = (BOOKIE.find(([re]) => re.test(host)) || [])[1] || null;
@@ -328,13 +329,26 @@ function openBet(r, ans, href, deep, unit) {
   const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
   const line = fairsOf(ans, { book: r.book, market: r.market, hdp: r.hdp, side: r.side });
   const p = { bookie, live: { id: ev.id, home: ev.home, away: ev.away, sport: ev.sport || '', on: ev.status === 'live', market: r.market, side: r.side, hdp: r.hdp,
-    scores: ev.scores || null, clock: clockTxt(ev) }, fair: f3, price: r.oh != null ? r.oh : r.odds, eventId: evId,
+    scores: ev.scores || null, clock: clockTxt(ev), league: ev.league || '' }, alert: alertOf(alert, ev), fair: f3, price: r.oh != null ? r.oh : r.odds, eventId: evId,
     href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betLabel(r, ev), searchTerms: terms, ts, line,
     // the page's stake rule (the line alerts' one): the casa's card uses it, not OddsHub's plan
     rule: EVM.rule(ev.status === 'live', unit, r.push || 0) };
   chrome.storage.local.set({ pendingBet: p });
   return p;
 }
+
+const alertOf = (a, ev) => ({ text: String((a && a.text) || '').slice(0, 1500), channel: (a && a.channel) || '', at: (a && a.at) || 0, key: a && a.text ? ev.id + '|' + hash(a.text) : '' });
+// a placed bet as the tracker takes it (/api/ext/bet)
+const betBody = (L, alert, x) => ({ event: { id: L.id, home: L.home, away: L.away, sport: L.sport || '', league: L.league || '' }, live: !!L.on, market: L.market, side: L.side,
+  hdp: x.hdp, book: x.book, odds: x.odds, stake: x.stake, at: x.at || Date.now(), alert: (alert && alert.text) || '', channel: (alert && alert.channel) || '', alert_at: (alert && alert.at) || null, key: (alert && alert.key) || '' });
+// the stake plan of the bot, sent with its inbox: kept for every page
+function keepPlan(p) {
+  if (!p) return;
+  EVM.setPlan(p);
+  chrome.storage.local.get('stakePlan', (o) => { if (JSON.stringify(o.stakePlan) !== JSON.stringify(p)) chrome.storage.local.set({ stakePlan: p }); });
+}
+chrome.storage.local.get('stakePlan', (o) => EVM.setPlan(o.stakePlan));
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.stakePlan) EVM.setPlan(ch.stakePlan.newValue); });
 
 // where a casa keeps its bet (bookie.js: slotOf); and that bet updated, be it the last one opened or not
 const betSlot = (p) => { const s = p.bookie && p.bookie !== 'kambi' ? p.bookie : String(p.host || '').toLowerCase().split('.').slice(-2)[0]; return s ? 'bet:' + s : null; };

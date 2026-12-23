@@ -297,7 +297,7 @@ function onGo(e) {
   if (!shown) return;
   // a line the casa moved: opened as OddsHub's (the casa's card reads the new line and its fair)
   const r = (shown.from && rowsFor(last).find((x) => rowKey(x) === shown.from)) || shown;
-  const p = openBet(r, last, a.href, a.dataset.deep === '1', unit);
+  const p = openBet(r, last, a.href, a.dataset.deep === '1', unit, { text: $('q').value.trim() });
   opened[p.ts] = { key: rowKey(r), hdp: r.hdp, oh: r.oh != null ? r.oh : r.odds };
   lastOpen = { key: rowKey(r), ts: p.ts, sig: '', slot: betSlot(p) };
   for (const tr of document.querySelectorAll('tr.open')) tr.classList.remove('open');

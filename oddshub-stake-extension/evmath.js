@@ -8,7 +8,7 @@
 // - another line (football, hockey): goals left as a Poisson fitted to Pinnacle's
 //   totals, the margin as a Skellam fitted to its handicaps; Asian lines (.25/.75)
 //   half on each neighbour line (half won / half pushed).
-// Stake: Kelly on it, capped by EV tiers in units (the bot's /stake defaults).
+// Stake: Kelly on it, capped by EV tiers in units (the bot's /stake plan).
 'use strict';
 const EVM = (() => {
   const erf = (x) => {            // Abramowitz-Stegun 7.1.26
@@ -137,23 +137,29 @@ const EVM = (() => {
     const b = odds - 1;
     return b > 0 && r.win + r.lose > 0 ? Math.max(0, (r.win * b - r.lose) / (b * (r.win + r.lose))) : 0;
   };
-  const TIERS = { pre: [[8, 3], [15, 5], [30, 10]], live: [[8, 2], [15, 3], [30, 5]] };
-  const KELLY = { pre: 0.25, live: 0.15 };
-  const MIN_EV = 8;
+  // the bot's plan (/stake), as the tracker sends it: one rule in both; until it does, its defaults
+  const DEFAULT = { bank: null, unit: null, min_ev: 8, pre: { kelly: 0.25, tiers: [[8, 3], [15, 5], [30, 10]] }, live: { kelly: 0.15, tiers: [[8, 2], [15, 3], [30, 5]] } };
+  let P = DEFAULT;
+  function setPlan(p) {
+    const k = (x) => !!x && x.kelly > 0 && Array.isArray(x.tiers) && x.tiers.length > 0 && x.tiers.every((t) => t[0] >= 0 && t[1] > 0);
+    P = p && k(p.pre) && k(p.live) && p.min_ev >= 0 ? p : DEFAULT;
+  }
+  const unitOf = (unit) => (P.unit > 0 ? P.unit : unit);
   // euros to put: { eur, cap, capped } or null below the minimum EV
   function stake(r, odds, live, unit) {
     const e = ev(r, odds) * 100;
-    if (e < MIN_EV || !(unit > 0)) return null;
-    const kind = live ? 'live' : 'pre';
-    let capU = TIERS[kind][0][1];
-    for (const [at, u] of TIERS[kind]) if (e >= at) capU = u;
+    unit = unitOf(unit);
+    if (e < P.min_ev || !(unit > 0)) return null;
+    const R = live ? P.live : P.pre;
+    let capU = R.tiers[0][1];
+    for (const [at, u] of R.tiers) if (e >= at) capU = u;
     const cap = capU * unit;
-    const k = 100 * unit * KELLY[kind] * kelly(r, odds);
+    const k = (P.bank > 0 ? P.bank : 100 * unit) * R.kelly * kelly(r, odds);
     return { eur: Math.round(Math.min(k, cap)), cap, capped: k >= cap };
   }
   // the rule as data, for the casa's card (bookie.js) of a bet opened from an alert's page
-  const rule = (live, unit, push) => ({ kelly: KELLY[live ? 'live' : 'pre'], tiers: TIERS[live ? 'live' : 'pre'], minEv: MIN_EV,
-    unit: unit > 0 ? unit : 0, push: push || 0 });
-  return { model, prob, ev, kelly, stake, rule, kindOf, noVig, Phi, MIN_EV, settle };
+  const rule = (live, unit, push) => ({ ...(live ? P.live : P.pre), minEv: P.min_ev, bank: P.bank > 0 ? P.bank : 0,
+    unit: unitOf(unit) > 0 ? unitOf(unit) : 0, push: push || 0 });
+  return { model, prob, ev, kelly, stake, rule, setPlan, unitOf, kindOf, noVig, Phi, get MIN_EV() { return P.min_ev; }, settle };
 })();
 if (typeof module !== 'undefined') module.exports = EVM;

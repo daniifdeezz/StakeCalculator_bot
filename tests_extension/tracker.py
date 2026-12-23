@@ -70,6 +70,26 @@ async def bets():
     return [{k: b.get(k) for k in keys} for b in db.bets_where(UID, order="id")]
 
 
+@app.get("/_test/full")
+async def full():
+    names = {t["id"]: t["name"] for t in db.tipsters(UID)}
+    return [dict(b, tipster=names.get(b["tipster_id"])) for b in db.bets_where(UID, order="id")]
+
+
+@app.get("/_test/picks")
+async def picks_():
+    names = {t["id"]: t["name"] for t in db.tipsters(UID)}
+    return [dict(p, tipster=names.get(p["tipster_id"])) for p in db.recent_picks(UID)]
+
+
+@app.post("/_test/stake")
+async def stake(request: Request):
+    from app import staking
+    for words in await request.json():
+        staking.update(UID, words)
+    return {}
+
+
 @app.post("/_test/trash")
 async def trash(request: Request):
     refs = await request.json()

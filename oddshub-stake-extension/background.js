@@ -42,6 +42,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       chrome.storage.local.set({ bookieReading: { ...r, betEuros: msg.euros, ts: Date.now() } });
     });
   }
+  if (msg.type === 'saveBet' && msg.id && msg.body) { logBet(msg.id, msg.body); return; }
+  if (msg.type === 'dropBets') { editLog((log) => { for (const e of log) if ((msg.ids || []).includes(e.id)) Object.assign(e, { state: 'drop', err: '' }); }).then(sendBets); return; }
   // "Leer todas" in Casas y saldos: tabs opened here, closed once read.
   if (msg.type === 'readOpen') { readOpen(msg.urls || []); return; }
   if ((msg.type === 'readSaved' || msg.type === 'readLogin') && sender.tab) { readDone(sender.tab.id, msg.domain, msg.type === 'readSaved' ? 'ok' : 'login'); return; }
@@ -67,6 +69,7 @@ async function handleReading(r) {
   // Read from the receipt of a bet already placed: the stake goes to OddsHub
   // as it is, nothing is copied.
   if (r.placed) {
+    if (r.alert && r.live && r.betId && r.betEuros > 0) logBet(r.betId, betBody(r.live, r.alert, { hdp: r.slipHdp, book: r.book || r.name, odds: r.odds, stake: r.betEuros, at: r.ts }));
     badge('✓', '#1a8f3c', `${r.name}: apuesta hecha a ${r.odds}` + (r.betEuros > 0 ? `, ${r.betEuros} ${r.currency}` : ''));
     return;
   }
@@ -89,6 +92,60 @@ async function handleReading(r) {
       (copied ? ' copiado' : ' (no se pudo copiar: haz clic en la página de la casa)'));
   }
 }
+
+// ---- Bets placed from an alert, to the tracker: kept here until it says it has them (the
+// network, the bot being updated…). betLog: [{ id, body, at, state, err, tipster }], state:
+// wait | ok | bad (it can't be saved) | drop (mark taken off: to be removed) | gone (removed)
+const LOG_KEEP = 7 * 86400e3;
+let logTurn = Promise.resolve(), sending = false;
+function editLog(fn) {
+  logTurn = logTurn.then(async () => {
+    const { betLog = [] } = await chrome.storage.local.get('betLog'), was = JSON.stringify(betLog);
+    const log = betLog.filter((e) => Date.now() - e.at < LOG_KEEP);
+    fn(log);
+    if (JSON.stringify(log) !== was) await chrome.storage.local.set({ betLog: log });
+  }).catch(() => {});
+  return logTurn;
+}
+const sameNumbers = (a, b) => ['odds', 'stake', 'hdp', 'book', 'market', 'side'].every((k) => a[k] === b[k]);
+function logBet(id, body) {
+  return editLog((log) => {
+    const e = log.find((x) => x.id === id);
+    if (!e) log.push({ id, body, at: Date.now(), state: 'wait', err: '' });
+    else if (e.state !== 'drop' && e.state !== 'gone' && !sameNumbers(e.body, body)) Object.assign(e, { body: { ...body, at: e.body.at }, state: 'wait', err: '' });
+  }).then(sendBets);
+}
+async function sendBets() {
+  if (sending) return;
+  sending = true;
+  try {
+    const tried = new Set();
+    for (;;) {
+      const { betLog = [], botCode = '' } = await chrome.storage.local.get(['betLog', 'botCode']);
+      const e = betLog.find((x) => (x.state === 'wait' || x.state === 'drop') && !tried.has(x.id + x.state + JSON.stringify(x.body)));
+      if (!e) break;
+      tried.add(e.id + e.state + JSON.stringify(e.body));
+      const out = await postBet(e, String(botCode));
+      await editLog((log) => {
+        const x = log.find((y) => y.id === e.id);
+        if (x && x.state === e.state && sameNumbers(x.body, e.body)) Object.assign(x, out);      // changed meanwhile: again
+      });
+    }
+  } finally { sending = false; }
+}
+async function postBet(e, botCode) {
+  if (!botCode.includes('#')) return { err: 'falta el código del bot (Ajustes)' };
+  const [url, token] = botCode.split('#');
+  try {
+    const res = await fetch(url.replace(/\/$/, '') + '/api/ext/bet', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(e.state === 'drop' ? { id: e.id, remove: true } : { ...e.body, id: e.id }) });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) return e.state === 'drop' ? { state: 'gone', err: '' } : { state: 'ok', err: '', tipster: d.tipster || '', was: d.state || '' };
+    if (res.status === 400) return e.state === 'drop' ? { state: 'gone' } : { state: 'bad', err: String(d.detail || 'el tracker no la acepta').slice(0, 200) };
+    return { err: res.status === 401 ? 'el bot no acepta el código (Ajustes)' : res.status === 404 ? 'el tracker de Railway no está actualizado' : 'el tracker ha respondido ' + res.status };
+  } catch (x) { return { err: 'sin conexión con el tracker' }; }
+}
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'inbox') sendBets(); });
 
 // ---- Reading balances: one background tab per casa, closed when its cash
 // and open bets are saved. A casa showing its login form keeps its tab (your
@@ -226,6 +283,7 @@ async function takeInbox() {
   const res = await fetch(url.replace(/\/$/, '') + '/api/ext/inbox', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: '{"for":"alerts"}' });
   if (!res.ok) return [];
   const body = await res.json();
+  keepPlan(body.stake);
   return (body.alerts || []).filter((a) => a && typeof a.text === 'string');
 }
 chrome.alarms.create('inbox', { periodInMinutes: 0.5 });

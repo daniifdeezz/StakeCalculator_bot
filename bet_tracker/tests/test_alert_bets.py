@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from app import alert_bets, db, live_alerts, service, staking, undo
+from app import alert_bets, db, live_alerts, picks, service, staking, undo
+from app.extract import ExtractError
 from tests.test_flow import raw_bet
 from tests.test_live_alerts import ALERT, Bot, _body
 from tests.test_web import H, UID, client  # noqa: F401  (fixture)
@@ -16,6 +17,9 @@ EV = {"id": 74237002, "home": "Debreceni EAC", "away": "BC Kormend", "sport": "b
 
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
+    async def no_ai(images=(), text=""):
+        raise ExtractError("sin IA")
+    monkeypatch.setattr(alert_bets, "extract_picks", no_ai)
     for m in (alert_bets, service, live_alerts):
         monkeypatch.setattr(m, "now_local", lambda: NOW)
 
@@ -26,7 +30,8 @@ def bet(aid="1", **kw):
 
 
 def save(*a, **kw):
-    return alert_bets.save(UID, bet(*a, **kw))
+    b = bet(*a, **kw)
+    return alert_bets.save(UID, b, asyncio.run(alert_bets.read_alert(UID, b)))
 
 
 def history(**kw):
@@ -113,6 +118,97 @@ def test_without_a_sure_tipster_it_waits_for_one(fresh_db):
     assert (r["state"], r["tipster"]) == ("new", None) and db.get_bet(UID, r["id"])["state"] == "draft"
     r = save("2", key="", alert="", channel="Gamester VIP", stake=11)
     assert r["tipster"] == "Gamester"
+
+
+def one_pick(**want):
+    p, = db.recent_picks(UID)
+    assert {k: p[k] for k in want} == want
+    return p
+
+
+def test_the_pick_as_if_the_alert_was_forwarded(fresh_db):
+    r = save(channel="BetAlert LIVE Hard", alert="BetAlert LIVE Hard\n" + ALERT, alert_at=None, key="")
+    p = one_pick(channel="BetAlert LIVE Hard", text=ALERT, posted_at="2026-12-21 20:00", sport="Basketball", home="Debreceni EAC",
+                 away="BC Kormend", event="Debreceni EAC vs BC Kormend", market="Home Handicap (-12.5)", line=-12.5, odds=None)
+    assert db.tipster(p["tipster_id"])["name"] == "BetAlert"
+    b = db.get_bet(UID, r["id"])
+    assert (b["pick_id"], b["channel"], b["state"]) == (p["id"], "BetAlert LIVE Hard", "saved")
+    save("2", book="Paf ES", channel="BetAlert LIVE Hard", alert="BetAlert LIVE Hard\n" + ALERT, key="")      # at another casa: the same pick
+    one_pick(id=p["id"])
+    alert_bets.remove(UID, "2")
+    one_pick(id=p["id"])
+    alert_bets.remove(UID, "1")
+    assert db.recent_picks(UID) == []
+
+
+def test_the_alerts_bots_pick_is_completed_not_repeated(fresh_db):
+    pid = asyncio.run(live_alerts.update(Bot(), UID, _body(manual=True)))["pick_id"]
+    r = save(channel="BetAlert LIVE Hard")
+    one_pick(id=pid, channel="BetAlert LIVE Hard", market="Home Handicap (-12.5)", line=-12.5, text=ALERT)
+    assert db.get_bet(UID, r["id"])["pick_id"] == pid
+    alert_bets.remove(UID, "1")
+    one_pick(id=pid)                                              # its message is still there
+
+
+def test_one_forwarded_before_is_that_one(fresh_db):
+    tid = picks.tipster_of_channel(UID, "BetAlert LIVE Hard")
+    pid, = picks.store(UID, [{"home": "Debrecen", "away": "Kormend", "market": "Home Handicap", "line": -12.5}], tid, "BetAlert LIVE Hard", "2026-12-21 19:59", ALERT)
+    r = save(channel="BetAlert LIVE Hard", alert="BetAlert LIVE Hard\n" + ALERT)
+    one_pick(id=pid)
+    assert db.get_bet(UID, r["id"])["pick_id"] == pid
+    alert_bets.remove(UID, "1")
+    one_pick(id=pid)
+
+
+def test_another_kind_of_alert_is_read_as_the_bot_does(fresh_db, monkeypatch):
+    text = "🏀 Euro\nDebreceni EAC vs BC Kormend\nHome -15.5 @ 1.95"
+
+    async def ai(images=(), text=""):
+        return [{"home": "Debrecen", "away": "Kormend", "sport": "Basketball", "market": "Home -15.5", "line": -15.5, "odds": 1.95}, {"home": "x"}]
+    no_ai = alert_bets.extract_picks
+    monkeypatch.setattr(alert_bets, "extract_picks", ai)
+    r = save(channel="Gamester VIP", alert=text, key="")
+    p = one_pick(home="Debrecen", market="Home -15.5", line=-15.5, odds=1.95, text=text)
+    assert r["tipster"] == "Gamester" and db.get_bet(UID, r["id"])["pick_id"] == p["id"]
+    # not read: what the extension knows
+    monkeypatch.setattr(alert_bets, "extract_picks", no_ai)
+    save("2", channel="Otro canal", alert=text, key="", stake=7)
+    p = next(p for p in db.recent_picks(UID) if p["channel"] == "Otro canal")
+    assert (p["home"], p["market"], p["tipster_id"]) == ("Debreceni EAC", "Handicap Debreceni EAC", None)      # its tipster is asked
+
+
+def test_marked_by_hand_only_the_pick_and_the_history_finds_it(fresh_db):
+    b = bet("m1", pick=True, channel="BetAlert LIVE Hard")
+    r = alert_bets.keep_pick(UID, b, asyncio.run(alert_bets.read_alert(UID, b)))
+    assert (r["state"], r["tipster"]) == ("pick", "BetAlert") and not db.bets_where(UID)
+    got = history(status="pending", payout=None)["new"]
+    s = picks.suggestions(UID, [db.get_bet(UID, got[0])])[got[0]]
+    assert s["sure"] and s["pick_id"] == r["id"]
+    assert alert_bets.remove(UID, "m1")["state"] == "removed" and not db.recent_picks(UID)
+    with pytest.raises(ValueError):
+        alert_bets.keep_pick(UID, bet("m2", alert="", channel="", key=""), [])
+
+
+@pytest.mark.parametrize("order", [("1", "m1"), ("m1", "1")])
+def test_the_mark_and_its_bet_removed_in_any_order(fresh_db, order):
+    m = bet("m1", pick=True, channel="BetAlert LIVE Hard")
+    alert_bets.keep_pick(UID, m, asyncio.run(alert_bets.read_alert(UID, m)))
+    save(channel="BetAlert LIVE Hard")
+    one_pick(market="Home Handicap (-12.5)")
+    alert_bets.remove(UID, order[0])
+    one_pick(market="Home Handicap (-12.5)")
+    alert_bets.remove(UID, order[1])
+    assert not db.recent_picks(UID) and not db.bets_where(UID)
+    # a later pick with the same number isn't touched by those marks
+    pid, = picks.store(UID, [{"home": "A", "away": "B"}], None, "Otro", "2026-12-21 20:00", "x")
+    alert_bets.remove(UID, order[0])
+    one_pick(id=pid)
+
+
+def test_without_its_channel_two_bets_are_one_pick(fresh_db):
+    save(channel="", key="")
+    save("2", book="Paf ES", channel="", key="")
+    one_pick(channel=None, text=ALERT)
 
 
 def test_removed_and_trashed(fresh_db):

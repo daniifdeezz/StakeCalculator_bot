@@ -165,15 +165,20 @@ async def ext_inbox(request: Request):
 @router.post("/api/ext/bet")
 async def ext_bet(request: Request):
     """A bet placed from an alert (the casa's receipt, or «La he metido»): saved
-    with its odds and stake. The same id again corrects it; {id, remove}, out."""
+    with its odds and stake, and the alert's pick with it. The same id again corrects
+    it; {id, remove}, out; {id, pick: true…}, only the pick (marked by hand)."""
     uid = _ext_user(request)
     from . import alert_bets
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(400, "Falta la apuesta.")
     try:
+        if body.get("remove"):
+            async with undo.action(uid, "web"):
+                return alert_bets.remove(uid, body.get("id"))
+        read = await alert_bets.read_alert(uid, body)  # (it may take a while: outside the user's turn)
         async with undo.action(uid, "web"):
-            return alert_bets.remove(uid, body.get("id")) if body.get("remove") else alert_bets.save(uid, body)
+            return (alert_bets.keep_pick if body.get("pick") else alert_bets.save)(uid, body, read)
     except ValueError as e:
         raise HTTPException(400, str(e))
 

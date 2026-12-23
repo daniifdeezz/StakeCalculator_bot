@@ -1032,6 +1032,21 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.3.0 — Las apuestas de alertas, solas al tracker
+
+Necesita el tracker de Railway actualizado (`/api/ext/bet`); mientras no lo esté, se guardan aquí y se mandan después.
+
+- **Con recibo** (Betfair, Retabet, PokerStars, Winamax, Paf, Speedybet, Luckia, Sportium): al leerlo, la apuesta de una alerta se guarda
+  en el tracker con la cuota, la línea y el importe reales y el tipster de la alerta. Las de OddsHub no: ya van a OddsHub.
+- **«La he metido»** en la tarjeta de cualquier casa: línea, cuota e importe ya rellenos, para corregirlos y guardar. Si luego se lee
+  el recibo, corrige esa misma apuesta.
+- **«📡 Alertas»:** «Ya apostadas» dice si está en el tracker. Lo marcado a mano se guarda con «Poner cuota e importe»;
+  «Quitar marca» la quita también del tracker.
+- **El pick de la alerta** se guarda también, como al reenviarla al bot del tracker: canal, hora, tipster, partido, mercado y línea. Con «✓ Ya apostada»
+  se guarda aunque no pongas la cuota ni el importe, y la apuesta se reconoce al leer el historial de la casa.
+- Al leer después el historial de la casa no se repite: se completa con su referencia y su resultado.
+- **Una sola regla de stake:** la de `/stake` del bot (banca, Kelly, tramos y EV mínimo) manda también en la extensión.
+
 ### 2.2.0 — La tarjeta, en varias casas a la vez
 
 - Cada casa guarda su apuesta: al abrir otra, la tarjeta de la anterior sigue ahí (también al recargar o al volver de
