@@ -22,13 +22,15 @@ const OH = () => `<title>OddsHub</title><body style="font:14px sans-serif"><tabl
   function close_() { document.getElementById('close').onclick = () => { d.innerHTML = ''; }; }</script>`;
 // a Kambi casa: the slip with the bet, and its receipt once placed
 const CASA = `<title>Lakers - Celtics</title><body style="font:14px sans-serif"><h1>Lakers - Celtics</h1><div id="s"></div><script>
-  window.receipt = (odds, euros) => { s.innerHTML = '<div class="mod-KambiBC-betslip__receipt"><p>¡Tu apuesta se ha realizado!</p><ul><li class="mod-KambiBC-receipt__outcome"><a href="#/event/1001">Más de 2.5</a><span class="mod-KambiBC-receipt-outcome-item__odds">' + odds + '</span></li></ul><span class="mod-KambiBC-betslip-receipt__stake">' + euros + '€</span></div>'; };</script>`;
+  window.receipt = (odds, euros) => { s.innerHTML = '<div class="mod-KambiBC-betslip__receipt"><p>¡Tu apuesta se ha realizado!</p><ul><li class="mod-KambiBC-receipt__outcome"><a href="#/event/1001">Más de 2.5</a><span class="mod-KambiBC-receipt-outcome-item__odds">' + odds + '</span></li></ul><span class="mod-KambiBC-betslip-receipt__stake">' + euros + '€</span></div>'; };
+  window.slip = (odds) => { s.innerHTML = '<div class="mod-KambiBC-betslip-outcome__stake-container"><span class="mod-KambiBC-betslip-outcome__odds">' + odds + '</span><input type="text" class="mod-KambiBC-stake-input" id="mod-KambiBC-betslip-stake-input-outcome-9" aria-label="Apuesta de entrada para Lakers - Celtics" placeholder="0.00€"></div>'; };</script>`;
 let ctx, dir, sw;
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_su_'));
   fs.cpSync(EXT, path.join(dir, 'ext'), { recursive: true });
   const b = path.join(dir, 'ext/bookie.js'), src = fs.readFileSync(b, 'utf8');
-  fs.writeFileSync(b, src.replace("host.attachShadow({ mode: 'closed' });\n    root.innerHTML = `<style>${CSS}", "host.attachShadow({ mode: 'open' }); host.id = 'osc-card';\n    root.innerHTML = `<style>${CSS}"));
+  // (a tab behind another counts as seen in this browser: [data-behind] says it isn't)
+  fs.writeFileSync(b, src.replaceAll('document.hidden', "(document.hidden || document.documentElement.hasAttribute('data-behind'))").replace("host.attachShadow({ mode: 'closed' });\n    root.innerHTML = `<style>${CSS}", "host.attachShadow({ mode: 'open' }); host.id = 'osc-card';\n    root.innerHTML = `<style>${CSS}"));
   ctx = await chromium.launchPersistentContext(path.join(dir, 'p'), { channel: 'chromium', headless: true, viewport: { width: 1000, height: 700 }, deviceScaleFactor: SHOTS ? 2 : 1,
     args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server'] });
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
@@ -141,4 +143,44 @@ test('Qué es la misma apuesta', async () => {
   assert.ok(!SPLIT.sameBet({ ...a, bet: 'Celtics -5.5' }, { ...a, bet: 'Celtics +5.5' }) && !SPLIT.sameBet({ ...a, bet: 'Lakers +5.5' }, { ...a, bet: 'Celtics +5.5' }));
   const t = SPLIT.sum([{ euros: 5, odds: 2.5 }, { euros: 4, odds: 2.4 }]);
   assert.ok(Math.abs(t.euros * t.odds - (5 * 2.5 + 4 * 2.4)) < 1e-9);
+});
+
+test('El stake entero ya puesto en Speedybet: Paf no lo pide otra vez ni lo copia', async () => {
+  const oh = await start(), sp = await go(oh, 'Speedybet');
+  await place(sp, '2.40', '50.00');
+  const paf = await go(oh, 'PAF');
+  const c = await until(() => card(paf), (x) => /Ya la tienes puesta/.test(x.res), 'ya puesta');
+  assert.match(c.split, /^Ya llevas 50 € en Speedybet a 2,4\./);
+  await paf.evaluate(() => slip('2.50'));
+  await until(() => sw.evaluate(async () => (await chrome.storage.local.get('bookieReading')).bookieReading), (r) => r.name === 'PAF' && r.units === 0 && !r.copyText, 'sin importe que copiar');
+  assert.match((await card(paf)).res, /Ya la tienes puesta/);
+  await paf.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.forget').click());
+  await until(() => card(paf), (x) => x.split === '' && /→ [\d.,]+u/.test(x.res), 'el stake entero, si no entró');
+});
+
+test('Cambias a Paf antes de que salga el recibo de Speedybet: cuenta igual', async () => {
+  const oh = await start(), sp = await go(oh, 'Speedybet');
+  await sp.evaluate(() => document.documentElement.setAttribute('data-behind', ''));
+  const paf = await go(oh, 'PAF');
+  await sp.evaluate(() => receipt('2.40', '5.00'));
+  await until(() => card(paf), (x) => /Ya llevas 5 € en Speedybet a 2,4/.test(x.split), 'lo de Speedybet');
+});
+
+test('El recibo de Speedybet no se ve: en Paf se pregunta, y no cuenta hasta que lo dices', async () => {
+  const oh = await start(), sp = await go(oh, 'Speedybet');
+  const type = async () => { await sp.bringToFront(); await sp.evaluate(() => slip('2.40')); await sp.waitForTimeout(1200); await sp.fill('.mod-KambiBC-stake-input', '5'); await sp.waitForTimeout(1200); };
+  await type();
+  const paf = await go(oh, 'PAF');
+  const c = await until(() => card(paf), (x) => x.split, 'la pregunta'), whole = c.res;
+  assert.match(c.split, /^Escribiste 5 € en Speedybet a 2,4 y no he visto el recibo\. La metí · No la metí$/);
+  const parts = () => sw.evaluate(async () => (await chrome.storage.local.get('splitParts')).splitParts || []);
+  assert.deepEqual(await parts(), []);
+  await paf.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.yes').click());
+  const d = await until(() => card(paf), (x) => /Ya llevas 5 € en Speedybet a 2,4/.test(x.split), 'contada');
+  assert.notEqual(d.res, whole);
+  // its receipt after all: the same one, with its real numbers
+  await sp.evaluate(() => receipt('2.38', '6.00'));
+  await until(parts, (l) => l.length === 1 && l[0].euros === 6 && l[0].odds === 2.38, 'el recibo la corrige');
+  await paf.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.forget:not(.yes)').click());
+  assert.equal((await until(() => card(paf), (x) => x.split === '', 'olvidada del todo')).res, whole);
 });

@@ -136,8 +136,10 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
 - **Una apuesta repartida entre casas** (Paf y luego Speedybet, por ejemplo): lo que
   ya pusiste en una (con su justificante leído o su Track guardado, en las últimas
   6 horas) se resta en la siguiente: la tarjeta dice «Ya llevas 5 € en PAF a 2,5» y
-  copia solo el resto. Nunca bloquea: si ya cubre el stake, te da el stake entero
-  igualmente, y «No la metí» olvida lo apuntado.
+  copia solo el resto. Si ya cubre el stake, dice «Ya la tienes puesta» y no copia nada;
+  «No la metí» olvida lo apuntado y vuelve el stake entero. El recibo se lee también si ya
+  te has ido a otra pestaña. Si no lo ve, en la otra casa sale lo que escribiste en el
+  boleto y tú dices «La metí» o «No la metí».
   A OddsHub pasa **una sola apuesta**, en la casa del Track que tengas abierto, con los
   importes sumados y la cuota media según lo que pusiste en cada una (5 € a 2,50 y 4 € a
   2,40 = 9 € a 2,456). Lo que ya guardaste en otro Track no se suma otra vez: lo dice, y
@@ -1035,6 +1037,11 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.5.2 — La segunda casa ya no pide lo que pusiste en la primera
+
+- Con todo el stake ya puesto en Speedybet, Paf volvía a pedirlo y a copiarlo entero: ahora dice «Ya la tienes puesta».
+- El recibo se lee aunque cambies de pestaña antes de que salga; si no se ve, pregunta si metiste lo que escribiste.
 
 ### 2.5.1
 

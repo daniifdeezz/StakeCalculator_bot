@@ -817,7 +817,10 @@
     return { parts, units: parts.reduce((a, x) => a + (x.euros > 0 && uv > 0 ? x.euros / uv : x.units || 0), 0) };
   }
   // «No la metí»: what was noted of this bet elsewhere is forgotten (the storage listener redraws the card)
-  const forgetSplit = (p) => chrome.runtime.sendMessage({ type: 'splitForget', ids: placedElsewhere(p).parts.map((x) => x.id) }).catch(() => {});
+  const forgetSplit = (p) => { const l = placedElsewhere(p).parts; chrome.runtime.sendMessage({ type: 'splitForget', ids: l.map((x) => x.id), ts: [...l, ...typedElsewhere(p)].map((x) => x.pendingTs) }).catch(() => {}); };
+  // the stake typed for this bet in another casa's slip whose receipt wasn't seen: asked, never counted by itself
+  let slipTyped = [];
+  const typedElsewhere = (p) => SPLIT.of(slipTyped, p).filter((x) => x.book !== bookName() && Date.now() - x.ts < 2 * 3600e3 && !splitParts.some((q) => q.pendingTs === x.pendingTs && q.book === x.book));
   const curName = () => (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency);
   // "12" for whole euros, else "12,3" / "12.3" (the casa's decimal separator).
   const eurosText = (e) => Number.isInteger(e) ? String(e) : e.toFixed(1).replace('.', bookie.decimal || ',');
@@ -844,7 +847,8 @@
     const full = parseFloat(units.toFixed(2));
     const rest = Math.max(0, units - done.units);
     const covered = done.units > 0 && full > 0 && rest < 0.005;
-    if (done.units > 0 && !covered) { units = rest; euros = Math.max(1, Math.round(rest * uv)); }
+    if (covered && placedFor !== pending.ts) units = 0;      // all of it is in: nothing more to put («No la metí» undoes it)
+    else if (done.units > 0 && !covered) { units = rest; euros = Math.max(1, Math.round(rest * uv)); }
     units = parseFloat(units.toFixed(2));
     if (!(units > 0)) euros = null;
     return { ev, units, euros, copyText: euros == null ? null : eurosText(euros), belowMin: ev > 0 && ev * 100 < R.minEv - 1e-9,
@@ -859,13 +863,14 @@
     // Below the minimum EV there is no bet (0 units: nothing is copied).
     let units = ev > 0 && ev >= evMin - 1e-9 ? (kellyUnits * Math.min(ev, evCap)) / (odds - 1) : 0;
     units = Math.min(units, plan.maxUnits);
-    // What was put on it at another casa comes off; never all of it: the
-    // card never stops you (it may not have gone in), it only says so.
+    // What was put on it at another casa comes off. All of it is in: nothing more to
+    // put, and the card says so (it didn't go in after all: «No la metí»).
     const done = pending.bet || pending.live ? placedElsewhere(pending) : { units: 0, parts: [] };
     const full = parseFloat(units.toFixed(2));
     const rest = Math.max(0, units - done.units);
     const covered = done.units > 0 && full > 0 && rest < 0.005;
-    if (done.units > 0 && !covered) units = rest;
+    if (covered && placedFor !== pending.ts) units = 0;
+    else if (done.units > 0 && !covered) units = rest;
     units = parseFloat(units.toFixed(2));
     // Unit value: OddsHub's "1 unit is worth", else the popup's (fallback).
     const uv = plan.unitValue > 0 ? plan.unitValue : cfg.unitValue;
@@ -1277,8 +1282,16 @@
     sumBox.c.innerHTML = html;
   }
 
+  // You went to the next casa before this one's receipt came out: it is read all the same
+  // (only the receipt of this casa's own bet; nothing else is done in a page you aren't looking at).
+  function receiptBehind() {
+    if (!bookie.receipt || !cfg.bookieCopy || !isMine(pending) || pending.bookie !== bookieKey || pendingAge(pending) > PENDING_MAX_AGE) return;
+    const rc = bookie.receipt(pending);
+    if (rc) { slipBack = 0; placedReading(rc); }
+  }
   function tick() {
-    if (!cfg || !cfg.enabled || document.hidden) return;
+    if (!cfg || !cfg.enabled) return;
+    if (document.hidden) { receiptBehind(); return; }
     if (cfg.autoCash !== false) {
       const r = readPending();
       if (window === window.top) { renderSummary(r || (Date.now() - frameSumTs < 4000 ? frameSum : null)); autoSave(); checkLogin(); }
@@ -1360,7 +1373,7 @@
         type: 'bookieReading',
         reading: {
           bookie: bookieKey, name: bookie.name, odds, fair: pending.fair,
-          ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText,
+          ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText, covered: s.covered,
           currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
           match: pending.match || '', bet: pending.bet || '', fromAlert: !!pending.rule, readsReceipt: !!bookie.receipt,
           ts: Date.now(), pendingTs: pending.ts,
@@ -1374,6 +1387,8 @@
     if (typed !== lastStake) {
       lastStake = typed;
       chrome.runtime.sendMessage({ type: 'bookieStake', pendingTs: pending.ts, euros: typed });
+      if (typed > 0 && (pending.bet || pending.live)) chrome.runtime.sendMessage({ type: 'slipTyped', slip: { id: pending.ts + '#1', ts: Date.now(), pendingTs: pending.ts, match: pending.match || '', bet: pending.bet || '',
+        live: liveOf(pending), moved: slipLine && pending.line && Math.abs(slipLine.hdp - pending.line.hdp) > 1e-9 ? slipLine.hdp : null, fair: pending.fair, book: bookName(), odds, euros: typed, units: null, placed: true, alert: !!pending.rule, saved: false } });
       showOwnStake(typed, s);
     }
   }
@@ -1820,15 +1835,24 @@
   // «Ya llevas 5 € en Paf a 2,5»: only a note, never a block, and a way to forget it
   function splitNote(what) {
     const box = ov.el.split, parts = pending && (pending.bet || pending.live) ? placedElsewhere(pending).parts : [];
-    const text = parts.length ? 'Ya llevas ' + SPLIT.say(parts, curName()) + '. ' + (what ? what + ' ' : '') : '';
+    const maybe = pending && !parts.length && placedFor !== pending.ts && (pending.bet || pending.live) ? typedElsewhere(pending) : [];
+    const text = parts.length ? 'Ya llevas ' + SPLIT.say(parts, curName()) + '. ' + (what ? what + ' ' : '')
+      : maybe.length ? 'Escribiste ' + SPLIT.say(maybe, curName()) + ' y no he visto el recibo. ' : '';
     if (box.dataset.text === text) return;
     box.dataset.text = text;
     box.textContent = text;
     if (!text) return;
+    if (maybe.length) {
+      const yes = document.createElement('button');
+      yes.className = 'forget yes';
+      yes.textContent = 'La metí';
+      yes.addEventListener('click', () => { for (const x of maybe) chrome.runtime.sendMessage({ type: 'splitAdd', part: x }).catch(() => {}); });
+      box.append(yes, ' · ');
+    }
     const forget = document.createElement('button');
     forget.className = 'forget';
     forget.textContent = 'No la metí';
-    forget.title = 'Olvida lo apuntado en ' + parts.map((x) => x.book).join(' y ') + ' para esta apuesta: vuelve el stake entero';
+    forget.title = 'Olvida lo apuntado en ' + (parts.length ? parts : maybe).map((x) => x.book).join(' y ') + ' para esta apuesta: vuelve el stake entero';
     forget.addEventListener('click', () => forgetSplit(pending));
     box.append(forget);
   }
@@ -1851,6 +1875,13 @@
       return;
     }
     const s = computeStake(odds);
+    if (s.covered && placedFor !== pending.ts) {
+      o.el.res.classList.add('no');
+      o.el.res.innerHTML = '<b>Ya la tienes puesta</b> (el stake a esta cuota son ' + fmtN(s.full) + 'u)';
+      o.el.copy.setAttribute('disabled', '');
+      splitNote('');
+      return;
+    }
     if (!(s.units > 0)) {
       o.el.res.classList.add('no');
       o.el.res.innerHTML = s.belowMin
@@ -1862,7 +1893,7 @@
     o.el.res.innerHTML = '→ <b></b> <span></span>';
     o.el.res.querySelector('b').textContent = fmtN(s.units) + 'u' + moneyText(s);
     o.el.res.querySelector('span').textContent = '(EV ' + (s.ev >= 0 ? '+' : '') + fmtN(s.ev * 100, 1) + '%' + (s.rule ? ' · stake de alerta' : '') + ')';
-    if (s.done.parts.length) splitNote(placedFor === pending.ts ? '' : s.covered ? 'Ya cubre lo recomendado; arriba, el stake entero.' : 'Arriba, lo que falta.');
+    if (s.done.parts.length) splitNote(placedFor === pending.ts ? '' : 'Arriba, lo que falta.');
     o.copyText = s.copyText;
     if (o.copyText) o.el.copy.removeAttribute('disabled'); else o.el.copy.setAttribute('disabled', '');
     copyLine(odds, s);
@@ -2382,10 +2413,10 @@
     cardsRule: true, cardsRuleStake: true, houseRules: [], roundEuros: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
-  chrome.storage.local.get(['pendingBet', slotKey('bet'), 'ohPlan', slotKey('overlayDismissed'), 'overlayMin', 'cardPos', 'splitParts', slotKey('puts'), 'betLog'], (o) => {
+  chrome.storage.local.get(['pendingBet', slotKey('bet'), 'ohPlan', slotKey('overlayDismissed'), 'overlayMin', 'cardPos', 'splitParts', 'slipTyped', slotKey('puts'), 'betLog'], (o) => {
     puts = o[slotKey('puts')] || null;
     betLog = o.betLog || [];
-    splitParts = o.splitParts || [];
+    splitParts = o.splitParts || []; slipTyped = o.slipTyped || [];
     pos = { ...POS_DEFAULT, ...((o.cardPos || {})[SITE] || {}) };
     lastBet = o.pendingBet || null; ownBet = o[slotKey('bet')] || null;
     pending = chooseBet(lastBet, ownBet) || null;
@@ -2399,6 +2430,7 @@
     if (area === 'sync' && (ch.houseRules || ch.cardsRule || ch.cardsRuleStake || ch.roundEuros) && ov) ov.pendingTs = null;
     if (area === 'local' && ch.ohPlan) { setPlan(ch.ohPlan.newValue); lastSent = ''; }
     if (area === 'local' && ch.splitParts) { splitParts = ch.splitParts.newValue || []; if (!(pending && placedFor === pending.ts)) lastSent = ''; if (ov) updateCalc(); }
+    if (area === 'local' && ch.slipTyped) { slipTyped = ch.slipTyped.newValue || []; if (ov) updateCalc(); }
     if (area === 'local' && (ch.pendingBet || ch[slotKey('bet')])) {
       if (ch.pendingBet) lastBet = ch.pendingBet.newValue || null;
       if (ch[slotKey('bet')]) ownBet = ch[slotKey('bet')].newValue || null;

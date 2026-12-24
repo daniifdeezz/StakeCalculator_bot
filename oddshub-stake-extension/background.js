@@ -45,7 +45,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // a bet's parts at several casas (split.js)
   if (msg.type === 'splitAdd' && msg.part) { editParts((l) => SPLIT.add(l, msg.part)); return; }
   if (msg.type === 'splitSaved') { editParts((l) => l.map((x) => ((msg.ids || []).includes(x.id) ? { ...x, saved: !!msg.saved } : x))); return; }
-  if (msg.type === 'splitForget') { editParts((l) => l.filter((x) => !(msg.ids || []).includes(x.id))); return; }
+  if (msg.type === 'splitForget') { editParts((l) => l.filter((x) => !(msg.ids || []).includes(x.id))); editParts((l) => l.filter((x) => !(msg.ts || []).includes(x.pendingTs)), 'slipTyped'); return; }
+  // the stake typed in a casa's slip, one per link opened there: its receipt may never be seen
+  if (msg.type === 'slipTyped' && msg.slip) { editParts((l) => [...l.filter((x) => Date.now() - x.ts < 2 * 3600e3 && !(x.pendingTs === msg.slip.pendingTs && x.book === msg.slip.book)), msg.slip], 'slipTyped'); return; }
   if (msg.type === 'saveBet' && msg.id && msg.body) { logBet(msg.id, msg.body); return; }
   if (msg.type === 'dropBets') { editLog((log) => { for (const e of log) if ((msg.ids || []).includes(e.id)) Object.assign(e, { state: 'drop', err: '' }); }).then(sendBets); return; }
   // "Leer todas" in Casas y saldos: tabs opened here, closed once read.
@@ -68,10 +70,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 let partsTurn = Promise.resolve();
-function editParts(fn) {
+function editParts(fn, key = 'splitParts') {
   partsTurn = partsTurn.then(async () => {
-    const { splitParts = [] } = await chrome.storage.local.get('splitParts'), next = fn(splitParts);
-    if (JSON.stringify(next) !== JSON.stringify(splitParts)) await chrome.storage.local.set({ splitParts: next });
+    const was = (await chrome.storage.local.get(key))[key] || [], next = fn(was);
+    if (JSON.stringify(next) !== JSON.stringify(was)) await chrome.storage.local.set({ [key]: next });
   }).catch(() => {});
   return partsTurn;
 }
@@ -90,7 +92,10 @@ async function handleReading(r) {
   }
   // What happened with the automatic copy, shown on the bet card.
   const copyNote = (state, text) => chrome.storage.local.set({ lastCopy: { state, text: text || null, odds: r.odds, pendingTs: r.pendingTs, ts: Date.now() } });
-  if (!(r.units > 0)) {
+  if (r.covered && !(r.units > 0)) {
+    badge('✓', '#1a8f3c', `${r.name} ${r.odds}: ya la tienes puesta en otra casa`);
+    copyNote('novalue');
+  } else if (!(r.units > 0)) {
     badge('NO', '#d93025', `${r.name} ${r.odds}: no apostar (EV ${evTxt}, fair ${r.fair})`);
     copyNote('novalue');
   } else if (r.euros == null) {
