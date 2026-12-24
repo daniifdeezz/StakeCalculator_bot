@@ -184,3 +184,16 @@ test('El recibo de Speedybet no se ve: en Paf se pregunta, y no cuenta hasta que
   await paf.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.forget:not(.yes)').click());
   assert.equal((await until(() => card(paf), (x) => x.split === '', 'olvidada del todo')).res, whole);
 });
+
+test('Un recibo de Speedybet con otra forma: cuenta lo escrito en el boleto; uno que dice que no, no', async () => {
+  const oh = await start(), sp = await go(oh, 'Speedybet');
+  await sp.evaluate(() => slip('2.40')); await sp.waitForTimeout(1200);
+  await sp.fill('.mod-KambiBC-stake-input', '5'); await sp.waitForTimeout(1500);
+  await until(() => card(sp), (c) => /esto es lo que pasará a OddsHub/.test(c.own), 'lo escrito en el boleto');
+  const says = (t) => sp.evaluate((x) => { s.innerHTML = '<div class="sb-BetslipReceipt"><h3>' + x + '</h3></div>'; }, t);
+  for (const no of ['Tu apuesta no se ha realizado', 'Apuesta rechazada', 'Tu apuesta está siendo procesada']) { await says(no); await sp.waitForTimeout(900); assert.doesNotMatch((await card(sp)).own, /Apuesta hecha/, no); }
+  await says('¡Tu apuesta se ha realizado!');
+  assert.match((await until(() => card(sp), (c) => /Apuesta hecha/.test(c.own), 'hecha')).own, /5 € a 2[.,]4/);
+  const paf = await go(oh, 'PAF');
+  await until(() => card(paf), (x) => /^Ya llevas 5 € en Speedybet a 2,4/.test(x.split), 'lo de Speedybet');
+});

@@ -1038,6 +1038,12 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.3 — El recibo de Speedybet, y un icono para «Alertas»
+
+- En Paf, Speedybet y LeoVegas, si el recibo no viene como se esperaba, vale con que diga que la apuesta se ha realizado: cuenta lo que
+  escribiste en el boleto.
+- «Alertas» lleva su icono (una campana) en la pestaña.
+
 ### 2.5.2 — La segunda casa ya no pide lo que pusiste en la primera
 
 - Con todo el stake ya puesto en Speedybet, Paf volvía a pedirlo y a copiarlo entero: ahora dice «Ya la tienes puesta».

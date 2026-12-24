@@ -307,9 +307,10 @@
   // a link without the id: one that showed up after it, at odds near OddsHub's.
   function kambiReceipt(p) {
     const rc = document.querySelector('.mod-KambiBC-betslip__receipt');
-    if (!rc || !visible(rc) || !seenSince(rc, p.ts)) return null;
+    if (!rc || !visible(rc)) return kambiDone(p);
+    if (!seenSince(rc, p.ts)) return null;
     const outs = rc.querySelectorAll('.mod-KambiBC-receipt__outcome');
-    if (outs.length !== 1) return null;
+    if (outs.length !== 1) return outs.length ? null : kambiDone(p);
     const a = outs[0].querySelector('a[href*="event/"]');
     const ev = ((a && a.getAttribute('href')) || '').match(/event\/(\d+)/);
     const want = String(p.href || '').match(/#\/?event\/(\d+)/);
@@ -325,6 +326,19 @@
     if (want && ev) return want[1] === ev[1] ? { odds, euros } : null;
     if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
     return { odds, euros };
+  }
+  // A receipt laid out some other way (Speedybet's may be): it says the bet went in, the slip has no
+  // stake box any more and a stake had just been typed in it: that one, at the odds the slip had.
+  const DONE_RE = /(apuesta|bolet[oí]n?)\b.{0,25}\b(realizad|aceptad|confirmad|registrad)[oa]|bet (has been |was )?(placed|accepted)/i;
+  let typedHere = null;     // { ts (pending's), at, odds, euros }: the last stake typed in the slip
+  function kambiDone(p) {
+    const t = typedHere;
+    if (!t || t.ts !== p.ts || Date.now() - t.at > 5 * 60e3 || [...document.querySelectorAll(BOOKIES.kambi.slipWidget)].some(visible)) return null;
+    for (const box of document.querySelectorAll('[class*="receipt" i], [class*="betslip" i]')) {
+      const txt = visible(box) ? (box.innerText || '').replace(/\s+/g, ' ').trim() : '';
+      if (txt && txt.length < 700 && DONE_RE.test(txt) && !/(no|sin) .{0,25}(realizad|aceptad)|rechazad|rejected|not (been )?(placed|accepted)/i.test(txt)) return { odds: t.odds, euros: t.euros };
+    }
+    return null;
   }
   // Luckia's receipt ("Apuesta realizada con éxito"; real markup):
   //   .lp-betslip__success
@@ -1384,6 +1398,7 @@
     }
     // What you typed in the slip goes to OddsHub instead of the amount copied.
     const typed = slipStake();
+    if (typed > 0) typedHere = { ts: pending.ts, at: Date.now(), odds, euros: typed };
     if (typed !== lastStake) {
       lastStake = typed;
       chrome.runtime.sendMessage({ type: 'bookieStake', pendingTs: pending.ts, euros: typed });
