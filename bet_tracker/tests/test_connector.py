@@ -323,3 +323,4 @@ def test_what_an_other_is_about(mcp, some):
         assert connector._market({"market_type": "OTHER"}, sel) == ("OTHER · " + kind if kind else "OTHER"), sel
         save(some, None, market_type="OTHER", selection=sel)
     assert ask(mcp, "apuestas", mercado="OTHER · tarjetas")["hay"] == 1 and ask(mcp, "apuestas", mercado="tarjetas")["hay"] == 1
+    assert ask(mcp, "apuestas", mercado="OTHER")["hay"] == 7

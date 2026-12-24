@@ -207,7 +207,8 @@ def _named(rows, field, asked):
     if want in ("ninguna", "ninguno", _plain(NONE[field])):
         return [b for b in rows if not b[field]]
     there = {b[field] for b in rows if b[field]}
-    got = {x for x in there if _plain(x) == want} or {x for x in there if want in _plain(x)}
+    exact = {x for x in there if _plain(x) == want} if want != "other" or field != "mercado" else set()     # «OTHER»: with all its kinds
+    got = exact or {x for x in there if want in _plain(x)}
     if not got:
         raise Bad("No hay ninguna apuesta con %s «%s». Hay: %s." % (field, asked, ", ".join(sorted(there)[:80]) or "ninguna"))
     return [b for b in rows if b[field] in got]
