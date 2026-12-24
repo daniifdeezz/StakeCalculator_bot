@@ -571,6 +571,7 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
   #tab-upload:not([hidden]) { display: flex; flex-direction: column; gap: 16px; }
   #tab-upload > * { margin: 0 !important; order: 2; }
   #tab-upload > h2 { order: 0; } #tab-upload > #add-card { order: 1; }
+  #autoread-card { display: none; }      /* the computer reads them */
   @media (max-width: 345px) { .bar { padding-left: 8px; padding-right: 8px; } .seg#tabs button { font-size: 9px; } }
   h2 { font-size: 17px; }
   /* Estadísticas on a phone: the ledger in two columns, the tables one under the other */
@@ -739,9 +740,8 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
   <!-- SUBIR -->
   <section id="tab-upload" hidden>
     <h2>Subir apuestas</h2>
-    <div class="card" style="margin-bottom:16px">
+    <div class="card" id="autoread-card" style="margin-bottom:16px">
       <div class="row" style="margin-bottom:4px"><b>Leer las apuestas de todas las casas</b><span class="grow"></span><button class="btn primary" id="autoread-btn">Leer apuestas</button></div>
-      <p class="muted small sm-only" style="margin:0">Las lee tu ordenador: tiene que estar encendido, con Chrome abierto y la extensión Tracker.</p>
       <div id="autoread-msg"></div>
       <div class="autoread" id="autoread"></div>
     </div>
