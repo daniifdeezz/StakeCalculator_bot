@@ -1038,6 +1038,12 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.4 — «Ocultar avisos de la DGOJ» no toca el login
+
+- En Paf y Speedybet el login no sale hasta que se cierra el aviso, y al ocultarlo no se cerraba nunca. Ya no oculta ninguna ventana
+  en ellas: la del aviso la intenta cerrar sola y, si la casa no la deja, se queda a la vista para cerrarla tú.
+- En las demás, al pulsar «Entrar» no oculta ventanas durante dos minutos, y una con un formulario o un marco dentro no la oculta nunca.
+
 ### 2.5.3 — El recibo de Speedybet, y un icono para «Alertas»
 
 - En Paf, Speedybet y LeoVegas, si el recibo no viene como se esperaba, vale con que diga que la apuesta se ha realizado: cuenta lo que

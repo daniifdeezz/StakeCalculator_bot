@@ -48,9 +48,48 @@
     NOTICE_IMG.test(img.getAttribute('src') || '');
   // What lets you log in or sign up is never hidden with a notice (Luckia's
   // top bar): "Acceder", "Entrar", "Regístrate"… or a password box.
-  const LOGIN_RX = /^(acceder|accede|entrar|entra|iniciar sesi[oó]n|inicia sesi[oó]n|identif[ií]cate|reg[ií]strate|registrarse|registro|reg[ií]strese|[uú]nete|alta|darse de alta|login|log in|sign in|sign up|mi cuenta)$/i;
+  const LOGIN_RX = /^(acceder|accede|entrar|entra|iniciar sesi[oó]n|inicia sesi[oó]n|identif[ií]cate|reg[ií]strate|registrarse|registro|reg[ií]strese|[uú]nete|alta|darse de alta|login|log in|conectar(se)?|con[eé]ctate|sign in|sign up|mi cuenta)$/i;
+  // Paf and Speedybet show the notice in a layer of its own, with no button, and the log-in waits
+  // until it is closed (real markup: div#_r_0_ > div > div > div > p…): hidden, you can't log in.
+  // On these no window is hidden, only the notices in the page itself; that one is closed as you would.
+  const KEEP_POPUPS = /(^|\.)(paf|speedybet)\.(es|com)$/i.test(location.hostname);
+  // «Entrar» just pressed, at any casa: what opens now may be the log-in, or a notice it waits for.
+  let loginAt = 0;
+  const loggingIn = () => Date.now() - loginAt < 120e3;
+  // the window an element is in, or null. On these casas, anything laid over the page but a bar
+  function popupOf(el) {
+    let top = null;
+    for (let a = el; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      if (isPopup(a)) { top = a; continue; }
+      if (!KEEP_POPUPS || !/^(fixed|absolute)$/.test(getComputedStyle(a).position)) continue;
+      const r = a.getBoundingClientRect();
+      if (r.width > 0 && !(r.width >= innerWidth * 0.9 && r.height < innerHeight * 0.2)) top = a;
+    }
+    return top;
+  }
+  // The notice's own window closed as you would, with a press on it (never on what is under it, nor
+  // on a link) and Escape. It stays in sight until the casa closes it: if it doesn't, you do.
+  const closing = new WeakSet();
+  function closeNotice(win) {
+    if (closing.has(win)) return;
+    closing.add(win);
+    [300, 1500, 4500, 8000].forEach((ms) => setTimeout(() => {
+      if (!on || !win.isConnected || !win.getClientRects().length || !hasNotice(win) || restOf(win) > 15 || hasLogin(win, null) || win.querySelector('input,select,textarea')) return;
+      const btn = [...win.querySelectorAll('button,[role=button]')].find(closeLike);
+      if (btn) { btn.click(); return; }
+      const at = document.elementFromPoint(4, innerHeight - 4), to = at && win.contains(at) && !at.closest('a') ? at : win;
+      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        to.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, composed: true, view: window, button: 0, clientX: 4, clientY: innerHeight - 4 }));
+      }
+      if (win.isConnected) for (const t of ['keydown', 'keyup']) win.dispatchEvent(new KeyboardEvent(t, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true, composed: true }));
+    }, ms));
+  }
+  // drawn by the site inside a component of its own (its shadow root): not to be read as empty
+  const shadowOf = (n) => n.shadowRoot || (n.tagName.includes('-') && globalThis.chrome && chrome.dom && chrome.dom.openOrClosedShadowRoot ? chrome.dom.openOrClosedShadowRoot(n) : null);
+  const drawn = (box, el) => [box, ...box.querySelectorAll('*')].some((n) => !(el && el.contains(n)) && shadowOf(n));
   function hasLogin(box, el) {
     if (box.querySelector('input[type="password"]')) return true;
+    if ([...box.querySelectorAll('iframe,form')].some((n) => !(el && el.contains(n))) || drawn(box, el)) return true;
     for (const n of box.querySelectorAll('a,button,[role=button],span,div,li')) {
       if (el && el.contains(n)) continue;
       if (n.children.length <= 2 && LOGIN_RX.test(textOf(n))) return true;
@@ -186,8 +225,9 @@
       (was || Math.max(html.scrollHeight, body.scrollHeight) > innerHeight + 50);
     if (want !== was) html.toggleAttribute('data-oh-unlock', want);
   }
-  function hide(el) {
+  function hide(el, from = el) {
     if (!el || el.closest('[data-oh-reg]')) return;
+    if (KEEP_POPUPS || loggingIn()) { const w = popupOf(from); if (w) { if (KEEP_POPUPS) closeNotice(w); return; } }
     const popup = isPopup(el);
     const room = el.getBoundingClientRect();              // measured while it is still there
     el.setAttribute('data-oh-reg', '1');
@@ -204,7 +244,7 @@
           // a backdrop is an empty layer: one with boxes, buttons or links
           // (a login bar of only icons and fields) is not
           if (sib !== a && !sib.hasAttribute('data-oh-reg') && !textOf(sib) &&
-            !sib.querySelector(BD_RICH) &&
+            !sib.querySelector(BD_RICH) && !drawn(sib) &&
             getComputedStyle(sib).position === 'fixed') {
             sib.setAttribute('data-oh-reg', 'bd');
             sib.style.setProperty('display', 'none', 'important');
@@ -217,17 +257,17 @@
   }
   function scan(root) {
     if (!on || !root) return;
-    if (root.nodeType === 3) { if (REG_TEXT.test(root.nodeValue) && root.parentElement) hide(blockFor(root.parentElement)); return; }
+    if (root.nodeType === 3) { if (REG_TEXT.test(root.nodeValue) && root.parentElement) hide(blockFor(root.parentElement), root.parentElement); return; }
     if (root.nodeType !== 1) return;
-    if (root.matches && root.matches('a[href*="juegoseguro.es"]')) hide(blockFor(root));
-    root.querySelectorAll && root.querySelectorAll('a[href*="juegoseguro.es"]').forEach((a) => hide(blockFor(a)));
+    if (root.matches && root.matches('a[href*="juegoseguro.es"]')) hide(blockFor(root), root);
+    root.querySelectorAll && root.querySelectorAll('a[href*="juegoseguro.es"]').forEach((a) => hide(blockFor(a), a));
     // the notice as a picture: its pop-up goes (only a pop-up: a picture in a
     // page bar is left alone, it may be a logo)
     const imgs = root.tagName === 'IMG' ? [root] : root.querySelectorAll ? root.querySelectorAll('img') : [];
-    for (const img of imgs) if (noticeImg(img)) { const b = blockFor(img); if (b && b !== img && isPopup(b)) hide(b); }
+    for (const img of imgs) if (noticeImg(img)) { const b = blockFor(img); if (b && b !== img && isPopup(b)) hide(b, img); }
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let n;
-    while ((n = w.nextNode())) if (n.nodeValue.length < 300 && REG_TEXT.test(n.nodeValue) && n.parentElement) hide(blockFor(n.parentElement));
+    while ((n = w.nextNode())) if (n.nodeValue.length < 300 && REG_TEXT.test(n.nodeValue) && n.parentElement) hide(blockFor(n.parentElement), n.parentElement);
   }
   // A hidden block whose notice has gone (the pop-up closed, the container is
   // reused for something else) is shown again, with its backdrop.
@@ -239,7 +279,7 @@
     const again = [];
     for (const [el, bds] of [...backdrops]) {
       for (let i = bds.length - 1; i >= 0; i--) {
-        if (textOf(bds[i]) || bds[i].querySelector(BD_RICH)) { unhide(bds[i]); bds.splice(i, 1); }
+        if (textOf(bds[i]) || bds[i].querySelector(BD_RICH) || drawn(bds[i])) { unhide(bds[i]); bds.splice(i, 1); }
       }
       if (el.isConnected && hasNotice(el) && !hasLogin(el, null)) continue;
       unhide(el); bds.forEach(unhide); backdrops.delete(el);
@@ -280,6 +320,14 @@
     if (gaps.size) refreshGaps();
     unlock();
   }
+  // «Entrar» pressed: the windows hidden come back, and none is hidden for a while
+  document.addEventListener('click', (e) => {
+    const hit = e.composedPath().slice(0, 6).some((n) => n.nodeType === 1 && n !== document.body && (LOGIN_RX.test(textOf(n)) || LOGIN_RX.test((n.getAttribute('aria-label') || '').trim())));
+    if (!hit) return;
+    loginAt = Date.now();
+    for (const [el, bds] of [...backdrops]) if (popups.has(el) || bds.length) { unhide(el); bds.forEach(unhide); backdrops.delete(el); }
+    unlock();
+  }, true);
   // New nodes are checked right away (a pop-up that lasts 4 s is hidden
   // before it is painted, or within a frame of it).
   let queue = [], queued = false;
