@@ -462,6 +462,16 @@ async def font(name: str):
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
+ICONS = {"icon.svg": "image/svg+xml", "icon-32.png": "image/png", "icon-180.png": "image/png"}
+
+
+@router.get("/web/icons/{name}")
+async def icon(name: str):
+    if name not in ICONS:
+        raise HTTPException(404)
+    return FileResponse(os.path.join(STATIC, "icons", name), media_type=ICONS[name], headers={"Cache-Control": "public, max-age=86400"})
+
+
 @router.get("/web")
 async def page():
     return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-store"})

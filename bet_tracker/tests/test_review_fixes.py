@@ -169,3 +169,14 @@ def test_stats_count_oddshub_in_euros_once_the_unit_is_known(client, monkeypatch
     assert page["total"]["n"] == len(euros) and 0 < len(page["recent"]) <= 8
     assert page["recent"][0]["date"] >= page["recent"][-1]["date"]
     assert stats.report(UID)["total"]["n"] == 2                       # the bot's: without OddsHub
+
+
+def test_the_tab_has_its_icon(client):
+    import re
+    page = client.get("/web").text
+    icons = re.findall(r'<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"', page)
+    assert len(icons) == 3
+    for href in icons:
+        r = client.get(href)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("image/")
+    assert client.get("/web/icons/index.html").status_code == 404
