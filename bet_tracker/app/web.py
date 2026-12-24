@@ -59,7 +59,7 @@ SELF_TRACKED = {"/api/import", "/api/picks", "/api/picks/list", "/api/doubts/che
 # (Exporting is tracked: marking the bets as exported can be undone if the
 # file never got to Bet-Analytix.)
 UNTRACKED = {"/api/logout", "/api/undo", "/api/readtest", "/api/readtest/report", "/api/books/order",
-             "/api/access/device", "/api/access/revoke", "/api/access/widget"}
+             "/api/access/device", "/api/access/revoke", "/api/access/widget", "/api/access/claude"}
 
 
 class TrackedRoute(APIRoute):
@@ -133,6 +133,30 @@ def _ext_user(request: Request):
     if not ok:
         raise HTTPException(status_code=401, detail="Código de la extensión no válido o revocado: pide otro con /extension en el bot.")
     return uid
+
+
+def claude_key(user_id, name=""):
+    """What Claude's connector is given (connector.py): it reads the bets for a
+    year, and opens nothing else. In base64, as a key goes in a header."""
+    token = _sign("claude:%d:%d:%s" % (user_id, time.time() + EXT_TTL, devices.add(user_id, name, devices.CLAUDE)))
+    return "bt_" + base64.urlsafe_b64encode(token.encode()).decode().rstrip("=")
+
+
+def claude_user(request: Request):
+    """Whose key it is, or None."""
+    kind, _, key = request.headers.get("authorization", "").partition(" ")
+    key = key.strip()
+    if kind.lower() != "bearer" or not key.startswith("bt_") or len(key) > 400:
+        return None
+    try:
+        token = base64.urlsafe_b64decode(key[3:] + "=" * (-len(key[3:]) % 4)).decode()
+    except ValueError:
+        return None
+    uid = _verify(token, "claude")
+    if uid is None or uid not in ALLOWED_USERS:
+        return None
+    _, _, exp, one = token.rsplit(".", 1)[0].split(":")[:4]
+    return uid if devices.allowed(uid, one, int(exp) - EXT_TTL, devices.CLAUDE) else None
 
 
 @router.post("/api/ext/ping")
@@ -1229,7 +1253,7 @@ async def get_stats(tipster: int = 0, month: str = "", sport: str = "", uid: int
 
 @router.get("/api/access")
 async def access(uid: int = Depends(current_user)):
-    return {"devices": devices.active(uid), "widget": _widget_url(uid) if _widget_user() == uid else None}
+    return {"devices": devices.active(uid), "claude": devices.active(uid, devices.CLAUDE), "widget": _widget_url(uid) if _widget_user() == uid else None}
 
 
 @router.post("/api/access/device")
@@ -1239,9 +1263,16 @@ async def access_device(body: dict, uid: int = Depends(current_user)):
     return {"code": ext_code(uid, body.get("name"))}
 
 
+@router.post("/api/access/claude")
+async def access_claude(body: dict, uid: int = Depends(current_user)):
+    if not PUBLIC_URL:
+        raise HTTPException(400, "Falta el dominio público de Railway (Settings → Networking → Generate Domain).")
+    return {"url": PUBLIC_URL.rstrip("/") + "/mcp", "key": claude_key(uid, body.get("name") or "Claude")}
+
+
 @router.post("/api/access/revoke")
 async def access_revoke(body: dict, uid: int = Depends(current_user)):
-    return {"revoked": devices.revoke(uid, str(body.get("id") or ""))}
+    return {"revoked": devices.revoke(uid, str(body.get("id") or ""), devices.CLAUDE if body.get("claude") else devices.DEVICES)}
 
 
 @router.post("/api/access/widget")

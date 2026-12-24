@@ -10,7 +10,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi import FastAPI, Header, HTTPException, Request
 from telegram import Update
 
-from . import db, repairs, web
+from . import connector, db, repairs, web
 from .bot import backups, build_application, publish_commands, tell_cut_readings
 from .config import ALERTS_BOT_TOKEN, BOT_TOKEN, PUBLIC_URL, WEBHOOK_SECRET
 
@@ -76,6 +76,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1024)    # the bets list is ~0.5 KB a bet
 app.include_router(web.router)
+app.include_router(connector.router)
 
 
 @app.post("/telegram-alerts")

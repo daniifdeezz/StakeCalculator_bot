@@ -55,6 +55,12 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
   «⚠️ cuota peor que la del pick» si cogiste menos cuota), «✋ elegido a mano»
   o «⚠️ el pick era de otro». Arriba, el resumen «📌 N con su pick · ✋ N a
   mano · ⚠️ N a revisar» y el filtro para ver solo las que revisar.
+- **Conector para Claude** (`app/connector.py`): Claude lee tus apuestas y sus números, y no puede cambiar nada. En la web, botón
+  de dispositivos → «Conectar con Claude»: da la dirección (`https://tu-dominio/mcp`) y una clave propia, que vale un año, no abre
+  nada más y se revoca sola. En Claude: Conectores → «Add custom connector» → pega la dirección → «Sign-in method»: «API key» →
+  pega la clave («Authorization: Bearer»). Tiene cuatro herramientas: `resumen`, `estadisticas` (por canal, casa, tipster, deporte,
+  mercado, cuota, directo, mes, hora… cruzando hasta tres), `apuestas` y `dinero_en_casas`. Los números son los mismos que los de la
+  web, con el margen del yield para no fiarse de rachas cortas.
 - **Menú del bot reducido:** /web, /deshacer, /picks, /estadisticas,
   /exportar, /ayuda. Los demás comandos siguen funcionando aunque no salgan
   en el menú; cada lectura trae «🌐 Revisar en la web».
