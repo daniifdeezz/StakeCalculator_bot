@@ -1403,7 +1403,7 @@
       lastStake = typed;
       chrome.runtime.sendMessage({ type: 'bookieStake', pendingTs: pending.ts, euros: typed });
       if (typed > 0 && (pending.bet || pending.live)) chrome.runtime.sendMessage({ type: 'slipTyped', slip: { id: pending.ts + '#1', ts: Date.now(), pendingTs: pending.ts, match: pending.match || '', bet: pending.bet || '',
-        live: liveOf(pending), moved: slipLine && pending.line && Math.abs(slipLine.hdp - pending.line.hdp) > 1e-9 ? slipLine.hdp : null, fair: pending.fair, book: bookName(), odds, euros: typed, units: null, placed: true, alert: !!pending.rule, saved: false } });
+        live: liveOf(pending), ev: pending.bookie === 'kambi' ? pending.eventId || null : null, moved: slipLine && pending.line && Math.abs(slipLine.hdp - pending.line.hdp) > 1e-9 ? slipLine.hdp : null, fair: pending.fair, book: bookName(), odds, euros: typed, units: null, placed: true, alert: !!pending.rule, saved: false } });
       showOwnStake(typed, s);
     }
   }
@@ -1445,7 +1445,7 @@
           currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
           match: pending.match || '', bet: pending.bet || '',
           ts: Date.now(), pendingTs: pending.ts, pick: rc.pick || '',
-          part: { id: betId, ts: Date.now(), pendingTs: pending.ts, match: pending.match || '', bet: pending.bet || '', live: liveOf(pending), fair: pending.fair, book: bookName(),
+          part: { id: betId, ts: Date.now(), pendingTs: pending.ts, match: pending.match || '', bet: pending.bet || '', live: liveOf(pending), ev: pending.bookie === 'kambi' ? pending.eventId || null : null, fair: pending.fair, book: bookName(),
             moved: hdp != null && pending.line && Math.abs(hdp - pending.line.hdp) > 1e-9 ? hdp : null, odds: rc.odds, euros: rc.euros, units: s.units, placed: true, alert: !!pending.rule, saved: false },
           slipHdp: hdp, live: pending.live || null, book: pending.bookName || '', betId, alert: pending.alert || null, fromAlert: !!pending.rule,
         },

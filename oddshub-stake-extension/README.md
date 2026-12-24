@@ -1038,6 +1038,11 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.5 — La segunda casa, abierta desde «Track bet»
+
+- Con la segunda casa abierta desde la ventana de Track («Open PAF ES»), el partido y la apuesta se leían mal y parecía otra apuesta:
+  volvía a pedir el stake entero. Ahora los lee bien y, en Paf, Speedybet y LeoVegas, reconoce el partido también por su número.
+
 ### 2.5.4 — «Ocultar avisos de la DGOJ» no toca el login
 
 - En Paf y Speedybet el login no sale hasta que se cierra el aviso, y al ocultarlo no se cerraba nunca. Ya no oculta ninguna ventana

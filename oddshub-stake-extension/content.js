@@ -711,6 +711,9 @@
     const tr = el.closest('tr');
     const fr = tr && tr.textContent.match(FAIR_RE);
     if (fr) return { fair: parseNum(fr[1]) };
+    // the Track window's «Open PAF ES»: the one fair it shows, at its top
+    const win = el.closest('[role="dialog"], dialog'), fw = win && win.textContent.match(FAIR_RE);
+    if (fw) return { fair: parseNum(fw[1]) };
     let a = el;
     for (let i = 0; a && a !== document.body && i < 12; i++, a = a.parentElement) {
       const t = a.textContent;
@@ -921,6 +924,26 @@
 
   // What the bet is, for the card shown on the bookmaker: selection, match
   // and bookmaker name, from the row's own labels or the Track bet header.
+  // an element's words, a space between tags («Arab<span>v</span>Abo»)
+  function spaced(el) {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = [];
+    for (let n, last = null; (n = w.nextNode()); last = n) out.push((last && last.nextSibling === n ? '' : ' ') + n.nodeValue);
+    return out.join('').replace(/\s+/g, ' ').trim();
+  }
+  // its parts: the selection and, each in its tag, the market
+  function partsOf(el) {
+    const out = [];
+    let text = '';
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) { text += n.nodeValue; continue; }
+      if (text.trim()) out.push(text.trim());
+      text = '';
+      if (n.nodeType === 1 && spaced(n)) out.push(spaced(n));
+    }
+    if (text.trim()) out.push(text.trim());
+    return out.map((t) => t.replace(/\s+/g, ' ')).join(' · ');
+  }
+  const VS_RE = /\S\s+vs?\.?\s+\S/i;
   function betInfo(el) {
     const info = {};
     const aria = el.getAttribute('aria-label') || '';
@@ -949,12 +972,15 @@
     for (let i = 0; box && i < 10 && !FAIR_RE.test(box.textContent); i++) box = box.parentElement;
     const card = box && [...box.querySelectorAll('div')].find((d) => FAIR_RE.test(d.textContent) && d.querySelectorAll('p').length >= 3);
     if (card) {
-      const ps = card.querySelectorAll('p');
-      info.match = ps[0].textContent.replace(/\s+/g, ' ').trim();
-      const sel = ps[2];
-      const span = sel.querySelector('span');
-      info.bet = [...sel.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join('').trim() +
-        (span ? ' · ' + span.textContent.trim() : '');
+      const ps = [...card.querySelectorAll('p')], at = Math.max(0, ps.findIndex((p) => VS_RE.test(spaced(p))));
+      info.match = spaced(ps[at]);
+      if (ps[at + 2]) info.bet = partsOf(ps[at + 2]);
+    }
+    if (box && (!info.bet || !VS_RE.test(info.match || ''))) {
+      // drawn with other tags: the lines as they are seen: match, league and date, the bet, «… fair 2.82»
+      const lines = box.innerText.split('\n').map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean), m = lines.findIndex((t) => VS_RE.test(t) && t.length < 120);
+      const bet = m < 0 ? null : lines.slice(m + 1, m + 5).find((t) => !/\d{1,2}:\d{2}|\s·\s/.test(t) && !FAIR_RE.test(t));
+      if (bet) { info.match = lines[m]; info.bet = bet; }
     }
     return info;
   }

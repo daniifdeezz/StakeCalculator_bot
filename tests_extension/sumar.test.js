@@ -140,6 +140,11 @@ test('Qué es la misma apuesta', async () => {
   const a = { match: 'Lakers v Celtics', bet: 'Over 2.5', fair: 2 }, same = (x) => SPLIT.sameBet(a, { ...a, ...x });
   assert.ok(same({}) && same({ bet: 'Over 2.5 · Totals', fair: 2.03 }) && same({ match: 'Lakers vs Celtics' }));
   for (const x of [{ bet: 'Under 2.5' }, { bet: 'Over 3.5' }, { match: 'Lakers v Bulls' }, { bet: 'Over 2.5 1st half', fair: 5 }, { fair: 3 }]) assert.ok(!same(x), JSON.stringify(x));
+  // «Arab v Abo» with no spaces, the market's name after the selection, and the match told by its number
+  assert.ok(same({ match: 'LakersvCeltics' }) && same({ bet: 'Over 2.5 Total Goals', fair: 2.15 }) && !same({ bet: 'Over 2.5 Corners', fair: 2.15 }));
+  const k = { ...a, bookie: 'kambi', eventId: '1028339557' };
+  assert.ok(SPLIT.sameBet(k, { ...a, match: '', ev: '1028339557' }) && !SPLIT.sameBet(k, { ...a, match: '', ev: '1028339558' }) && !SPLIT.sameBet(k, { ...a, bet: 'Under 2.5', ev: '1028339557' }));
+  assert.ok(SPLIT.sameBet({ ...a, bet: 'Celtics \u22125.5' }, { ...a, bet: 'Celtics -5.5' }));
   assert.ok(!SPLIT.sameBet({ ...a, bet: 'Celtics -5.5' }, { ...a, bet: 'Celtics +5.5' }) && !SPLIT.sameBet({ ...a, bet: 'Lakers +5.5' }, { ...a, bet: 'Celtics +5.5' }));
   const t = SPLIT.sum([{ euros: 5, odds: 2.5 }, { euros: 4, odds: 2.4 }]);
   assert.ok(Math.abs(t.euros * t.odds - (5 * 2.5 + 4 * 2.4)) < 1e-9);
@@ -196,4 +201,43 @@ test('Un recibo de Speedybet con otra forma: cuenta lo escrito en el boleto; uno
   assert.match((await until(() => card(sp), (c) => /Apuesta hecha/.test(c.own), 'hecha')).own, /5 € a 2[.,]4/);
   const paf = await go(oh, 'PAF');
   await until(() => card(paf), (x) => /^Ya llevas 5 € en Speedybet a 2,4/.test(x.split), 'lo de Speedybet');
+});
+
+// The way it is really done: the first casa from its row, back to OddsHub, and the second one chosen
+// in the Track window that is open there («Open PAF ES»). Its header, drawn in several ways.
+const HEADS = {
+  'la «v» y el «Draw» en su etiqueta': '<div><p class="t">Al Mokawloon Al Arab<span>v</span>Abo Qair Semads</p><p>Egypt - Premier League · 28 dic, 16:00</p><p><span>Draw</span><span>Full Time Result</span></p><p>PAF ES 3.10 <span>fair 2.82</span></p></div>',
+  'con un título en <p>': '<p>Track bet</p><div><p>Al Mokawloon Al Arab <span>v</span> Abo Qair Semads</p><p>Egypt - Premier League · 28 dic, 16:00</p><p>Draw <span>Full Time Result</span></p><p>PAF ES 3.10 <span>fair 2.82</span></p></div>',
+  'sin <p>': '<div><h3>Al Mokawloon Al Arab <span>v</span> Abo Qair Semads</h3><div>Egypt - Premier League · 28 dic, 16:00</div><div><b>Draw</b> <span>Full Time Result</span></div><div>PAF ES 3.10 <span>fair 2.82</span></div></div>',
+};
+const TERMINAL = (head) => `<title>OddsHub</title><body style="font:14px sans-serif"><table><tr data-row="7|1X2|x||Speedybet ES" data-event-id="7"><td><button aria-label="Track: Draw at Speedybet ES">Track</button><span aria-label="Price for Al Mokawloon Al Arab v Abo Qair Semads">fair 2.80</span></td>
+  <td><a data-testid="bet-at" target="_blank" data-price="3.10" aria-label="Bet at Speedybet ES, opens in a new tab" href="https://www.speedybet.es/betting#event/1001">Speedybet ES 3.10</a></td></tr></table>
+  <div role="dialog" style="width:360px;padding:12px;border:1px solid #999">${head}<div>Bookmaker you placed it at</div><button id="paf">PAF ES 3.10</button>
+  <div><div><label for="track-odds">Odds taken</label><input id="track-odds" value="3.10"><p>+10.0% vs fair price</p></div><div><label for="track-stake">Stake</label><input id="track-stake" value="1.2"><p>Kelly plan: sized for your +10.0% edge</p></div></div>
+  <div><a id="open" target="_blank" href="https://www.paf.es/apuestas#event/1001">Open Speedybet ES</a><button id="save">Track bet · 1.2u</button></div></div>
+  <script>document.getElementById('open').href = 'https://www.speedybet.es/betting#event/1001';
+  paf.onclick = () => { const a = document.getElementById('open'); a.href = 'https://www.paf.es/apuestas#event/1001'; a.textContent = 'Open PAF ES';      // the casa's own odds and stake again
+    for (const [id, v] of [['track-odds', '3.10'], ['track-stake', '1.2']]) { const i = document.getElementById(id); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); } };</script>`;
+for (const [how, head] of Object.entries(HEADS)) test('La segunda casa, desde «Open PAF ES» de la ventana de Track: ' + how, async () => {
+  const oh = await start();
+  await ctx.route('https://oddshub.io/terminal', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: TERMINAL(head) }));
+  await oh.goto('https://oddshub.io/terminal'); await oh.waitForTimeout(700);
+  const sp = await go(oh, 'Speedybet');
+  await place(sp, '3.10', '5.00');
+  await oh.bringToFront();
+  await until(() => box(oh), (x) => x.units === 0.5, 'lo de Speedybet, en su Track');
+  await oh.click('#paf');
+  const [tab] = await Promise.all([ctx.waitForEvent('page'), oh.click('#open')]);
+  await tab.close();
+  const paf = await ctx.newPage();
+  await paf.goto('https://www.paf.es/apuestas#event/1001');
+  const c = await until(() => card(paf), (x) => x.split, 'lo de Speedybet, en Paf');
+  assert.match(c.split, /^Ya llevas 5 € en Speedybet a 3,1\./);
+  const p = await sw.evaluate(async () => (await chrome.storage.local.get('pendingBet')).pendingBet);
+  assert.deepEqual([p.host, p.fair, p.match, p.bet.replace(/ · /g, ' ')], ['www.paf.es', 2.82, 'Al Mokawloon Al Arab v Abo Qair Semads', 'Draw Full Time Result']);
+  assert.match((await place(paf, '3.10', '4.00')).own, /En total 9 €/);
+  await oh.bringToFront();
+  const b = await until(() => box(oh), (x) => x.units === 0.9, 'sumada');
+  assert.match(b.note, /Suma: 5 € en Speedybet a 3,1 \+ 4 € en PAF a 3,1/);
+  await ctx.unroute('https://oddshub.io/terminal');
 });
