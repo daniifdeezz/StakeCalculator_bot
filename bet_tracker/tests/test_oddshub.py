@@ -196,3 +196,25 @@ def test_a_teams_cards_read_with_the_team_as_its_side(fresh_db):
         assert db.find_unit_twin(UID, d, db.OUTSIDE), side
         # más is not menos
         assert not db.find_unit_twin(UID, dict(d, selection="Hull City Más de 2.5 tarjetas", team_side="over"), db.OUTSIDE)
+
+
+def test_halves_teams_and_winter_sports(fresh_db):
+    """"Totals HT" passed for the whole match, "Team Total Home" lost its team and skiing was «Other»;
+    what an earlier export left so is put right when the export is sent again."""
+    from app import db, oddshub, service
+    head = "Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+    rows = ("2026-12-05T10:00:00.000Z,Football,X,Alpha FC v Beta FC,Totals HT,over,1.5,Paf ES,2.1,1,lost,-1,2,1\n"
+            "2026-12-05T10:00:00.000Z,Football,X,Alpha FC v Beta FC,Team Total Home,over,1.5,Paf ES,1.8,1,lost,-1,2,1\n"
+            "2026-12-05T10:00:00.000Z,Winter,Alpine Skiing - Val Gardena,Ana Ski v Eva Nieve,ML,home,,Paf ES,1.9,1,won,0.9,2,1\n")
+    a, b, c = oddshub.parse(head + rows)
+    assert (a["market_type"], a["selection"]) == ("OTHER", "Totals HT: over 1.5")
+    assert (b["market_type"], b["selection"]) == ("TEAM_TOTAL", "Alpha FC Más de 1.5") and c["sport"] == "Winter sports"
+    service.import_oddshub(UID, head + rows)
+    ids = [x["id"] for x in db.bets_where(UID)]
+    db.update_bet(UID, ids[0], market_type="TOTAL", selection="Más de 1.5", dedup_key="x")
+    db.update_bet(UID, ids[1], selection="Más de 1.5")
+    db.update_bet(UID, ids[2], sport="Other")
+    r = service.import_oddshub(UID, head + rows)
+    got = db.bets_where(UID)
+    assert r["new"] == [] and [x["id"] for x in got] == ids
+    assert [x["selection"] for x in got][:2] == ["Totals HT: over 1.5", "Alpha FC Más de 1.5"] and got[2]["sport"] == "Winter sports"

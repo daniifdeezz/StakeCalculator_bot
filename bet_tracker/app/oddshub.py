@@ -57,8 +57,13 @@ def _local(iso):
     return (dt.astimezone(LOCAL_TZ) if LOCAL_TZ else dt).strftime("%Y-%m-%d %H:%M")
 
 
-def _sport(s):
+WINTER = re.compile(r"\s*(alpine|cross[- ]country|biathlon|ski jumping|nordic combined|freestyle ski|snowboard|speed skating|luge|bobsle|skeleton)", re.I)
+
+
+def _sport(s, league=""):
     s = (s or "").strip()
+    if WINTER.match(s) or s.lower() not in {x.lower() for x in SPORTS[:-1]} and WINTER.match(league or ""):
+        return "Winter sports"
     for name in SPORTS:
         if name.lower() == s.lower():
             return name
@@ -79,7 +84,7 @@ def _fmt_line(x):
 
 # a part of the match, or a count other than goals/points: not a full-match market
 PERIOD = re.compile(r"1st|2nd|3rd|4th|first|second|\bhalf\b|\b[12]h\b|quarter|\bq[1-4]\b|period|\bsets?\b|"
-                    r"inning|\bmap\b", re.I)
+                    r"inning|\bmap\b|\bht\b", re.I)
 STATS = re.compile(r"corner|card|booking|shot|foul|offside|rebound|assist|three", re.I)
 
 
@@ -126,7 +131,8 @@ def _pick(market, selection, line, home, away):
                 and round(line * 4) % 2 == 1 else "TOTAL"
             return mt, side, "%s %s" % (word, num), line
     if m in ("team totals", "team total"):
-        who = home if "home" in side else away if "away" in side else ""
+        where = side + " " + (market or "").lower()         # "Team Totals" / "home over", or "Team Total Home" / "over"
+        who = home if "home" in where else away if "away" in where else ""
         if not who:                             # "Miami Heat Over": the team is in the selection
             low = norm_text(s)
             who = next((t for t in (home, away) if t and norm_text(t) and norm_text(t) in low), "")
@@ -162,7 +168,7 @@ def parse(text):
             payout = round(stake + profit, 2) if status != "lost" else 0.0
         out.append({
             "placed_at": _local(r.get("Date")), "kickoff": _local(r.get("Kickoff")),
-            "sport": _sport(r.get("Sport")), "competition": r.get("League") or None,
+            "sport": _sport(r.get("Sport"), r.get("League")), "competition": r.get("League") or None,
             "event": "%s vs %s" % (home, away) if home and away else r["Event"],
             "home": home or None, "away": away or None,
             "market_raw": ("%s · %s%s" % (r.get("Market"), r.get("Selection"),

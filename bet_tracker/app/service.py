@@ -109,6 +109,9 @@ def import_oddshub(user_id, text):
                 db.update_bet(user_id, draft["id"], oddshub_claimed=1)
                 _oddshub_book(user_id, draft, b["bookmaker"])
             fill_gaps(user_id, old, b)
+            better = _read_better(old, b)
+            if better:
+                db.update_bet(user_id, old["id"], **better)
             if b["closing_odds"]:                       # the latest closing line wins
                 db.update_bet(user_id, old["id"], closing_odds=b["closing_odds"], clv=b["clv"])
             if old["state"] == "draft":                 # waiting for a tipster: it is OddsHub's
@@ -132,6 +135,22 @@ def import_oddshub(user_id, text):
             db.update_bet(user_id, bid, oh=json.dumps(raw["_oh"], ensure_ascii=False))
     return {"rows": len(rows), "new": saved, "updated": updated, "dups": dups, "claimed": claimed,
             "merged": [], "tipster": oddshub.TIPSTER, "batch_id": batch_id}
+
+
+def _read_better(old, b):
+    """What an OddsHub row kept from an earlier export said wrong: a half read as the
+    whole match ("Totals HT"), a team's goals without the team, skiing as «Other»."""
+    out = {}
+    if old["state"] != db.OUTSIDE:
+        return out
+    if old.get("sport") == "Other" and b.get("sport") not in (None, "", "Other"):
+        out["sport"] = b["sport"]
+    was, now = old.get("selection") or "", b.get("selection") or ""
+    if was and was != now and old.get("market_raw") == b.get("market_raw") and now.endswith(was.rsplit(" ", 1)[-1]) and (
+            b["market_type"] == "OTHER" and old.get("market_type") in ("TOTAL", "ASIAN_TOTAL", "ASIAN_HANDICAP")
+            or b["market_type"] == old.get("market_type") == "TEAM_TOTAL" and now.endswith(was)):
+        out.update({k: b.get(k) for k in ("market_type", "selection", "team_side", "line", "dedup_key")})
+    return out
 
 
 def oddshub_status(user_id):
@@ -392,6 +411,34 @@ def printed_placed(text):
     return out
 
 
+def printed_ref(ref, printed, text, taken=()):
+    """The reference as the page prints it. One that isn't on the page was copied wrong
+    (a digit), and would pass for another bet: the printed one left that is like it,
+    or none (the bet is then told by its match, odds and stake)."""
+    from difflib import SequenceMatcher
+    flat = lambda s: re.sub(r"[^A-Z0-9]", "", (s or "").upper())
+    if not ref or not printed or flat(ref) in flat(text) or any(db.same_ticket(ref, k) for k in printed):
+        return ref
+    near = [k for k in printed if SequenceMatcher(None, flat(ref), flat(k)).ratio() >= 0.8]
+    if not near:
+        return ref
+    left = [k for k in near if not any(t and db.same_ticket(t, k) for t in taken)]
+    return left[0] if len(left) == 1 else None
+
+
+def _maybe_twice(user_id, b, exclude):
+    """The bet from another upload that reads the same as this one, with another reference: two bets, or one read twice."""
+    when = db._when(b)
+    if not b.get("ticket_id") or not when or not b.get("event"):
+        return None
+    for x in db.bets_where(user_id, "state IN ('draft','saved') AND dedup_key=?", (b["dedup_key"],)):
+        w = db._when(x)
+        if x["id"] not in exclude and x.get("ticket_id") and w and w != when and abs((w - when).total_seconds()) < 6 * 3600 \
+                and not db._other_book(b, x):
+            return x["id"]
+    return None
+
+
 def _store_read(user_id, raw, failed, since, source, text, images):
     from . import alert_bets
     batch_id = db.new_batch(user_id, source)
@@ -402,6 +449,8 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     placed = printed_placed(text)
     sides = printed_sides(text)
     told = {id(b) for b, r in zip(cleaned, raw) if r.get("_told")}   # the casa said (not guessed from the words)
+    for b in cleaned:
+        b["ticket_id"] = printed_ref(b["ticket_id"], placed, text, [x["ticket_id"] for x in cleaned if x is not b])
     for b, r in zip(cleaned, raw):
         # the extension says where it copied from; failing that, the shape of
         # the reference does ("O/14203801/0002512" is Betfair's)
@@ -511,6 +560,10 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             # "Desde", loaded at the bottom while the extension finished)
             unreadable += 1
             continue
+        twice = _maybe_twice(user_id, b, set(inserted_from))
+        if twice:
+            b["review_reasons"] = "; ".join(x for x in (b.get("review_reasons"), "¿repetida? igual que la #%d" % twice) if x)
+            b["needs_review"] = 1
         bid = db.insert_bet(user_id, batch_id, b)
         inserted_from[bid] = srcs[i]
         fates[i] = ("new", bid)

@@ -1122,7 +1122,7 @@ async function loadUndo() {
   try { list = (await getJSON("/api/undo")).actions; } catch (_) { return; }
   const box = $("#undo-list");
   box.innerHTML = list.length ? `<div class="tablewrap" style="box-shadow:none;border:1px solid var(--border)"><table class="cards"><tbody>` + list.map(a => `<tr${a.undone ? ' class="muted"' : ""}>
-      <td class="small muted" data-label="Cuándo">${esc(shortDate(a.when))} · ${a.source === "web" ? "web" : a.source === "undo" ? "deshacer" : "bot"}</td>
+      <td class="small muted" data-label="Cuándo">${esc(shortDate(a.when))} · ${a.source === "web" ? "web" : a.source === "claude" ? "Claude" : a.source === "undo" ? "deshacer" : "bot"}</td>
       <td class="wide" data-label="Cambio">${(() => {
         const s = a.undone ? `<s>${esc(a.summary.replace(/^(↩️|🔁) /, ""))}</s>` : esc(a.summary.replace(/^(↩️|🔁) /, ""));
         const ls = a.lines || [];
@@ -1152,7 +1152,7 @@ function drawAccess() {
       <td><button class="btn" data-revoke="${esc(d.id)}">Revocar</button></td></tr>`).join("") + `</tbody></table></div>`
     : `<p class="muted" style="margin:0">Aún no hay ninguno. Los que ya usas salen aquí en cuanto la extensión se conecte.</p>`;
   $("#dev-all").hidden = !ds.length;
-  $("#dev-claude").innerHTML = `<b>Claude</b><p class="muted small" style="margin:6px 0 8px">Lee tus apuestas y sus números. No puede cambiar nada.</p>`
+  $("#dev-claude").innerHTML = `<b>Claude</b><p class="muted small" style="margin:6px 0 8px">Lee tus apuestas y corrige cómo se leyeron. No cambia importes ni resultados, y todo se deshace desde «Deshacer».</p>`
     + access.claude.map(d => `<div class="row" style="margin-bottom:8px"><span class="grow small muted">clave creada el ${esc(whenEpoch(d.made))} · ${d.seen ? "usada el " + esc(whenEpoch(d.seen)) : "sin usar"}</span><button class="btn" type="button" data-revoke-claude="${esc(d.id)}">Revocar</button></div>`).join("")
     + `<button class="btn" type="button" data-claude>${access.claude.length ? "Crear otra clave" : "Conectar con Claude"}</button>`;
   $("#dev-widget").innerHTML = w === null ? "" : `<b>Widget del móvil</b>` + (w

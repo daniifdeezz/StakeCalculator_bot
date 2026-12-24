@@ -1,4 +1,4 @@
-"""Claude's connector (POST /mcp): it only reads, and only with its own key."""
+"""Claude's connector (POST /mcp): it reads and puts right what was read wrong, only with its own key."""
 import base64
 import json
 import time
@@ -101,7 +101,7 @@ def test_revoked_alone(mcp, client):  # noqa: F811
     assert client.post("/api/ext/ping", headers={"Authorization": "Bearer " + code}).status_code == 401
 
 
-def test_it_writes_nothing(mcp, some):
+def test_asking_writes_nothing(mcp, some):
     def dump():
         with db.conn() as c:
             return "\n".join(x for x in c.iterdump() if devices.CLAUDE not in x)
@@ -109,19 +109,20 @@ def test_it_writes_nothing(mcp, some):
     for t in connector.TOOLS:
         assert isinstance(ask(mcp, t), dict)
     assert dump() == before
-    assert all(t["annotations"]["readOnlyHint"] for t in connector.tools())
+    for t in connector.tools():
+        assert t["annotations"]["readOnlyHint"] == (t["name"] in connector.TOOLS) != t["annotations"]["destructiveHint"]
 
 
 # ── the protocol ─────────────────────────────────────────────────────────
 
 def test_with_initialize(mcp):
     r = rpc(mcp, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}}).json()["result"]
-    assert r["protocolVersion"] == "2025-06-18" and r["capabilities"] == {"tools": {}} and "Solo lectura" in r["instructions"]
+    assert r["protocolVersion"] == "2025-06-18" and r["capabilities"] == {"tools": {}} and "solo si te lo pide" in r["instructions"]
     assert rpc(mcp, "initialize", {"protocolVersion": "1999-01-01"}).json()["result"]["protocolVersion"] == "2025-11-25"
     n = mcp.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
     assert (n.status_code, n.content) == (202, b"")
     r = rpc(mcp, "tools/list", headers={"MCP-Protocol-Version": "2025-06-18"}).json()["result"]
-    assert list(r) == ["tools"] and [t["name"] for t in r["tools"]] == ["resumen", "estadisticas", "apuestas", "dinero_en_casas"]
+    assert list(r) == ["tools"] and [t["name"] for t in r["tools"]] == ["resumen", "estadisticas", "apuestas", "dinero_en_casas", "corregir", "quitar_repetida", "deshacer"]
     assert mcp.get("/mcp").status_code == mcp.delete("/mcp").status_code == 405
     two = mcp.post("/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "method": "x"}]).json()
     assert two == [{"jsonrpc": "2.0", "id": 1, "result": {}}]
@@ -240,3 +241,85 @@ def test_oddshub_counts_with_its_unit(mcp, some, monkeypatch):
     monkeypatch.setattr(unit_table, "load", lambda uid: [("2026-01-01", 10.0)])
     r = ask(mcp, "estadisticas", tipster="oddshub")["total"]
     assert (r["beneficio"], r["apostado"], r["ev_medio"]) == (20, 10, 4.5)
+
+
+# ── putting right ────────────────────────────────────────────────────────
+
+def test_fix_and_undo(mcp, client, some):  # noqa: F811
+    a = save(some, "Canal A", sport="Futsal", event="Juventus vs Sassuolo", selection="Más de 2.5", team_side="over", line=2.5)
+    b = save(some, None, market_type="OTHER", selection="Atalanta -0.5", odds=None)
+    was = db.get_bet(UID, a), db.get_bet(UID, b)
+    r = ask(mcp, "corregir", cambios=[
+        {"id": a, "deporte": "Football", "apuesta": "Menos de 3.5", "partido": "Juventus Turín vs Sassuolo", "competicion": "Serie A"},
+        {"id": b, "mercado": "ASIAN_HANDICAP", "canal": "canal b", "fecha": "2026-12-01 10:00", "directo": True, "cuota": 1.9}])
+    assert r["corregidas"][0]["deporte"] == {"antes": "Futsal", "ahora": "Football"} and r["cambio"]
+    x, y = db.get_bet(UID, a), db.get_bet(UID, b)
+    assert (x["sport"], x["team_side"], x["line"], x["home"], x["competition"]) == ("Football", "under", 3.5, "Juventus Turín", "Serie A")
+    assert (y["market_type"], y["channel"], y["placed_at"], y["is_live"], y["odds"]) == ("ASIAN_HANDICAP", "Canal B", "2026-12-01 10:00", 1, 1.9)
+    assert all((n[k] == o[k]) for n, o in zip((x, y), was) for k in ("stake", "status", "payout", "state", "tipster_id"))
+    last = client.get("/api/undo").json()["actions"][0]
+    assert last["source"] == "claude" and "corregidas 2 apuestas" in last["summary"]                       # and the web can undo it
+    assert ask(mcp, "corregir", cambios=[{"id": a, "deporte": "Football"}]) == {"corregidas": [], "ya_estaban_asi": [a]}
+    assert ask(mcp, "deshacer")["deshecho"] == r["cambio"]
+    assert (db.get_bet(UID, a), db.get_bet(UID, b)) == was
+    assert "No hay ningún cambio" in ask(mcp, "deshacer")
+
+
+@pytest.mark.parametrize("bad, says", [
+    ({"importe": 5}, "No existe «importe»"), ({"estado": "ganada"}, "No existe «estado»"), ({"cuota": 3.0}, "ya tiene cuota"),
+    ({"deporte": "Fútbol"}, "puede ser"), ({"tipster": "Nadie"}, "Hay: BetAlert"), ({"canal": "Otro"}, "Hay: Canal A"),
+    ({"fecha": "ayer"}, "AAAA-MM-DD"), ({"fecha": "2099-01-01 10:00"}, "no ha llegado"), ({"partido": "Lakers"}, "Local vs Visitante"),
+    ({"apuesta": ""}, "falta apuesta"), ({"id": 9999}, "No hay ninguna apuesta"), ({"id": "1"}, "no es del tipo"),
+])
+def test_all_or_nothing(mcp, some, bad, says):
+    ids = [b["id"] for b in db.bets_where(UID, "state='saved'")]
+    before = db.bets_where(UID)
+    r = ask(mcp, "corregir", cambios=[{"id": ids[0], "deporte": "Tennis"}, dict({"id": ids[1]}, **bad)])
+    assert isinstance(r, str) and says in r and db.bets_where(UID) == before
+
+
+def test_half_done_goes_back(mcp, some, monkeypatch):
+    ids, before = [b["id"] for b in db.bets_where(UID, "state='saved'")], db.bets_where(UID)
+    real = connector._write
+    monkeypatch.setattr(connector, "_write", lambda uid, b, new: real(uid, b, new) if b["id"] == ids[0] else 1 / 0)
+    r = ask(mcp, "corregir", cambios=[{"id": i, "deporte": "Tennis"} for i in ids[:2]])
+    assert "sigue como estaba" in r and db.bets_where(UID) == before
+
+
+def test_lines_joined_in_one(mcp, some):
+    ids = [save(some, "Canal B", stake=10), save(some, "Canal B", stake=20)]
+    db.create_group(UID, "Real Madrid -1 AH", SimpleNamespace(axis="home", side="home", line=-1, odds=1.9, stake=30, exact=True), ids)
+    ask(mcp, "corregir", cambios=[{"id": ids[0], "deporte": "Handball"}])
+    assert {db.get_bet(UID, i)["sport"] for i in ids} == {"Handball"}
+    assert "unidas" in ask(mcp, "corregir", cambios=[{"id": ids[1], "apuesta": "x"}])
+
+
+def test_a_repeated_one(mcp, some):
+    kw = dict(event="Keflavik Women vs Tindastoll Women", home="Keflavik Women", away="Tindastoll Women", selection="Keflavik Women -1.5",
+              market_type="ASIAN_HANDICAP", team_side="home", line=-1.5, home_handicap=None, odds=1.75, status="lost", bookmaker="Betfair")
+    good = save(some, None, placed_at="2026-12-16 19:56", ticket_id="O/14203801/0000045", **kw)
+    twin = save(some, None, placed_at="2026-12-16 20:16", ticket_id="O/14203801/0000046", competition="Icelandic League Women", **kw)
+    for other in (dict(stake=11), dict(odds=1.9), dict(status="won"), dict(bookmaker="Paf"), dict(placed_at="2026-12-20 10:00")):
+        o = save(some, None, **dict(dict(kw, placed_at="2026-12-16 20:00"), **other))
+        assert "no son la misma" in ask(mcp, "quitar_repetida", repetida=o, buena=good), other
+    assert "Hacen falta" in ask(mcp, "quitar_repetida", repetida=twin)
+    r = ask(mcp, "quitar_repetida", repetida=twin, buena=good)
+    assert db.get_bet(UID, twin)["state"] == "discarded" and db.get_bet(UID, good)["state"] == "saved"
+    ask(mcp, "deshacer", cambio=r["cambio"])
+    assert db.get_bet(UID, twin)["state"] == "saved"
+
+
+def test_it_only_undoes_its_own(mcp, client, some):  # noqa: F811
+    bid = db.bets_where(UID, "state='saved'")[0]["id"]
+    client.patch("/api/bets/%d" % bid, json={"stake": 12}, headers=X)
+    theirs = client.get("/api/undo").json()["actions"][0]["id"]
+    assert "hecho desde aquí" in ask(mcp, "deshacer", cambio=theirs) and db.get_bet(UID, bid)["stake"] == 12
+
+
+def test_what_an_other_is_about(mcp, some):
+    for sel, kind in (("Bookings Totals Away: under 1.5", "tarjetas"), ("Corners Totals: over 9.5", "córners"), ("Raphinha realiza 2 o más remates", "remates"),
+                      ("ML HT: Empate", "parte del partido"), ("Harder 1+ remates + Yassine 3+ remates", "combinada"), ("Port FC quinto gol", "un gol concreto"),
+                      ("Algo raro", None)):
+        assert connector._market({"market_type": "OTHER"}, sel) == ("OTHER · " + kind if kind else "OTHER"), sel
+        save(some, None, market_type="OTHER", selection=sel)
+    assert ask(mcp, "apuestas", mercado="OTHER · tarjetas")["hay"] == 1 and ask(mcp, "apuestas", mercado="tarjetas")["hay"] == 1

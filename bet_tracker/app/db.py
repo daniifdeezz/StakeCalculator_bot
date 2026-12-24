@@ -871,6 +871,11 @@ def save_batch(user_id, batch_id, tipster_id, only_bet=None):
     return ids
 
 
+def channel_titles(user_id):
+    with conn() as c:
+        return [r["title"] for r in c.execute("SELECT title FROM channels WHERE user_id=?", (user_id,)).fetchall()]
+
+
 def discard(user_id, bet_ids):
     """Deleted bets stay in the table (state 'discarded'): they can be restored."""
     with conn() as c:
