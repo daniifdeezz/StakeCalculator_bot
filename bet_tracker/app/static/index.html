@@ -567,6 +567,10 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
   .seg#tabs .long { display: none; }
   .seg#tabs .short { display: inline; }
   main { padding: 20px 14px 96px; }
+  /* on a phone, first what is done from it: captures and pasted text */
+  #tab-upload:not([hidden]) { display: flex; flex-direction: column; gap: 16px; }
+  #tab-upload > * { margin: 0 !important; order: 2; }
+  #tab-upload > h2 { order: 0; } #tab-upload > #add-card { order: 1; }
   @media (max-width: 345px) { .bar { padding-left: 8px; padding-right: 8px; } .seg#tabs button { font-size: 9px; } }
   h2 { font-size: 17px; }
   /* Estadísticas on a phone: the ledger in two columns, the tables one under the other */
@@ -737,6 +741,7 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
     <h2>Subir apuestas</h2>
     <div class="card" style="margin-bottom:16px">
       <div class="row" style="margin-bottom:4px"><b>Leer las apuestas de todas las casas</b><span class="grow"></span><button class="btn primary" id="autoread-btn">Leer apuestas</button></div>
+      <p class="muted small sm-only" style="margin:0">Las lee tu ordenador: tiene que estar encendido, con Chrome abierto y la extensión Tracker.</p>
       <div id="autoread-msg"></div>
       <div class="autoread" id="autoread"></div>
     </div>
@@ -753,7 +758,7 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
       </label>
       <div id="oh-msg"></div>
     </div>
-    <div class="card">
+    <div class="card" id="add-card">
       <label class="drop" id="drop">
         <input type="file" id="files" multiple accept="image/*,.txt,.csv">
         <b>Arrastra aquí capturas, .txt o .csv</b> o toca para elegirlos

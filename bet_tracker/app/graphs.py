@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
 
 from .betlogic import MONEY_EPS  # noqa: E402
+from .books_fresh import book_name  # noqa: E402
 from .config import now_local  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -230,7 +231,7 @@ def build(settled, which="all", tipsters=None, unit="€", marks=()):
                             break
                 bar_groups(ax4, evb, "Beneficio por EV  (yield · acierto · n)", hit=True)
             else:
-                bar_groups(ax4, grouped(lambda u: u.get("book") or "Sin casa", width=12),
+                bar_groups(ax4, grouped(lambda u: book_name(u.get("book")) or "Sin casa", width=12),
                            "Beneficio por casa  (yield · acierto · n)", hit=True)
             fig.tight_layout(pad=2.0)
             out.append(save(fig, "breakdown.png"))

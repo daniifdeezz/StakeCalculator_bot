@@ -22,6 +22,8 @@ them were already saved. Before that was kept: the newest upload that saved a
 bet of it."""
 import json
 import re
+import unicodedata
+from collections import Counter
 from datetime import datetime
 
 from . import db
@@ -41,9 +43,20 @@ CLOSED = {"leovegas"}
 
 def book_name(name):
     """'PokerStars ES' -> 'PokerStars', 'Betfair Sportsbook' -> 'Betfair'."""
-    n = re.sub(r"\s+es$", "", " ".join((name or "").split()), flags=re.I)
+    n = "".join(c for c in unicodedata.normalize("NFKC", name or "") if unicodedata.category(c) != "Cf")    # (nothing you can't see)
+    n = re.sub(r"\s+es$", "", " ".join(n.split()), flags=re.I)
     n = canonical_book(n) if n else None
     return SHOWN.get(n.lower(), n) if n else None
+
+
+def book_names(names):
+    """{name as kept: how to show it}: one for each casa, however it is written
+    ("PAF" and "Paf", "888Sport" and "888sport"); a casa we don't know, as it is written most."""
+    n = Counter(b for b in (book_name(x) for x in names) if b)
+    best = {}
+    for b, _ in sorted(n.items(), key=lambda x: (-x[1], x[0])):
+        best.setdefault(b.lower(), b)
+    return {x: best.get((book_name(x) or "").lower(), "") for x in set(names)}
 
 
 def orders(user_id):

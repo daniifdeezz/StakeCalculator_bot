@@ -113,3 +113,18 @@ def test_note_just_paf_or_speedy(fresh_db, monkeypatch):
     capture(monkeypatch, [[a]])
     run(service.ingest(UID, text="ID del cupón: 444444444", note="paf"))
     assert db.find_existing(UID, {"ticket_id": "444444444"})["bookmaker"] == "Paf"
+
+
+def test_a_casa_is_one_however_it_is_written(fresh_db):
+    """OddsHub's "PAF", "888Sport" or a name with something you can't see: the same casa."""
+    from app import casas, connector
+    tid = db.add_tipster(UID, "Pepe")
+    for name in ("Paf", "PAF ES", "paf", "888sport", "888Sport", "Betfair", "Betfair\u200b", "Betfair\u00a0ES", "Betfair Sportsbook",
+                 "Nuevabet", "Nuevabet", "NuevaBet", None):
+        i = db.insert_bet(UID, db.new_batch(UID, "t"), dict(raw_bet(status="won", odds=2.0, stake=10), bookmaker=name))
+        db.update_bet(UID, i, state="saved", tipster_id=tid)
+    want = {"PAF": 3, "888sport": 2, "Betfair": 4, "Nuevabet": 3, "Sin casa": 1}
+    rep = stats.report(UID)["books"]
+    assert {b["name"]: b["n"] for b in rep} == want and len(rep) == len(want)
+    assert connector.summary(UID, {})["apuestas_por"]["casa"] == want
+    assert {c["name"]: c["total"]["n"] for c in casas.overview(UID)["casas"]}["Betfair"] == 4

@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, Response
 
 from . import casas, db, stats
 from .betlogic import STATUSES
-from .books_fresh import book_name
+from .books_fresh import book_names
 from .config import now_local
 
 log = logging.getLogger("bettracker.connector")
@@ -76,6 +76,11 @@ def bets(uid):
     by_id = {b["id"]: b for b in db.bets_where(uid, "state != 'discarded'")}
     names = {t["id"]: t["name"] for t in db.tipsters(uid)}
 
+    shown = book_names([p.get("book") or "" for u in settled + oh_s + pending + oh_p for p in [u] + (u.get("parts") or [])])
+
+    def casa(x):
+        return shown[x.get("book") or ""] or None
+
     def tipster(tid):
         if tid and tid not in names:                     # an archived one
             names[tid] = (db.tipster(tid, uid) or {}).get("name")
@@ -96,13 +101,13 @@ def bets(uid):
                 except ValueError:
                     pass
             out.append({
-                "id": u["id"], "fecha": u.get("date") or "", "casa": book_name(u.get("book")), "canal": u.get("channel") or None,
+                "id": u["id"], "fecha": u.get("date") or "", "casa": casa(u), "canal": u.get("channel") or None,
                 "tipster": tipster(u["tipster_id"]), "deporte": u.get("sport") or None,
                 "competicion": b.get("competition") or None, "partido": u.get("event") or None, "apuesta": u.get("label") or None,
                 "mercado": b.get("market_type") or None, "cuota": u.get("odds") or None, "importe": u["stake"], "estado": state,
                 "beneficio": u["profit"] if done else None, "directo": bool(b.get("is_live")), "combinada": bool(b.get("is_parlay")),
                 "gratis": bool(b.get("is_freebet")), "clv": u.get("clv") if u.get("clv") is not None else b.get("clv"), "ev": oh.get("ev"),
-                "partes": [{"casa": book_name(p.get("book")), "importe": p["stake"], "cuota": p.get("odds") or None,
+                "partes": [{"casa": casa(p), "importe": p["stake"], "cuota": p.get("odds") or None,
                             "beneficio": p.get("profit") if done else None} for p in u.get("parts") or []]})
     out.sort(key=lambda x: x["fecha"])
     return out, info

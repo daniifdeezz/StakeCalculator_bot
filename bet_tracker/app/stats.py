@@ -9,6 +9,7 @@ from datetime import timedelta
 
 from . import db
 from .betlogic import MONEY_EPS, realized_profit
+from .books_fresh import book_names
 from .config import now_local
 
 EPS = MONEY_EPS
@@ -264,9 +265,10 @@ def report(user_id, tipster_id=None, month=None, sport=None, with_oddshub=False)
     by_book_s = [p for u in settled for p in (u.get("parts") or [u])]
     by_book_p = [p for u in pending for p in (u.get("parts") or [u])]
     if any(u["book"] for u in by_book_s + by_book_p):
-        for book in sorted({u["book"] for u in by_book_s + by_book_p}):
-            s = summarize([u for u in by_book_s if u["book"] == book])
-            s.update(name=book or "Sin casa", pending=sum(1 for u in by_book_p if u["book"] == book))
+        shown = book_names([u["book"] for u in by_book_s + by_book_p])       # OddsHub writes them its own way
+        for book in sorted(set(shown.values())):
+            s = summarize([u for u in by_book_s if shown[u["book"]] == book])
+            s.update(name=book or "Sin casa", pending=sum(1 for u in by_book_p if shown[u["book"]] == book))
             per_book.append(s)
         per_book.sort(key=lambda s: (s["name"] == "Sin casa", -s["n"]))
     # by channel: which of a tipster's channels (BetAlert has many) the bets
