@@ -327,3 +327,31 @@ def test_ai_no_is_remembered(fresh_db, monkeypatch):
     assert asyncio.run(doubts.judge(UID))[0] == 1
     assert db.get_bet(UID, bid)["state"] == "draft"
     assert asyncio.run(doubts.judge(UID))[0] == 0
+
+
+def test_names_with_nothing_in_common_are_no_doubt(fresh_db):
+    """"Bnei" was read as short for "Braunschweig" and "Tel" for "Trelleborg":
+    another country's match was asked about. The same hour and odds, or a word
+    half the league has ("Hapoel"), say nothing either."""
+    tid = picks.tipster_named(UID, "BetAlert")
+    ours = ("Hapoel Kfar Shelem", "Bnei Yehuda Tel Aviv")
+    for i, (h, a) in enumerate((("Basketball Lowen Braunschweig", "Ulm Basketball"), ("Trelleborg Pirates", "Norrort"),
+                                ("Hapoel Holon", "Maccabi Tel Aviv"), ("Kfar Saba", "Ness Ziona"))):
+        db.add_pick(UID, tipster_id=tid, channel="BetAlert", posted_at="2026-12-20 15:5%d" % i, sport="Basketball",
+                    home=h, away=a, event="%s vs %s" % (h, a), market="Home", odds=3.1, text="%s vs %s" % (h, a))
+    service.import_oddshub(UID, HEAD + '2026-12-20T15:00:00.000Z,Basketball,Germany - BBL,Lowen Braunschweig v Ulm,'
+                                       'Moneyline,home,,Winamax ES,3.15,1,won,2.15,3.0,1.06\n')
+    bid = winamax(placed_at="2026-12-20 16:05", sport="Basketball", event="%s vs %s" % ours, home=ours[0], away=ours[1],
+                  market_raw="Ganador", market_type="MONEYLINE", selection=ours[0], team_side="home", line=None,
+                  home_handicap=None, odds=3.15, stake=8, status="pending", payout=None)
+    assert doubts.find(UID) == [] and doubts.near(UID) == []
+    # each team with a word of its own in common: that can be asked, whichever is listed first
+    pid = db.add_pick(UID, tipster_id=tid, channel="BetAlert", posted_at="2026-12-20 15:58", sport="Basketball",
+                      home="Bnei Yehuda Jerusalem", away="Kfar Shelem Sharks", event="x", market="Away", odds=3.1, text="x")
+    assert [(f["bet"]["id"], f["other"]["id"]) for f in doubts.find(UID)] == [(bid, pid)]
+
+
+def test_all_the_names_are_asked_not_just_the_first_twelve(fresh_db, monkeypatch):
+    asked = fake_ai(monkeypatch, (0, "Son dos clubes"))
+    found = [{"bet": {"event": "x"}, "other": {}, "pairs": [("Equipo%d" % i, "Otro%d" % i)]} for i in range(30)]
+    assert asyncio.run(doubts.ask(found)) == (30, None) and len(asked) == 30

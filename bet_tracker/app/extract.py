@@ -584,6 +584,8 @@ and "Uni Girona CB" are the same club.
 - Another club with a word in common is NOT the same ("Real Madrid" / "Real Sociedad").
 - Reserves, youth (U19, U21...) and first teams are different teams, unless the match makes \
 clear both names are the same side.
+- Two clubs of different cities or countries, with nothing in common in their names, are "no": \
+don't answer "unsure" just because you found no page that says so.
 - "yes" or "no" only when you are sure (checked, or plainly obvious); otherwise "unsure".
 - why: one short sentence in Spanish, what you found."""
 

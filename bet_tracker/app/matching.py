@@ -124,8 +124,9 @@ def _token_match(p, q):
     if len(short) >= 5 and len(long) == len(short) + 1 and short[0] == long[0] and \
             any(long[:i] + long[i + 1:] == short for i in range(1, len(long))):
         return True
-    # an abbreviation that keeps the first letter: utd / united
-    return 3 <= len(short) <= 4 and len(long) >= 5 and short[0] == long[0] and _subsequence(short, long)
+    # an abbreviation that keeps the first letter: utd / united. One leaves its vowels out:
+    # "bnei" is not "braunschweig", nor "tel" "trelleborg"
+    return not set(short[1:]) & set("aeiou") and 3 <= len(short) <= 4 and len(long) >= 5 and short[0] == long[0] and _subsequence(short, long)
 
 
 # Names you (or the AI, searching the web) said are, or are not, the same team:
@@ -285,6 +286,44 @@ def _shares_word_free(x, y):
     if (qa - {"women"}) != (qb - {"women"}):
         return False
     return bool(a and b and any(len(t) >= 4 and not t.isdigit() and any(_token_match(t, u) for u in b) for t in a))
+
+
+# words many clubs of a place or a sport share: having one in common says nothing
+SHARED_WORDS = {"united", "utd", "city", "real", "sporting", "athletic", "atletico", "deportivo", "racing", "inter",
+                "dynamo", "olympic", "olympique", "union", "town", "rovers", "wanderers", "county", "state", "university",
+                "universidad", "stars", "rangers", "academy", "academia", "hapoel", "maccabi", "bnei", "beitar", "ironi",
+                "lokomotiv", "spartak", "cska", "partizan", "torpedo", "fortuna", "borussia", "eintracht", "saint", "san",
+                "santa", "new", "north", "south", "east", "west", "tigers", "lions", "eagles", "bears", "wolves", "hawks",
+                "basketball", "basket", "baloncesto", "basquet", "basquete", "handball", "balonmano", "volley", "volleyball",
+                "football", "futbol", "futebol", "calcio", "hockey", "sport", "sports", "sportklub", "team", "elite"}
+
+
+def _name_hint(x, y):
+    """A word of its own in common: the two names could be the same club's."""
+    (qa, a), (qb, b) = team_key(x), team_key(y)
+    if (qa - {"women"}) != (qb - {"women"}):
+        return False
+    return any(_token_match(t, u) for t in a for u in b
+               if min(len(t), len(u)) >= 4 and not t.isdigit() and not {t, u} & SHARED_WORDS)
+
+
+def name_gaps(one, two, swap=False):
+    """The pairs of names that keep two matches (home, away) apart, `one`'s first:
+    [(x, y)]; [] when nothing does; None when they are different matches: a pair known
+    to be two teams, or names with nothing to do with each other. It takes one team
+    alike, or a word of its own in common in each pair, for the names to be in doubt.
+    `swap`: the teams may be listed the other way round."""
+    best = None
+    for other in ((two, two[::-1]) if swap else (two,)):
+        both = [(x, y) for x, y in zip(one, other) if x and y]
+        left = [(x, y) for x, y in both if not loose_same_team(x, y)]
+        if any(KNOWN_NAMES.get(name_pair(x, y)) is False for x, y in left):
+            continue
+        if len(left) == len(both) and not all(_name_hint(x, y) for x, y in left):
+            continue
+        if best is None or len(left) < len(best):
+            best = left
+    return best
 
 
 _OVER = re.compile(r"\b(m[aá]s\s+de|over|por\s+encima)\b", re.I)

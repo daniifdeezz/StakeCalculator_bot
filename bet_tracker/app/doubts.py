@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from . import db, extract, picks
 from .config import now_local
-from .matching import KNOWN_NAMES, loose_same_team, name_pair, teams_of
+from .matching import KNOWN_NAMES, loose_same_team, name_gaps, name_pair, teams_of
 
 log = logging.getLogger(__name__)
 
@@ -29,27 +29,9 @@ def _names(x, kind):
 
 
 def pairs(b, other, kind):
-    """The pairs of names that keep a bet and its candidate apart, the bet's
-    first: [(x, y)]; [] when nothing does; None when a pair is known to be
-    two different teams. A pick may list the teams the other way round."""
-    bh, ba = teams_of(b)
-    oh, oa = _names(other, kind)
-    best = None
-    ways = ((bh, oh, ba, oa),) if kind == "oddshub" else ((bh, oh, ba, oa), (bh, oa, ba, oh))
-    for x1, y1, x2, y2 in ways:
-        left, bad = [], False
-        for x, y in ((x1, y1), (x2, y2)):
-            if not x or not y or loose_same_team(x, y):
-                continue
-            if KNOWN_NAMES.get(name_pair(x, y)) is False:
-                bad = True
-                break
-            left.append((x, y))
-        if bad:
-            continue
-        if best is None or len(left) < len(best):
-            best = left
-    return best
+    """matching.name_gaps of a bet and its candidate. A pick may list the
+    teams the other way round."""
+    return name_gaps(teams_of(b), _names(other, kind), swap=kind != "oddshub")
 
 
 def find(user_id, sugg=None):
@@ -143,18 +125,20 @@ async def ask(found):
     """Ask the AI about the pairs of names in doubt and remember what it
     says. Returns (pairs asked, error or None). No undo lock held: it waits
     on the web."""
-    qs = to_ask(found)[:MAX_ASK]
-    if not qs:
-        return 0, None
-    try:
-        answers = await extract.same_teams(qs)
-    except extract.ExtractError as e:
-        log.warning("same_teams: %s", e)
-        return 0, str(e)
-    for i, q in enumerate(qs):
-        same, why = answers.get(i, (None, ""))
-        db.set_team_name(q["a"], q["b"], same, "ai", why or "La IA no supo decirlo.")
-    return len(qs), None
+    qs = to_ask(found)[:MAX_ASK * 4]
+    done = 0
+    for at in range(0, len(qs), MAX_ASK):
+        part = qs[at:at + MAX_ASK]
+        try:
+            answers = await extract.same_teams(part)
+        except extract.ExtractError as e:
+            log.warning("same_teams: %s", e)
+            return done, str(e)
+        for i, q in enumerate(part):
+            same, why = answers.get(i, (None, ""))
+            db.set_team_name(q["a"], q["b"], same, "ai", why or "La IA no supo decirlo.")
+        done += len(part)
+    return done, None
 
 
 async def check(user_id, saving=None):
@@ -229,6 +213,8 @@ def _pick_text(p):
 def _close_names(b, o):
     from .matching import _shares_word_free
     bt, ot = [t for t in teams_of(b) if t], [t for t in teams_of(o) if t]
+    if any(KNOWN_NAMES.get(name_pair(x, y)) is False for x, y in zip(teams_of(b), teams_of(o))):
+        return False                                   # already told apart
     return any(loose_same_team(x, y) or _shares_word_free(x, y) for x in bt for y in ot)
 
 

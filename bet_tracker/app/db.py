@@ -600,11 +600,11 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None, sibling
     time and odds, wins. One already taken by
     another bet is no longer in `state`.
     names=False: the one where everything but the team names fits, placed
-    within 3 hours, whose names don't tell (a doubt, for the Dudas tab).
+    within 3 hours, whose names don't tell (a doubt, for the Dudas tab: matching.name_gaps).
     pool: the bets in `state` (by id) already loaded, from twin_pool, so that
     many drafts don't each ask the database again."""
     from datetime import timedelta
-    from .matching import loose_orientation, side_of
+    from .matching import loose_orientation, name_gaps, side_of, teams_of
     wb = _when(b)
     if not wb or not b.get("odds") or not (b.get("event") or b.get("home")):
         return None
@@ -619,7 +619,8 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None, sibling
             continue
         if b.get("ticket_id") and row.get("ticket_id"):
             continue                                   # both referenced: find_existing decided
-        if (loose_orientation(b, row) != 1) if names else (loose_orientation(b, row) != 0):
+        if (loose_orientation(b, row) != 1) if names else \
+                (loose_orientation(b, row) != 0 or not name_gaps(teams_of(b), teams_of(row))):
             continue
         mb, mr = b.get("market_type"), row.get("market_type")
         if _FAMILY.get(mb, mb) != _FAMILY.get(mr, mr) and "OTHER" not in (mb, mr) \

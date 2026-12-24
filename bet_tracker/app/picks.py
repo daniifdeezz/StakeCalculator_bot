@@ -822,9 +822,10 @@ def _same_numbers(b, p):
 
 def name_doubts(b, picks):
     """Picks that would be the bet's if its team names were the same clubs
-    (the names don't tell): a word of a team's name in common, or the same
-    market at nearly the same odds within 3 hours. Best first, at most 3."""
-    from .matching import _shares_word_free
+    (the names don't tell): one team alike, or a word of its own in common in
+    each (matching.name_gaps). Two matches that share nothing but the hour and
+    the odds are no doubt. Best first, at most 3."""
+    from .matching import name_gaps
     bt, timed = bet_time(b)
     bh, ba = teams_of(b)
     if not (bt and bh and ba):
@@ -838,11 +839,7 @@ def name_doubts(b, picks):
             continue
         mf = market_fit(b, p)
         pt = _parse(p["posted_at"])[0]
-        words = any(_shares_word_free(x, y) for x in (ph, pa) if x for y in (bh, ba))
-        po, bo = p.get("odds"), b.get("odds")
-        close = mf is not None and pt and abs(bt - pt) <= timedelta(hours=3) and po and bo \
-            and abs(po - bo) <= 0.08 * max(po, bo)
-        if not (words or close):
+        if not name_gaps((bh, ba), (ph, pa), swap=True):
             continue
         out.append((OTHER_MARKET if mf is None else mf, -abs((bt - pt).total_seconds()) if pt else 0, p))
     out.sort(key=lambda x: (x[0], x[1]), reverse=True)
