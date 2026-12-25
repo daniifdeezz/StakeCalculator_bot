@@ -503,6 +503,27 @@ td.betcell { white-space: normal; min-width: 240px; }
 .cs-form .row input, .cs-form .row select { width: auto; }
 .cs-form input.amt { width: 110px; } .cs-form input.dt { width: 150px; }
 input[type=date] { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); color: inherit; font: inherit; padding: 7px 10px; }
+/* Suscripciones: a row per tipster, its subscriptions under the name */
+#sb-table td { vertical-align: top; }
+#sb-table .sb { display: flex; gap: 2px 10px; flex-wrap: wrap; align-items: baseline; color: var(--muted); font-size: 12px; margin-top: 3px; }
+#sb-table .sb .mono { font-family: var(--mono); color: var(--ink-2); }
+#sb-table .sb .link { font-size: 12px; }
+#sb-table .over { opacity: .62; }
+#sb-form input.dt { width: 150px; } #sb-form .link { font-size: 13px; }
+#sb-ledger { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 760px) {
+  #sb-ledger { grid-template-columns: 1fr 1fr; }
+  #sb-ledger > div:nth-child(n) { border-left: 0; border-top: 1px solid var(--grid); }
+  #sb-ledger > div:nth-child(even) { border-left: 1px solid var(--grid); }
+  #sb-ledger > div:nth-child(-n+2) { border-top: 0; }
+  #sb-table, #sb-table tbody { display: block; } #sb-table thead { display: none; }
+  #sb-table tr { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--grid); padding: 6px 0; }
+  #sb-table tr:last-child { border-bottom: 0; }
+  #sb-table td { border: 0; padding: 5px 12px; } #sb-table td:first-child { grid-column: 1 / -1; }
+  #sb-table td.num { text-align: left; }
+  #sb-table td.num::before { content: attr(data-label); display: block; color: var(--muted); font: 500 10.5px/1.6 var(--sans); }
+}
+#sb-form label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .cs-note { padding: 10px 14px; font-size: 13px; color: var(--muted); line-height: 1.5; margin: 0; }
 #cs-moves td .del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 4px; }
 #cs-moves td .del:hover { color: var(--neg); }
@@ -933,11 +954,28 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
     <div id="tp-list">
       <div class="shead">
         <h2>Tipsters</h2><span class="sub" id="tp-sub"></span>
-        <div class="filters"><select id="tp-sort" aria-label="Ordenar">
+        <div class="filters"><button class="link" id="sb-go">Suscripciones</button><select id="tp-sort" aria-label="Ordenar">
           <option value="profit">Por beneficio</option><option value="yield">Por yield</option>
           <option value="n">Por apuestas</option><option value="name">Por nombre</option></select></div>
       </div>
       <div class="tgrid" id="tp-grid"></div>
+      <section class="panel" id="sb-card">
+        <div class="panel-h"><h2>Suscripciones</h2></div>
+        <dl class="ledger solo" id="sb-ledger" style="box-shadow:none;border-radius:0;border-bottom:1px solid var(--grid)" hidden></dl>
+        <form class="cs-form" id="sb-form">
+          <div class="row">
+            <select id="sb-tip" aria-label="Tipster"></select>
+            <input type="text" inputmode="decimal" class="amt" id="sb-amt" placeholder="Precio €" aria-label="Precio en euros">
+            <select id="sb-every" aria-label="Cada cuánto se paga"><option value="month">al mes</option><option value="week">a la semana</option><option value="quarter">cada 3 meses</option><option value="half">cada 6 meses</option><option value="year">al año</option><option value="once">pago único</option></select>
+            <label>desde <input type="date" class="dt" id="sb-from"></label>
+            <label id="sb-to-l" hidden>hasta <input type="date" class="dt" id="sb-to"></label>
+            <button class="btn primary" id="sb-save">Añadir</button>
+            <button type="button" class="link" id="sb-cancel" hidden>Cancelar</button>
+          </div>
+        </form>
+        <div class="tscroll"><table id="sb-table"></table></div>
+        <p class="cs-note" id="sb-note" hidden></p>
+      </section>
     </div>
     <div id="tp-detail" hidden>
       <button class="link tp-back" id="tp-back">‹ Todos los tipsters</button>
@@ -2643,6 +2681,7 @@ function last30Of(pts) {
 async function loadTipsters() {
   if (tpSel) return showTipster(tpSel);
   $("#tp-list").hidden = false; $("#tp-detail").hidden = true;
+  loadSubs().catch(() => {});
   const r = await getJSON("/api/stats");
   tpData = r;
   const rows = tipsters.map(t => r.tipsters.find(x => x.tipster_id === t.id) || {tipster_id: t.id, name: t.name, n: 0, profit: 0, yield: 0, hit_rate: 0, pending: 0, curve: [], streak: null, staked: 0});
@@ -2665,6 +2704,70 @@ async function loadTipsters() {
   }).join("") : `<p class="muted">Aún no tienes tipsters. Se crean al guardar una apuesta.</p>`;
 }
 $("#tp-sort").addEventListener("change", loadTipsters);
+/* what each tipster costs, against what their bets won while subscribed */
+const SB_EVERY = {week: "a la semana", month: "al mes", quarter: "cada 3 meses", half: "cada 6 meses", year: "al año", once: "pago único"};
+let sbData = null, sbEdit = 0;
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const longDate = d => shortDate(d) + (d.slice(0, 4) === today().slice(0, 4) ? "" : " " + d.slice(0, 4));
+function sbForm(s) {                              // empty, or with the one being changed
+  sbEdit = s ? s.id : 0;
+  $("#sb-tip").innerHTML = tipsterOptions(s ? s.tipster_id : 0, {placeholder: "Tipster"});
+  $("#sb-amt").value = s ? String(s.amount).replace(".", ",") : "";
+  $("#sb-every").value = s ? s.every : "month";
+  $("#sb-from").value = s ? s.started : today();
+  $("#sb-to").value = s?.ended || "";
+  $("#sb-to-l").hidden = !s || s.every === "once";
+  $("#sb-save").textContent = s ? "Guardar" : "Añadir";
+  $("#sb-cancel").hidden = !s;
+}
+async function loadSubs() { showSubs(await getJSON("/api/subs")); if (!sbEdit && !$("#sb-amt").value && !+$("#sb-tip").value) sbForm(null); }
+function showSubs(r) {
+  sbData = r;
+  const t = r.total, eur = (v, c) => `<dd class="${c ? cls(v) : ""}">${v == null ? "—" : c ? signed(v) : money(v)}</dd>`;
+  $("#sb-ledger").hidden = !t;
+  if (t) $("#sb-ledger").innerHTML = `<div><dt>Al mes</dt>${eur(t.monthly)}</div><div><dt>Pagado</dt>${eur(t.paid)}</div><div><dt>Sus apuestas</dt>${eur(t.profit, 1)}</div><div><dt>Neto</dt>${eur(t.net, 1)}</div>`;
+  $("#sb-table").innerHTML = !t ? "" : `<thead><tr><th>Tipster</th><th class="num">Pagado</th><th class="num" title="Beneficio de sus apuestas mientras has estado suscrito">Sus apuestas</th><th class="num" title="Sus apuestas menos lo pagado">Neto</th></tr></thead><tbody>` +
+    r.tipsters.map(x => `<tr class="${x.subs.every(s => s.over) ? "over" : ""}"><td>${esc(x.name)}${x.subs.map(s => `<div class="sb"><span><span class="mono">${money(s.amount)}</span> ${SB_EVERY[s.every]}</span>
+        <span>${s.every === "once" ? longDate(s.started) : s.ended ? `${longDate(s.started)} – ${longDate(s.ended)}` : `desde ${longDate(s.started)}`}</span>${s.next && s.every !== "once" ? `<span>próximo cobro ${longDate(s.next)}</span>` : ""}
+        <button class="link" data-sb="edit:${s.id}">Editar</button>${s.next && s.charges ? `<button class="link" data-sb="cancel:${s.id}">Dar de baja</button>` : ""}<button class="link" data-sb="del:${s.id}">Borrar</button></div>`).join("")}</td>
+      <td class="num" data-label="Pagado">${money(x.paid)}</td><td class="num ${cls(x.profit)}" data-label="Sus apuestas">${x.profit == null ? "—" : signed(x.profit)}<div class="muted small">${pl(x.n, "apuesta", "apuestas")}</div></td><td class="num ${cls(x.net)}" data-label="Neto">${x.net == null ? "—" : signed(x.net)}</td></tr>`).join("") + "</tbody>";
+  // paid for days with no bets saved: the net is worse than it was
+  const early = r.first_bet && r.tipsters.some(x => x.subs.some(s => s.started < r.first_bet)), unit = r.tipsters.some(x => x.profit == null);
+  $("#sb-note").hidden = !early && !unit;
+  $("#sb-note").textContent = [unit ? "Falta el valor de la unidad de OddsHub: sin él no hay beneficio en euros." : "",
+    early ? `Tus apuestas guardadas empiezan el ${longDate(r.first_bet)}: lo pagado antes cuenta, pero esas apuestas no.` : ""].filter(Boolean).join(" ");
+}
+$("#sb-go").addEventListener("click", () => $("#sb-card").scrollIntoView({behavior: "smooth"}));
+$("#sb-every").addEventListener("change", e => { $("#sb-to-l").hidden = !sbEdit || e.target.value === "once"; });
+$("#sb-tip").addEventListener("change", async e => {
+  if (e.target.value !== "new") return;
+  const nid = await newTipster();
+  $("#sb-tip").innerHTML = tipsterOptions(nid || 0, {placeholder: "Tipster"});
+  if (nid) loadTipsters();
+});
+$("#sb-cancel").addEventListener("click", () => sbForm(null));
+$("#sb-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const b = $("#sb-save"); b.disabled = true;
+  try {
+    const was = sbEdit;
+    showSubs(await getJSON("/api/subs", {method: "POST", json: {id: sbEdit, tipster_id: +$("#sb-tip").value || 0, amount: $("#sb-amt").value.trim(),
+      every: $("#sb-every").value, started: $("#sb-from").value, ended: $("#sb-to-l").hidden ? "" : $("#sb-to").value}}));
+    sbForm(null); toast(was ? "Suscripción cambiada." : "Suscripción añadida.");
+  } catch (err) { if (err.message !== "401") toast(esc(err.message)); }
+  b.disabled = false;
+});
+$("#sb-table").addEventListener("click", async e => {
+  const b = e.target.closest("[data-sb]");
+  if (!b) return;
+  const [what, id] = b.dataset.sb.split(":"), s = sbData.tipsters.flatMap(x => x.subs).find(x => x.id === +id);
+  if (what === "edit") { sbForm(s); $("#sb-amt").focus(); return; }
+  try {
+    const r = await getJSON(`/api/subs/${id}` + (what === "cancel" ? "/cancel" : ""), {method: what === "cancel" ? "POST" : "DELETE"});
+    showSubs(r); if (sbEdit === +id) sbForm(null);
+    toast(what === "cancel" ? `De baja: la tienes hasta el ${longDate(r.ended)} y no se cobra más.` : "Suscripción borrada.");
+  } catch (err) { if (err.message !== "401") toast(esc(err.message)); }
+});
 $("#tp-grid").addEventListener("click", e => { const c = e.target.closest("[data-tid]"); if (c) { tpSel = +c.dataset.tid; showTipster(tpSel); scrollTo({top: 0}); } });
 $("#tp-back").addEventListener("click", () => { tpSel = 0; loadTipsters(); });
 $("#tp-pick").addEventListener("change", e => { tpSel = +e.target.value; showTipster(tpSel); });

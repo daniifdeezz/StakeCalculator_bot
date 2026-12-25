@@ -150,6 +150,16 @@ CREATE TABLE IF NOT EXISTS cash_moves (          -- money in and out of a casa (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS cash_moves_user ON cash_moves (user_id, book);
+CREATE TABLE IF NOT EXISTS subscriptions (       -- what a tipster's subscription costs (app/subs.py)
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    tipster_id INTEGER NOT NULL,
+    amount REAL NOT NULL,                        -- euros each time
+    every TEXT NOT NULL,                         -- week | month | quarter | half | year | once
+    started TEXT NOT NULL,                       -- "YYYY-MM-DD", the first charge
+    ended TEXT,                                  -- the day access ends: no charge from then on
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (            -- one value per user and key ("oddshub_unit": euros per unit)
     user_id INTEGER NOT NULL,
     key TEXT NOT NULL,
@@ -1006,6 +1016,7 @@ def wipe_all(user_id, keep=BUILT_IN_TIPSTERS):
         for tid in gone:
             c.execute("DELETE FROM channels WHERE tipster_id=?", (tid,))
             c.execute("DELETE FROM filters WHERE tipster_id=?", (tid,))
+            c.execute("DELETE FROM subscriptions WHERE tipster_id=?", (tid,))
             c.execute("DELETE FROM tipsters WHERE id=?", (tid,))
         c.execute("UPDATE tipsters SET archived=0 WHERE user_id=?", (user_id,))
         have = {r[0].lower() for r in c.execute("SELECT name FROM tipsters WHERE user_id=?", (user_id,))}

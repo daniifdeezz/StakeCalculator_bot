@@ -18,7 +18,8 @@ from . import db
 from .config import now_str
 
 # the user's data: every row of these tables has a user_id
-TABLES = ("tipsters", "filters", "channels", "book_rules", "batches", "picks", "groups", "bets", "cash_moves")
+TABLES = ("tipsters", "filters", "channels", "book_rules", "batches", "picks", "groups", "bets", "cash_moves",
+          "subscriptions")
 KEEP = 60                                   # actions remembered per user
 
 _LOCKS = {}                                 # user -> asyncio.Lock: one change at a time
@@ -246,6 +247,12 @@ def describe(d):
             parts.append(_n(gone, "movimiento borrado", "movimientos borrados"))
         if not new and not gone:
             parts.append("movimientos editados")
+    m = d.get("subscriptions")
+    if m:
+        b, a = m.get("before", {}), m.get("after", {})
+        new, gone = [r for r in a if r not in b], [r for r in b if r not in a]
+        parts.append(_n(len(new), "suscripción", "suscripciones") if new else
+                     _n(len(gone), "suscripción borrada", "suscripciones borradas") if gone else "suscripción cambiada")
     if any(k in d for k in ("filters", "channels", "book_rules")):
         parts.append("ajustes")
     if not parts:
@@ -341,7 +348,7 @@ def details(data):
     who = lambda tid: names.get(tid) or ("tipster #%s" % tid if tid else "—")
     lines = []
     for table, label in (("tipsters", "tipster"), ("bets", None), ("picks", None), ("groups", "unión"),
-                         ("cash_moves", "movimiento"), ("channels", "canal"), ("filters", "filtro"),
+                         ("cash_moves", "movimiento"), ("subscriptions", "suscripción"), ("channels", "canal"), ("filters", "filtro"),
                          ("book_rules", "regla de casa"), ("batches", None)):
         part = data.get(table)
         if not part:
@@ -377,10 +384,13 @@ def details(data):
                 if table == "cash_moves":
                     what = "%s %s €%s" % ({"deposit": "Depósito", "withdrawal": "Retirada"}.get(y.get("kind"), y.get("kind") or ""), _v("amount", y.get("amount"), who),
                                           (" · " + y["book"]) if y.get("book") else "")
+                end = "a" if label == "suscripción" else "o"
+                if table == "subscriptions":
+                    what = "%s · %s €" % (who(y.get("tipster_id")), _v("amount", y.get("amount"), who))
                 if o is None:
-                    lines.append("➕ %s nuevo: %s" % (label.capitalize(), what))
+                    lines.append("➕ %s nuev%s: %s" % (label.capitalize(), end, what))
                 elif x is None:
-                    lines.append("🗑 %s borrado: %s" % (label.capitalize(), what))
+                    lines.append("🗑 %s borrad%s: %s" % (label.capitalize(), end, what))
                 else:
                     ch = ["%s: %s → %s" % (k, _v(k, o[k], who), _v(k, x[k], who)) for k in part["cols"]
                           if k not in ("user_id", "id", "created_at", "updated_at") and o.get(k) != x.get(k)]

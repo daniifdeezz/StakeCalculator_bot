@@ -235,6 +235,10 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
 - `/estadisticas` — por tipster: beneficio, yield, acierto, cuota media,
   racha, máxima caída, últimos 30 días, por mes y gráfica (o
   `/estadisticas pepe` para uno). Con "Todos" compara a los tipsters.
+- **Suscripciones** (en la web, pestaña Tipsters): pon lo que pagas por cada tipster (precio, cada cuánto y desde
+  cuándo) y dice lo pagado hasta hoy, el próximo cobro, lo que han ganado sus apuestas mientras has estado suscrito y
+  el neto. «Dar de baja» la deja hasta el día del próximo cobro, que ya no cuenta. Si cambia el precio, dala de baja y
+  añade otra: editarla cambia también lo ya pagado. No toca el beneficio ni el yield del resto de la web.
 - `/web` — te manda un enlace (válido 15 min) al **panel web**:
   importar en bloque (arrastrar capturas o pegar historial), revisar y
   corregir en tabla, asignar tipster en bloque, unir apuestas, estadísticas

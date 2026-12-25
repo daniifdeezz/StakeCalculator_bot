@@ -1252,6 +1252,43 @@ async def casa_balance(body: dict, uid: int = Depends(current_user)):
     return {"casa": casas.detail(uid, name)}
 
 
+# ── suscripciones: lo que cuesta cada tipster ───────────────────────────
+
+@router.get("/api/subs")
+async def subs_list(uid: int = Depends(current_user)):
+    from . import subs
+    return subs.overview(uid)
+
+
+@router.post("/api/subs")
+async def subs_save(body: dict, uid: int = Depends(current_user)):
+    """A new subscription, or with `id` that one changed."""
+    from . import subs
+    try:
+        subs.save(uid, body, int(body.get("id") or 0) or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e) if isinstance(e, subs.Bad) else "Datos no válidos.")
+    return subs.overview(uid)
+
+
+@router.post("/api/subs/{sub_id}/cancel")
+async def subs_cancel(sub_id: int, uid: int = Depends(current_user)):
+    from . import subs
+    try:
+        day = subs.cancel(uid, sub_id)
+    except subs.Bad as e:
+        raise HTTPException(400, str(e))
+    return dict(subs.overview(uid), ended=day)
+
+
+@router.delete("/api/subs/{sub_id}")
+async def subs_delete(sub_id: int, uid: int = Depends(current_user)):
+    from . import subs
+    if not subs.delete(uid, sub_id):
+        raise HTTPException(404, "Esa suscripción ya no está.")
+    return subs.overview(uid)
+
+
 @router.get("/api/stats")
 async def get_stats(tipster: int = 0, month: str = "", sport: str = "", uid: int = Depends(current_user)):
     rep = stats.report(uid, tipster or None, month or None, sport or None, with_oddshub=True)
