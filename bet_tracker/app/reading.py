@@ -33,6 +33,7 @@ log = logging.getLogger("bettracker")
 RUNS = "read_runs"            # {casa: its last reading that saved something}, to undo it whole
 STATE = "read_state"          # {casa: {"at": "YYYY-MM-DD HH:MM", "open": bool}}: its last whole reading
 FIRST_DAYS = 30               # the first time: this far back, compared with what the tracker has
+FOLDED_DAYS = 180           # a combined bet without its selections is looked for this far back
 PENDING_DAYS = 120            # a bet pending for longer doesn't hold the reading back
 OVERDUE_DAYS = 45             # the same in a list by settlement: a match played long ago
 RETRIES = 4                   # cards read again alone at the same time
@@ -72,7 +73,7 @@ def known(user_id, book, days=None, now=None):
     if not name:
         return None
     want, order = name.lower(), order_of(user_id, name)
-    tickets, pending, overdue, noref = [], [], [], 0
+    tickets, pending, overdue, folded, noref = [], [], [], [], 0
     for b in db.bets_where(user_id, order="id DESC"):
         if (books_fresh.book_name(bet_book(b)) or "").lower() != want:
             continue
@@ -81,6 +82,9 @@ def known(user_id, book, days=None, now=None):
             pending.append(b)
         if not b.get("ticket_id"):
             noref += waits
+        elif days and not waits and b["state"] in ("draft", "saved") and service.is_folded(b):
+            folded.append(_dt(b.get("placed_at")))
+            continue                                    # asked to read again: its selections, that it lacks
         elif not service.is_unread(b):                  # left unread: it is taken again
             tickets.append({"id": b["ticket_id"], "pending": waits, "placed": b.get("placed_at") or ""})
     have = {t["id"] for t in tickets}
@@ -90,6 +94,8 @@ def known(user_id, book, days=None, now=None):
     last = _dt(st["at"]) if st else None
     if days or not last:
         floor = now - timedelta(days=days or FIRST_DAYS)
+        # and further down, for the combined bets that lack their selections (the rest is skipped)
+        floor = min([floor] + [p - timedelta(days=1) for p in folded if p and now - p <= timedelta(days=FOLDED_DAYS)])
     else:
         # bets open then and not seen (its open bets could not be read) may be days older
         floor = last - timedelta(days=1 if st.get("open") or order == "settled" else 10)

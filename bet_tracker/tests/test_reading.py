@@ -352,3 +352,30 @@ def test_odd_endpoint(client):
     assert client.post(url, json={"book": "Codere", "cards": ["x"]}, headers=auth).json() == {"ruled": False, "results": [{"kind": "sin reglas", "detail": ""}]}
     for bad, code in (({"book": "Paf", "cards": [{}]}, 400), ({"book": "", "cards": []}, 400), ({"book": "Paf", "cards": ["x"] * 5001}, 413)):
         assert client.post(url, json=bad, headers=auth).status_code == code
+
+
+def test_a_combined_bet_read_shut_gets_its_selections_when_read_again(ai):
+    legs = [{"event": "A vs B", "selection": "A", "odds": 1.5}, {"event": "C vs D", "selection": "Más de 2,5", "odds": 1.2}]
+    shut = dict(event="Combinada", home=None, away=None, market_type="OTHER", team_side="other", line=None, is_parlay=True, market_raw=None)
+    ai.answer = lambda n: raw(n, **shut, selection="Combinada (2)", legs=[])
+    ingest(card(1))
+    bid = db.bets_where(UID)[0]["id"]
+    db.update_bet(UID, bid, state="saved", placed_at="2026-10-02 12:00")
+    # not asked to read again: it is known, as ever; asked: it is looked for, as far as it is
+    k = reading.known(UID, "PokerStars", now=NOW)
+    assert [t["id"] for t in k["tickets"]] == [ps(1)] and k["floor"] > "2026-11"
+    k = reading.known(UID, "PokerStars", days=30, now=NOW)
+    assert k["tickets"] == [] and k["floor"] == "2026-10-01 12:00"
+    ai.answer = lambda n: raw(n, **dict(shut, event="Combinada: A/B, C/D"), selection="Combinada (2)", legs=legs)
+    r = ingest(card(1))
+    assert states(r) == ["dup"]
+    b, = db.bets_where(UID)
+    assert (b["id"], b["selection"], len(b["legs"]), b["event"]) == (bid, "A + Más de 2,5", 2, "Combinada: A/B, C/D")
+    assert b["stake"] == 10 and b["status"] == "lost" and b["state"] == "saved"
+    assert [t["id"] for t in reading.known(UID, "PokerStars", days=30, now=NOW)["tickets"]] == [ps(1)]
+
+
+@pytest.mark.parametrize("sel,shut", [("Combinada (3)", True), ("Combinada", True), ("Crea tu apuesta (2 selecciones)", True), ("(2 selecciones)", True),
+                                      ("A + B", False), ("2", False), ("Más de 2.5", False), ("", False), (None, False)])
+def test_what_a_shut_combined_bet_looks_like(sel, shut):
+    assert service.is_folded({"selection": sel, "legs": []}) is shut

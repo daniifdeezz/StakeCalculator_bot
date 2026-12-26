@@ -47,7 +47,14 @@ function betfair(bets) {
 // with their numbers; the reference closes each bet. `bets.loop`: no numbers, a
 // «Siguiente» that stays on the last page; `bets.stuckTab`: «En curso» shows the settled ones.
 function winamax(bets) {
-  const text = (b) => `Simple\n${b.open ? 'En curso' : status(b)}\nLocal${b.n} - Visitante${b.n}\nMás de 2,5\nCuota 1,80\nApuesta 10,00 €\nplaced ${iso(at(b.days))}\n`
+  // a combined one: shut, its selections behind an icon with no words (their real markup)
+  const icon = (cls) => `<div class="sc-w ipW"><div role="button" tabindex="0" class="${cls}"><span class="sc-i fkX" role="img" style="display:block;width:20px;height:20px"></span></div></div>`;
+  const combi = (b) => {
+    const d = at(b.days), legs = `<section class="legs"${b.shown ? '' : ' hidden'}>Local${b.n} - Visitante${b.n}\nMás de 2,5\n1,50\nOtro - Mas\nMenos de 3,5\n1,20\n</section>`;
+    return `<h4>Combinada\n(2)\n</h4>${b.share ? icon('share') : ''}${icon(b.dead ? 'dead' : 'tog')}${b.open ? 'En curso' : status(b)}\n${b.under ? '' : legs}Cuota total 1,80\nImporte\n10,00 €\nplaced ${iso(d)}\n`
+      + `Ref: ${REF.winamax(b.n)}\n${p2(d.getHours())}:${p2(d.getMinutes())} - ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}${b.under ? '\n' + legs : ''}`;
+  };
+  const text = (b) => b.combi ? combi(b) : `${b.icon ? icon('tog') : ''}Simple\n${b.open ? 'En curso' : status(b)}\nLocal${b.n} - Visitante${b.n}\nMás de 2,5\nCuota 1,80\nApuesta 10,00 €\nplaced ${iso(at(b.days))}\n`
     + `Ref: ${REF.winamax(b.n)}\n${p2(at(b.days).getHours())}:${p2(at(b.days).getMinutes())} - ${at(b.days).getDate()} ${MONTHS[at(b.days).getMonth()]} ${at(b.days).getFullYear()}`;
   const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days).map(text);
   return shell(`<nav><button id="t0">En curso</button><button id="t1">Finalizadas</button></nav><div data-testid="history-content" id="l"></div><div id="pg"></div>`, `
@@ -58,6 +65,8 @@ function winamax(bets) {
       window.turns = ++turns;
       const all = L[STUCK ? 1 : tab], n = Math.ceil(all.length / 10);
       l.innerHTML = all.length ? all.slice((page - 1) * 10, page * 10).map((t) => '<div style="white-space:pre-line">' + t + '</div>').join('') : '<p>No tienes apuestas en curso</p>';
+      l.querySelectorAll('[role=button]').forEach((b) => (b.onclick = () => { console.log('icono ' + b.className);
+        const s = b.closest('[style]').querySelector('.legs'); if (s && b.className === 'tog') setTimeout(() => { s.hidden = !s.hidden; }, 80); }));
       pg.innerHTML = n > 1 ? Array.from({ length: n }, (_, i) => '<button ' + (i + 1 === page ? 'aria-current="page"' : '') + ' class="p">' + (i + 1) + '</button>').join('') : '';
       if (LOOP) { pg.innerHTML = '<button id="nx">Siguiente</button><i>' + turns + '</i>'; nx.onclick = () => { page = Math.min(n, page + 1); setTimeout(draw, 60); }; }
       t0.setAttribute('aria-selected', tab === 0); t1.setAttribute('aria-selected', tab === 1);

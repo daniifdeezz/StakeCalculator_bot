@@ -165,6 +165,68 @@
     logLine("no veo el deporte al desplegar " + key + (foldFails >= 2 ? ": no despliego más" : ""));
     return folded;
   }
+  // Winamax: a combined bet's card is shut («Combinada (3)»), its selections behind an icon of its
+  // own, with no words: <div role="button"><span role="img"></span></div>. Only a combined bet's
+  // card is touched, and only a button with nothing written on it. -> its text, open.
+  const FOLDED = /^\s*(combinada|m[uú]ltiple|sistema|crea tu apuesta)\b|^\s*\(\d{1,2}\)\s*$|\b\d{1,2} selecciones\b/im;
+  let iconClass = null, iconFails = 0;
+  function cardById(id) {
+    const has = (el) => (el.innerText || "").replace(/\s+/g, "").includes(id);
+    let el = document.body;
+    if (!has(el)) return null;
+    for (let kid; (kid = [...el.children].find((c) => c !== panelHost && !SKIP_TAGS.test(c.tagName) && has(c)));) el = kid;
+    const up = () => el.parentElement && el.parentElement !== document.body;
+    while (up() && !FOLDED.test(el.innerText || "")) el = el.parentElement;      // from its reference to its «Combinada»
+    const one = (n) => idsIn(n.innerText || "").length === 1;
+    if (!one(el)) return null;
+    if (!one(document.body)) while (up() && one(el.parentElement)) el = el.parentElement;
+    return el;
+  }
+  const icons = (card) => [...card.querySelectorAll('[role="button"]')].filter((b) => !(b.innerText || "").trim() && b.childElementCount === 1
+    && b.firstElementChild.matches('span[role="img"]') && !navigates(b) && visible(b)
+    && ![b, b.firstElementChild].some((n) => /compart|share|cobrar|cash|repetir|copiar|eliminar|borrar/i.test((n.getAttribute("aria-label") || "") + " " + n.title)));
+  // the reference and its date, last: what opens may be drawn under them
+  function refLast(text) {
+    const s = segments(text)[0];
+    if (!s) return text;
+    const after = text.slice(s.end).trim();
+    if (!after) return text.trim();
+    const at = text.lastIndexOf("\n", idsIn(text)[0].index) + 1;
+    return [text.slice(0, at).trim(), after, text.slice(at, s.end).trim()].join("\n");
+  }
+  async function openCombined(x) {
+    if (!/(^|\.)winamax\./.test(host) || !x.key.startsWith("id:") || iconFails >= 2 || !FOLDED.test(x.text)) return x.text;
+    const id = x.key.slice(3), now = () => { const c = cardById(id); return c ? (c.innerText || "").replace(/\n{3,}/g, "\n\n").trim() : ""; };
+    const url = location.href;
+    const press = async (b) => {                       // -> its text once it holds still, or null: nothing happened
+      const shut = now();
+      synthClick(b);
+      let was = null;
+      for (const t0 = Date.now(); Date.now() - t0 < 2500 && !state.stop && location.href === url;) {
+        await sleep(100);
+        const t = now();
+        if (t && t !== shut && t === was) return t;
+        was = t;
+      }
+      return null;
+    };
+    const card = cardById(id);
+    const list = card ? icons(card).sort((a, b) => (b.className === iconClass) - (a.className === iconClass)).slice(0, 3) : [];
+    for (const b of list) {
+      const shut = now();
+      let t = await press(b);
+      if (location.href !== url) { iconFails = 2; break; }
+      if (t && t.length < shut.length) {               // it was open already: open again
+        const again = b.isConnected ? b : icons(cardById(id) || card).find((o) => o.className === b.className);
+        t = (again && await press(again)) || shut;
+      }
+      if (t) { iconClass = b.className; iconFails = 0; return refLast(private_(t)); }
+      if (state.stop) return x.text;
+    }
+    iconFails++;
+    logLine("no he podido abrir la combinada " + id + ": " + (card ? list.length + " iconos" : "no veo su ficha"));
+    return x.text;
+  }
   // Debug log of the last run: what was clicked, what opened, what loaded.
   // Copied with "🩺 Copiar informe" so a failure can be fixed in one go.
   let runLog = [], runT0 = Date.now();
@@ -1901,6 +1963,8 @@
       buttons(running());
       const texts = [], entries = [];
       const walk = known ? walker(known) : null;
+      const unfolds = !checking() || !!known.server.odd;             // «Comprobar» only needs their reference
+      iconFails = 0;
       const met = new Set();                                         // references seen on the pages before
       const day = (at) => at.slice(8, 10) + "/" + at.slice(5, 7);
       let voy = "";                                                  // how far down it is
@@ -1947,7 +2011,11 @@
             if (inOpen) x.settled = stateLine(x.text) === true;
             const d = walk(x);
             if (d === "stop") { reached = true; break; }
-            if (d === "take") { part.push(before.slice(x.start, x.end).trim()); if (!entries.some((e) => e.key === x.key)) entries.push(x); }
+            if (d === "take") {
+              if (unfolds) x.text = await openCombined(x);
+              part.push(x.text);
+              if (!entries.some((e) => e.key === x.key)) entries.push(x);
+            }
             else skipped++;
           }
           if (part.length) texts.push(part.join("\n"));
@@ -1960,7 +2028,12 @@
           if (i === 1) flags.none = true; else flags.ended = true;
           break;
         } else {
-          texts.push(before);
+          let whole = before;
+          for (const x of [...segs].reverse()) {                      // (from the end: the positions above stay)
+            const t = !state.stop && fresh.includes(x) ? await openCombined(x) : x.text;
+            if (t !== x.text) { whole = whole.slice(0, x.start) + t + "\n" + whole.slice(x.end); x.text = t; }
+          }
+          texts.push(whole);
           entries.push(...fresh);
           if (known && known.server && i >= 5) break;       // no references to know where to stop
         }
@@ -1972,6 +2045,7 @@
           break;
         }
         if (next.__btPage) pageHint = next.__btPage;
+        before = pageText();                                          // (with the cards opened)
         next.click();                                                 // script click first…
         if (!(await waitChange(before, 5000))) {
           // …and a real one if the site ignored it

@@ -595,12 +595,28 @@ GAP_FIELDS = ("odds", "stake", "payout", "event", "home", "away", "competition",
               "closing_odds", "clv")
 
 
+FOLDED = re.compile(r"\W*(?:combinada|m[uú]ltiple|sistema|crea tu apuesta)\W*\d{0,2}\W*(?:selecciones\W*)?|\W*\d{1,2} selecciones\W*", re.I)
+
+
+def is_folded(b):
+    """A combined bet read with its card shut: how many selections, not which."""
+    return len(b.get("legs") or []) < 2 and bool(b.get("selection")) and bool(FOLDED.fullmatch(b["selection"]))
+
+
 def fill_gaps(user_id, old, new):
     changes = {k: new[k] for k in GAP_FIELDS
                if new.get(k) not in (None, "") and old.get(k) in (None, "")
                and not (k in ("market_type", "team_side") and old.get(k) not in (None, "", "OTHER", "other"))}
     if old.get("sport") in (None, "", "Football") and new.get("sport") not in (None, "", "Football"):
         changes["sport"] = new["sport"]
+    if is_folded(old) and len(new.get("legs") or []) > 1:       # its card, opened now
+        said = " + ".join(l.get("selection") or "?" for l in new["legs"])[:200]
+        changes.update(legs=new["legs"], is_parlay=1, market_raw=new.get("market_raw") or old.get("market_raw"),
+                       selection=said if FOLDED.fullmatch(new.get("selection") or "") else new["selection"])
+        if new.get("event") and " vs " not in (old.get("event") or ""):
+            changes["event"] = new["event"]
+        if old.get("sport") == "Other" and new.get("sport") not in (None, "", "Other"):
+            changes["sport"] = new["sport"]
     if not changes:
         return
     merged = dict(old, **changes)

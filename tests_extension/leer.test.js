@@ -630,3 +630,47 @@ test('No sé leer: sin el código del bot el botón sale igual, y lleva a Config
   await conf.waitForURL(/ajustes\.html/);
   await conf.close();
 });
+
+// Winamax: a combined bet comes shut, its selections behind an icon with no words
+async function icons(run) {
+  const out = [], on = (m) => { const t = /^icono (.+)/.exec(m.text()); if (t) out.push(t[1]); };
+  rig.ctx.on('console', on);
+  try { return [await run(), out]; } finally { rig.ctx.off('console', on); }
+}
+
+test('Winamax: abre las combinadas antes de copiarlas, y ninguna otra cosa', async () => {
+  await rig.reset();
+  const extra = { 24: { combi: true }, 21: { combi: true, under: true }, 20: { combi: true, shown: true }, 19: { icon: true }, 9: { combi: true, share: true } };
+  rig.bets.winamax = settled(24).map((b) => ({ ...b, ...extra[b.n] }));
+  const [r, pressed] = await icons(() => rig.read('winamax'));
+  assert.equal(r.Winamax.state, 'ok', r.Winamax.text);
+  const bets = await rig.tracker.bets();
+  assert.deepEqual(nums(bets), range(1, 24));             // (what they are is only inside)
+  assert.deepEqual(new Set(bets.map((b) => b.ticket_id)), new Set(range(1, 24).map(REF.winamax)));
+  assert.deepEqual(pressed.filter((x) => x === 'tog').length, 5, pressed.join());     // the open one, twice
+  // known already: nothing to open
+  const [again, more] = await icons(() => rig.read('winamax'));
+  assert.match(again.Winamax.text, /Nada nuevo/);
+  assert.equal(more.length, 0);
+});
+
+test('Winamax: una combinada sola en su página, y una que no se abre', async () => {
+  await rig.reset();
+  rig.bets.winamax = settled(1).map((b) => ({ ...b, combi: true }));
+  assert.equal((await rig.read('winamax')).Winamax.state, 'ok');
+  assert.deepEqual(nums(await rig.tracker.bets()), [1]);
+  await rig.reset();
+  rig.bets.winamax = settled(12).map((b) => ({ ...b, combi: b.n > 6, dead: b.n > 6 }));
+  const [, pressed] = await icons(() => rig.read('winamax'));
+  assert.equal((await rig.tracker.bets()).length, 12);    // kept to be written by hand
+  assert.equal(pressed.length, 2);                        // it doesn't insist
+});
+
+test('Winamax: «Comprobar» no abre las combinadas', async () => {
+  await rig.reset();
+  rig.bets.winamax = settled(8).map((b) => ({ ...b, combi: b.n % 2 === 0 }));
+  await rig.read('winamax');
+  const [r, pressed] = await icons(() => rig.check(dayAgo(2), 'winamax'));
+  assert.equal(r.Winamax.state, 'ok', r.Winamax.text);
+  assert.equal(pressed.length, 0);
+});

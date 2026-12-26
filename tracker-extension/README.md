@@ -37,6 +37,11 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.5.3
+
+- **Winamax:** abre cada combinada con su icono antes de copiarla, para leer sus selecciones. Solo las que va a guardar.
+- **«Releer 30 días»:** baja más, hasta 180 días, si hay combinadas guardadas sin sus selecciones, y las completa. (Necesita el tracker actualizado en Railway.)
+
 ### 1.5.2
 
 - **Sportium:** en «una a una», las del historial completo dicen también qué apostaste y el partido.
