@@ -868,6 +868,11 @@
     // Known bookmakers get their slip read; any bookmaker gets the bet card.
     const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(el.host)) || null;
     const bc = betContext(el);
+    const info = betInfo(el);
+    // PokerStars' card markets: the word to paste in the match's search, copied on every click
+    if (bookie === 'pokerstars' && /booking|card|tarjeta/i.test(info.bet || '')) {
+      try { chrome.runtime.sendMessage({ type: 'copyText', text: 'tarjetas' }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
+    }
     if (!bc || !(bc.fair > 1)) {
       note({ step: 'sin fair en la fila', track, bookie });
       return;
@@ -880,7 +885,6 @@
       || (bookie === 'betfair' ? href.match(/\/e-(\d{5,})(?!\d)/) || href.match(/[?&#]event_?id=(\d{5,})/i) || href.match(/(\d{7,})(?!.*\d{7})/) : null);
     // Betfair's opens the match (Sportsbook's link) unless it is just its home page
     const bfHome = bookie === 'betfair' && !ev && el.pathname.split('/').filter(Boolean).length < 3;
-    const info = betInfo(el);
     // Betfair ES (links to its home page) and Luckia (its betting page has no
     // per-event links): copy a bit of a team's name to paste into the search.
     // Not when the link opens the event ("Betfair Sportsbook").

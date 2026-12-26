@@ -387,8 +387,8 @@ la tarjeta de la apuesta lo avisa en naranja.
 Para "Over 5.5 Bookings" PokerStars usa "MÁS/MENOS DE 5.5 PUNTOS POR TARJETAS
 (MÁX. 2 POR JUGADOR)", y para un equipo "EQUIPO 1: …" (local) o "EQUIPO 2: …"
 (visitante). Al llegar desde OddsHub con una apuesta de tarjetas, la tarjeta te
-dice qué mercado buscar y deja copiada la palabra «tarjetas» (una vez por
-apuesta; también hay un botón **Copiar «tarjetas»**). Pégala en el buscador del
+dice qué mercado buscar y deja copiada la palabra «tarjetas» (cada vez que abres
+el partido; también hay un botón **Copiar «tarjetas»**). Pégala en el buscador del
 partido y la extensión baja hasta ese mercado y lo marca en azul, con la opción
 Más o Menos en verde. Cuando pulsas una opción de ese mercado, la página sube
 sola hasta el boleto, donde se pone el importe (si no encuentra el boleto, sube
@@ -1037,6 +1037,12 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.5.6 — PokerStars: tarjetas
+
+- «tarjetas» se copia siempre: al pulsar el enlace en OddsHub y cada vez que se abre el partido (antes, una vez por apuesta, y si
+  fallaba no lo repetía). Con la apuesta ya en el boleto no, para no quitar el stake copiado.
+- El marco verde coge la opción entera, con su cuota, y no se monta con el azul del título.
 
 ### 2.5.5 — La segunda casa, abierta desde «Track bet»
 

@@ -2089,14 +2089,13 @@
           ov.el.cards.append(cp);
         }
       }
-      // Copied once per bet (kept across reloads), so it never replaces the
-      // stake copied after the selection is added.
-      if (!found && cardsCopiedFor !== p.ts) {
+      // Copied every time the match opens, tried again until it is; not once the bet is in the
+      // slip: it would replace its stake.
+      if (cardsCopiedFor !== p.ts && slipOdds == null) {
         cardsCopiedFor = p.ts;
-        chrome.storage.local.get('cardsCopied', (o) => {
-          if (o.cardsCopied === p.ts) return;
-          chrome.storage.local.set({ cardsCopied: p.ts });
-          copyCardsWord(null);
+        chrome.storage.local.get('lastCopy', ({ lastCopy: l }) => {
+          if (l && l.pendingTs === p.ts) return;
+          copyCardsWord(null, (ok) => { if (!ok && cardsCopiedFor === p.ts) cardsCopiedFor = null; });
         });
       }
     }
@@ -2294,9 +2293,10 @@
   };
 
   let cardsFoundTs = 0, cardsScrolledFor = null, cardsFrame = null, cardsEls = null, cardsCopiedFor = null;
-  function copyCardsWord(btn) {
-    chrome.runtime.sendMessage({ type: 'copyText', text: 'tarjetas' }, () => {
-      void chrome.runtime.lastError;
+  function copyCardsWord(btn, done) {
+    chrome.runtime.sendMessage({ type: 'copyText', text: 'tarjetas' }, (ok) => {
+      const lost = chrome.runtime.lastError;
+      if (done) done(!lost && ok);
       if (!btn) return;
       btn.textContent = 'Copiado';
       setTimeout(() => { btn.textContent = 'Copiar «tarjetas»'; }, 1200);
@@ -2319,14 +2319,14 @@
     // The option: inside the market's block, the smallest element starting
     // with "Más" / "Menos" (not the title itself).
     let opt = null, market = null;
-    const want = ct.side === 'over' ? /^(MAS|OVER)\b/ : /^(MENOS|UNDER)\b/;
+    const want = ct.side === 'over' ? /^(MAS|OVER)(?![A-Z])/ : /^(MENOS|UNDER)(?![A-Z])/;
     for (let box = head.parentElement, i = 0; box && i < 6 && !opt; box = box.parentElement, i++) {
       if (plain(box.textContent).length > 600) break;
       const c = [...box.querySelectorAll('button, [role="button"], span, div')]
         .filter((e) => !head.contains(e) && !e.contains(head) && want.test(plain(e.textContent)) && plain(e.textContent).length < 40);
       c.sort((a, b) => a.textContent.length - b.textContent.length);
       opt = c[0] || null;
-      if (opt) market = box;
+      if (opt) { market = box; opt = wholeOption(opt, box, head, want, ct.line); }
     }
     cardsEls = { head, opt, market };
     if (!cardsFoundTs || Date.now() - cardsFoundTs > 1000) {
@@ -2339,6 +2339,24 @@
     }
     drawCardsFrame();
   }
+  // «Menos» and its odds are drawn apart: from the word up to the piece that holds both, and
+  // nothing of the title or of the other option.
+  function wholeOption(word, market, head, want, line) {
+    const other = want.test('MAS') ? /\b(MENOS|UNDER)/ : /\b(MAS|OVER)/;
+    for (let el = word; el && el !== market; el = el.parentElement) {
+      const tx = plain(el.textContent);
+      if (el.contains(head) || !want.test(tx) || tx.length > 60 || other.test(tx)) break;
+      const nums = [];
+      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) if (/^\s*\d{1,3}([.,]\d{1,3})?\s*$/.test(n.nodeValue)) nums.push(n.nodeValue.trim().replace(',', '.'));
+      if (nums[0] === line && nums.length > 1) nums.shift();        // (the line, on its own)
+      if (nums.length && nums[0] !== line) {
+        const b = el.closest('button, a, [role="button"]');
+        return b && market.contains(b) && !b.contains(head) && !other.test(plain(b.textContent)) ? b : el;
+      }
+    }
+    return word;
+  }
   let cardsLoop = false;
   function hideCardsFrame() {
     cardsEls = null;
@@ -2350,7 +2368,7 @@
       const host = document.createElement('div');
       host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483646';
       const root = host.attachShadow({ mode: 'closed' });
-      root.innerHTML = '<style>.f{position:fixed;border:2px solid #3b82f6;border-radius:6px;box-shadow:0 0 0 4px rgba(59,130,246,.25);pointer-events:none}.f.o{border-color:#3ecf8e;box-shadow:0 0 0 4px rgba(62,207,142,.3)}</style><div class="f h"></div><div class="f o"></div>';
+      root.innerHTML = '<style>.f{position:fixed;box-sizing:border-box;border:2px solid #3b82f6;border-radius:6px;box-shadow:0 0 0 4px rgba(59,130,246,.25);pointer-events:none}.f.o{border-color:#3ecf8e;box-shadow:0 0 0 4px rgba(62,207,142,.3)}</style><div class="f h"></div><div class="f o"></div>';
       cardsFrame = { host, h: root.querySelector('.h'), o: root.querySelector('.o') };
       document.documentElement.append(host);
     }
@@ -2368,11 +2386,21 @@
     place();
     function place() {
       if (!cardsEls || !cardsEls.head.isConnected) return;
-      for (const [box, el] of [[cardsFrame.h, cardsEls.head], [cardsFrame.o, cardsEls.opt]]) {
+      const at = (el, by) => {
         const r = el && el.isConnected ? el.getBoundingClientRect() : null;
-        if (!r || !r.width) { box.style.display = 'none'; continue; }
+        return r && r.width ? { l: r.left - by, t: r.top - by, r: r.right + by, b: r.bottom + by } : null;
+      };
+      const h = at(cardsEls.head, 4), o = at(cardsEls.opt, 3);
+      // side by side: the title's frame as high as the option's (what is under the title goes in
+      // too) and ending before it (10: both glows and a gap)
+      if (h && o && h.t < o.b && o.t < h.b) {
+        h.t = Math.min(h.t, o.t); h.b = Math.max(h.b, o.b);
+        if (h.l < o.l) h.r = Math.min(h.r, o.l - 10); else if (h.r > o.r) h.l = Math.max(h.l, o.r + 10);
+      }
+      for (const [box, x] of [[cardsFrame.h, h], [cardsFrame.o, o]]) {
+        if (!x || x.r <= x.l) { box.style.display = 'none'; continue; }
         box.style.display = '';
-        Object.assign(box.style, { left: (r.left - 4) + 'px', top: (r.top - 4) + 'px', width: (r.width + 8) + 'px', height: (r.height + 8) + 'px' });
+        Object.assign(box.style, { left: x.l + 'px', top: x.t + 'px', width: (x.r - x.l) + 'px', height: (x.b - x.t) + 'px' });
       }
     }
   }
@@ -2380,7 +2408,7 @@
 
   // Picking an option of the cards market (Más/Menos) takes you up to the
   // slip, where the stake goes. It only listens and scrolls: the click is yours.
-  const PICK_RX = /^(MAS|MENOS|OVER|UNDER)\b/;
+  const PICK_RX = /^(MAS|MENOS|OVER|UNDER)(?![A-Z])/;
   document.addEventListener('click', (e) => {
     const m = cardsEls && cardsEls.market;
     if (bookieKey !== 'pokerstars' || !m || !m.isConnected || !m.contains(e.target) || cardsEls.head.contains(e.target)) return;
