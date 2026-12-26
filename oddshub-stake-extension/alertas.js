@@ -92,12 +92,21 @@ function joined(c) {
   toBot(o);
   return true;
 }
-// ---- what you have bet: kept, so later alerts of that match and market say so (whatever their
-// side or line), also after this page is opened again
+// ---- what you have bet: kept, so later alerts of that match say so (whatever their market), also
+// after this page is opened again. Only a reminder: each alert has its own EV, of its moment
 const BETS_KEEP = 36 * 3600e3;
 let bets = [];                  // { id, k: match and market, match, icon, txt, at, off: no longer listed }
 const marketOf = (c) => { const k = betOf(c), a = k && k.split('|'); return a ? [a[0], a[1], ...a.slice(3)].join('|') : null; };
-const betsOf = (c) => { const k = !c.placed && marketOf(c); return k ? bets.filter((b) => b.k === k) : []; };
+let parts = [];                 // the bets opened from OddsHub and placed at a casa (split.js): of the match too
+function betsOf(c) {
+  const ev = !c.placed && c.r && c.r.event;
+  if (!ev) return [];
+  const it = { live: { id: ev.id }, match: ev.home + ' v ' + ev.away };
+  return bets.filter((b) => (b.k ? b.k.split('|')[0] === String(ev.id) : b.match === ev.home + ' – ' + ev.away))
+    .concat(parts.filter((x) => x.placed && !x.alert && SPLIT.sameMatch(x, it)).map((x) => ({ txt: x.book + (x.bet ? ' · ' + x.bet : '') + ' @' + n2(x.odds) + (x.euros > 0 ? ' · ' + nl(x.euros) + ' €' : '') })));
+}
+chrome.storage.local.get({ splitParts: [] }, (o) => { parts = o.splitParts; renderAll(); });
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.splitParts) { parts = ch.splitParts.newValue || []; renderAll(); } });
 const saveBets = () => chrome.storage.local.set({ alertBets: bets });
 const whoOf = (c) => { const s = c.side, ev = c.r && c.r.event; return !s.market ? '' : s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos') : (ev ? (s.side === 'a' ? ev.home : ev.away) : 'Hándicap ' + (s.side === 'a' ? 1 : 2)); };
 function markPlaced(c, txt, x) {
@@ -133,7 +142,7 @@ const unmarked = new Set();     // receipts whose mark you took off: not put bac
 function onPlaced(x) {
   if (unmarked.has(x.pendingTs)) return;
   const L = x.live;                                    // (opened from the match's page or from OddsHub: no card of its own)
-  const c = cards.find((k) => k.opened && k.opened[x.pendingTs]) || (L && cards.find((k) => k.r && k.r.event.id === L.id && k.side.market === L.market && k.side.side === L.side && marketOf(k).endsWith('||')));
+  const c = cards.find((k) => k.opened && k.opened[x.pendingTs]) || (L && cards.find((k) => k.r && (!(x.alert && x.alert.key) || x.alert.key === L.id + '|' + hash(k.text)) && k.r.event.id === L.id && k.side.market === L.market && k.side.side === L.side && marketOf(k).endsWith('||')));
   const o = (c && c.opened && c.opened[x.pendingTs]) || L, side = c ? c.side : L;
   if (!o || !side) return;
   const kind = side.market === 'Spread' ? 'spread' : 'total';
@@ -222,7 +231,7 @@ function marksFromLog() {
   }
 }
 chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.betLog) { betLog = ch.betLog.newValue || []; renderAll(); } });
-const betNote = (c) => { const l = betsOf(c); return l.length ? '<span class="ya" title="Ya has apostado en este mercado de este partido">✓ Ya apostaste: ' + esc(l.slice(0, 3).map((b) => b.txt || 'este mercado').join('; ')) + (l.length > 3 ? ' (+' + (l.length - 3) + ')' : '') + '</span>' : ''; };
+const betNote = (c) => { const l = betsOf(c); return l.length ? '<span class="ya" title="Solo un recordatorio: esta alerta es otra apuesta">📌 Ya tienes apuesta en este partido: ' + esc(l.slice(0, 3).map((b) => b.txt || 'marcada a mano').join('; ')) + (l.length > 3 ? ' (+' + (l.length - 3) + ')' : '') + '</span>' : ''; };
 const channelsOf = (c) => c.from.map((s) => s.channel || 'enviada por ti');
 
 // ---- reading it in OddsHub, again and again until it's over
@@ -595,7 +604,7 @@ function placedRow(b) {
   return '<article class="mini placed"><span class="ic">' + (c && c.gone ? '🔴' : '') + esc(b.icon || '📡') + '</span><span class="mm">' + esc(b.match) + '</span>' +
     (c && c.from.length > 1 ? '<span class="why" title="' + esc(channelsOf(c).join(' · ')) + '">📣 ' + c.from.length + '</span>' : '') +
     '<span class="why">✅ Apostada' + (b.txt ? ': ' + esc(b.txt) : '') + '</span>' + savedNote(b) + '<button data-unmark="' + b.id + '"' + (b.ids ? ' title="La quita también del tracker"' : '') + '>Quitar marca</button>' +
-    '<span class="when" data-at="' + b.at + '">' + ago(b.at) + '</span><button class="x" data-xbet="' + b.id + '" title="Quitar de la lista (las alertas siguen avisando de que ya has apostado)">✕</button></article>';
+    '<span class="when" data-at="' + b.at + '">' + ago(b.at) + '</span><button class="x" data-xbet="' + b.id + '" title="Quitar de la lista (las alertas de ese partido siguen recordándola)">✕</button></article>';
 }
 const inner = (c) => (c.where !== 'feed' ? mini(c) : head(c) + body(c));
 function render(c) {
@@ -676,7 +685,7 @@ try { $('restBox').open = localStorage.getItem('restOpen') === '1'; } catch (e) 
 $('addBtn').addEventListener('click', () => { $('paste').classList.toggle('on'); $('pasteText').focus(); });
 $('paste').addEventListener('submit', (e) => { e.preventDefault(); add($('pasteText').value, Date.now()); $('pasteText').value = ''; $('paste').classList.remove('on'); });
 $('clear').addEventListener('click', () => { for (let i = cards.length - 1; i >= 0; i--) if (cards[i].done || cards[i].placed) cards.splice(i, 1); hideBets(() => true); });
-// out of the list; the alerts of that market still say you have bet
+// out of the list; the alerts of that match still say you have bet
 function hideBets(which) {
   for (const b of bets) if (which(b)) b.off = true;
   for (let i = cards.length - 1; i >= 0; i--) if (cards[i].placed && bets.some((b) => b.id === cards[i].placed && b.off)) cards.splice(i, 1);

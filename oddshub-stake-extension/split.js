@@ -1,7 +1,7 @@
 // One bet placed at several casas (Paf and then Speedybet): each part, as its receipt says it, so
 // the next casa's card tells what is already on it and OddsHub's Track gets the whole, once.
 // splitParts (storage): [{ id, ts, pendingTs, match, bet, live, moved, fair, book, odds, euros, units,
-// placed (its receipt was read), alert (from an alert, not from OddsHub), saved (in a saved Track) }]
+// placed (its receipt was read), alert (from an alert, not from OddsHub), akey (which alert), saved (in a saved Track) }]
 (function () {
   'use strict';
   const KEEP = 6 * 3600e3;
@@ -16,12 +16,18 @@
   // the match's number at Kambi: the same at Paf, Speedybet and LeoVegas
   const kambi = (x) => x.ev || (x.bookie === 'kambi' && x.eventId) || null;
   const PART = /^(\d(st|nd|rd|th)|half|ht|quarter|period|set|corners?|cards?|bookings?|team|mitad|parte|tarjetas?)$/;
+  // Each alert is a divergence of its moment, with its own EV: a bet from another alert, or from
+  // OddsHub, is another bet, though the line is the same
+  const alertKey = (x) => x.akey || (x.alert && x.alert.key) || '';
+  const sameTeams = (a, b) => !!(a.match && b.match && (teams(a.match) === teams(b.match) || glued(a.match) === glued(b.match)));
+  const sameMatch = (a, b) => (a.live && b.live ? a.live.id === b.live.id : !!(kambi(a) && kambi(a) === kambi(b)) || sameTeams(a, b));
   function sameBet(a, b) {
+    if (alertKey(a) !== alertKey(b)) return false;
     if (a.live && b.live) return a.live.id === b.live.id && a.live.market === b.live.market && a.live.side === b.live.side;
     if (!a.bet || !b.bet) return false;
     const gap = a.fair > 1 && b.fair > 1 ? Math.abs(a.fair / b.fair - 1) : 0;
     if (gap > 0.15) return false;
-    if (!(kambi(a) && kambi(a) === kambi(b)) && !(a.match && b.match && (teams(a.match) === teams(b.match) || glued(a.match) === glued(b.match)))) return false;
+    if (!(kambi(a) && kambi(a) === kambi(b)) && !sameTeams(a, b)) return false;
     const A = words(a.bet), B = words(b.bet);
     if (A.slice().sort().join(' ') === B.slice().sort().join(' ')) return true;
     const [s, l] = A.length < B.length ? [A, B] : [B, A];
@@ -45,5 +51,5 @@
     if (old) return list.map((x) => (x === old ? { ...p, ts: old.placed ? old.ts : p.ts, saved: old.saved || p.saved } : x));
     return [...list, p];
   }
-  globalThis.SPLIT = { sameBet, of, sum, say, add, n2 };
+  globalThis.SPLIT = { sameBet, sameMatch, of, sum, say, add, n2 };
 })();

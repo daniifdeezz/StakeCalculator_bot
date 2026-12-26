@@ -110,6 +110,21 @@ for (const [host, [key, name, url, recibo]] of Object.entries(RECIBOS)) test('El
   assert.deepEqual(p.errs, []);
 });
 
+test('Otra alerta del mismo partido y línea: lo recuerda y pide su stake entero; la misma en otra casa, lo que falta', async () => {
+  const at = async (key) => { const p = await casa('www.codere.es', { alert: { text: ALERT, channel: '', key } }); await until(async () => /→ /.test(await card(p).locator('.res').textContent()), 'su stake'); await p.waitForTimeout(400);
+    const out = [await card(p).locator('.res').textContent(), await card(p).locator('.split').textContent()]; if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/otra-' + key.slice(3) + '.png' }); assert.deepEqual(p.errs, []); await p.close(); return out; };
+  const [whole, none] = await at('90|y');
+  assert.equal(none, '');
+  const p = await casa('www.sportium.es');
+  await side(p, 'receipt', [['16,00', '5,00']]);
+  await saved(1, 'la primera');
+  await p.close();
+  const [other, said] = await at('90|y');
+  assert.equal(other, whole, 'entero');
+  assert.match(said, /^Ya tienes apuesta en este partido: x, \d+ € en Sportium a 1,85$/);
+  assert.match((await at('90|x'))[1], /^Ya llevas \d+ € en Sportium a 1,85/);
+});
+
 test('Una apuesta de OddsHub no va al tracker', async () => {
   const p = await casa('www.sportium.es', { alert: undefined, rule: undefined });
   await side(p, 'receipt');

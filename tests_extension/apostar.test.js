@@ -155,7 +155,7 @@ test('Alertas: la misma apuesta de dos canales es una tarjeta; «Ya apostada» l
   assert.equal(await page.textContent('#placedN'), '1');
   assert.equal(r.cards.length, 6);
   assert.equal(r.cards[0], 'Canal A+Canal D', 'de otro canal, después: no con la ya apostada, con el aviso');
-  assert.match(await page.textContent('#feed .card'), /Ya apostaste: Más/);
+  assert.match(await page.textContent('#feed .card'), /Ya tienes apuesta en este partido: Más/);
   const rang = await page.evaluate(() => rings);
   await page.evaluate(async () => { rangAt = 0; const c = cards.find((x) => x.placed); await refresh(c); });
   assert.equal(await page.evaluate(() => rings), rang);

@@ -146,6 +146,10 @@ test('Qué es la misma apuesta', async () => {
   assert.ok(SPLIT.sameBet(k, { ...a, match: '', ev: '1028339557' }) && !SPLIT.sameBet(k, { ...a, match: '', ev: '1028339558' }) && !SPLIT.sameBet(k, { ...a, bet: 'Under 2.5', ev: '1028339557' }));
   assert.ok(SPLIT.sameBet({ ...a, bet: 'Celtics \u22125.5' }, { ...a, bet: 'Celtics -5.5' }));
   assert.ok(!SPLIT.sameBet({ ...a, bet: 'Celtics -5.5' }, { ...a, bet: 'Celtics +5.5' }) && !SPLIT.sameBet({ ...a, bet: 'Lakers +5.5' }, { ...a, bet: 'Celtics +5.5' }));
+  // two alerts are two bets, though the line is the same; the same alert at two casas is one
+  const L = { live: { id: 9, market: 'Totals', side: 'a' }, match: 'Lakers v Celtics' }, one = { ...L, alert: true, akey: '9|x' };
+  assert.ok(SPLIT.sameBet(one, { ...L, alert: { key: '9|x' } }) && !SPLIT.sameBet(one, { ...L, alert: { key: '9|y' } }) && !SPLIT.sameBet(one, a) && SPLIT.sameMatch(one, { ...L, alert: { key: '9|y' } }) && SPLIT.sameMatch(one, a));
+  assert.ok(!SPLIT.sameMatch(one, { live: { id: 8 }, match: 'Lakers v Bulls' }));
   const t = SPLIT.sum([{ euros: 5, odds: 2.5 }, { euros: 4, odds: 2.4 }]);
   assert.ok(Math.abs(t.euros * t.odds - (5 * 2.5 + 4 * 2.4)) < 1e-9);
 });

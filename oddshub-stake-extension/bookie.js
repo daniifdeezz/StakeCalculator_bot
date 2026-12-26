@@ -835,6 +835,8 @@
   // the stake typed for this bet in another casa's slip whose receipt wasn't seen: asked, never counted by itself
   let slipTyped = [];
   const typedElsewhere = (p) => SPLIT.of(slipTyped, p).filter((x) => x.book !== bookName() && Date.now() - x.ts < 2 * 3600e3 && !splitParts.some((q) => q.pendingTs === x.pendingTs && q.book === x.book));
+  // an alert's card: the other bets on this match, only to know (nothing comes off the stake)
+  const otherBets = (p) => (!p.rule ? [] : splitParts.filter((x) => x.placed && x.pendingTs !== p.ts && Date.now() - x.ts < 6 * 3600e3 && SPLIT.sameMatch(x, p) && !SPLIT.sameBet(x, p)));
   const curName = () => (plan.unitValue > 0 ? plan.currency || '€' : cfg.currency);
   // "12" for whole euros, else "12,3" / "12.3" (the casa's decimal separator).
   const eurosText = (e) => Number.isInteger(e) ? String(e) : e.toFixed(1).replace('.', bookie.decimal || ',');
@@ -1389,7 +1391,7 @@
           bookie: bookieKey, name: bookie.name, odds, fair: pending.fair,
           ev: s.ev, units: s.units, euros: s.euros, copyText: s.copyText, covered: s.covered,
           currency: plan.unitValue > 0 ? plan.currency || '€' : cfg.currency,
-          match: pending.match || '', bet: pending.bet || '', fromAlert: !!pending.rule, readsReceipt: !!bookie.receipt,
+          match: pending.match || '', bet: pending.bet || '', fromAlert: !!pending.rule, akey: (pending.alert && pending.alert.key) || '', readsReceipt: !!bookie.receipt,
           ts: Date.now(), pendingTs: pending.ts,
           // the line in the slip when the casa has moved it (OddsHub's terms), for «📡 Alertas»
           slipHdp: slipLine && slipLine.ts === pending.ts ? slipLine.hdp : null,
@@ -1403,7 +1405,7 @@
       lastStake = typed;
       chrome.runtime.sendMessage({ type: 'bookieStake', pendingTs: pending.ts, euros: typed });
       if (typed > 0 && (pending.bet || pending.live)) chrome.runtime.sendMessage({ type: 'slipTyped', slip: { id: pending.ts + '#1', ts: Date.now(), pendingTs: pending.ts, match: pending.match || '', bet: pending.bet || '',
-        live: liveOf(pending), ev: pending.bookie === 'kambi' ? pending.eventId || null : null, moved: slipLine && pending.line && Math.abs(slipLine.hdp - pending.line.hdp) > 1e-9 ? slipLine.hdp : null, fair: pending.fair, book: bookName(), odds, euros: typed, units: null, placed: true, alert: !!pending.rule, saved: false } });
+        live: liveOf(pending), ev: pending.bookie === 'kambi' ? pending.eventId || null : null, moved: slipLine && pending.line && Math.abs(slipLine.hdp - pending.line.hdp) > 1e-9 ? slipLine.hdp : null, fair: pending.fair, book: bookName(), odds, euros: typed, units: null, placed: true, alert: !!pending.rule, akey: (pending.alert && pending.alert.key) || '', saved: false } });
       showOwnStake(typed, s);
     }
   }
@@ -1446,7 +1448,7 @@
           match: pending.match || '', bet: pending.bet || '',
           ts: Date.now(), pendingTs: pending.ts, pick: rc.pick || '',
           part: { id: betId, ts: Date.now(), pendingTs: pending.ts, match: pending.match || '', bet: pending.bet || '', live: liveOf(pending), ev: pending.bookie === 'kambi' ? pending.eventId || null : null, fair: pending.fair, book: bookName(),
-            moved: hdp != null && pending.line && Math.abs(hdp - pending.line.hdp) > 1e-9 ? hdp : null, odds: rc.odds, euros: rc.euros, units: s.units, placed: true, alert: !!pending.rule, saved: false },
+            moved: hdp != null && pending.line && Math.abs(hdp - pending.line.hdp) > 1e-9 ? hdp : null, odds: rc.odds, euros: rc.euros, units: s.units, placed: true, alert: !!pending.rule, akey: (pending.alert && pending.alert.key) || '', saved: false },
           slipHdp: hdp, live: pending.live || null, book: pending.bookName || '', betId, alert: pending.alert || null, fromAlert: !!pending.rule,
         },
       });
@@ -1851,12 +1853,14 @@
   function splitNote(what) {
     const box = ov.el.split, parts = pending && (pending.bet || pending.live) ? placedElsewhere(pending).parts : [];
     const maybe = pending && !parts.length && placedFor !== pending.ts && (pending.bet || pending.live) ? typedElsewhere(pending) : [];
-    const text = parts.length ? 'Ya llevas ' + SPLIT.say(parts, curName()) + '. ' + (what ? what + ' ' : '')
+    const others = pending && !parts.length && !maybe.length ? otherBets(pending) : [];
+    const text = others.length ? 'Ya tienes apuesta en este partido: ' + others.map((x) => (x.bet ? x.bet + ', ' : '') + SPLIT.say([x], curName())).join('; ')
+      : parts.length ? 'Ya llevas ' + SPLIT.say(parts, curName()) + '. ' + (what ? what + ' ' : '')
       : maybe.length ? 'Escribiste ' + SPLIT.say(maybe, curName()) + ' y no he visto el recibo. ' : '';
     if (box.dataset.text === text) return;
     box.dataset.text = text;
     box.textContent = text;
-    if (!text) return;
+    if (!text || others.length) return;
     if (maybe.length) {
       const yes = document.createElement('button');
       yes.className = 'forget yes';

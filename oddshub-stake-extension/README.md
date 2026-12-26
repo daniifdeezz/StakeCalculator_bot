@@ -1038,6 +1038,14 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.7 — Alertas: recordatorio de que ya hay apuesta en el partido
+
+- Cada alerta dice si ya tienes una apuesta en ese partido, de cualquier mercado: «📌 Ya tienes apuesta en este partido: Sportium ·
+  Dubai +2.5 @1,85 · 16 €». También las abiertas desde OddsHub (6 horas) y en la tarjeta de la casa. Solo lo recuerda: la alerta sale
+  y suena igual.
+- Otra alerta, aunque sea de la misma línea, es otra apuesta: su stake sale entero, sin descontar lo que pusiste con la anterior. La
+  misma alerta en dos casas se sigue sumando.
+
 ### 2.5.6 — PokerStars: tarjetas
 
 - «tarjetas» se copia siempre: al pulsar el enlace en OddsHub y cada vez que se abre el partido (antes, una vez por apuesta, y si

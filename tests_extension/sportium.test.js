@@ -140,7 +140,7 @@ test('La alerta se marca sola con el recibo, y las siguientes de ese mercado lo 
   };
   const send = (what, home = 'Dubai', away = 'Panathinaikos', ch = 'A') => a.evaluate(async ([w, h, v, c]) => { add('🏀 Euro\n' + h + ' vs ' + v + '\n' + w, Date.now(), false, c); for (let i = 0; i < 60 && cards.some((x) => !x.r); i++) await new Promise((r) => setTimeout(r, 100)); renderAll(); return document.getElementById('c-' + cards[0].id).textContent; }, [what, home, away, ch]);
   await start();
-  assert.doesNotMatch(await send('Handicap 1 (+2.5) bet365'), /Ya apostaste/);
+  assert.doesNotMatch(await send('Handicap 1 (+2.5) bet365'), /Ya tienes apuesta/);
   // the bet, opened from the match's page: Sportium's receipt
   const p = await open();
   await p.waitForTimeout(500);
@@ -148,11 +148,12 @@ test('La alerta se marca sola con el recibo, y las siguientes de ese mercado lo 
   await a.waitForFunction(() => document.querySelector('#placedN').textContent === '1');
   assert.match(await a.textContent('#placed'), /Dubai – Panathinaikos.*Apostada: Sportium · Dubai Basketball \+2\.5 @1,85 · 16 €/);
   await p.close();
-  const YA = /Ya apostaste: Sportium · Dubai Basketball \+2\.5 @1,85 · 16 €/;
+  const YA = /Ya tienes apuesta en este partido: Sportium · Dubai Basketball \+2\.5 @1,85 · 16 €/;
   assert.match(await send('Handicap 2 (-3.5) bet365'), YA, 'el otro lado');
   assert.match(await send('Handicap 1 (+4.5) bet365', undefined, undefined, 'B'), YA, 'otro canal');
-  assert.doesNotMatch(await send('Total Over (155.5) bet365'), /Ya apostaste/, 'otro mercado');
-  assert.doesNotMatch(await send('Handicap 1 (+2.5) bet365', 'Bulls', 'Celtics'), /Ya apostaste/, 'otro partido');
+  assert.match(await send('Total Over (155.5) bet365'), YA, 'otro mercado');
+  assert.equal(await a.locator('#feed .card').count(), 3, 'todas siguen en la lista, con su valor');
+  assert.doesNotMatch(await send('Handicap 1 (+2.5) bet365', 'Bulls', 'Celtics'), /Ya tienes apuesta/, 'otro partido');
   if (process.env.SHOTS) for (const [n, w] of [['ancha', 1000], ['movil', 390]]) { await a.setViewportSize({ width: w, height: 900 }); await a.screenshot({ path: process.env.SHOTS + '/ya-' + n + '.png' }); }
   // opened again: still known
   await start();
@@ -160,13 +161,20 @@ test('La alerta se marca sola con el recibo, y las siguientes de ese mercado lo 
   assert.match(await send('Handicap 1 (+5.5) bet365'), YA, 'al recargar');
   // marked by hand, another bet on it: both
   await a.locator('.card [data-placed]').click();
-  assert.match(await send('Handicap 2 (-5.5) bet365'), /Ya apostaste: Dubai; Sportium/);
+  assert.match(await send('Handicap 2 (-5.5) bet365'), /en este partido: Dubai; Sportium/);
   // out of the list: the alerts still say it; the mark taken off: no more
   await a.locator('#placed [data-xbet]').first().click();
   assert.equal(await a.textContent('#placedN'), '1');
-  assert.match(await a.textContent('.card'), /Ya apostaste: Dubai; Sportium/);
+  assert.match(await a.textContent('.card'), /en este partido: Dubai; Sportium/);
   await a.locator('#placed [data-unmark]').click();
   assert.doesNotMatch(await a.textContent('.card'), /Sportium/);
+  // one opened from OddsHub (no alert, no number of the match): said too, and gone with it
+  const od = (l) => sw.evaluate((x) => chrome.storage.local.set({ splitParts: x }), l);
+  await od([{ id: '5#1', ts: Date.now(), pendingTs: 5, match: 'Dubai v Panathinaikos', bet: 'Under 160.5', live: null, book: 'PAF', odds: 1.9, euros: 12, placed: true, alert: false },
+    { id: '6#1', ts: Date.now(), pendingTs: 6, match: 'Bulls v Celtics', bet: 'Over 200.5', live: null, book: 'PAF', odds: 1.9, euros: 7, placed: true, alert: false }]);
+  await a.waitForFunction(() => /en este partido: .*PAF · Under 160\.5 @1,90 · 12 €/.test(document.querySelector('.card').textContent));
+  assert.doesNotMatch(await a.textContent('.card'), /200\.5/);
+  await od([]);
   assert.deepEqual(errs, []);
   await a.close();
 });
