@@ -328,7 +328,8 @@ def _looks(card, b):
     """How far apart in hours (None: it isn't) are a card and a bet kept here
     without its reference: its odds, its stake (OddsHub counts in units), its
     teams and its date."""
-    if b.get("odds") and not any(abs(b["odds"] - x) <= 0.011 for x in card["nums"]):
+    void = card["void"] and b.get("status") in ("void", "pending") and b.get("stake")      # (it prints 1.00, what it paid)
+    if b.get("odds") and not void and not any(abs(b["odds"] - x) <= 0.011 for x in card["nums"]):
         return None
     if b["state"] != db.OUTSIDE and b.get("stake") and not any(abs(b["stake"] - x) <= 0.011 for x in card["nums"]):
         return None
@@ -344,10 +345,15 @@ def _looks(card, b):
     return apart if apart <= 48 else None
 
 
+VOID = re.compile(r"^\W*(?:cancelad|anulad|nul)[ao]s?\W*$", re.I | re.M)
+SAME_MINUTE = 5 / 60         # hours: with its odds, its stake and its teams, placed then: it is that bet
+
+
 def check(user_id, book, cards):
     """Which of these bets of a casa are here. cards: [{ref, text, placed, open}]
     -> for each, {state, id}: "have", "stale" (here still pending, settled there),
-    "maybe" (one without its reference looks like it), "trash" or "absent"."""
+    "maybe" (one without its reference looks like it; placed at the same time, it
+    is "have"), "trash" or "absent"."""
     want = (books_fresh.book_name(book) or "").lower()
     bets = db.bets_where(user_id, order="(state='discarded'), id")          # a live one before a deleted one
     by_part = {}
@@ -378,16 +384,16 @@ def check(user_id, book, cards):
             and (books_fresh.book_name(bet_book(b)) or want).lower() == want]
     pairs = []
     for i in left:
-        c = {"nums": _numbers(cards[i]["text"]), "words": _words(cards[i]["text"]), "placed": _dt(cards[i].get("placed"))}
+        c = {"nums": _numbers(cards[i]["text"]), "words": _words(cards[i]["text"]), "void": bool(VOID.search(cards[i]["text"])), "placed": _dt(cards[i].get("placed"))}
         for b in free:
             far = _looks(c, b)
             if far is not None:
                 pairs.append((b["state"] == "discarded", far, i, b["id"], b["state"]))
     used = set()
-    for gone, _, i, bid, _state in sorted(pairs):
+    for gone, far, i, bid, _state in sorted(pairs):
         if out[i] is None and bid not in used:
             used.add(bid)
-            out[i] = {"state": "trash" if gone else "maybe", "id": bid}
+            out[i] = {"state": "trash" if gone else "have" if far <= SAME_MINUTE else "maybe", "id": bid}
     names = {b["id"]: b for b in bets}
     for i, r in enumerate(out):
         r = out[i] = r or {"state": "absent", "id": None}

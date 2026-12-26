@@ -314,10 +314,12 @@ def test_check_against_bets_kept_without_a_reference(fresh_db):
         b["bookmaker"] = "PokerStars"
         return db.insert_bet(UID, db.new_batch(UID, "web"), b)
     bid = keep(1)
-    c = lambda n: {**card(n), "placed": "2026-12-20 12:00", "text": card(n)["text"] + "\nMás de 2,5 @ 1,80"}
+    c = lambda n: {**card(n), "placed": "2026-12-20 11:00", "text": card(n)["text"] + "\nMás de 2,5 @ 1,80"}
     r = check(c(1), {**c(1), "ref": ps(9)}, c(2))
     assert [x["state"] for x in r] == ["maybe", "absent", "absent"]          # one bet explains one card
     assert r[0]["id"] == bid and "Local 1" in r[0]["like"]
+    now = {**c(1), "placed": "2026-12-20 12:02"}                             # placed at the same time: it is that one
+    assert [(x["state"], x["id"]) for x in check(now, {**now, "ref": ps(9)})] == [("have", bid), ("absent", None)]
     far = {**c(1), "placed": "2026-12-10 12:00"}
     assert check(far)[0]["state"] == "absent"
     assert check({**c(1), "text": c(1)["text"].replace("1,80", "2,10")})[0]["state"] == "absent"
@@ -380,3 +382,25 @@ def test_a_combined_bet_read_shut_gets_its_selections_when_read_again(ai):
                                       ("A + B", False), ("2", False), ("Más de 2.5", False), ("", False), (None, False)])
 def test_what_a_shut_combined_bet_looks_like(sel, shut):
     assert service.is_folded({"selection": sel, "legs": []}) is shut
+
+
+def test_a_void_bet_printed_at_odds_one(fresh_db):
+    """Luckia prints a cancelled bet at 1,00: it is still the one OddsHub's export has at 2.04."""
+    from tests.test_rules_casas import LK
+    text = LK[5].replace("Bm Granollers - Hc Dresden", "Vfl Bad Schwartau - Hc Elbflorenz Dresden")
+    kept = dict(raw(1), ticket_id=None, event="VfL Lubeck Schwartau vs HC Elbflorenz 2006", home="VfL Lubeck Schwartau", away="HC Elbflorenz 2006",
+                sport="Handball", market_raw="Draw No Bet", market_type="DNB", selection="HC Elbflorenz 2006 (empate no válido)", team_side="away",
+                line=None, odds=2.04, status="void", payout=10, placed_at="2026-11-14 13:11")
+    c = {"ref": "1500000000006", "text": text, "placed": "2026-11-14 13:11", "open": False}
+    for state in ("saved", db.OUTSIDE):
+        db.wipe_all(UID)
+        b = service.clean_extracted(kept, now=NOW)
+        b["bookmaker"] = "Luckia ES"
+        bid = db.insert_bet(UID, db.new_batch(UID, "oddshub"), b)
+        db.update_bet(UID, bid, state=state)
+        assert [(x["state"], x["id"]) for x in check(c, book="Luckia")] == [("have", bid)]
+        r = ingest(dict(c), book="Luckia")
+        assert states(r) == ["dup"] and len(db.bets_where(UID)) == 1
+        assert db.bets_where(UID)[0]["odds"] == 2.04
+    db.update_bet(UID, bid, status="won")                                    # settled otherwise: not it
+    assert check({**c, "ref": "1500000000007"}, book="Luckia")[0]["state"] == "absent"

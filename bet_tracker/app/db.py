@@ -643,7 +643,8 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None, sibling
             continue                                   # one team's count is not the other's, nor the match's
         if b.get("line") is not None and row.get("line") is not None and abs(b["line"] - row["line"]) > 0.01:
             continue
-        if abs(b["odds"] - row["odds"]) > 0.05 * max(b["odds"], row["odds"]):
+        apart = 0 if _void_price(b, row) else abs(b["odds"] - row["odds"])
+        if apart > 0.05 * max(b["odds"], row["odds"]):
             continue
         if not _same_scope(b, row):
             continue                                   # another team's total, half, stat...
@@ -652,7 +653,7 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None, sibling
                 selection_tokens(row.get("selection") or row.get("market_raw"))) < 0.3:
             continue                                   # props: the same player and stat
         wr = _when(row)
-        score = abs((wb - wr).total_seconds()) / 3600 + abs(b["odds"] - row["odds"]) * 10 + 100 * _other_book(b, row)
+        score = abs((wb - wr).total_seconds()) / 3600 + apart * 10 + 100 * _other_book(b, row)
         if best_score is None or score < best_score:
             best, best_score = row, score
     return best
@@ -777,6 +778,13 @@ def _conflict(b, row, siblings=False):
     return any((tb_ & p and tr_ & q) or (tb_ & q and tr_ & p) for p, q in OPPOSITES)
 
 
+def _void_price(b, row):
+    """One of them is a void bet as Luckia prints it, at odds 1.00 (what it paid), and the
+    other isn't settled otherwise: its odds say nothing about being the same bet."""
+    one = lambda x: x.get("status") == "void" and x.get("odds") and abs(x["odds"] - 1) < 0.001
+    return bool((one(b) or one(row)) and {b.get("status"), row.get("status")} <= {"void", "pending"})
+
+
 def _similar(b, row):
     """How sure (0 = not the same bet) that stored `row` is new read `b`.
     Same stake is already given by the caller."""
@@ -784,6 +792,8 @@ def _similar(b, row):
         return 0.0                                     # both referenced: the ticket step decided
     # odds: equal within reading noise; a history row may have none
     ob, orow = b.get("odds"), row.get("odds")
+    if _void_price(b, row):
+        ob = orow = None
     if ob and orow and abs(ob - orow) > max(0.02, 0.015 * max(ob, orow)):
         return 0.0
     # the same line and side when both are known
