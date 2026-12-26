@@ -375,7 +375,8 @@ def test_a_combined_bet_read_shut_gets_its_selections_when_read_again(ai):
     assert [t["id"] for t in reading.known(UID, "PokerStars", days=30, now=NOW)["tickets"]] == [ps(1)]
 
 
-@pytest.mark.parametrize("sel,shut", [("Combinada (3)", True), ("Combinada", True), ("Crea tu apuesta (2 selecciones)", True), ("(2 selecciones)", True),
+@pytest.mark.parametrize("sel,shut", [("Combinada (3)", True), ("Combinada", True), ("Crea tu apuesta (2 selecciones)", True), ("Local vs Visitante (2 selecciones)", True), ("Séptuple de 7 selecciones", True),
+                                      ("10 selecciones combinadas", True), ("Combinada (3): A, B, C", False),
                                       ("A + B", False), ("2", False), ("Más de 2.5", False), ("", False), (None, False)])
 def test_what_a_shut_combined_bet_looks_like(sel, shut):
     assert service.is_folded({"selection": sel, "legs": []}) is shut

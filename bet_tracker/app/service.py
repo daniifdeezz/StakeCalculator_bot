@@ -595,7 +595,7 @@ GAP_FIELDS = ("odds", "stake", "payout", "event", "home", "away", "competition",
               "closing_odds", "clv")
 
 
-FOLDED = re.compile(r"\W*(?:combinada|m[uú]ltiple|sistema|crea tu apuesta)\W*\d{0,2}\W*(?:selecciones\W*)?|\W*\d{1,2} selecciones\W*", re.I)
+FOLDED = re.compile(r"\W*(?:combinada|m[uú]ltiple|sistema|crea tu apuesta)\W*\d{0,2}\W*|.*\b\d{1,2} selecciones\b.*", re.I)
 
 
 def is_folded(b):
