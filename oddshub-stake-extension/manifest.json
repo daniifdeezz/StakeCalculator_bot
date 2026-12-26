@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Apostar",
-  "version": "2.5.7",
+  "version": "2.5.8",
   "description": "OddsHub, el cuadro del stake en las casas, alertas de Telegram y casas y saldos.",
   "permissions": [
     "storage",
@@ -66,6 +66,7 @@
         "cardsrule.js",
         "lines.js",
         "livecard.js",
+        "betname.js",
         "split.js",
         "bookie.js"
       ],

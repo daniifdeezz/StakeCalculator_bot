@@ -129,11 +129,14 @@ test('Alertas: la misma apuesta de dos canales es una tarjeta; «Ya apostada» l
     return { cards: cards.map((x) => x.from.map((s) => s.channel).join('+')), rings };
   }, [channel, what, home]);
   assert.deepEqual(await send('Canal A', 'Total Over (181.5) bet365'), { cards: ['Canal A'], rings: 1 });
+  assert.match(await page.textContent('.card .target'), /^OVER Más puntos/);
+  assert.match(await page.textContent('.card .bet .ln'), /^Más 181,5 @/);
   assert.deepEqual(await send('Canal B', 'Total Over (182.5) bet365'), { cards: ['Canal A+Canal B'], rings: 1 });
   assert.match(await page.textContent('.card .from'), /2 canales: Canal A · Canal B/);
   assert.deepEqual((await send('Canal B', 'Total Over (182.5) bet365')).cards, ['Canal A+Canal B'], 'la misma, repetida');
   assert.deepEqual((await send('Canal B', 'Total Under (182.5) bet365')).cards, ['Canal B', 'Canal A+Canal B'], 'el otro lado');
   assert.equal((await send('Canal A', 'Handicap 1 (-3.5) bet365')).cards.length, 3, 'otro mercado');
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.card .target')].map((x) => x.textContent)), ['HÁNDICAP Lakers', 'UNDER Menos puntos', 'OVER Más puntos']);
   assert.equal((await send('Canal C', 'Total Over (181.5) bet365', 'Bulls')).cards.length, 4, 'otro partido');
   assert.equal((await send('Canal A', 'Total Over (185.5) bet365')).cards.length, 5, 'el mismo canal, otra vez');
   assert.equal((await send('Canal A', 'Team total Over (90.5) bet365')).cards.length, 6, 'total de un equipo');

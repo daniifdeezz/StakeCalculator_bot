@@ -16,7 +16,7 @@ const OH = `<title>OddsHub</title><table><tr data-row="1|Bookings|a|2.5|PokerSta
 const opt = (w, o) => `<div class="o"><div class="w"><span>${w}</span></div><div class="n"><span>${o}</span></div></div>`;
 const row = (t, a, b) => `<div class="m"><div class="t"><b>${t}</b><p>Min - max: 1 - 30</p></div>${opt('MENOS', a)}${opt('MAS', b)}</div>`;
 const CASA = `<title>Stoke - Millwall</title><style>body{font:12px sans-serif;margin:0}.m{display:flex;background:#f4f4f4;margin:8px 0;width:900px}.t{flex:1;min-width:0}.t b{display:block;padding:4px 0}.t p{margin:0}
-  .o{width:46px;background:#ddd;text-align:center;margin-left:2px}.w{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style><div id="slip"></div><div id="list"></div><script>
+  .o{width:46px;background:#ddd;text-align:center;margin-left:2px}.w{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style><div id="slip"></div><div id="find"></div><div id="list"></div><script>
   window.search = () => { list.innerHTML = ${JSON.stringify(row('EQUIPO 1: MAS/MENOS DE 2.5 PUNTOS POR TARJETAS (MAX. 2 POR JUGADOR)', '3.25', '1.30') + row('EQUIPO 2: MAS/MENOS DE 2.5 PUNTOS POR TARJETAS (MAX. 2 POR JUGADOR)', '1.75', '1.95'))}; };
   window.pick = () => { slip.innerHTML = '<div class="ticket-card-item-theme"><a href="/apuestas-deportivas/eventos-deportivos/futbol/x/stoke-millwall"><div>Stoke</div><div>Millwall</div></a><span>1.75 </span><button data-qa="ticket-delete-7">x</button></div>'; };</script>`;
 let ctx, dir, sw;
@@ -26,6 +26,7 @@ before(async () => {
   const edit = (f, a, b) => { const p = path.join(dir, 'ext', f), s = fs.readFileSync(p, 'utf8'); assert.ok(s.includes(a), f); fs.writeFileSync(p, s.replace(a, b)); };
   edit('background.js', 'async function copyToClipboard(text) {', 'self.copied = []; self.fails = 0;\nasync function copyToClipboard(text) { if (self.fails > 0) { self.fails--; return false; } self.copied.push(text); return true;');
   edit('bookie.js', "const root = host.attachShadow({ mode: 'closed' });\n      root.innerHTML = '<style>.f{", "const root = host.attachShadow({ mode: 'open' }); host.id = 'osc-frames';\n      root.innerHTML = '<style>.f{");
+  edit('bookie.js', "host.attachShadow({ mode: 'closed' });\n    root.innerHTML = `<style>${CSS}", "host.attachShadow({ mode: 'open' }); host.id = 'osc-card';\n    root.innerHTML = `<style>${CSS}");
   ctx = await chromium.launchPersistentContext(path.join(dir, 'p'), { channel: 'chromium', headless: true, viewport: { width: 1000, height: 600 }, deviceScaleFactor: SHOTS ? 2 : 1,
     args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server'] });
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
@@ -52,8 +53,9 @@ async function press(oh) {
   const [tab] = await Promise.all([ctx.waitForEvent('page'), oh.locator('a[data-testid="bet-at"]').click()]);
   await tab.close();                                       // (its first request goes out before it can be answered here)
 }
-async function casa() {
+async function casa(fn, arg) {
   const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
+  if (fn) await p.addInitScript(`addEventListener('DOMContentLoaded', () => (${fn})(${JSON.stringify(arg)}))`);
   await p.goto(URL_); await p.waitForTimeout(1800);
   return p;
 }
@@ -107,4 +109,29 @@ test('La opción se marca entera, con su cuota, y sin pisar el marco del título
   assert.ok(x.h.t < x.title.t && x.h.b > x.min.b, '«Min - max» dentro, no tachado');
   assert.ok(x.h.l < x.title.l && x.h.r + 8 <= x.o.l + 0.5, JSON.stringify(x));                                     // the glows (4 + 4) don't touch
   assert.deepEqual(p.errs, []);
+});
+
+test('Con un buscador cerca de otras cuotas no cree que la apuesta esté en el boleto; y al ir a buscar se copia otra vez', async () => {
+  const oh = await start();
+  await press(oh);
+  await copied();
+  for (const box of ['<input type="text">', '<input type="text" placeholder="Encuentra un mercado">', '<input type="search" placeholder="Buscar">']) {
+    const p = await casa((b) => { document.querySelector('#find').innerHTML = '<div>' + b + '</div><div><span>1.75</span><span>2.05</span></div>'; }, box);
+    await p.waitForTimeout(2500);
+    assert.deepEqual(await copied(), ['tarjetas'], box);
+    // something else was copied meanwhile (another casa's stake): on the search box, the word again
+    await p.click('#find input');
+    assert.deepEqual(await until(copied, (c) => c.length, 'al pulsar el buscador'), ['tarjetas']);
+    assert.equal(await p.evaluate(() => document.querySelector('#osc-card') ? 1 : 0), 1);
+    const text = await p.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.rule').textContent);
+    assert.ok(!/cuenta tarjetas|Pinnacle/.test(text), text);
+    // the market already in sight: the search box is for something else
+    await p.evaluate(() => { document.activeElement.blur(); search(); });
+    await p.waitForTimeout(1800);
+    await copied();
+    await p.click('#find input'); await p.waitForTimeout(400);
+    assert.deepEqual(await copied(), []);
+    assert.deepEqual(p.errs, []);
+    await p.close();
+  }
 });

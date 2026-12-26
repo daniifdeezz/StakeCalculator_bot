@@ -348,7 +348,7 @@ DGOJ».
 
 ## Reglas de las casas
 Cuando la casa liquida distinto que Pinnacle (de donde sale el fair de OddsHub),
-la tarjeta de la apuesta lo avisa en naranja.
+la tarjeta de la apuesta lo avisa en naranja (las tarjetas de PokerStars, solo con su fair).
 - **PokerStars, tarjetas:** cuenta tarjetas, como mucho 2 por jugador (lo pone
   el propio mercado: «MÁX. 2 POR JUGADOR»): roja directa = 1, doble amarilla y
   roja = 2. Pinnacle cuenta «bookings»: amarilla 1, roja 2, la segunda amarilla
@@ -1037,6 +1037,18 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.5.8 — Qué apuesta es, siempre a la vista
+
+- La tarjeta de la casa dice arriba qué hay que apostar: «OVER Más de 155,5 puntos», «UNDER Menos de…» o «HÁNDICAP Dubai +2,5»,
+  también cuando OddsHub pide esperar y no hay líneas que enseñar.
+- Empieza con las cuotas justas que ya tenía la alerta (y las que «📡 Alertas» va leyendo), sin esperar a OddsHub: lee las líneas de la
+  casa y da el stake desde el principio. Pasados 20 s sin datos nuevos en directo, deja de recomendar, como antes.
+- «📡 Alertas» y «Buscar en OddsHub» lo dicen igual: la etiqueta y, en cada casa, «Más 155,5» en vez de «155,5».
+
+- PokerStars, tarjetas: con el boleto vacío podía tomar el buscador del partido por la casilla del importe, y copiaba el stake encima de
+  «tarjetas». Ya no; y al pulsar un buscador, si el mercado no está a la vista, «tarjetas» se copia otra vez.
+- PokerStars, tarjetas: fuera la explicación en amarillo. Queda «Fair en PokerStars ≈ …» en la línea de la cuota mínima.
 
 ### 2.5.7 — Alertas: recordatorio de que ya hay apuesta en el partido
 

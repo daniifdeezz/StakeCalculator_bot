@@ -1341,7 +1341,8 @@
         return;
       }
       known = pickSelection(pending, sels, base.ids);
-      if (known.none && (bookie.noGeneric || document.querySelector(bookie.slipWidget))) known = { empty: true };
+      // (PokerStars' cards: the match's own search box, beside other odds, is not a slip)
+      if (known.none && (bookie.noGeneric || cardsTarget(pending) || document.querySelector(bookie.slipWidget))) known = { empty: true };
     }
     // the bet in the slip again after its receipt, for a while: the next receipt is another bet
     if (puts && puts.ts === pending.ts && puts.st === 'receipt' && (known.odds || known.leftover)) {
@@ -1622,15 +1623,17 @@
       padding: 6px 12px; font: 12px system-ui, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
     .pill b { color: #3ec5e0; }
     .card.on { width: 300px; }
-    .on .bet, .on .match { display: none; }
+    .on .match { display: none; }
+    .on .bet { font-size: 16px; font-weight: 700; line-height: 1.3; }
+    .on .bet .pt { color: #9aa3ad; font-size: 12px; font-weight: 400; }
   `;
 
   function buildOverlay() {
     const host = document.createElement('div');
     const root = host.attachShadow({ mode: 'closed' });
-    root.innerHTML = `<style>${CSS}${OHLive.CSS}</style>
+    root.innerHTML = `<style>${CSS}${OHLive.CSS}${BETNAME.CSS}</style>
       <div class="card"><div class="hd"><span class="t"></span><button class="min" title="Minimizar">–</button><button class="x" title="Cerrar">×</button></div>
-      <div class="bd"><div class="live"></div><div class="bet"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div><div class="rule"></div>
+      <div class="bd"><div class="bet"></div><div class="live"></div><div class="match"></div><div class="find"></div><div class="go"></div><div class="cards"></div><div class="ref"></div><div class="rule"></div>
       <div class="row"><label>Cuota aquí</label><input inputmode="decimal" autocomplete="off"></div>
       <div class="src"></div><div class="res"></div><div class="split"></div><div class="cp"></div><div class="own"></div><div class="put"></div><div class="hint"></div><button class="copy">Copiar importe</button><button class="snap" title="Copia cómo es el boleto de esta casa (sin saldo, usuario ni datos personales) para mandárselo a Claude y que lo lea bien">Copiar boleto (diagnóstico)</button></div></div>
       <div class="pill"></div>`;
@@ -1978,14 +1981,26 @@
     ov.el.live.style.display = p.live ? '' : 'none';
     if (p.live) drawLive();
     const cl = lineNow();
+    // what the bet is, always: also when OddsHub doesn't answer and there is no line to list
+    if (p.live) {
+      const n = BETNAME.of({ ...p.live, hdp: cl ? cl.hdp : p.live.hdp }), key = [n.tag, n.say, n.part].join('|');
+      if (fresh || ov.nameKey !== key) {
+        ov.nameKey = key;
+        const tag = document.createElement('span'), part = document.createElement('span');
+        tag.className = 'bn ' + n.cls; tag.textContent = n.tag;
+        part.className = 'pt'; part.textContent = n.part ? ' ' + n.part : '';
+        ov.el.bet.replaceChildren(tag, ' ' + n.say, part);
+      }
+    }
+    const listed = !p.live || rowsNow().length > 0;
     // OddsHub's price and fair: again whenever they change (live from «📡 Alertas»)
     const sl = slipLine && slipLine.ts === p.ts ? slipLine : null;
-    const fk = (cl ? cl.hdp + '/' + cl.fair : '') + '|' + (p.live ? 1 : 0) + '|' + p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0) + '|' + (sl ? sl.hdp + '/' + sl.fair + '/' + slipOdds : '');
+    const fk = (listed ? 1 : 0) + '|' + (cl ? cl.hdp + '/' + cl.fair : '') + '|' + (p.live ? 1 : 0) + '|' + p.price + '|' + p.fair + '|' + (p.gone ? 1 : 0) + '|' + (sl ? sl.hdp + '/' + sl.fair + '/' + slipOdds : '');
     if (fresh || ov.fairKey !== fk) {
       ov.fairKey = fk;
       const ev = p.price > 1 ? p.price / p.fair - 1 : null;
       ov.el.ref.innerHTML = '';
-      ov.el.ref.style.display = p.live ? 'none' : '';
+      ov.el.ref.style.display = p.live && listed ? 'none' : '';
       ov.el.ref.append(fromName(p) + ' ');
       const b = document.createElement('b'); b.textContent = p.price ? fmtN(p.price) : '—';
       ov.el.ref.append(b, ' · fair ' + fmtN(p.fair) + (ev != null ? ' · EV ' + (ev >= 0 ? '+' : '') + fmtN(ev * 100, 1) + '%' : ''));
@@ -2006,16 +2021,10 @@
       ov.el.rule.textContent = '';
       if (hr) {
         for (const n of hr.notes) { const d = document.createElement('div'); d.textContent = n; ov.el.rule.append(d); }
-        if (hr.info) {
-          const d = document.createElement('div');
-          const b2 = document.createElement('b'); b2.textContent = hr.info;
-          d.append(b2, hr.fair ? '. El stake se calcula con él.' : '');
-          ov.el.rule.append(d);
-        }
       }
       const evMin = evMinOf(p);
       const minOdds = fairFor(p) * (1 + (evMin > 0 ? evMin / 100 : 0));
-      ov.el.hint.textContent = 'Cuota mínima para apostar: ' + fmtN(minOdds) +
+      ov.el.hint.textContent = (hr && hr.info ? hr.info + ' · ' : '') + 'Cuota mínima para apostar: ' + fmtN(minOdds) +
         (evMin > 0 ? ' (EV ' + evMin + ' %)' : '') + '.' + (p.rule ? ' Stake de la alerta (Kelly ' + Math.round(p.rule.kelly * 100) +
         ' % sobre ' + (p.rule.bank > 0 ? 'tu banca' : '100 u') + ', tope por EV), no el plan de OddsHub.' : '');
       if (p.live) ov.el.hint.textContent = 'Mínima para apostar a ' + lineName(p, cl ? cl.hdp : p.live.hdp) + ': ' + fmtN(minOdds).replace('.', ',') + ' (EV ' + evMin + ' %)';
@@ -2110,7 +2119,7 @@
     applyPos();
     ov.el.pill.textContent = '';
     const top = p.live && live.best;
-    ov.el.pill.append((top ? lineName(p, top.hdp) : p.bet || 'Apuesta') + ' · ');
+    ov.el.pill.append((p.live ? lineName(p, top ? top.hdp : p.live.hdp) : p.bet || 'Apuesta') + ' · ');
     const pb = document.createElement('b'); pb.textContent = top ? '@' + fmtN(top.odds) + ' · EV +' + fmtN(top.ev * 100, 1) + ' %' : p.live && live.at ? 'sin valor ahora' : '@' + (p.price ? fmtN(p.price) : '—');
     ov.el.pill.append(pb);
   }
@@ -2268,11 +2277,9 @@
     const ct = cfg.cardsRule !== false ? cardsTarget(p) : null;
     if (ct) {
       const f = pokerstarsCardsFair(ct, p.fair);
-      r.notes.push('PokerStars cuenta tarjetas: roja directa = 1, doble amarilla = 2. Pinnacle (el fair de OddsHub) ' +
-        'cuenta roja = 2 y doble amarilla = 3: aquí cada roja suma uno menos.');
       if (f) {
         const lower = f > p.fair;            // a higher fair = less value
-        r.info = 'Fair con su regla ≈ ' + fmtN(f) + (lower ? ' (vale menos)' : ' (vale algo más)');
+        r.info = 'Fair en PokerStars ≈ ' + fmtN(f);
         // only made smaller: the red-card rate is a guess, so it never raises a stake
         if (lower && cfg.cardsRuleStake !== false) r.fair = f;
       }
@@ -2285,7 +2292,7 @@
       if (!u.text || !terms.length || (casa && !where.includes(casa))) continue;
       if (terms.some((x) => what.includes(x))) r.notes.push(String(u.text));
     }
-    ruleCache = { key, r: r.notes.length ? r : null };
+    ruleCache = { key, r: r.notes.length || r.info ? r : null };
     return ruleCache.r;
   }
   const fairFor = (p) => {
@@ -2306,6 +2313,14 @@
       setTimeout(() => { btn.textContent = 'Copiar «tarjetas»'; }, 1200);
     });
   }
+  // …and again when you go to a search box, whatever was copied since (a stake, a password)
+  document.addEventListener('focusin', (e) => {
+    const i = e.target;
+    if (!i || i.tagName !== 'INPUT' || !/^(text|search|)$/i.test(i.type) || /numeric|decimal/i.test(i.inputMode || '') || slipOdds != null) return;
+    if (!cfg || !cfg.enabled || !cardsTarget(pending) || !forThisSite(pending) || pendingAge(pending) > PENDING_MAX_AGE || Date.now() - cardsFoundTs < 3000) return;
+    if (i.closest(bookie.slipWidget) || (i.form && i.form.querySelector('input[type=password]')) || /user|usuario|mail|correo/i.test([i.name, i.id, i.autocomplete].join(' '))) return;
+    copyCardsWord(null);
+  }, true);
   function findCardsMarket() {
     const ct = cardsTarget(pending);
     if (!ct || !forThisSite(pending) || Date.now() - pending.ts > PENDING_MAX_AGE) { hideCardsFrame(); return; }
@@ -2485,7 +2500,7 @@
       const nv = chooseBet(lastBet, ownBet) || null;
       const same = !!(nv && pending && nv.ts === pending.ts);    // the same bet, its price / fair updated live
       pending = nv;
-      if (!same) { lastSent = ''; slipOdds = null; if (nv && nv.live) slipLine = null; newLive(); }
+      if (!same) { lastSent = ''; slipOdds = null; if (nv && nv.live) slipLine = null; newLive(); } else seedLive();
       applyLive();
     }
     if (area === 'local' && ch[slotKey('overlayDismissed')]) dismissedTs = ch[slotKey('overlayDismissed')].newValue || 0;
@@ -2526,6 +2541,16 @@
       rows: [], frames: {}, rowsAt: 0, hadRows: false, why: [], pick: null, best: null, error: '', wait: 0, busy: false, asked: 0, marked: null };
     frameFairs = null;
     showMark(null);
+    seedLive();
+  }
+  // what «📡 Alertas» read of the bet comes with it (and again as it reads it): the card has the fair
+  // odds from the start, without waiting for OddsHub, and goes on with them as long as they are recent
+  function seedLive() {
+    const p = pending, l = p && p.live && p.line;
+    if (!live || live.ts !== (p && p.ts) || !l || !l.chances || !(l.at > live.at)) return;
+    Object.assign(live, { at: l.at, chances: l.chances, casa: p.guess || p.gone || !(p.price > 1) ? live.casa : [{ hdp: p.live.hdp, odds: p.price }] });
+    if (live.wait <= Date.now()) live.error = '';
+    if (window === window.top) soon();
   }
   const liveOn = () => !!(pending && pending.live && live && live.ts === pending.ts && cfg && cfg.enabled && cfg.overlay !== false && forThisSite(pending) &&
     dismissedTs !== pending.ts && pendingAge(pending) <= PENDING_MAX_AGE);

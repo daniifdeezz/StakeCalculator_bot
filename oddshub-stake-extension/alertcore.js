@@ -208,6 +208,7 @@ function fairsOf(r, b) {
     const kind = EVM.kindOf(b.market);
     if (!mk || !kind) return null;
     const m = modelOf(b.market, kind, mk[1], ctx);
+    const at = +new Date(r.at) || Date.now();
     const goals = GOALS.test(ctx.sport || '');
     const span = goals ? 3 : 15, step = goals ? 0.25 : 0.5;
     const fairs = {};
@@ -216,7 +217,7 @@ function fairsOf(r, b) {
       const pr = EVM.prob(m, b.side, k);
       if (pr && pr.win > 0) fairs[String(k)] = Math.round((1 - (pr.push || 0)) / pr.win * 1000) / 1000;
     }
-    return { kind, side: b.side, hdp: b.hdp, goals, fairs };
+    return { kind, side: b.side, hdp: b.hdp, goals, fairs, chances: chancesOf(r, b), at };      // (the casa's card starts with them)
   } catch (e) { return null; }
 }
 

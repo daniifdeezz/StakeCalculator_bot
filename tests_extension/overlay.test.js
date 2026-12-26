@@ -466,3 +466,47 @@ for (const [name, market, side] of [['Paf', 'Totals', 'a'], ['Speedybet', 'Sprea
     await p.close();
   } finally { REAL[name].pin = was; Object.assign(kambi, { data: null, html: '', fail: 0 }); }
 });
+
+test('OddsHub pide esperar desde el principio: dice qué apuesta es, y va con lo que traía la alerta', async () => {
+  const name = (p) => p.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.bet').textContent), ref = (p) => p.evaluate(() => { const r = document.querySelector('#osc-card').shadowRoot.querySelector('.ref'); return r.style.display === 'none' ? '' : r.textContent; });
+  const fail = async (p) => { oh.fail = 429; await until(p, (x) => /pide esperar/.test(x.say), 'espera', 30000); };
+  // nothing read before: the bet, its odds and its fair, though there is no line
+  let p = await open('<p>Sin mercados</p>');
+  oh.fail = 429;
+  await sw.evaluate(async () => { const { pendingBet: b } = await chrome.storage.local.get('pendingBet'); await chrome.storage.local.set({ pendingBet: { ...b, ts: Date.now() } }); });
+  await p.reload();
+  await fail(p);
+  assert.equal(await name(p), 'OVER Más de 177,5 puntos');
+  if (!(await card(p)).rows.length) assert.match(await ref(p), /Alerta 1[.,]85 · fair 1[.,]6/);
+  await shot(p, 'espera');
+  await p.close();
+  for (const [market, side, want] of [['Totals', 'b', 'UNDER Menos de 177,5 puntos'], ['Spread', 'b', 'HÁNDICAP Boston Celtics -2,5']]) {
+    p = await open('<p>Sin mercados</p>', { market, side });
+    oh.fail = 429;
+    await sw.evaluate(async ([m]) => { const { pendingBet: b } = await chrome.storage.local.get('pendingBet'); if (m === 'Spread') b.live.hdp = 2.5; await chrome.storage.local.set({ pendingBet: { ...b, ts: Date.now() } }); }, [market]);
+    await until(p, () => true, 'la tarjeta');
+    await p.waitForTimeout(600);
+    assert.equal(await name(p), want);
+    if (market === 'Spread') await shot(p, 'espera-handicap');
+    await p.close();
+  }
+  // with what «📡 Alertas» had read: the page's lines, the best one and its stake; until it is old
+  p = await open(MARKET);
+  oh.fail = 429;
+  await sw.evaluate(async () => {
+    const { pendingBet: b } = await chrome.storage.local.get('pendingBet'), chances = {};
+    for (let h = 165; h < 190; h += 0.5) chances[h] = [0.6, 0, 0];
+    await chrome.storage.local.set({ pendingBet: { ...b, ts: Date.now(), line: { ...b.line, chances, at: Date.now() } } });
+  });
+  const c = await until(p, (x) => x.rows.length === 3 && best(x) === 'Más 179,5' && x.copy, 'las líneas de la casa', 4000);
+  assert.match(c.res, /€/);
+  assert.equal(await name(p), 'OVER Más de 179,5 puntos');
+  await shot(p, 'espera-lineas');
+  const old = await until(p, (x) => x.dim, 'viejos', 26000);
+  assert.ok(!best(old) && !old.copy);
+  assert.match(await name(p), /^OVER Más de 17\d,5 puntos$/);
+  assert.deepEqual(p.errs, []);
+  await p.close();
+  oh.fail = 0;
+  for (const o of ctx.pages()) if (/oddshub/.test(o.url())) await o.reload();
+});

@@ -526,10 +526,8 @@ function head(c) {
   const s = c.side;
   let target = '';
   if (s.market) {
-    const who = s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos')
-      : esc((ev ? (s.side === 'a' ? ev.home : ev.away) : (s.side === 'a' ? p.home : p.away)) || '');
     const pin = s.pin != null ? (s.market === 'Spread' && s.pin > 0 ? '+' : '') + nl(s.pin) : '';
-    target = '<div class="target">🎯 ' + who + (pin ? ' <span class="pin">Pinnacle <b>' + pin + '</b></span>' : '') + '</div>';
+    target = '<div class="target">' + nameOf(c) + (pin ? ' <span class="pin">Pinnacle <b>' + pin + '</b></span>' : '') + '</div>';
   }
   const botBad = /❌/.test(c.bot || '');
   return '<div class="top"><span>' + (c.gone ? '🔴' : '🟢') + icon + ' ' + esc(league) + '</span>' +
@@ -540,6 +538,15 @@ function head(c) {
     (c.from.length > 1 ? '<div class="from">📣 ' + c.from.length + ' canales: ' + esc(channelsOf(c).join(' · ')) + '</div>' : '');
 }
 
+// «OVER Más puntos», «HÁNDICAP Dubai»: what the alert is on, whatever the casa's line
+function nameOf(c) {
+  const s = c.side, ev = c.r && c.r.event;
+  if (!s.market) return '';
+  const n = BETNAME.of({ market: s.market, side: s.side, hdp: null, sport: (ev && ev.sport) || c.parsed.sport, home: (ev ? ev.home : c.parsed.home) || 'Local', away: (ev ? ev.away : c.parsed.away) || 'Visitante' });
+  return '<span class="bn ' + n.cls + '">' + n.tag + '</span> ' + esc(n.say);
+}
+// a casa's row: «Más 155,5», «+2,5» (an alert that doesn't say its side: whose it is too)
+const rowName = (c, r) => (r.kind === 'spread' ? (c.side.market ? '' : (r.side === 'a' ? c.r.event.home : c.r.event.away) + ' ') : r.side === 'a' ? 'Más ' : 'Menos ') + lineOf(r);
 const lineOf = (r) => (r.kind === 'spread' ? ((r.side === 'a' ? r.hdp : -r.hdp) > 0 ? '+' : '') + nl(r.side === 'a' ? r.hdp : -r.hdp) : nl(r.hdp));
 function body(c) {
   if (c.state === 'buscando') return '<div class="note">' + (c.warn ? '⏳ OddsHub va lento, reintento…' : 'Buscando…') + '</div>';
@@ -553,7 +560,7 @@ function body(c) {
       const st = EVM.stake(r, r.odds, live, unit);
       const l = linkFor(c, r);
       return '<div class="bet"><span class="bk">' + esc(r.book.replace(/ ES$/, '')) + '</span>' +
-        '<span class="ln">' + esc(lineOf(r)) + ' <b>@' + n2(r.odds) + '</b>' + movedTxt(r) + '</span>' +
+        '<span class="ln">' + esc(rowName(c, r)) + ' <b>@' + n2(r.odds) + '</b>' + movedTxt(r) + '</span>' +
         '<span class="ev">' + (r.how === 'modelo' ? '≈' : '') + pctTxt(r.ev) + '</span>' +
         '<span class="st">' + (st ? st.eur + ' €' : unit > 0 ? '0 €' : '–') + '</span>' +
         (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-card="' + c.id + '" data-i="' + i + '" data-deep="' + (l.deep ? 1 : 0) + '">Apostar</a>' : '<span></span>') +
@@ -564,7 +571,7 @@ function body(c) {
   if (note) h += '<div class="note">' + note + '</div>';
   if (pk && pk.weak.length && c.state !== 'sinlinea') {
     h += '<details class="weak" data-card="' + c.id + '"' + (c.weakOpen ? ' open' : '') + '><summary>Sin valor (' + pk.weak.length + ')</summary>' + pk.weak.map((r) =>
-      '<div><b>' + esc(r.book.replace(/ ES$/, '')) + '</b> ' + esc(lineOf(r)) + ' @' + n2(r.odds) + ' <span class="neg">' + pctTxt(r.ev) + '</span>' +
+      '<div><b>' + esc(r.book.replace(/ ES$/, '')) + '</b> ' + esc(rowName(c, r)) + ' @' + n2(r.odds) + ' <span class="neg">' + pctTxt(r.ev) + '</span>' +
       (r.was != null ? movedTxt(r) : r.slip ? ' <span class="muted">(cuota de la casa al abrirla; OddsHub decía ' + n2(r.oh) + ')</span>' : '') + '</div>').join('') + '</details>';
   }
   if (c.warn && c.r) h += '<div class="note warn">⚠️ ' + esc(c.warn) + '</div>';
@@ -588,13 +595,13 @@ function cls(c) {
 }
 function mini(c) {
   const p = c.parsed, ev = c.r && c.r.event;
-  const icon = iconOf(c), what = whoOf(c), note = betNote(c);
+  const icon = iconOf(c), what = nameOf(c), note = betNote(c);
   const why = c.state === 'notfound' ? '❓ No está en OddsHub <button data-diag="' + c.id + '">🔬 Diagnóstico</button>'
     : c.state === 'error' ? '❌ ' + esc(c.warn)
     : { buscando: c.warn ? '⏳ OddsHub lento' : '⏳ Buscando', esperando: '⏳ Esperando valor', sinlinea: 'Sin línea en tus casas',
       sinvalor: 'Sin valor', 'sinvalor-ya': 'Ya sin valor' }[c.state] || '';
   return '<span class="ic">' + (c.gone ? '🔴' : '') + icon + '</span><span class="mm">' + esc(ev ? ev.home : p.home || '?') + ' – ' + esc(ev ? ev.away : p.away || '?') + '</span>' +
-    (c.from.length > 1 ? '<span class="why">' + esc(what) + ' · <span title="' + esc(channelsOf(c).join(' · ')) + '">📣 ' + c.from.length + '</span></span>' : '') + note +
+    (what ? '<span>' + what + '</span>' : '') + (c.from.length > 1 ? '<span class="why" title="' + esc(channelsOf(c).join(' · ')) + '">📣 ' + c.from.length + '</span>' : '') + note +
     '<span class="why">' + why + '</span>' + (c.r ? '<button data-placed="' + c.id + '">✓ Ya apostada</button>' : '') + '<span class="when" data-at="' + c.got + '">' + ago(c.got) + '</span><button class="x" data-x="' + c.id + '" title="Quitar">✕</button>';
 }
 const iconOf = (c) => (c.text.match(/[🏀⚽🎾🏒🏈🤾🏐]/u) || [])[0] || '📡';

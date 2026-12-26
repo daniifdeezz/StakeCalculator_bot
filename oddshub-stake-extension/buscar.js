@@ -100,7 +100,8 @@ function headOf(r) {
     '<div class="match">' + esc(ev.home) + ' <span class="sc">' + esc(sc) + '</span> ' + esc(ev.away) + '</div>';
   if (s.market) {
     const pin = s.pin != null ? (s.market === 'Spread' ? sgn(s.pin) : String(s.pin)) : '';
-    h += '<div class="target">🎯 ' + (s.market === 'Totals' ? (s.side === 'a' ? 'Más' : 'Menos') : esc(s.side === 'a' ? ev.home : ev.away)) +
+    const n = BETNAME.of({ market: s.market, side: s.side, hdp: null, sport: ev.sport, home: ev.home, away: ev.away });
+    h += '<div class="target"><span class="bn ' + n.cls + '">' + n.tag + '</span> ' + esc(n.say) +
       (pin ? ' <span class="pin">Pinnacle <b>' + esc(nl(pin)) + '</b></span>' : '') + '</div>';
   }
   if (asked && asked.home && r.fit != null && r.fit < 85) {
@@ -219,7 +220,7 @@ function heldAt(book) {
   const k = fe && fe.classList.contains('od') ? fe.dataset.k : null;
   return { row: (x) => !!((lastOpen && lastOpen.key === (x.r.from || x.c.k)) || edits[x.c.k] > 1 || x.c.k === k), casa: !!(on && on.dataset.book === book && fe.tagName === 'INPUT') };
 }
-const lineShort = (r) => (r.kind === 'spread' ? sgn(r.side === 'a' ? r.hdp : -r.hdp) : String(r.hdp));
+const lineShort = (r) => (r.kind === 'spread' ? sgn(r.side === 'a' ? r.hdp : -r.hdp) : (r.side === 'a' ? 'Más ' : 'Menos ') + r.hdp);
 const stTxt = (st) => (st && st.eur > 0 ? st.eur + ' €' : unit > 0 ? '0 €' : '–');
 const evTxt = (r, e) => (r.how === 'modelo' ? '≈' : '') + pctTxt(e);
 const isOpen = (k, else_) => ((openBoxes.has(k) ? openBoxes.get(k) : else_) ? ' open' : '');
