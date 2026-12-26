@@ -16,7 +16,7 @@ async function activeTab() {
 // The frame that holds the bets: Luckia shows its history inside a frame of
 // its own (the page around it has none), so the copier and the page saver go
 // in there. Elsewhere, the page itself (frame 0).
-const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"], [data-testid="ta-BetHistoryView"] [data-testid="item"], .KambiBC-my-bets-summary__coupon';
+const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], .c-tickets-menu__button, [data-testid^="ta-BetView-"], [data-testid="ta-BetHistoryView"] [data-testid="item"], .KambiBC-my-bets-summary__coupon';
 async function betFrame(tabId) {
   try {
     const res = await chrome.scripting.executeScript({

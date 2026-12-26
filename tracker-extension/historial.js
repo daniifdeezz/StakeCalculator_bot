@@ -70,6 +70,8 @@
     target: (card) => card.querySelector(".c-tickets-betscontainer-content-card__events-event, .c-tickets-betscontainer-content-card__events") || card,
     key: (card) => "pin:" + card.getAttribute("data-pin"),
     one: true,
+    menu: ".c-tickets-menu__button",                   // its lists' buttons: «Cerradas» is c-tickets-menu__closed
+    done: ".c-tickets-menu__closed",
   } : /(^|\.)(sportium|versus)\./.test(topHost) || /(^|\.)(sportium|versus)\./.test(host) ? {
     cards: TA_LIST,
     target: (card) => card,
@@ -1572,7 +1574,21 @@
   // together, or it isn't the tabs (a bet's own state also reads "En curso").
   const TAB_OPEN = /^(mis\s+)?(apuestas\s+)?(abiertas|en curso|pendientes|activas)(\s+apuestas)?\s*\(?\d*\)?$/i;
   const TAB_DONE = /^(mis\s+)?(apuestas\s+)?(finalizadas|liquidadas|resueltas|cerradas|asentadas|terminadas|(?:reci[eé]n |[uú]ltimas )?saldadas)(\s+apuestas)?\s*\(?\d*\)?$/i;
+  // The casa's own menu, when its marks are known (Luckia): there with no bets in
+  // sight too, and whatever it calls the open ones (`open`: null if it has none).
+  function menuTabs() {
+    if (!SITE || !SITE.menu) return null;
+    let all = [...document.querySelectorAll(SITE.menu)];
+    if (all.some(visible)) all = all.filter(visible);
+    const word = (el) => plain(el.textContent);
+    const done = all.find((el) => el.matches(SITE.done)) || all.find((el) => TAB_DONE.test(word(el)));
+    if (!done) return null;
+    const rest = all.filter((el) => el !== done);
+    return { open: rest.find((el) => TAB_OPEN.test(word(el))) || rest.find((el) => /__(open|pending|active)/i.test(el.className)) || (rest.length === 1 ? rest[0] : null), done };
+  }
   function listTabs() {
+    const own = menuTabs();
+    if (own) return own;
     const els = [];
     for (const el of document.body.getElementsByTagName("*")) {
       if (SKIP_TAGS.test(el.tagName) || el.childElementCount > 3 || panelHost.contains(el)) continue;
@@ -1599,7 +1615,7 @@
     const st = scan(sig).map((it) => cardState(it.card.innerText || ""));
     if (st.length && st.every((x) => x === (which === "open"))) return true;
     const t = listTabs();
-    return !!t && offTab(t[which]) && !offTab(t[which === "open" ? "done" : "open"]);
+    return !!t && !!t.open && offTab(t[which]) && !offTab(t[which === "open" ? "done" : "open"]);
   }
   // the tab we are on, when the page marks it
   function tabOn(el) {
@@ -1625,22 +1641,25 @@
       return scan(await storageGet("sig:" + host)).length;
     },
     // The list says there is nothing in it (no open bets now).
-    empty() { return /no (tienes|hay|se han encontrado|has realizado)[^.\n]{0,40}apuestas|sin apuestas|ninguna apuesta/i.test(document.body.innerText || ""); },
+    empty() { return /no (tienes|hay|se han encontrado|has realizado)[^.\n]{0,40}(apuestas|tickets|boletos)|sin (apuestas|tickets|boletos)|ning[uú]n(a apuesta| ticket| boleto)/i.test(document.body.innerText || ""); },
+    // its lists' menu is there (the bets may not be: that list is empty, or still loading)
+    menu() { return !!menuTabs(); },
     // The tabs of the bets' list: goes to the open ones or to the settled ones.
     async tab(which) {
       const t = listTabs();
-      if (!t) return { found: false };
+      if (!t || !t[which]) return { found: false, done: !!t };
       const el = t[which], sig = await storageGet("sig:" + host);
       let before = pageText();
       const other = () => otherList(which, sig);
       // the old list may stay a while after the click
       const gone = async (ms) => { for (let w = 0; w < ms && other(); w += 250) await sleep(250); return !other(); };
-      if (tabOn(el) && !tabOn(t[which === "open" ? "done" : "open"]) && !other()) return { found: true, moved: false };
+      const beside = t[which === "open" ? "done" : "open"];
+      if (tabOn(el) && !(beside && tabOn(beside)) && !other()) return { found: true, moved: false };
       synthClick(clickable(el));
       let moved = await waitChange(before, 4000);
       if (!(await gone(4000)) || !moved) {
         before = pageText();
-        if (await realClick((listTabs() || t)[which])) moved = (await waitChange(before, 5000)) || moved;
+        if (await realClick((listTabs() || t)[which] || el)) moved = (await waitChange(before, 5000)) || moved;
         await gone(4000);
       }
       return { found: true, moved, wrong: other() };

@@ -27,7 +27,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 const MODES = { run: 'abre cada apuesta', pages: 'pasa páginas', openPages: 'abre las apuestas y pasa páginas', flat: 'lee la lista' };
 // how a casa is read when you add its page from a tab (the popup's own choice)
 const MODE_BY_HOST = [[/winamax\./, 'pages'], [/pokerstars\./, 'openPages'], [/(versus|sportium)\./, 'flat']];
-const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], [data-testid^="ta-BetView-"], [data-testid="ta-BetHistoryView"] [data-testid="item"], .KambiBC-my-bets-summary__coupon';
+const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], .c-tickets-menu__button, [data-testid^="ta-BetView-"], [data-testid="ta-BetHistoryView"] [data-testid="item"], .KambiBC-my-bets-summary__coupon';
 const READ_MS = 16 * 60e3, CHECK_MS = 62 * 60e3;
 const BATCH = 20;                                      // bets in one upload
 // where a casa keeps its open bets when that is another page (not a tab beside the settled ones)
@@ -254,19 +254,21 @@ const headline = (c) => {
 };
 
 // Its bets on the page -> { frame, n, empty }
-async function waitBets(tabId, mode, ms, login = false) {
-  let frame = 0, n = 0, empty = false;
+// `menu`: the casa's lists are there to choose, though this one shows nothing: enough, if `lists`
+async function waitBets(tabId, mode, ms, login = false, lists = false) {
+  let frame = 0, n = 0, empty = false, menu = false;
   for (const t0 = Date.now(); Date.now() - t0 < ms && !stopAll;) {
     await sleep(1500);
     frame = await betFrame(tabId);
-    const p = await inPage(tabId, frame, async (m) => ({ n: await window.__betTracker.probe(m), empty: window.__betTracker.empty() }), [mode]).catch(() => null);
+    const p = await inPage(tabId, frame, async (m) => ({ n: await window.__betTracker.probe(m), empty: window.__betTracker.empty(), menu: window.__betTracker.menu() }), [mode]).catch(() => null);
     n = p ? p.n : 0;
     if (n > 0) break;
     empty = !!(p && p.empty) && Date.now() - t0 > 4000;
-    if (empty) break;
+    menu = !!(p && p.menu);
+    if (empty || (lists && menu && Date.now() - t0 > 8000)) break;
     if (login && Date.now() - t0 > 5000 && await loginShown(tabId)) break;      // no need to wait for them
   }
-  return { frame, n, empty };
+  return { frame, n, empty, menu };
 }
 // To the tab of the open bets, or of the settled ones, if the page has them.
 async function goTab(tabId, which) {
@@ -384,13 +386,13 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
     await loaded(tab.id, 45e3);
     await chrome.runtime.sendMessage({ type: 'armTrusted', tabId: tab.id });
     set('Esperando a que salgan sus apuestas…');
-    let w = await waitBets(tab.id, s.mode, here ? 10e3 : 40e3, !here && s.login), no = '';
-    if (!here && s.login && !w.n && !w.empty && !stopAll && await loginShown(tab.id)) {
+    let w = await waitBets(tab.id, s.mode, here ? 10e3 : 40e3, !here && s.login, true), no = '';
+    if (!here && s.login && !w.n && !w.empty && !w.menu && !stopAll && await loginShown(tab.id)) {
       no = await signIn(tab.id, s, set);
       if (!no) {
         set('🔑 Dentro. Esperando a que salgan sus apuestas…');
-        w = await waitBets(tab.id, s.mode, 8e3);
-        if (!w.n && !w.empty && !stopAll) {
+        w = await waitBets(tab.id, s.mode, 8e3, false, true);
+        if (!w.n && !w.empty && !w.menu && !stopAll) {
           const f = await askLogin(tab.id, new URL(s.url).hostname.split('.').slice(-2).join('.'));
           if (f && f.no) no = f.no;
           else {                                       // it left us at another page
@@ -398,7 +400,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
             await chrome.tabs.reload(tab.id);          // (an address that only changes after its # doesn't load again)
             await sleep(1000);
             await loaded(tab.id, 45e3);
-            w = await waitBets(tab.id, s.mode, 40e3);
+            w = await waitBets(tab.id, s.mode, 40e3, false, true);
           }
         }
       }
@@ -406,7 +408,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
     if (s.tried && (w.n || w.empty)) { delete s.tried; await save(); }         // you are in: next time, again
     frame = w.frame;
     if (stopAll) return { state: 'warn', text: 'Parado antes de leerla.' };
-    if (!w.n && !w.empty) {
+    if (!w.n && !w.empty && !w.menu) {
       keep = true;
       return no || await loginShown(tab.id)
         ? { state: 'bad', text: '🔒 Sesión cerrada' + (no ? ': ' + no + '. Te' : ': te') + ' dejo su pestaña abierta. Entra tú y vuelve a pulsar «Leer apuestas».' }
@@ -441,7 +443,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
       if (other) { await goUrl(tab.id, other[1](new URL(home))); there = true; }
       if (there) {
         if (stopAll) return ended();
-        const o = go.wrong ? { frame, n: 0, empty: false } : await waitBets(tab.id, s.mode, 15e3);
+        const o = go.wrong ? { frame, n: 0, empty: false } : await waitBets(tab.id, s.mode, 15e3, false, true);
         frame = o.frame;
         if (stopAll) return ended();
         if (o.n) {
@@ -456,6 +458,9 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
         moved = true;
         if (other) await goUrl(tab.id, /\/open$/.test(home) ? srcUrl(s.url) : home);
         else unmoved = (await goTab(tab.id, 'done')).wrong;
+      } else if (go.done) {                             // no button for the open ones: to the settled ones all the same
+        moved = true;
+        unmoved = (await goTab(tab.id, 'done')).wrong;
       }
     } else if (here) {
       const t = await goTab(tab.id, 'done');

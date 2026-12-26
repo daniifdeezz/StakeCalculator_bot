@@ -37,6 +37,10 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.5.4
+
+- Luckia: pasa sola a «Cerradas». Antes solo lo hacía si en ese momento tenías abiertas y su botón se llamaba como en otras casas.
+
 ### 1.5.3
 
 - **Winamax:** abre cada combinada con su icono antes de copiarla, para leer sus selecciones. Solo las que va a guardar.

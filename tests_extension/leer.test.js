@@ -674,3 +674,21 @@ test('Winamax: «Comprobar» no abre las combinadas', async () => {
   assert.equal(r.Winamax.state, 'ok', r.Winamax.text);
   assert.equal(pressed.length, 0);
 });
+
+// «Cerradas» (c-tickets-menu__closed): with open bets, with none, and whatever it calls the open ones
+for (const [what, open, name] of [['con abiertas', [9, 10]], ['sin ninguna abierta', []], ['y las abiertas con otro nombre', [10], 'En juego'], ['sin botón de abiertas', [], '']]) {
+  test('Luckia: pasa a «Cerradas» ' + what, async () => {
+    await rig.reset();
+    rig.bets.luckia = Object.assign(settled(10).map((b) => ({ ...b, open: open.includes(b.n) })), { name, first: true });
+    const a = (await rig.read('luckia')).Luckia, bets = await rig.tracker.bets();
+    assert.deepEqual(nums(bets), range(1, 10), a.text);
+    assert.deepEqual(nums(bets.filter((b) => b.status === 'pending')), open, a.text);
+    assert.deepEqual(new Set(bets.map((b) => b.ticket_id)), new Set(range(1, 10).map(REF.luckia)));
+    if (open.length) {
+      assert.equal(a.state, 'ok', a.text);
+      rig.bets.luckia = Object.assign(settled(10), { name, first: true });
+      const b = (await rig.again()).Luckia;
+      assert.match(b.text, new RegExp(open.length + ' resuelta'));
+    }
+  });
+}

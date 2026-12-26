@@ -15,6 +15,7 @@ const REF = {
   paf: (n) => String(9876543000 + n),
   retabet: (n) => String(745000000 + n),
   sportium: (n) => String(187300000 + n),
+  luckia: (n) => String(1500000000000 + n),
 };
 const status = (b) => (b.open ? 'Pendiente' : b.won === false ? 'Perdida' : 'Ganada');
 
@@ -227,7 +228,29 @@ function sportium(bets) {
 // Speedybet: its history is in a frame, on a Paf address
 const framed = () => shell('<p>Speedybet</p><iframe src="https://sb.paf.es/historial#/bethistory/2026-01-01/settled" width="900" height="600"></iframe>', '');
 
+// Luckia: its bets in a frame, on its real marks: a menu («Abiertas», or whatever it calls them, and
+// «Cerradas»: the button's real classes) and folded cards, each opened in the list's place, with «Volver».
+// `bets.name`: how it calls the open ones ('' : no such button).
+function luckia(bets) {
+  const body = (b) => `<div>SIMPLE</div><div>placed ${iso(at(b.days))}</div><div>${status(b)}</div><div>Local${b.n} - Visitante${b.n}</div>`;
+  const by = (open) => bets.filter((b) => !!b.open === open).sort((a, b) => a.days - b.days).map((b) => ({ pin: REF.luckia(b.n), card: body(b) + '<div>10,00 €</div>',
+    whole: body(b) + `<div>Más</div><div>1,80</div><div>Menos/Más 2.5 goles</div><div>PIN:</div><div>${REF.luckia(b.n)}</div><div>Cuota total:</div><div>1,80</div><div>Importe apostado:</div><div>10,00 €</div>` }));
+  const name = bets.name === undefined ? 'Abiertas' : bets.name;
+  return shell('<div id="w"></div>', `
+    const L = { open: ${JSON.stringify(by(true))}, closed: ${JSON.stringify(by(false))} };
+    let tab = ${JSON.stringify(name ? 'open' : 'closed')};
+    if (${!!bets.first}) tab = 'open';
+    function draw() {
+      w.innerHTML = '<div class="c-tickets-menu">${name ? `<button class="c-tickets-menu__opened c-tickets-menu__button">${name}</button>` : ''}<button class="c-tickets-menu__closed c-tickets-menu__button">Cerradas</button></div><div class="c-tickets-betscontainer-content">'
+        + (L[tab].map((b) => '<div class="c-tickets-betscontainer-content-card" data-pin="' + b.pin + '"><div class="c-tickets-betscontainer-content-card__events">' + b.card + '</div></div>').join('') || '<p>Nada por aquí</p>') + '</div>';
+      w.querySelectorAll('.c-tickets-menu__button').forEach((b) => (b.onclick = () => { tab = /closed/.test(b.className) ? 'closed' : 'open'; console.log('menú ' + tab); setTimeout(draw, 150); }));
+      w.querySelectorAll('[data-pin]').forEach((c, i) => (c.onclick = () => setTimeout(() => {
+        w.innerHTML = '<button id="v">Volver</button><div>' + L[tab][i].whole + '</div>'; v.onclick = () => setTimeout(draw, 60); }, 60)));
+    }
+    draw();`);
+}
 const PAGES = {
+  luckia: { host: 'www.luckia.es', url: 'https://www.luckia.es/apuestas/', mode: 'run', html: () => shell('<p>Luckia</p><iframe src="https://sb.luckia.es/tickets" width="900" height="900"></iframe>', ''), book: 'Luckia' },
   betfair: { host: 'www.betfair.es', url: 'https://www.betfair.es/apuestas/mis-apuestas/liquidadas/', mode: 'run', html: betfair, book: 'Betfair' },
   winamax: { host: 'www.winamax.es', url: 'https://www.winamax.es/apuestas-deportivas/history', mode: 'pages', html: winamax, book: 'Winamax' },
   pokerstars: { host: 'www.pokerstars.es', url: 'https://www.pokerstars.es/apuestas-deportivas/mis-apuestas', mode: 'openPages', html: pokerstars, book: 'PokerStars' },
@@ -255,5 +278,5 @@ const around = (path, spare = 40) =>                     // spare: how much tall
   shell('<p>Speedybet</p><iframe src="https://sb.paf.es/' + path + '" width="900" height="600"></iframe><div style="height:1500px">Pie</div>',
   `addEventListener('message', (e) => { if (e.data.tall) document.querySelector('iframe').style.height = e.data.tall + ${spare} + 'px'; });`);
 
-const FRAMES = { 'sb.paf.es': (bets, url) => (/^\/(fin|rueda)/.test(url) ? endless(bets.speedybet || [], /rueda/.test(url)) : kambi(bets.speedybet || [], true)) };
+const FRAMES = { 'sb.luckia.es': (bets) => luckia(bets.luckia || []), 'sb.paf.es': (bets, url) => (/^\/(fin|rueda)/.test(url) ? endless(bets.speedybet || [], /rueda/.test(url)) : kambi(bets.speedybet || [], true)) };
 module.exports = { PAGES, REF, FRAMES };
