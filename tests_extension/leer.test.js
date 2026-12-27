@@ -764,3 +764,15 @@ test('Recuadro: si cierras la página que lee, se va', async () => {
   await casa.waitForFunction(() => !document.querySelector('[data-bt-now]'), null, { timeout: 5000 });
   for (const p of [casa, menu]) await p.close();
 });
+
+test('Winamax: la lista dice cuántas selecciones de una combinada ha leído', async () => {
+  await rig.page.goto(rig.url('leer.html'));
+  const leg = (t) => `26/12\n${t}\n0\nOtro\n1\nResultado\n${t}\n1,50\n`, card = (legs) => ({ ref: 'ABCD1234 / 3000000001', text: `Combinada\n(3)\nPerdida\n2\n1\n${legs}Cuota total 3,37\nABCD1234 / 3000000001\n16:33 - 26 diciembre 2026` });
+  const say = (legs) => rig.page.evaluate((c) => { const d = document.createElement('div'); d.innerHTML = betRow({ state: 'new', what: headline(c) }); return [d.querySelector('strong').textContent, d.querySelector('.sub').textContent, d.querySelector('.end').textContent]; }, card(legs));
+  const all = await say(leg('Uno') + leg('Dos') + leg('Tres'));
+  assert.equal(all[0], 'Combinada (3)');
+  assert.match(all[1], /^leídas sus 3 selecciones/);
+  assert.match(all[2], /perdida/);
+  assert.match((await say(leg('Uno')))[1], /^leídas 1 de sus 3 selecciones/);
+  assert.match((await say(''))[1], /^no veo sus selecciones/);
+});

@@ -71,7 +71,7 @@ function betRow(b) {
   if (b.state === 'odd' && what.includes(' → ')) [odd, what] = [what.slice(0, what.indexOf(' → ') + 2), what.slice(what.indexOf(' → ') + 3)];
   const rest = what.split(' · ').filter(Boolean);
   const take = (re) => { const i = rest.findIndex((x) => re.test(x)); return i < 0 ? '' : rest.splice(i, 1)[0]; };
-  const ref = /\d{5,}/.test(rest[0]) && !/\s\S+\s/.test(rest[0]) ? rest.shift() : '';
+  const ref = /\d{5,}/.test(rest[0]) && /^\S+( ?\/ ?\S+)?$/.test(rest[0]) ? rest.shift() : '';   // («ABCD1234 / 3000000001» in Winamax)
   const day = take(/^\d{1,2}\/\d{1,2}\/20\d\d/), end = take(RESULT);
   const title = take(/[a-zá-ú]{2}.* (-|–|vs?\.?|@) .*[a-zá-ú]{2}/i) || rest.shift() || ref;
   return `<div class="bet"><span class="tag s-${b.state}">${esc(b.say || STATES[b.state] || b.state)}</span><div>${odd ? `<em>${esc(odd)}</em> ` : ''}<strong>${esc(title)}</strong>`
@@ -297,6 +297,13 @@ const sameRef = (a, b) => {
 // a bet in a line, for the list: its reference and its first words (not the page's buttons)
 const headline = (c) => {
   let l = String(c.text || '').split('\n').map((x) => x.trim()).filter((x) => x && x !== c.ref && !/^((mostrar|ocultar|ver) |id de|volver$|simple$|uno o varios eventos han sido)/i.test(x));
+  // Winamax's combined ones: «Combinada», «(6)», and once open each selection with its day
+  const k = l.findIndex((x, i) => /^combinada$/i.test(x) && /^\(\d+\)$/.test(l[i + 1] || ''));
+  if (k >= 0) {
+    const n = +l[k + 1].slice(1, -1), legs = l.slice(k + 2).filter((x) => /^\d{1,2}\/\d{1,2}(?!\/)\b/.test(x)).length;
+    const seen = legs >= n ? 'leídas sus ' + n + ' selecciones' : legs ? 'leídas ' + legs + ' de sus ' + n + ' selecciones' : 'no veo sus selecciones';
+    l = [...l.slice(0, k), 'Combinada (' + n + ')', seen, ...l.slice(k + 2)];
+  }
   const d = l.findIndex((x) => /^detalles$/i.test(x));     // Sportium's and Versus' opened bets: what was bet comes last
   if (d > 3) l = [...l.slice(0, 3), ...l.filter((x, i) => i < d && /^apuesta:/i.test(x)), ...l.slice(d + 1, d + 5)];
   return ((c.ref ? c.ref + ' · ' : '') + l.slice(0, 8).join(' · ')).slice(0, 220);

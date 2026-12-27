@@ -43,6 +43,10 @@ que mirar; las que ya están, plegadas.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.6.1
+
+- **Winamax:** en la lista, cada combinada dice cuántas de sus selecciones ha leído. Y el título de cada apuesta es el partido, no su número.
+
 ### 1.6.0
 
 - Menú nuevo, con las casas y cómo acabó cada una, y sin fechas ni opciones sueltas a la vista.
