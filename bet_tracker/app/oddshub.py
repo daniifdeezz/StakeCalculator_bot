@@ -121,6 +121,13 @@ def _pick(market, selection, line, home, away):
         return "MATCH_1X2", side if team else "other", team or s, None
     if m in ("draw no bet", "dnb"):
         return "DNB", side if team else "other", (team or s) + " (empate no válido)", None
+    if "double chance" in m:                    # «1X», «Home or Draw», «Draw/Away»
+        who = frozenset({"1": "home", "x": "draw", "2": "away"}.get(w, w) for w in
+                        re.findall(r"home|draw|away|[1x2]", side.replace(norm_text(home) or "\0", "home").replace(norm_text(away) or "\0", "away")))
+        for two, name in ((("home", "draw"), "home_draw"), (("draw", "away"), "draw_away"), (("home", "away"), "home_away")):
+            if who == frozenset(two):
+                return "DOUBLE_CHANCE", name, " o ".join({"home": home, "draw": "empate", "away": away}[w] for w in
+                                                         sorted(two, key=lambda w: w == "draw")), None
     if m in ("spread", "handicap", "asian handicap", "ah", "run line", "puck line"):
         return "ASIAN_HANDICAP", side if side in ("home", "away") else "other", \
             "%s %s" % (team or s, _fmt_line(line)), line

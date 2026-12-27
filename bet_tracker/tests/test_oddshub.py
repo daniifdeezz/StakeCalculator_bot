@@ -218,3 +218,12 @@ def test_halves_teams_and_winter_sports(fresh_db):
     got = db.bets_where(UID)
     assert r["new"] == [] and [x["id"] for x in got] == ids
     assert [x["selection"] for x in got][:2] == ["Totals HT: over 1.5", "Alpha FC Más de 1.5"] and got[2]["sport"] == "Winter sports"
+
+
+def test_double_chance_is_its_own_market():
+    from app.oddshub import _pick
+    for s, side, say in (("1X", "home_draw", "Lazio o empate"), ("home/draw", "home_draw", "Lazio o empate"), ("Draw or Away", "draw_away", "Roma o empate"),
+                         ("Lazio or Draw", "home_draw", "Lazio o empate"), ("12", "home_away", "Lazio o Roma")):
+        assert _pick("Double Chance", s, None, "Lazio", "Roma") == ("DOUBLE_CHANCE", side, say, None)
+    assert _pick("1st Half Double Chance", "1X", None, "Lazio", "Roma")[0] == "OTHER"
+    assert _pick("Double Chance", "?", None, "Lazio", "Roma")[0] == "OTHER"

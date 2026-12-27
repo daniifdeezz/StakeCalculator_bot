@@ -404,3 +404,33 @@ def test_a_void_bet_printed_at_odds_one(fresh_db):
         assert db.bets_where(UID)[0]["odds"] == 2.04
     db.update_bet(UID, bid, status="won")                                    # settled otherwise: not it
     assert check({**c, "ref": "1500000000007"}, book="Luckia")[0]["state"] == "absent"
+
+
+@pytest.mark.parametrize("card_, kept, got", [
+    (("GANADA", "Al Waab - Al Duhail", "2", "2,00", "Hándicap 1.5", "Qsl Cup", "10,00", "20,00"),
+     dict(event="AL Waab vs Al Duhail SC", home="AL Waab", away="Al Duhail SC", sport="Football", market_raw="Spread", market_type="ASIAN_HANDICAP",
+          selection="Al Duhail SC -1.5", team_side="away", line=-1.5, odds=2.0, status="won", payout=2.5),
+     dict(event="Al Waab vs Al Duhail", home="Al Waab", away="Al Duhail", sport="Football", market_raw="Hándicap 1.5", market_type="ASIAN_HANDICAP",
+          selection="Al Duhail +1.5", team_side="away", line=1.5, odds=2.0, status="won", payout=20)),
+    (("CANCELADA", "Vfl Bad Schwartau - Hc Elbflorenz Dresden", "2", "1,00", "Ganador sin empate", "Alemania 2. Bundesliga", "10,00", "10,00"),
+     dict(event="VfL Lubeck Schwartau vs HC Elbflorenz 2006", home="VfL Lubeck Schwartau", away="HC Elbflorenz 2006", sport="Handball", market_raw="Draw No Bet",
+          market_type="DNB", selection="HC Elbflorenz 2006 (empate no válido)", team_side="away", line=None, odds=2.04, status="void", payout=1.25),
+     dict(event="Vfl Bad Schwartau vs Hc Elbflorenz Dresden", home="Vfl Bad Schwartau", away="Hc Elbflorenz Dresden", sport="Handball", market_raw="Ganador sin empate",
+          market_type="DNB", selection="Hc Elbflorenz Dresden", team_side="away", line=None, odds=1.0, status="void", payout=10)),
+])
+def test_luckia_read_by_the_ai_is_still_oddshubs(ai, card_, kept, got):
+    """Their league doesn't say the sport, so the AI reads them; OddsHub counts in units."""
+    from tests.test_rules_casas import lk
+    b = service.clean_extracted(dict(raw(1), ticket_id=None, placed_at="2026-11-14 13:11", stake=1.25, **kept), now=NOW)
+    b["bookmaker"] = "Luckia ES"
+    bid = db.insert_bet(UID, db.new_batch(UID, "oddshub"), b)
+    db.update_bet(UID, bid, state=db.OUTSIDE)
+    async def read(images=(), text="", note="", typed=False):
+        return [dict(raw(1), ticket_id="1500000000008", placed_at="2026-11-14 13:11", **got)], 0
+    service.extract = read                              # (put back by the `ai` fixture)
+    r = ingest({"ref": "1500000000008", "text": lk(8, *card_), "open": False}, book="Luckia")
+    if kept["status"] == "won":
+        assert states(r) == ["dup"] and len(db.bets_where(UID)) == 1
+    else:                                               # both names differ: asked in «Dudas»
+        new = db.get_bet(UID, r["results"][0]["id"])
+        assert not new["odds"] and db.find_unit_twin(UID, new, db.OUTSIDE, names=False)["id"] == bid

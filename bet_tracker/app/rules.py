@@ -743,6 +743,7 @@ def pokerstars(lines):
 # ── Luckia ──────────────────────────────────────────────────────────────
 
 LK_STATUS = {"ganada": "won", "perdida": "lost", "cancelada": "void", "anulada": "void", "nula": "void"}
+LK_HCAP = r"(?:([12]ª mitad) - )?Hándicap(?: puntos)? ([+-]?%s)(?: \(incl\. prórroga\))?" % NUM
 
 
 def _lk_side(sel, home, away):
@@ -770,10 +771,10 @@ def _lk_pick(market, sel, home, away, league):
         return dict(_over(said.group(1), line), sport=sport, market_type=_total(line))
     side, sport = _lk_side(sel, home, away), _hint(league, home, away)
     name = {"home": home, "draw": "Empate", "away": away}[side]
-    m = re.fullmatch(r"(?:([12]ª mitad) - )?Hándicap(?: puntos)? ([+-]?%s)(?: \(incl\. prórroga\))?" % NUM, market, re.I)
-    if m:                                               # the line printed is the chosen side's
+    m = re.fullmatch(LK_HCAP, market, re.I)
+    if m:                                               # the line printed is the home side's: «2 · Hándicap 1.5» is the away team -1.5
         need(side != "draw", new)
-        line, half = num(m.group(2)), m.group(1)
+        line, half = num(m.group(2)) * (1 if side == "home" else -1) + 0.0, m.group(1)
         return dict(sport=sport, market_type="OTHER" if half else "ASIAN_HANDICAP", team_side=side, line=line,
                     selection="%s %+g%s" % (name, line, " (%s)" % half if half else ""))
     mk = norm_text(market)
@@ -817,6 +818,25 @@ def luckia(lines):
     return ticket(bookmaker="Luckia", ticket_id=ref, placed_at=placed, kickoff=kickoff, is_live=placed >= kickoff, competition=league,
                   event="%s vs %s" % (home, away), home=home, away=away, market_raw=market, odds=odds, stake=stake,
                   status=status, status_raw=printed, payout=payout, **b), t.rest()
+
+
+def luckia_handicaps(text):
+    """{PIN: (side, line)} of the singles on a handicap, for the ones the AI reads
+    (their league doesn't say the sport): it takes the line printed as the chosen team's."""
+    out, lines = {}, _lines(text or "")
+    for i, l in enumerate(lines):
+        m = re.fullmatch(LK_HCAP, l, re.I)
+        teams = lines[i - 3].split(" - ") if m and i >= 3 else ()
+        ref = m and re.search(r"PIN:\s*(\d{10,})", "\n".join(lines[i:i + 6]))
+        if len(teams) != 2 or not ref or not re.fullmatch(NUM, lines[i - 1]):
+            continue
+        try:
+            side = _lk_side(lines[i - 2], teams[0].strip(), teams[1].strip())
+        except Unknown:
+            continue
+        if side != "draw":
+            out[ref.group(1)] = side, num(m.group(2)) * (1 if side == "home" else -1) + 0.0
+    return out
 
 
 # ── Sportium (and Versus, the same page) ────────────────────────────────

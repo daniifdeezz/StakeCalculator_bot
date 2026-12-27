@@ -616,7 +616,8 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None, sibling
     from datetime import timedelta
     from .matching import loose_orientation, name_gaps, side_of, teams_of
     wb = _when(b)
-    if not wb or not b.get("odds") or not (b.get("event") or b.get("home")):
+    void = b.get("status") == "void"                   # (Luckia's price of a void bet is 1.00: none is kept)
+    if not wb or not (b.get("odds") or void) or not (b.get("event") or b.get("home")):
         return None
     gap = timedelta(hours=48 if names else 3)
     span = (wb - gap).strftime("%Y-%m-%d %H:%M"), (wb + gap).strftime("%Y-%m-%d %H:%M")
@@ -643,9 +644,14 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None, sibling
             continue                                   # one team's count is not the other's, nor the match's
         if b.get("line") is not None and row.get("line") is not None and abs(b["line"] - row["line"]) > 0.01:
             continue
-        apart = 0 if _void_price(b, row) else abs(b["odds"] - row["odds"])
-        if apart > 0.05 * max(b["odds"], row["odds"]):
-            continue
+        if not _void_price(b, row):
+            if not b.get("odds"):
+                continue
+            apart = abs(b["odds"] - row["odds"])
+            if apart > 0.05 * max(b["odds"], row["odds"]):
+                continue
+        else:
+            apart = 0
         if not _same_scope(b, row):
             continue                                   # another team's total, half, stat...
         if side == "other" and _jaccard(
@@ -779,9 +785,9 @@ def _conflict(b, row, siblings=False):
 
 
 def _void_price(b, row):
-    """One of them is a void bet as Luckia prints it, at odds 1.00 (what it paid), and the
+    """One of them is a void bet as Luckia prints it, at odds 1.00 (what it paid; kept without odds), and the
     other isn't settled otherwise: its odds say nothing about being the same bet."""
-    one = lambda x: x.get("status") == "void" and x.get("odds") and abs(x["odds"] - 1) < 0.001
+    one = lambda x: x.get("status") == "void" and (not x.get("odds") or abs(x["odds"] - 1) < 0.001)
     return bool((one(b) or one(row)) and {b.get("status"), row.get("status")} <= {"void", "pending"})
 
 

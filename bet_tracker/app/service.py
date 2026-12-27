@@ -385,6 +385,17 @@ def fix_printed_side(b, sides):
     return set_ou_side(b, *side)
 
 
+def fix_printed_hcap(b, hcaps):
+    """Luckia prints the home side's handicap: the chosen team's sign, put right."""
+    side, line = hcaps.get(re.sub(r"\D", "", b.get("ticket_id") or "")) or (None, None)
+    was = b.get("line")
+    if side is None or b.get("is_parlay") or b.get("team_side") != side or was is None or was == line or abs(was) != abs(line):
+        return False
+    b["line"] = line
+    b["selection"] = re.sub(r"[+-]?%s\b" % re.escape("%g" % abs(line)), "%+g" % line, (b.get("selection") or "").replace(",", "."), count=1)
+    return True
+
+
 def printed_placed(text):
     """{reference: 'YYYY-MM-DD HH:MM'} from a copied history that prints when
     each bet was placed after its reference (Betfair: "ID de Apuesta" /
@@ -440,14 +451,14 @@ def _maybe_twice(user_id, b, exclude):
 
 
 def _store_read(user_id, raw, failed, since, source, text, images):
-    from . import alert_bets
+    from . import alert_bets, rules
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     ask_hcap = {}                                      # bookmaker -> a bet: how is its handicap?
     srcs = [r.get("_src") for r in raw]
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
     placed = printed_placed(text)
-    sides = printed_sides(text)
+    sides, hcaps = printed_sides(text), rules.luckia_handicaps(text)
     told = {id(b) for b, r in zip(cleaned, raw) if r.get("_told")}   # the casa said (not guessed from the words)
     for b in cleaned:
         b["ticket_id"] = printed_ref(b["ticket_id"], placed, text, [x["ticket_id"] for x in cleaned if x is not b])
@@ -468,7 +479,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             b["review_reasons"] = "; ".join(_drop_reasons(b, *DATE_REASONS))
             b["needs_review"] = 1 if b["review_reasons"] else 0
             b["dedup_key"] = dedup_key(b)
-        if fix_printed_side(b, sides):                 # "+ de 2,5" printed, "Menos" read
+        if fix_printed_side(b, sides) or fix_printed_hcap(b, hcaps):     # "+ de 2,5" printed, "Menos" read
             b["dedup_key"] = dedup_key(b)
         book = apply_hcap_rule(user_id, b)             # Betfair "-1" (3 outcomes) is -1.5
         if book:

@@ -166,6 +166,17 @@ def test_luckia(ai):                                                # noqa: F811
         "1500000000005", "2026-11-14 13:11", "2026-11-15 02:00", "Canadá Whl", False, True)
 
 
+
+def test_luckia_prints_the_home_sides_handicap(ai):                 # noqa: F811
+    """«2 · Hándicap 1.5» is the away team -1.5, as OddsHub's export of the same bet says."""
+    away = lk(8, "GANADA", "Kiel - Magdeburg", "2", "2,00", "Hándicap 1.5", "Ehf Liga De Campeones", "10,00", "20,00")
+    plus = lk(9, "GANADA", "Kiel - Magdeburg", "Magdeburg", "2,00", "Hándicap -35.5", "Ehf Liga De Campeones", "10,00", "20,00")
+    bets, _ = read(("\n\n%s\n\n" % extract.CARD_MARK).join([away, plus]))
+    assert [(b["team_side"], b["line"], b["selection"]) for b in bets] == [("away", -1.5, "Magdeburg -1.5"), ("away", 35.5, "Magdeburg +35.5")]
+    assert rules.luckia_handicaps("\n".join([away, LK[4], LK[0], plus])) == {
+        "1500000000008": ("away", -1.5), "1500000000005": ("home", -0.5), "1500000000009": ("away", 35.5)}
+
+
 @pytest.mark.parametrize("card, kind, detail", [
     (LK[4].replace("Canadá Whl", "Turquia 1. Lig"), "no dice el deporte", "Turquia 1. Lig"),
     (LK[0].replace("3.5", "5.5"), "no dice el deporte", "Qsl Cup"),                                       # hockey?
