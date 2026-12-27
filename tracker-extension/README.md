@@ -43,6 +43,10 @@ que mirar; las que ya están, plegadas.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.6.4
+
+- PokerStars sin apuestas («La sección Mis Apuestas está vacía») ya no da error.
+
 ### 1.6.3
 
 - La lista de Winamax dice el partido, lo apostado y cómo acabó (antes, «Reembolsado…» o la fecha de título).

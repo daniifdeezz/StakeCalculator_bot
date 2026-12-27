@@ -91,7 +91,7 @@ function pokerstars(bets) {
     function draw() {
       const all = L[HOW === 'stuck' ? 1 : tab], n = Math.max(1, Math.ceil(all.length / 10));
       l.innerHTML = all.length ? all.slice((page - 1) * 10, page * 10).map((b, i) => '<div data-qa="mybets-card">' + b.head
-        + '<button class="d" data-i="' + i + '">' + (i === opened ? 'Ocultar detalle' : 'Ver detalle') + '</button>' + (i === opened ? '<section>' + b.body + '</section>' : '') + '</div>').join('') : '<p>No tienes apuestas abiertas</p>';
+        + '<button class="d" data-i="' + i + '">' + (i === opened ? 'Ocultar detalle' : 'Ver detalle') + '</button>' + (i === opened ? '<section>' + b.body + '</section>' : '') + '</div>').join('') : '<div><b>La sección Mis Apuestas está vacía</b><span>¡Haz tu apuesta y compruébala aquí!</span></div>';
       // its bar: arrows that only say so to a screen reader, and «active» in the class of every number
       const num = (k) => '<button type="button" class="tw-fr-bg-transparent disabled:!tw-fr-bg-[var(--color-page-active)] disabled:tw-fr-text-[var(--color-page-active-text)]" ' + (k === page ? 'disabled aria-current="page"' : '') + '>' + k + '</button>';
       const arrow = (to, off) => '<button type="button" class="tw-fr-bg-transparent" ' + (off ? 'disabled' : '') + '><i style="display:block;width:24px;height:24px"></i><span class="sr-only">' + to + '</span></button>';

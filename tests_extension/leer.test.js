@@ -259,6 +259,15 @@ for (const [tab, what] of [['late', 'tarda en cambiar'], ['real', 'solo hace cas
     assert.deepEqual(nums(bets.filter((b) => b.status === 'pending')), [7, 8]);
   });
 }
+for (const [what, bets, n] of [['ninguna abierta', settled(3), 3], ['ninguna cerrada', settled(2).map((b) => ({ ...b, open: true })), 2], ['ninguna de ninguna clase', [], 0]]) {
+  test(`PokerStars con ${what}: no es un error`, async () => {
+    await rig.reset();
+    rig.bets.pokerstars = bets;
+    const r = (await rig.read('pokerstars')).PokerStars;
+    assert.equal(r.state, 'ok', r.text);
+    assert.equal((await rig.tracker.bets()).length, n);
+  });
+}
 test('PokerStars, pestañas: si «Abiertas» enseña las cerradas, ninguna entra como pendiente', async () => {
   await rig.reset();
   rig.bets.pokerstars = Object.assign(settled(6), { tab: 'stuck' });
@@ -675,7 +684,7 @@ test('Winamax: una combinada sola en su página, y una que no se abre', async ()
 
 test('Winamax: «Comprobar» no abre las combinadas', async () => {
   await rig.reset();
-  rig.bets.winamax = settled(8).map((b) => ({ ...b, combi: b.n % 2 === 0 }));
+  rig.bets.winamax = settled(10).map((b) => ({ ...b, combi: b.n % 2 === 0 }));
   await rig.read('winamax');
   const [r, pressed] = await icons(() => rig.check(dayAgo(2), 'winamax'));
   assert.equal(r.Winamax.state, 'ok', r.Winamax.text);

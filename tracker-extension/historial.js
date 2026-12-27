@@ -1634,7 +1634,8 @@
       return scan(await storageGet("sig:" + host)).length;
     },
     // The list says there is nothing in it (no open bets now).
-    empty() { return /no (tienes|hay|se han encontrado|has realizado)[^.\n]{0,40}(apuestas|tickets|boletos)|sin (apuestas|tickets|boletos)|ning[uú]n(a apuesta| ticket| boleto)/i.test(document.body.innerText || ""); },
+    // («La sección Mis Apuestas está vacía», PokerStars; an empty bet slip isn't that)
+    empty() { return /(mis apuestas|apuestas (abiertas|cerradas|resueltas)|historial)[^.\n]{0,30} est[áa]n? vac[ií][ao]s?|no (tienes|hay|se han encontrado|has realizado)[^.\n]{0,40}(apuestas|tickets|boletos)|sin (apuestas|tickets|boletos)|ning[uú]n(a apuesta| ticket| boleto)/i.test(document.body.innerText || ""); },
     // its lists' menu is there (the bets may not be: that list is empty, or still loading)
     menu() { return !!menuTabs(); },
     // The tabs of the bets' list: goes to the open ones or to the settled ones.
