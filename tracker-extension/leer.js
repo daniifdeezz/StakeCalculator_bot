@@ -65,14 +65,14 @@ const opened = new Set();                              // casas with their bets 
 const STATES = { new: 'nueva', updated: 'resuelta', dup: 'ya estaba', unread: 'sin leer', failed: 'no guardada', shut: 'no se abrió', missing: 'no la veo',
   trash: 'papelera', absent: 'falta', stale: 'ya resuelta', maybe: 'parecida', have: 'está' };
 // A bet's line (headline) laid out: the match, what was bet, when and how it ended.
-const RESULT = /^(ganad[ao]r?a?|perdid[ao]|perdedora|cancelad[ao]|anulad[ao]|nul[ao]|devuelt[ao]|cobrad[ao]|cerrad[ao]|cash ?out|pendiente|abiert[ao]|en juego)$/i;
+const RESULT = /^(ganad[ao]r?a?|perdid[ao]|perdedora|cancelad[ao]|anulad[ao]|nul[ao]|devuelt[ao]|cobrad[ao]|reembolsad[ao]|cerrad[ao]|cash ?out|pendiente|abiert[ao]|en juego)$/i;
 function betRow(b) {
   let [what, like] = String(b.what || '').split(' ↔ '), odd = '';
   if (b.state === 'odd' && what.includes(' → ')) [odd, what] = [what.slice(0, what.indexOf(' → ') + 2), what.slice(what.indexOf(' → ') + 3)];
   const rest = what.split(' · ').filter(Boolean);
   const take = (re) => { const i = rest.findIndex((x) => re.test(x)); return i < 0 ? '' : rest.splice(i, 1)[0]; };
   const ref = /\d{5,}/.test(rest[0]) && /^\S+( ?\/ ?\S+)?$/.test(rest[0]) ? rest.shift() : '';   // («ABCD1234 / 3000000001» in Winamax)
-  const day = take(/^\d{1,2}\/\d{1,2}\/20\d\d/), end = take(RESULT);
+  const day = take(/^\d{1,2}\/\d{1,2}(\/20\d\d.*)?$/), end = take(RESULT);
   const title = take(/[a-zá-ú]{2}.* (-|–|vs?\.?|@) .*[a-zá-ú]{2}/i) || rest.shift() || ref;
   return `<div class="bet"><span class="tag s-${b.state}">${esc(b.say || STATES[b.state] || b.state)}</span><div>${odd ? `<em>${esc(odd)}</em> ` : ''}<strong>${esc(title)}</strong>`
     + `<div class="sub">${esc(rest.join(' · '))}</div>${like ? `<div class="sub">Se parece a: ${esc(like)}</div>` : ''}<div class="ref">${esc(ref)}</div></div>`
@@ -303,6 +303,11 @@ const headline = (c) => {
     const n = +l[k + 1].slice(1, -1), legs = l.slice(k + 2).filter((x) => /^\d{1,2}\/\d{1,2}(?!\/)\b/.test(x)).length;
     const seen = legs >= n ? 'leídas sus ' + n + ' selecciones' : legs ? 'leídas ' + legs + ' de sus ' + n + ' selecciones' : 'no veo sus selecciones';
     l = [...l.slice(0, k), 'Combinada (' + n + ')', seen, ...l.slice(k + 2)];
+  }
+  // Winamax's: how it ended, the match's day, one team, the score or the time, the other team
+  if (/^\d{1,2}\/\d{1,2}$/.test(l[1] || '')) {
+    const vs = /^\d{1,2}:\d{2}$/.test(l[3] || '') ? 4 : 5, end = l.findIndex((x, i) => i > vs && /^(importe|apuesta )/i.test(x));
+    if (l[vs]) l = [l[0].split(' - ')[0], l[1], l[2] + ' - ' + l[vs], ...l.slice(vs + 1, end < 0 ? undefined : end)];
   }
   const d = l.findIndex((x) => /^detalles$/i.test(x));     // Sportium's and Versus' opened bets: what was bet comes last
   if (d > 3) l = [...l.slice(0, 3), ...l.filter((x, i) => i < d && /^apuesta:/i.test(x)), ...l.slice(d + 1, d + 5)];

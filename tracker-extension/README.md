@@ -43,6 +43,10 @@ que mirar; las que ya están, plegadas.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.6.3
+
+- La lista de Winamax dice el partido, lo apostado y cómo acabó (antes, «Reembolsado…» o la fecha de título).
+
 ### 1.6.2
 
 - En el menú, «Abrir panel» y un botón «Leer» en cada casa.

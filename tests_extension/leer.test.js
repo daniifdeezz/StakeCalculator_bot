@@ -782,4 +782,9 @@ test('Winamax: la lista dice cuántas selecciones de una combinada ha leído', a
   assert.match(all[2], /perdida/);
   assert.match((await say(leg('Uno')))[1], /^leídas 1 de sus 3 selecciones/);
   assert.match((await say(''))[1], /^no veo sus selecciones/);
+  // a single: the match on top, whatever Winamax prints first
+  const one = (state, mid, bet) => rig.page.evaluate((t) => { const d = document.createElement('div'); d.innerHTML = betRow({ state: 'dup', what: headline({ ref: 'ABCD1234 / 3000000002', text: t }) }); return ['strong', '.sub', '.end'].map((q) => d.querySelector(q).textContent); },
+    `Simple\n\n${state}\n10/12\nShindeN\n${mid}\nDENDELE\n${bet}\nImporte\n5,00 €\nABCD1234 / 3000000002\n18:12 - 10 diciembre 2026`);
+  assert.deepEqual(await one('Cashout', '22:59', 'Ganador\n\nShindeN\n\n1,72'), ['ShindeN - DENDELE', 'Ganador · ShindeN · 1,72', '10/12cashout']);
+  assert.deepEqual(await one('Reembolsado - Has cancelado esta apuesta', '3\n0', 'Realiza 1 o más remates Uno\n2,00'), ['ShindeN - DENDELE', 'Realiza 1 o más remates Uno · 2,00', '10/12reembolsado']);
 });
