@@ -512,12 +512,12 @@ manera**: el icono mira la dirección de la pestaña y enseña solo lo de esa ca
   carga más al bajar, baja sola (solo desplaza, no pulsa). Para las antiguas,
   abre «Historial de apuestas completo» y vuelve a pulsar.
 - Cualquier otra casa: todas las herramientas, y en el icono el orden en que
-  probarlas: «Leer y guardar las nuevas»; si salen plegadas, «Empezar» (o
+  probarlas: «Leer esta página»; si salen plegadas, «Empezar» (o
   «Enseñar el botón de desplegar»); si van por páginas, «Pasar páginas y
   copiar»; si nada va, «Guardar la página» para Claude.
 
 Las herramientas:
-- **📥 Leer y guardar las nuevas** — le pregunta al tracker qué le falta de esa
+- **Leer esta página** — le pregunta al tracker qué le falta de esa
   casa, lo lee en la página en la que estás y lo guarda, sin copiar ni pegar
   (hace falta el código del bot en Configuración → BetTracker). Ver 1.99.0.
 - **📋 Copiar el texto de las nuevas** — lo mismo a mano: copia las que no
@@ -1009,7 +1009,7 @@ partido directamente, sin buscarlo otra vez.
 ### 1.98.0 — «📥 Leer apuestas»: todas las casas de una vez
 
 Un botón lee las apuestas nuevas de todas tus casas y las sube al tracker. Está en dos sitios:
-- en la extensión: «📥 Leer apuestas de todas las casas»;
+- en la extensión: «Leer todas»;
 - en la web: Subir → «📥 Leer apuestas». La extensión lo recoge en unos segundos (30 como mucho).
 
 Cómo funciona:

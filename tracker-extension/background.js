@@ -1,5 +1,6 @@
 // Tracker: real clicks for historial.js, where each casa's bets are read, and
 // «Leer apuestas» pressed in the web.
+importScripts('ahora.js');
 
 // ---- Copiar historial (historial.js, from BetTracker): real mouse clicks for
 // sites that ignore clicks made by scripts. The page script sends viewport
@@ -59,10 +60,18 @@ async function outerEnd(tabId, sender, y) {      // y: where the list ends in th
   });
   return res.some((r) => r.result);
 }
+const veil = (tabId, v) => chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, args: [v],
+  func: (v) => { const b = document.querySelector('[data-bt-now]'); if (b) b.style.visibility = v; } }).catch(() => {});
 chrome.debugger.onDetach.addListener((src) => debugged.delete(src.tabId));
 chrome.tabs.onRemoved.addListener((tabId) => {
   debugged.delete(tabId);
   chrome.storage.session.remove('armed_' + tabId).catch(() => {});
+  // the page that was reading, closed halfway
+  chrome.storage.session.get('now').then(({ now }) => {
+    if (!now || now.tab !== tabId) return;
+    chrome.storage.session.remove('now');
+    drawNowAll(null);
+  });
 });
 // Real clicks only in a tab where you started a copy from the popup: it arms
 // that tab for ARM_MS, and every click made since keeps it armed (a long copy,
@@ -123,6 +132,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       const send = (type, extra) => chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent',
         Object.assign({ type, x, y }, extra));
+      // (a list in a frame can't see the box drawn on the page around it)
+      if (sender.frameId) await veil(tabId, 'hidden');
       await send('mouseMoved', {});
       if (msg.trustedWheel) {                     // a real mouse-wheel turn (lists that load more on scrolling)
         await send('mouseWheel', { deltaX: 0, deltaY: msg.trustedWheel.dy || 600 });
@@ -130,6 +141,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         await send('mousePressed', { button: 'left', clickCount: 1 });
         await send('mouseReleased', { button: 'left', clickCount: 1 });
       }
+      if (sender.frameId) await veil(tabId, '');
       reply({ ok: true });
     } catch (e) {
       reply({ ok: false, error: String((e && e.message) || e) });
@@ -157,7 +169,7 @@ async function rememberHistory(tab, msg) {
   await chrome.storage.local.set({ histSrc });
 }
 // the reading page, once (pressed in the web)
-// or `tab`: only the casa in that tab, where it is (the popup's «Leer y guardar»)
+// or `tab`: only the casa in that tab, where it is (the menu's «Leer esta página»)
 // The page that reads, if it is open. (Not by its tab's address: some versions of Chrome,
 // the 153 among them, don't tell an extension that of its own pages.)
 async function leerTab() {
@@ -165,11 +177,12 @@ async function leerTab() {
   const c = (await chrome.runtime.getContexts({ contextTypes: ['TAB'] })).find((x) => (x.documentUrl || '').split(/[?#]/)[0] === url);
   return c ? { id: c.tabId, windowId: c.windowId } : null;
 }
-async function openLeer(tab, odd = '') {
+// or from the menu: `book`, one casa, or `all`; and `back`, the tab to return to
+async function openLeer({ tab = 0, odd = '', book = '', all = false, back = 0 } = {}) {
   const open = await leerTab();
-  if (tab) {                                           // that tab stays in front: its panel tells how it goes
-    if (open) chrome.runtime.sendMessage({ type: 'leerGo', tab, odd }).catch(() => {});
-    else await chrome.tabs.create({ url: 'leer.html?tab=' + tab + (odd ? '&odd=' + odd : ''), active: false });
+  if (tab || book || all) {                            // you stay where you are: the box says how it goes (ahora.js)
+    if (open) chrome.runtime.sendMessage({ type: 'leerGo', tab, odd, book, all, back }).catch(() => {});
+    else await chrome.tabs.create({ url: 'leer.html?' + new URLSearchParams(tab ? { tab, odd } : { book, back, auto: all ? 1 : '' }), active: false });
     return;
   }
   if (open) {
@@ -187,8 +200,10 @@ async function showLeer() {
   await chrome.windows.update(open.windowId, { focused: true });
 }
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  // the menu opened: the mark of how it ended has been seen
+  if (msg && msg.type === 'nowSeen') chrome.storage.session.get('now').then(({ now }) => { if (!now || !now.on) chrome.action.setBadgeText({ text: '' }); });
   if (msg && msg.type === 'showLeer' && sender.id === chrome.runtime.id) { showLeer().then(() => reply({ ok: true })); return true; }
-  if (msg && msg.type === 'openLeer' && sender.id === chrome.runtime.id) { openLeer(msg.tab || 0, /^20\d\d-\d\d-\d\d$/.test(msg.odd) ? msg.odd : '').then(() => reply({ ok: true })); return true; }
+  if (msg && msg.type === 'openLeer' && sender.id === chrome.runtime.id) { openLeer({ ...msg, odd: /^20\d\d-\d\d-\d\d$/.test(msg.odd) ? msg.odd : '' }).then(() => reply({ ok: true })); return true; }
 });
 
 // ---- «Leer apuestas» pressed in the web: asked every 30 s

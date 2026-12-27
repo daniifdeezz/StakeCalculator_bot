@@ -111,6 +111,7 @@ async function start() {
       await page.goto('about:blank');
       await page.goto(url('leer.html'));
       await page.waitForTimeout(300);
+      await page.click('#more > summary');
       await page.fill('#checkTo', day);
       await page.click(button);
       return this.result();

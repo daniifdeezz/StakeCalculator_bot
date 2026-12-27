@@ -60,13 +60,16 @@ const CASAS = [
 ];
 const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run', how: 'Mis apuestas, en las resueltas' };
 const hostName = (host) => (host.replace(/^www\./, '').split('.').slice(-2, -1)[0] || '').replace(/^./, (c) => c.toUpperCase());
-let casa = OTHER;
+let casa = OTHER, onCasa = false, hasCode = true;
 (async () => {
   let host = '';
   try { host = new URL((await activeTab()).url).hostname; } catch (_) {}
   casa = CASAS.find((c) => c.re.test(host)) || OTHER;
   if (!casa.name) casa = { ...casa, name: hostName(host) };
-  $('histCasa').textContent = casa.name ? 'Mis apuestas en ' + casa.name : 'Mis apuestas';
+  $('histCasa').textContent = casa.name ? ' en ' + casa.name : '';
+  // the page you are on, if it is a casa's
+  const mine = chrome.runtime.getManifest().host_permissions.some((p) => { const d = p.split('/')[2].replace(/^\*\./, ''); return !/railway|oddshub/.test(d) && (host === d || host.endsWith('.' + d)); });
+  if (mine) { $('histSave').hidden = !hasCode; $('histSave').textContent = 'Leer esta página (' + casa.name + ')'; onCasa = true; }
   $('histHow').textContent = casa.how;
   for (const id of casa.show) $(id).hidden = false;
 })();
@@ -92,15 +95,56 @@ $('histOpenPages').addEventListener('click', () => {
   call('openPages', [{ pages: $('histOPages').value }]);
 });
 $('histLearnNext').addEventListener('click', () => call('learnNext'));
-// «📥 Leer y guardar las nuevas»: leer.js reads this very tab and the tracker
-// answers for each bet. Without the bot's code, only the copy by hand is left.
-chrome.storage.local.get({ botCode: '' }, ({ botCode }) => {
-  if (String(botCode).includes('#')) return;
-  $('histSave').hidden = true;
-  $('openLeer').hidden = true;
-  $('noCode').hidden = false;
-  $('histMore').open = true;
-});
+// The menu: this page, all the casas, or one of them, each with how it went the last time.
+// leer.js reads and the tracker answers for each bet. Without the bot's code, only the
+// copy by hand is left.
+const LAST = { histSrc: {}, histLast: {}, botCode: '' };
+const when = (at) => { const d = new Date(at), same = d.toDateString() === new Date().toDateString(); return d.toLocaleString('es-ES', same ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit' }); };
+// how it ended, in three words; whole, on hovering it
+function short(text) {
+  if (/🔒/.test(text)) return 'sesión cerrada';
+  const w = text.split('⚠️ ')[1];
+  if (w || /❌/.test(text)) return (w || text.replace('❌ ', '')).split(/[.:(·]/)[0].trim();
+  const news = text.match(/\d+ (nuevas?|resueltas?)/g);
+  return news ? news.join(' · ') : /no falta ninguna/.test(text) ? 'no falta ninguna' : /Deshecha/.test(text) ? 'deshecha' : 'nada nuevo';
+}
+async function menu() {
+  const { histSrc, histLast, botCode } = await chrome.storage.local.get(LAST), { now } = await chrome.storage.session.get('now');
+  hasCode = String(botCode).includes('#');
+  $('menu').hidden = !hasCode;
+  $('noCode').hidden = hasCode;
+  if (!hasCode) { $('histMore').open = $('opts').open = true; return; }
+  if (onCasa) $('histSave').hidden = false;
+  const on = !!(now && now.on), books = Object.keys(histSrc).sort((a, b) => a.localeCompare(b)), n = books.filter((b) => !histSrc[b].off).length;
+  $('now').hidden = !on;
+  if (on) { $('nowT').textContent = now.title; $('nowK').textContent = now.n > 1 ? now.i + ' de ' + now.n : ''; $('nowM').textContent = now.detail || now.text || ''; }
+  $('allN').textContent = n ? n + (n === 1 ? ' casa' : ' casas') : 'abre «Mis apuestas» en una casa';
+  $('onlyOne').hidden = !books.length;
+  $('casas').replaceChildren(...books.map((b) => {
+    const el = document.createElement('button'), name = document.createElement('b'), st = document.createElement('span'), r = histLast[b];
+    el.type = 'button';
+    el.className = 'item' + (histSrc[b].off ? ' off' : '');
+    el.dataset.read = b;
+    name.textContent = b;
+    st.textContent = r ? when(r.at) + ' · ' + short(r.text) : 'sin leer aún';
+    st.className = r ? r.state : '';
+    el.title = r ? r.text : '';
+    el.append(name, st);
+    return el;
+  }));
+  for (const el of document.querySelectorAll('#menu button:not(#openLeer), #histOdd')) el.disabled = on || (el.id === 'readAll' && !n);
+}
+menu();
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'session' ? ch.now : ch.histLast || ch.histSrc) menu(); });
+chrome.runtime.sendMessage({ type: 'nowSeen' }).catch(() => {});
+$('nowStop').addEventListener('click', () => { $('nowM').textContent = 'Parando…'; chrome.runtime.sendMessage({ type: 'leerStop' }).catch(() => {}); });
+async function read(what) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  await chrome.runtime.sendMessage({ type: 'openLeer', back: tab ? tab.id : 0, ...what });
+  window.close();
+}
+$('readAll').addEventListener('click', () => read({ all: true }));
+$('casas').addEventListener('click', (e) => { const b = e.target.closest('[data-read]'); if (b && !b.disabled) read({ book: b.dataset.read }); });
 $('histSave').addEventListener('click', async () => {
   try {
     const tab = await activeTab();
@@ -111,8 +155,7 @@ $('histSave').addEventListener('click', async () => {
 // «Buscar las que no sé leer», on this page: goes down to that date and saves nothing
 chrome.storage.local.get({ checkTo: '' }, ({ checkTo }) => { $('oddTo').value = checkTo || new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10); });
 $('histOdd').addEventListener('click', async () => {
-  const { botCode } = await chrome.storage.local.get({ botCode: '' });
-  if (!String(botCode).includes('#')) { open('ajustes.html'); return; }        // the tracker is who tells them: its code first
+  if (!hasCode) { open('ajustes.html'); return; }        // the tracker is who tells them: its code first
   const day = $('oddTo').value;
   if (!/^20\d\d-\d\d-\d\d$/.test(day)) { $('hstatus').textContent = 'Pon hasta qué fecha buscar.'; return; }
   try {
@@ -139,7 +182,7 @@ $('histHtml').addEventListener('click', async () => {
       target: { tabId: tab.id, frameIds: [await betFrame(tab.id)] },
       func: () => {
         const doc = document.documentElement.cloneNode(true);
-        doc.querySelectorAll('script, style, noscript, iframe, link, meta, img, video, canvas, [data-bt-panel]').forEach((el) => el.remove());
+        doc.querySelectorAll('script, style, noscript, iframe, link, meta, img, video, canvas, [data-bt-panel], [data-bt-now]').forEach((el) => el.remove());
         doc.querySelectorAll('input, textarea').forEach((el) => { el.removeAttribute('value'); el.textContent = ''; });
         doc.querySelectorAll('*').forEach((el) => {
           for (const at of [...el.attributes]) {

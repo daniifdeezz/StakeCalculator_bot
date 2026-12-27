@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { font: 13px system-ui, sans-serif; margin: 0; padding: 14px; width: 260px; background: #161616; color: #eee; }
+  body { font: 13px system-ui, sans-serif; margin: 0; padding: 14px; width: 290px; background: #161616; color: #eee; }
   .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
   h1 { font-size: 14px; margin: 0; }
   .sw { position: relative; width: 40px; height: 22px; flex: none; }
@@ -32,22 +32,40 @@
   .learned button { width: auto; margin: 0 0 0 4px; padding: 0; border: 0; background: none; color: #3ec5e0; font-size: 11px; text-decoration: underline; }
   summary { cursor: pointer; font-size: 12px; opacity: .75; margin: 8px 0; }
   .since { margin-bottom: 8px; } .since input { color-scheme: dark; }
-  h2.first { margin-top: 0; padding-top: 0; border-top: 0; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ico { width: auto; margin: 0; padding: 2px 6px; border: 0; background: none; font-size: 15px; }
+  #menu { margin-bottom: 6px; }
+  button.item { display: flex; align-items: center; gap: 10px; margin: 0; padding: 9px 4px; border: 0; border-top: 1px solid #2a2a2a; border-radius: 0; background: none; text-align: left; }
+  button.item:not(:disabled):hover { background: #222; }
+  button.item b { font-weight: 500; white-space: nowrap; } button.item span { flex: 1; text-align: right; color: #999; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #histSave:not([hidden]) + .item { border-top: 0; }
+  #menu .ok { color: #3ecf8e; } #menu .warn { color: #f5a623; } #menu .bad { color: #ff8a8a; } button.item.off b { color: #888; }
+  #onlyOne { margin: 0; padding: 9px 4px 5px; border-top: 1px solid #2a2a2a; } #casas .item:first-child { border-top: 0; padding-top: 4px; }
+  #now { border: 1px solid #3ec5e0; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; } #now[hidden] { display: none; }
+  #now div { display: flex; } #now b { flex: 1; font-weight: 600; } #now span { color: #999; font-size: 12px; }
+  #now p { margin: 4px 0 8px; color: #bbb; font-size: 12px; overflow-wrap: anywhere; } #now button { margin: 0; padding: 5px; }
 </style>
 </head>
 <body>
-  <div class="top"><h1>Tracker</h1></div>
-  <p class="small" id="noCode" hidden>Falta el código del bot (Configuración): sin él solo puedes copiar a mano.</p>
-  <h2 id="histCasa" class="first">Mis apuestas</h2>
-  <button class="primary" id="histSave" type="button">📥 Leer y guardar las nuevas</button>
-  <div class="row since"><label>No leer antes de <input type="date" id="since"></label></div>
-  <button id="openLeer" type="button" title="Abre «Mis apuestas» de cada casa, lee las nuevas y las sube al tracker">📥 Leer apuestas de todas las casas</button>
-  <div id="secOdd">
-    <button id="histOdd" type="button" title="Baja por la lista hasta esa fecha y dice qué apuestas no entienden las reglas. No guarda nada.">🧪 Buscar las que no sé leer</button>
-    <div class="row since"><label>Hasta el <input type="date" id="oddTo"></label></div>
+  <div class="top"><h1>Tracker</h1><button id="openAjustes" class="ico" type="button" title="Configuración">⚙️</button></div>
+  <p class="small" id="noCode" hidden>Falta el código del bot (Configuración ⚙️): sin él solo puedes copiar a mano.</p>
+  <div id="now" hidden><div><b id="nowT"></b><span id="nowK"></span></div><p id="nowM"></p><button id="nowStop" type="button">Parar</button></div>
+  <div id="menu">
+    <button class="primary" id="histSave" type="button" hidden></button>
+    <button class="item" id="readAll" type="button"><b>Leer todas</b><span id="allN"></span></button>
+    <p class="small" id="onlyOne" hidden>Leer solo una:</p>
+    <div id="casas"></div>
+    <button class="item" id="openLeer" type="button"><b>Comprobar, deshacer y más</b><span>›</span></button>
   </div>
-  <button id="openAjustes" type="button">⚙️ Configuración</button>
-  <details id="histMore"><summary>Copiar a mano</summary>
+  <div id="hstatus"></div>
+  <details id="opts"><summary>Más opciones</summary>
+    <div class="row since"><label>No leer nada anterior al <input type="date" id="since"></label></div>
+    <div id="secOdd">
+      <div class="row since"><label>Apuestas que no sé leer en esta página, desde el <input type="date" id="oddTo"></label></div>
+      <button id="histOdd" type="button" title="No guarda nada">Buscarlas</button>
+    </div>
+  </details>
+  <details id="histMore"><summary>Copiar a mano<span id="histCasa"></span></summary>
   <p class="small" id="histHow"></p>
   <div id="secPage" hidden>
     <button class="primary" id="histPage" type="button">📋 Copiar esta página</button>
@@ -90,7 +108,6 @@
     <button class="mini" id="histHtml" type="button">💾 Guardar la página para Claude</button>
   </div>
   </details>
-  <div id="hstatus"></div>
   <script src="since.js"></script>
   <script src="popup.js"></script>
 </body>

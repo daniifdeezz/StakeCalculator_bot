@@ -365,8 +365,8 @@ Sin `PUBLIC_URL`/`RAILWAY_PUBLIC_DOMAIN` el bot usa polling en vez de webhook.
 
 Las lee la extensión Tracker, [`tracker-extension/`](../tracker-extension/)
 (la que había aquí, en `extension/`, se quitó: estaba duplicada y vieja). En
-«Mis apuestas» de una casa, su icono → **📥 Leer y guardar las nuevas**; o
-**📥 Leer apuestas de todas las casas**.
+«Mis apuestas» de una casa, su icono → **Leer esta página**; o
+**Leer todas**.
 
 **El tracker decide qué falta** (`app/reading.py`), no la memoria del navegador:
 - le dice a la extensión qué boletos tiene, cuáles están pendientes y hasta qué

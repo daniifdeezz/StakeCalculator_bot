@@ -255,7 +255,11 @@
     button{flex:1;padding:7px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#f0efec;font:inherit;cursor:pointer}
     button.pri{background:#3987e5;border-color:transparent;font-weight:600}
   </style><div class="p"><b>BetTracker</b><div class="m" id="msg"></div><div class="row" id="btns"></div></div>`;
-  const msg = (t) => { shadow.getElementById("msg").textContent = t; };
+  const msg = (t) => {
+    shadow.getElementById("msg").textContent = t;
+    // read from «Leer apuestas»: said in its own box (ahora.js), not here
+    if (auto) try { chrome.runtime.sendMessage({ type: "leerSay", text: t }).catch(() => {}); } catch (_) { /* reloaded */ }
+  };
   function buttons(list) {
     const box = shadow.getElementById("btns");
     box.innerHTML = "";
@@ -267,16 +271,8 @@
       box.appendChild(b);
     }
   }
-  // Stops here and, if «Leer apuestas» started it, the whole reading.
-  function stopNow() {
-    state.stop = true;
-    msg("Parando…");
-    try { chrome.runtime.sendMessage({ type: "leerStop" }).catch(() => {}); } catch (_) { /* nobody there */ }
-  }
-  const STOP = ["Parar", stopNow, true];
-  const SHOW = ["Ver estado", () => { try { chrome.runtime.sendMessage({ type: "showLeer" }).catch(() => {}); } catch (_) { /* reloaded */ } }];
-  const running = () => (auto ? [STOP, SHOW] : [STOP]);        // copying by hand has no page of its own
-  const showPanel = () => { if (!panelHost.isConnected) document.documentElement.appendChild(panelHost); };
+  const STOP = ["Parar", () => { state.stop = true; msg("Parando…"); }, true];
+  const showPanel = () => { if (!auto && !panelHost.isConnected) document.documentElement.appendChild(panelHost); };
   const closePanel = () => { panelHost.remove(); clearBadges(); };
 
   // ── finding toggles ──────────────────────────────────────────────────────
@@ -773,9 +769,9 @@
       const r = t.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       let hit = document.elementFromPoint(x, y);
-      const ours = hit === panelHost;
+      const ours = hit && hit.matches("[data-bt-panel], [data-bt-now]") ? hit : null;
       if (ours) {                                        // our own panel is in the way: hide it for the click
-        panelHost.style.visibility = "hidden";
+        ours.style.visibility = "hidden";
         hit = document.elementFromPoint(x, y);
       }
       try {
@@ -785,7 +781,7 @@
           return true;
         }
       } finally {
-        if (ours) panelHost.style.visibility = "";
+        if (ours) ours.style.visibility = "";
       }
     }
     return false;
@@ -1304,9 +1300,6 @@
     auto = null;
     if (!a) return;
     autoLast = res.entries || [];
-    msg(a.server.check ? "🔎 Vistas " + autoLast.length + ". No guardo nada."
-      : autoLast.length ? "📥 Leídas " + autoLast.length + ": las mando al tracker…" : "📥 Nada nuevo aquí.");
-    buttons([STOP, SHOW]);
     a.resolve(Object.assign({}, res, { entries: undefined, seen: [...a.seen],
       cards: autoLast.map((e) => ({ key: e.key, ref: e.ref, text: private_(e.text), open: e.settled === false, placed: e.placed })) }));
   }
@@ -1664,19 +1657,6 @@
       }
       return { found: true, moved, wrong: other() };
     },
-    // the panel, spoken from «📥 Leer apuestas»
-    say(text, last, undo) {
-      showPanel();
-      msg(text);
-      const back = ["Deshacer", async () => {
-        msg("Deshaciendo…");
-        buttons([]);
-        const r = await Promise.resolve(chrome.runtime.sendMessage({ type: "leerUndo", book: undo })).catch(() => null);
-        msg((r && r.text) || "Ábrelo en Tracker → «Leer apuestas de todas las casas» y pulsa ahí «deshacer la última lectura».");
-        buttons([["Cerrar", closePanel]]);
-      }];
-      buttons(last ? [["Cerrar", closePanel], SHOW, ...(undo ? [back] : [])] : [STOP, SHOW]);
-    },
     stop() { state.stop = true; },
     // «📥 Leer y guardar»: the bets the tracker lacks and the ones that settled,
     // down to where nothing can have changed. `known`: the tracker's answer
@@ -1716,7 +1696,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons(running());
+      buttons([STOP]);
       if (srv && srv.check) msg("🔎 Mirando tus apuestas " + (srv.all ? "abiertas" : "resueltas") + " una a una, sin guardar nada…");
       else if (srv) msg(srv.all ? "Leyendo tus apuestas abiertas…" : "Buscando las que le faltan al tracker…");
       else if (known !== undefined) msg(known ? "Buscando las apuestas nuevas" + since(known) + "…"
@@ -1777,7 +1757,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons(running());
+      buttons([STOP]);
       const sig = await storageGet("sig:" + host);
       const t0 = Date.now();
       const texts = [], entries = [];
@@ -1855,7 +1835,7 @@
       state.stop = false;
       clearBadges();
       showPanel();
-      buttons(running());
+      buttons([STOP]);
       runLog = []; runT0 = Date.now();
       if (!flatCards().length && listed()) return window.__betTracker.run(opts.newOnly ? opts : { start: 1, count: scan().length });
       if (!flatCards().length) {
@@ -1979,7 +1959,7 @@
       const inOpen = !!(known && known.server && known.server.all);
       state.stop = false;
       showPanel();
-      buttons(running());
+      buttons([STOP]);
       const texts = [], entries = [];
       const walk = known ? walker(known) : null;
       const unfolds = !checking() || !!known.server.odd;             // «Comprobar» only needs their reference

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tracker",
-  "version": "1.5.4",
+  "version": "1.6.0",
   "description": "Lee tus apuestas en las casas y las guarda en BetTracker.",
   "icons": {
     "16": "icon16.png",
@@ -19,6 +19,8 @@
   ],
   "host_permissions": [
     "https://*.up.railway.app/*",
+    "https://oddshub.io/*",
+    "https://*.oddshub.io/*",
     "*://apuestas.retabet.es/*",
     "*://apuestas.luckia.es/*",
     "*://*.luckia.es/*",

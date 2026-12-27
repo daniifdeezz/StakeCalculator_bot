@@ -11,31 +11,43 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 
 ## Uso
 
-- **Leer y guardar las nuevas:** en «Mis apuestas» de una casa.
-- **Leer apuestas de todas las casas:** abre cada una, lee y la cierra.
-- **No leer antes de:** lo apostado antes de esa fecha no se lee ni se guarda. Una pendiente más antigua que
+- **Leer esta página:** en «Mis apuestas» de una casa. Desde entonces esa casa sale en el menú.
+- **Leer todas**, o pulsa en una casa para leer solo esa: abre su página, lee las nuevas, la cierra y vuelve a la pestaña en la que
+  estabas. Al lado de cada casa, cuándo se leyó y qué salió.
+- **Recuadro:** mientras lee, en la página en la que estés (casas, OddsHub y la web del tracker) dice qué casa va, cuántas quedan, qué
+  está haciendo y cuántas nuevas lleva, con «Parar». Al acabar, el resultado y, si era una sola casa, «Deshacer». El icono de la
+  extensión lleva también la cuenta (2/5) y el menú lo mismo.
+- **Parar:** para todas las casas, y lo que se estaba leyendo no se guarda.
+- **No leer nada anterior al:** en «Más opciones». Lo apostado antes de esa fecha no se lee ni se guarda. Una pendiente más antigua que
   ya está en el tracker solo se resuelve si la casa la enseña antes de llegar a esa fecha.
-- **Parar:** en «Leer apuestas» y en el cuadro que sale en la casa. Para todas las casas, y lo que se estaba
-  leyendo no se guarda.
-- **Deshacer la última lectura:** en cada casa de «Leer apuestas». Quita todo lo que guardó esa lectura y la
+
+«Comprobar, deshacer y más» abre la página con todas las casas. En cada una, «Leer», y en «⋯» el resto. Debajo, las apuestas que hay
+que mirar; las que ya están, plegadas.
+
+- **Deshacer la última lectura:** quita todo lo que guardó esa lectura y la
   siguiente lo vuelve a leer. También se puede rehacer desde «Deshacer» en la web.
-- **Comprobar que no falta ninguna:** en «Leer apuestas», con la fecha hasta la que mirar. Abre todas las
+- **Comprobar que no falta ninguna:** la fecha, y el botón para todas las casas, en «Más opciones» de esa página. Abre todas las
   apuestas de cada casa desde hoy hasta esa fecha y las compara con el tracker por su referencia, sin guardar
   nada. Dice cuáles faltan, cuáles siguen pendientes aquí y ya se resolvieron, y cuáles están en la Papelera.
   Las que faltan se pueden guardar desde ahí mismo. Una guardada sin referencia (de una captura) sale como
-  «parecida» si coinciden cuota, importe, equipos y fecha: esas míralas tú. «comprobar», en cada casa, solo esa.
-- **Buscar las que no sé leer:** en el menú (la página en la que estás) o en «Leer apuestas» (todas las casas, o «no sé
-  leer» en una). Mira las apuestas desde hoy hasta la fecha y dice cuáles no entienden las reglas y por qué: combinada,
+  «parecida» si coinciden cuota, importe, equipos y fecha: esas míralas tú.
+- **Buscar las que no sé leer:** en «Más opciones» del menú (la página en la que estás), en «⋯» (una casa) o en «Más opciones» de la página (todas). Mira las apuestas desde hoy hasta la fecha y dice cuáles no entienden las reglas y por qué: combinada,
   mercado o deporte nuevo, cash out, importes que no cuadran… No guarda nada ni usa la IA. Las casas sin reglas (tienen
   Betfair, Retabet, Paf, Speedybet, Winamax, PokerStars, Luckia, Sportium y Versus) también salen. «Copiar para Claude» copia uno o dos ejemplos de cada tipo,
   sin el número de la apuesta.
-- **Entrar solo:** en cada casa de «Leer apuestas», apagado si no lo activas. Con la sesión cerrada, espera a que
+- **Entrar solo:** en «⋯» de cada casa, apagado si no lo activas. Con la sesión cerrada, espera a que
   Bitwarden (u otro gestor que rellene al cargar la página) ponga usuario y contraseña y pulsa «Entrar» una vez. No
   escribe, guarda ni envía la contraseña: solo mira si el campo está vacío. Si pide SMS, captcha o no entra, lo dice,
   deja la pestaña abierta y no vuelve a intentarlo en esa casa hasta que entres tú o lo reactives.
 - **Copiar a mano:** si no quieres usar el código del bot.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
+
+### 1.6.0
+
+- Menú nuevo, con las casas y cómo acabó cada una, y sin fechas ni opciones sueltas a la vista.
+- Recuadro pequeño con lo que hace, en la página en la que estés.
+- La página de las casas: un botón «Leer» por casa y el resto en «⋯»; cada apuesta, con su partido, resultado y fecha.
 
 ### 1.5.4
 

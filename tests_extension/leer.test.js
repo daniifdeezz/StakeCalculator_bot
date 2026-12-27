@@ -126,6 +126,10 @@ test('Sin apuestas abiertas ni resueltas nuevas no se queja', async () => {
   assert.equal(r.state, 'ok', r.text);
 });
 
+// the small box on the page: what it says, and where one of its buttons is
+const now = (p) => p.evaluate(() => { const h = document.querySelector('[data-bt-now]'); return h ? [...h.shadowRoot.querySelectorAll('#t, #k, #msg, #n')].map((e) => e.textContent).join(' | ') : ''; });
+const nowBtn = async (p, id) => { const r = await p.evaluate((id) => { const b = document.querySelector('[data-bt-now]').shadowRoot.getElementById(id).getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }, id); await p.mouse.click(r.x, r.y); };
+
 test('Desde la extensión: lee la página en la que estás, la deja abierta y se acuerda', async () => {
   await rig.reset();
   rig.bets.winamax = settled(12).map((b) => ({ ...b, open: b.n === 12 }));
@@ -138,7 +142,7 @@ test('Desde la extensión: lee la página en la que estás, la deja abierta y se
   assert.equal(r.state, 'ok', r.text);
   assert.equal((await rig.tracker.bets()).length, 12);
   assert.ok(!casa.isClosed());
-  assert.match(await casa.evaluate(() => document.querySelector('[data-bt-panel]').shadowRoot.getElementById('msg').textContent), /12 nuevas/);
+  assert.match(await now(casa), /12 nuevas/);
   assert.equal((await rig.page.evaluate(() => chrome.storage.local.get('histSrc'))).histSrc.Winamax.mode, 'pages');
   await casa.close();
   await leer.close();
@@ -277,8 +281,8 @@ for (const where of ['Leer apuestas', 'la casa']) {
     await casa.waitForFunction(() => window.clicks >= 2, null, { timeout: 40e3 });
     const t = Date.now();
     if (where === 'la casa') {
-      const box = await casa.evaluate(() => { const r = document.querySelector('[data-bt-panel]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
-      await casa.mouse.click(box.x + box.w / 4, box.y + box.h - 28);   // the left one of the two
+      assert.match(await now(casa), /^Leyendo PokerStars/);
+      await nowBtn(casa, 'stop');
     } else await rig.page.evaluate(() => document.getElementById('stop').click());
     const r = (await rig.result()).PokerStars;
     assert.ok(Date.now() - t < 12e3, 'tarda ' + (Date.now() - t));
@@ -296,6 +300,7 @@ test('Deshacer: quita lo de la última lectura, y la siguiente lo vuelve a leer'
   const was = await rig.tracker.state();
   rig.bets.winamax = all;
   assert.match((await rig.read('winamax')).Winamax.text, /26 nuevas · 1 resuelta/);
+  await rig.page.click('.menu summary');
   await rig.page.click('[data-undo="Winamax"]');
   await rig.page.waitForFunction(() => /Deshecha/.test(document.querySelector('.st').textContent));
   const bets = await rig.tracker.bets();
@@ -319,8 +324,7 @@ test('Ver estado: del cuadro de la casa a la página que está leyendo, sin abri
   const leer = await wait;
   await casa.bringToFront();
   await casa.waitForFunction(() => window.clicks >= 1, null, { timeout: 40e3 });
-  const b = await casa.evaluate(() => { const r = document.querySelector('[data-bt-panel]').getBoundingClientRect(); return { x: r.x + r.width * 0.75, y: r.bottom - 28 }; });
-  await casa.mouse.click(b.x, b.y);                    // the right one of the two
+  await nowBtn(casa, 'see');
   // (by its context: Chrome 153 doesn't give the address of an extension's own tabs)
   const front = () => menu.evaluate(async () => Promise.all((await chrome.runtime.getContexts({ contextTypes: ['TAB'] })).filter((c) => /leer\.html/.test(c.documentUrl))
     .map(async (c) => (await chrome.tabs.get(c.tabId)).active)));
@@ -403,6 +407,7 @@ test('Comprobar: «Parar» compara lo que había visto y no guarda nada', async 
   await rig.page.goto('about:blank');
   await rig.page.goto(rig.url('leer.html'));
   await rig.page.waitForTimeout(300);
+  await rig.page.click('#more > summary');
   await rig.page.fill('#checkTo', dayAgo(30));
   await rig.page.click('#check');
   await rig.page.waitForFunction(() => /Mirando las resueltas/.test(document.getElementById('list').textContent), null, { timeout: 60e3 });
@@ -440,8 +445,9 @@ test('Entrar solo: apagado si no se activa, y se activa por casa', async () => {
   assert.match(r.text, /Sesión cerrada: te dejo su pestaña/);
   assert.deepEqual(rig.pressed, []);
   await closeCasas();
+  await rig.page.click('.menu summary');
   await rig.page.click('[data-login="Winamax"]');
-  await rig.page.waitForSelector('text=entrar solo: sí');
+  await rig.page.waitForFunction(() => /Entrar solo: sí/.test(document.querySelector('[data-login]').textContent));
   assert.equal((await rig.again()).Winamax.state, 'ok');
   assert.deepEqual(rig.pressed, ['/entrar']);
 });
@@ -608,6 +614,7 @@ test('No sé leer: desde el menú, en la página en la que estás, y no la mete 
   await casa.goto(PAGES.retabet.url);
   const tab = await rig.page.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, PAGES.retabet.url);
   await rig.page.goto(rig.url('popup.html'));
+  await rig.page.click('#opts > summary');
   assert.ok(await rig.page.isVisible('#histOdd'));
   const [leer] = await Promise.all([rig.ctx.waitForEvent('page'), rig.page.evaluate(([t, day]) => chrome.runtime.sendMessage({ type: 'openLeer', tab: t, odd: day }), [tab, dayAgo(30)])]);
   const r = (await rig.result(leer)).Retabet;
@@ -692,3 +699,68 @@ for (const [what, open, name] of [['con abiertas', [9, 10]], ['sin ninguna abier
     }
   });
 }
+
+// ── the menu and the box on the page ──
+test('Menú: cada casa con su última lectura; se lee una o todas y vuelves a donde estabas', async () => {
+  await rig.reset();
+  rig.bets.winamax = settled(6); rig.bets.betfair = settled(4);
+  await rig.store({ histSrc: Object.fromEntries(['winamax', 'betfair'].map((c) => [PAGES[c].book, { url: PAGES[c].url, mode: PAGES[c].mode, at: 1 }])) });
+  await rig.page.goto('about:blank');
+  const mine = await rig.ctx.newPage();                 // where you were: another casa's page
+  await mine.goto(PAGES.retabet.url);
+  const menu = await rig.ctx.newPage();
+  await menu.goto(rig.url('popup.html'));
+  await menu.waitForSelector('[data-read="Winamax"]');
+  assert.match(await menu.textContent('[data-read="Winamax"]'), /sin leer aún/);
+  assert.equal(await menu.textContent('#allN'), '2 casas');
+  assert.deepEqual(await menu.evaluate(() => ['✅ 12 leídas · 3 nuevas · 9 resueltas.', '10 vistas desde el 23/11 · ⚠️ 2 faltan en el tracker.', '🔒 Sesión cerrada: te dejo…', '✅ Nada nuevo desde la última vez.', '❌ no he podido conectar con el tracker. No la marco como leída.'].map(short)),
+    ['3 nuevas · 9 resueltas', '2 faltan en el tracker', 'sesión cerrada', 'nada nuevo', 'no he podido conectar con el tracker']);
+  assert.ok(!(await menu.isVisible('#since')) && !(await menu.isVisible('#oddTo')), 'sin fechas a la vista');
+  const back = (await menu.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, PAGES.retabet.url));
+  const go = async (what) => {
+    const said = [], [leer] = await Promise.all([rig.ctx.pages().find((p) => /leer\.html/.test(p.url())) || rig.ctx.waitForEvent('page', (p) => /leer/.test(p.url())),
+      menu.evaluate((m) => chrome.runtime.sendMessage({ type: 'openLeer', ...m }), { back, ...what })]);
+    await leer.waitForFunction(() => /Leyendo/.test(document.getElementById('sum').textContent));
+    for (const t0 = Date.now(); Date.now() - t0 < 80e3 && /Leyendo/.test(await leer.textContent('#sum'));) {
+      for (const p of rig.ctx.pages()) if (/winamax|betfair/.test(p.url())) { const t = await now(p).catch(() => ''); if (t && !said.includes(t)) said.push(t); }
+      if (await menu.isVisible('#now')) { const t = await menu.textContent('#now'); if (!said.includes('menú ' + t)) said.push('menú ' + t); }
+      await leer.waitForTimeout(100);
+    }
+    return [leer, said];
+  };
+  let [leer, said] = await go({ book: 'Winamax' });
+  assert.equal((await rig.result(leer)).Winamax.state, 'ok');
+  assert.ok(said.some((t) => /^Leyendo Winamax/.test(t)) && said.some((t) => /^menú Leyendo Winamax/.test(t)), said.join('\n'));
+  await mine.waitForFunction(() => (document.querySelector('[data-bt-now]') || {}).shadowRoot?.getElementById('t').textContent === 'Winamax');
+  assert.match(await now(mine), /^Winamax \| {2}\| .*6 nuevas/);
+  assert.equal(await menu.evaluate(async (id) => (await chrome.tabs.get(id)).active, back), true, 'vuelve');
+  await menu.waitForFunction(() => /6 nuevas/.test(document.querySelector('[data-read="Winamax"]').textContent));
+  // all of them: which one, and how many so far
+  [leer, said] = await go({ all: true });
+  assert.ok(said.some((t) => /^Leyendo Betfair \| 1 de 2/.test(t)) && said.some((t) => /^Leyendo Winamax \| 2 de 2 \| .* \| 4 nuevas$/.test(t)), said.join('\n'));
+  await mine.waitForFunction(() => /Todas al día/.test((document.querySelector('[data-bt-now]') || {}).shadowRoot?.textContent || ''));
+  assert.match(await now(mine), /4 apuestas nuevas/);
+  if (process.env.SHOTS) for (const [p, n] of [[mine, 'recuadro'], [menu, 'menu'], [leer, 'leer']]) await p.screenshot({ path: process.env.SHOTS + '/' + n + '.png' });
+  await nowBtn(mine, 'x');
+  await leer.waitForTimeout(400);
+  assert.equal(await now(mine), '');
+  for (const p of [mine, menu, leer]) await p.close();
+});
+test('Recuadro: si cierras la página que lee, se va', async () => {
+  await rig.reset();
+  await rig.page.goto('about:blank');
+  rig.bets.pokerstars = Object.assign(settled(10), { slow: 500 });
+  const casa = await rig.ctx.newPage();
+  await casa.goto(PAGES.pokerstars.url);
+  const menu = await rig.ctx.newPage();
+  await menu.goto(rig.url('ajustes.html'));
+  const wait = rig.ctx.waitForEvent('page');
+  await menu.evaluate(async (u) => { const t = (await chrome.tabs.query({})).find((x) => (x.url || '').startsWith(u)); await chrome.runtime.sendMessage({ type: 'openLeer', tab: t.id }); }, PAGES.pokerstars.url);
+  const leer = await wait;
+  await casa.bringToFront();
+  await casa.waitForFunction(() => window.clicks >= 1, null, { timeout: 40e3 });
+  assert.match(await now(casa), /^Leyendo PokerStars/);
+  await leer.close();
+  await casa.waitForFunction(() => !document.querySelector('[data-bt-now]'), null, { timeout: 5000 });
+  for (const p of [casa, menu]) await p.close();
+});
