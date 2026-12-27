@@ -173,7 +173,7 @@ function betInfo(c) {
     books: [...new Set((c.rawRows || c.rows || []).map((r) => r.book))].slice(0, 30) };
 }
 const awaySpread = (L) => L.market === 'Spread' && L.side === 'b';      // written as that side's handicap
-const CASAS = { betfair: 'Betfair', retabet: 'Retabet', pokerstars: 'PokerStars', winamax: 'Winamax', paf: 'Paf', luckia: 'Luckia', speedybet: 'Speedybet', leovegas: 'LeoVegas', sportium: 'Sportium',
+const CASAS = { betfair: 'Betfair', retabet: 'Retabet', pokerstars: 'PokerStars', winamax: 'Winamax', paf: 'Paf', luckia: 'Luckia', speedybet: 'Speedybet', leovegas: 'LeoVegas', sportium: 'Sportium', versus: 'Versus',
   bet365: 'Bet365', codere: 'Codere', bwin: 'Bwin', betano: 'Betano', '888sport': '888sport', williamhill: 'William Hill' };
 function savedNote(b) {
   const L = (b.ids || []).map((id) => betLog.find((e) => e.id === id)).filter(Boolean);
@@ -448,7 +448,7 @@ async function postNotFound(c) {
 }
 
 // ---- a bet's link: the casa's own one from OddsHub, fixed like on OddsHub's page
-const linkFor = (c, r) => linkOf(r, c.rows);
+const linkFor = (c, r) => linkOf(r, c.rows, !!c.r && c.r.event.status === 'live');
 
 // a click: the casa's stake reader gets the bet (as when you click it in OddsHub)
 function onGo(e) {

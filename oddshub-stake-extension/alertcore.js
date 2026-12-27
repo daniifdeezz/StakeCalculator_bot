@@ -4,7 +4,7 @@
 'use strict';
 const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
 // your bookmakers (Casas y saldos can switch one off; a closed one stays out)
-const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'speedybet', 'sportium'];
+const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'speedybet', 'sportium', 'versus'];
 const CLOSED = ['leovegas'];
 // not yours (yet): left out even when OddsHub's own lists have them
 const NOT_MINE = ['betano', 'codere'];
@@ -274,7 +274,9 @@ function keepSlip(rows) {
 }
 
 const isHome = (u) => { try { return new URL(u).pathname.replace(/\/+$/, '') === ''; } catch (e) { return true; } };
-function linkOf(r, rows) {
+// PokerStars, a match in play: OddsHub's link opens only with «en-directo» in it
+const liveLink = (href) => String(href).replace(/(pokerstars\.es\/apuestas-deportivas\/)(?=eventos-deportivos\/)/i, '$1en-directo/');
+function linkOf(r, rows, live) {
   const k = bookKey(r.book);
   // «888Sport ES» / «Betfair ES» come with the casa's home page: the match is in «888Sport» / «Betfair Sportsbook»
   const twin = { '888Sport ES': '888Sport', 'Betfair ES': 'Betfair Sportsbook' }[r.book];
@@ -290,9 +292,10 @@ function linkOf(r, rows) {
     if (m) href = 'https://madrid.retabet.es/' + m[1];
     // OddsHub's Retabet link is often just its sports page ("/apuestas"), not the match's
     if (/retabet\.es\/?(?:apuestas\/?)?(?:[?#].*)?$/i.test(href)) href = null;
-    // Sportium: a match has its number («/apuestas/inplay/events/20032103»); without it, only its sports page
-    if (k === 'sportium' && !/\d{5,}/.test(href)) href = null;
+    // Sportium, Versus: a match has its number («/apuestas/inplay/events/20032103»); without it, only its sports page
+    if ((k === 'sportium' || k === 'versus') && !/\d{5,}/.test(href)) href = null;
   }
+  if (href && live && k === 'pokerstars') href = liveLink(href);
   // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)
   if (k === 'speedybet' && !(href && /#event\/\d+/.test(href))) {
     const kambi = (rows || []).map((x) => (x.link || '').match(/(?:paf|leovegas|unibet)\.[a-z.]+\/[^#]*#event\/(\d{6,})/i)).find(Boolean);
@@ -301,7 +304,7 @@ function linkOf(r, rows) {
   return { href: href || HOME[k] || null, deep: !!href && !isHome(href) };
 }
 const BOOKIE = [[/retabet/i, 'retabet'], [/pokerstars/i, 'pokerstars'], [/betfair/i, 'betfair'], [/luckia/i, 'luckia'], [/winamax/i, 'winamax'],
-  [/(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, 'kambi'], [/(^|\.)888sport\.(es|com)$/i, 'sport888'], [/(^|\.)sportium\.es$/i, 'sportium']];
+  [/(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, 'kambi'], [/(^|\.)888sport\.(es|com)$/i, 'sport888'], [/(^|\.)sportium\.es$/i, 'sportium'], [/(^|\.)versus\.es$/i, 'versus']];
 const GENERIC = new Set('fc sc cf cd ud sd ac as afc bk fk sk nk hk if bc kk hc cb club united real deportivo sporting athletic atletico women ladies basket basketball de del la los el the'.split(' '));
 const termOf = (team) => {
   const w = String(team || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/).filter((x) => x.length >= 3 && !GENERIC.has(x.toLowerCase()));
@@ -364,4 +367,4 @@ async function updateBet(ts, slot, change) {
 const HOME = { betfair: 'https://www.betfair.es/sport/', retabet: 'https://madrid.retabet.es/', pokerstars: 'https://www.pokerstars.es/sports/',
   winamax: 'https://www.winamax.es/apuestas-deportivas', paf: 'https://www.paf.es/apuestas', luckia: 'https://www.luckia.es/apuestas/',
   '888sport': 'https://www.888sport.es/', speedybet: 'https://www.speedybet.es/betting', leovegas: 'https://www.leovegas.es/apuestas',
-  sportium: 'https://www.sportium.es/apuestas' };
+  sportium: 'https://www.sportium.es/apuestas', versus: 'https://www.versus.es/apuestas' };

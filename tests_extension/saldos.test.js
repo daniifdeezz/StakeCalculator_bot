@@ -1,7 +1,9 @@
 // «Casas y saldos» → «Leer» in 888sport, on its real markup: the balance and its open bets.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
@@ -22,20 +24,28 @@ mis.onclick = () => setTimeout(() => { sel.classList.remove('selected'); mis.cla
     const draw = (n) => { mis.querySelector('.counter').textContent = n; l.innerHTML = '<div class="bet-history__open-bets">' + (n ? '<div>Apuesta 10,00 €</div>' : none) + '</div>'; };
     draw(${late ? 0 : n}); if (${late}) setTimeout(() => draw(${n}), ${late}); };
 }, 200);</script>`;
-let ctx, dir, sw, id, now = {};
+let ctx, dir, sw, id, srv, now = {};
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_sa_'));
   fs.cpSync(EXT, path.join(dir, 'ext'), { recursive: true });
   const b = path.join(dir, 'ext/bookie.js'), src = fs.readFileSync(b, 'utf8'), a = "const root = host.attachShadow({ mode: 'closed' });\n      root.innerHTML = '<style>:host{all:initial}.b{";
   assert.ok(src.includes(a));
   fs.writeFileSync(b, src.replace(a, a.replace("'closed'", "'open'").replace(';\n', "; host.id = 'osc-sum';\n")));
+  // every address goes to this server: a tab the extension opens would skip Playwright's routes
+  const SP = fs.readFileSync(path.join(__dirname, 'sportium_partido.html'), 'utf8'), [key, cert] = [path.join(dir, 'k.pem'), path.join(dir, 'c.pem')];
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=casas', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, r) => {
+    const body = q.headers['sec-fetch-dest'] !== 'document' ? '' : { 'www.888sport.es': page(now), 'www.sportium.es': SP, 'www.winamax.es': '<form>Entrar <input type="password"></form>' }[q.headers.host];
+    r.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' }).end(body || '');
+  });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
   ctx = await chromium.launchPersistentContext(path.join(dir, 'p'), { channel: 'chromium', headless: true, viewport: { width: 1000, height: 760 },
-    args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server'] });
+    args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server', '--ignore-certificate-errors',
+      `--host-resolver-rules=MAP * 127.0.0.1:${srv.address().port}, EXCLUDE 127.0.0.1`] });
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   id = new URL(sw.url()).host;
-  await ctx.route(/^https?:\/\//, (r) => (new URL(r.request().url()).host === 'www.888sport.es' ? r.fulfill({ contentType: 'text/html; charset=utf-8', body: page(now) }) : r.fulfill({ status: 404, body: '' })));
 });
-after(async () => { if (ctx) await ctx.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
+after(async () => { if (ctx) await ctx.close(); if (srv) srv.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
 
 const get = (k) => sw.evaluate((k) => chrome.storage.local.get(k).then((o) => o[k]), k);
 const said = (p) => p.evaluate(() => document.querySelector('#osc-sum')?.shadowRoot.querySelector('.c').textContent || '');
@@ -81,4 +91,35 @@ test('888sport sin haber entrado: no guarda nada; y sin pedirlo no pulsa nada', 
   assert.deepEqual(await p.evaluate(() => pressed), []);
   assert.deepEqual([await said(p), await cash()], ['', undefined]);
   await p.close();
+});
+
+test('«Leer todas»: una detrás de otra, sin cerrar ninguna, y vuelve a «Casas y saldos»', async () => {
+  now = {};
+  await sw.evaluate(() => chrome.storage.local.set({ inBets: {}, balances: {}, readRequest: {} }));
+  const c = await ctx.newPage(), seen = [], errs = [];
+  c.on('pageerror', (e) => errs.push(e.message));
+  await c.goto(`chrome-extension://${id}/casas.html`); await c.waitForTimeout(500);
+  const casas = () => ctx.pages().filter((p) => /888sport|sportium|winamax/.test(p.url())).map((p) => new URL(p.url()).host.split('.')[1]);
+  const front = () => c.evaluate(async () => (await chrome.tabs.getCurrent()).active);
+  const all = () => c.evaluate(() => openToRead(['winamax', '888sport', 'sportium'], false));
+  await all();
+  await until(async () => { const s = (await get('readStatus')) || {}, k = Object.entries(s).filter(([, v]) => v.state === 'reading').map(([d]) => d).join(); if (k && seen[seen.length - 1] !== k) seen.push(k); return !(await get('readRun')) && seen.length; }, 'todas', 40000);
+  assert.deepEqual(seen, ['winamax.es', '888sport.es', 'sportium.es'], 'de una en una');
+  assert.deepEqual(await get('balances'), { '888Sport ES': 28.72, 'Sportium ES': 31.4 });
+  assert.deepEqual(casas().sort(), ['888sport', 'sportium', 'winamax'], 'siguen abiertas');
+  await until(front, 'vuelve');
+  await until(async () => /✓ 888sport, Sportium · inicia sesión en: Winamax/.test(await c.textContent('#readStatus')), 'dice cuáles');
+  // again: the same tabs
+  await sw.evaluate(() => chrome.storage.local.set({ balances: {} }));
+  await all(); await c.waitForTimeout(500);
+  await until(async () => !(await get('readRun')) && Object.keys((await get('balances')) || {}).length === 2, 'otra vez', 40000);
+  assert.equal(casas().length, 3);
+  // you look at something else meanwhile: it goes on behind
+  await sw.evaluate(() => chrome.storage.local.set({ balances: {} }));
+  await all(); await c.waitForTimeout(300);
+  const other = await ctx.newPage(); await other.bringToFront();
+  const [me] = await sw.evaluate(() => chrome.tabs.query({ active: true }).then((t) => t.map((x) => x.id)));
+  await until(async () => !(await get('readRun')) && Object.keys((await get('balances')) || {}).length === 2, 'detrás', 40000);
+  assert.deepEqual(await sw.evaluate(() => chrome.tabs.query({ active: true }).then((t) => t.map((x) => x.id))), [me], 'no te quita la tuya');
+  assert.deepEqual(errs, []);
 });

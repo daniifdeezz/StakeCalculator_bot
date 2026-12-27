@@ -701,7 +701,7 @@
   // ---------- bookmaker link → odds read on the bookmaker → Track bet ----------
 
   // Bookmakers whose bet slip the extension reads (bookie.js).
-  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i, sportium: /(^|\.)sportium\.es$/i };
+  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i, sportium: /(^|\.)sportium\.es$/i, versus: /(^|\.)versus\.es$/i };
   const READING_MAX_AGE = 30 * 60 * 1000;
   let lastReading = null;   // { bookie, odds, fair, units, euros, ts }
   let appliedReading = '', appliedTo = null;  // a reading fills Track bet only once (re-sends included), and the field it filled
@@ -861,6 +861,20 @@
     }, 1500);
   }
 
+  // PokerStars opens a match in play only with «en-directo» in its link: asked to OddsHub on the
+  // click, and the tab that opened goes there by itself (bookie.js)
+  const PS_PLAIN = /(pokerstars\.es\/apuestas-deportivas\/)(?=eventos-deportivos\/)/i;
+  async function pokerLive(el, ts) {
+    const row = el.closest('[data-event-id]'), href = el.href;
+    if (!row || !PS_PLAIN.test(href)) return;
+    const r = await fetch('/api/odds/' + encodeURIComponent(row.getAttribute('data-event-id')));
+    if (!r.ok || (await r.json()).status !== 'live') return;
+    chrome.storage.local.get(['pendingBet', 'bet:pokerstars'], (o) => {
+      const k = ['pendingBet', 'bet:pokerstars'].find((x) => o[x] && o[x].ts === ts);
+      if (k) chrome.storage.local.set({ [k]: { ...o[k], href: href.replace(PS_PLAIN, '$1en-directo/') } });
+    });
+  }
+
   function handleBetClick(el) {
     const isRowLink = el.matches('a[data-testid="bet-at"]');
     // Terminal row link: also press that row's "Track" button.
@@ -900,6 +914,7 @@
       ...info, searchTerms, ts,
     } });
     watchRow(el, ts, 'bet:' + (bookie && bookie !== 'kambi' ? bookie : el.host.toLowerCase().split('.').slice(-2)[0]));
+    if (bookie === 'pokerstars') pokerLive(el, ts).catch(() => {});
     note({ step: 'guardado', track, bookie: bookie || el.host, fair: bc.fair });
   }
 

@@ -359,7 +359,7 @@
     if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
     return { odds, euros };
   }
-  // Sportium (real markup; every piece has its data-testid):
+  // Sportium and Versus (the same site; real markup, every piece has its data-testid):
   // the slip: [data-testid="ta-SingleBetContainer-<selection id>"]
   //     ta-DefaultBetContent-selectionName "Dubai Basketball +2.5" / "+de 153.5"
   //     ta-DefaultBetContent-marketName "Ganador con Handicap (Prórroga Incl.)"
@@ -591,6 +591,7 @@
     receipt: sportiumReceipt,
     noGeneric: true,
   };
+  BOOKIES.versus = { ...BOOKIES.sportium, host: /(^|\.)versus\.es$/i, name: 'Versus' };
   // OddsHub's staking plan, as read by content.js from its settings panel.
   const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
   let plan = { ...PLAN_DEFAULTS };
@@ -912,7 +913,7 @@
     'retabet.es': 'Retabet ES', 'pokerstars.es': 'PokerStars ES', 'betfair.es': 'Betfair ES', 'luckia.es': 'Luckia ES',
     'winamax.es': 'Winamax ES', '888sport.es': '888Sport ES', 'betsson.es': 'Betsson', 'codere.es': 'Codere ES',
     'leovegas.es': 'LeoVegas ES', 'paf.es': 'PAF ES', 'speedybet.es': 'Speedybet ES', 'daznbet.es': 'DAZN Bet ES',
-    'sportium.es': 'Sportium ES',
+    'sportium.es': 'Sportium ES', 'versus.es': 'Versus ES',
   };
   const MONEY_FIG = /(\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})|\d+(?:[.,]\d{1,2})?)\s*€|€\s*(\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})|\d+(?:[.,]\d{1,2})?)/;
   function parseMoney(t) {
@@ -937,6 +938,7 @@
     // <a id="leftPanelaCcashierButton">…<span class="balance-value" data-testid="uc-current-balance-deposit-button">28,72 €</span>
     sport888: ['[data-testid="uc-current-balance-deposit-button"]', '#leftPanelaCcashierButton .balance-value'],
     sportium: ['.site-header__actions--authorized:not(.hidden) .cms-balance-casino_gaming_balance'],
+    versus: ['.cms-balance-casino_gaming_balance'],
   };
   // Bookmakers without slip reading, by domain.
   const BALANCE_SEL_DOMAIN = {
@@ -1057,7 +1059,8 @@
     'paf.es': () => kambiPending(),
     'leovegas.es': () => kambiPending(),
     'speedybet.es': () => kambiPending(),
-    // Sportium: its list of open bets isn't known yet; only the balance, and only when asked from «Casas y saldos»
+    // Sportium, Versus: the list of open bets isn't known yet; only the balance, and only when asked from «Casas y saldos»
+    'versus.es': () => PENDING_READERS['sportium.es'](),
     'sportium.es': () => (window === window.top && Date.now() - readReqTs < READ_WINDOW && knownBalance() != null ? { items: [], cashOnly: true } : null),
     '888sport.es': () => pending888(),
     // Winamax: /apuestas-deportivas/history/...; bets "En curso"; several pages.
@@ -1272,8 +1275,8 @@
     const cur = sumBox.last;
     if (cur.r.cashOnly && !cur.cash) return;             // nothing read
     saveRead(cur.r, cur.cash, () => {
-      // complete reading (cash and every open bet): the tab "Leer todas" opened can go
-      if (cur.cash && !cur.r.partial && !cur.r.note) chrome.runtime.sendMessage({ type: 'readSaved', domain: baseDomain(location.hostname) }, () => void chrome.runtime.lastError);
+      // «Leer todas» goes on to the next casa (`part`: open bets are missing here)
+      if (cur.cash) chrome.runtime.sendMessage({ type: 'readSaved', part: !!(cur.r.partial || cur.r.note), domain: baseDomain(location.hostname) }, () => void chrome.runtime.lastError);
       if (!sumBox) return;
       sumBox.ok.textContent = '✓ Guardado' + (cur.cash ? '' : ' (sin saldo)');
     });
@@ -1337,12 +1340,13 @@
   }
   function tick() {
     if (!cfg || !cfg.enabled) return;
-    if (document.hidden) { receiptBehind(); return; }
-    if (cfg.autoCash !== false) {
+    // (asked to read its balance, behind too)
+    if (cfg.autoCash !== false && (!document.hidden || Date.now() - readReqTs < READ_WINDOW)) {
       const r = readPending();
       if (window === window.top) { renderSummary(r || (Date.now() - frameSumTs < 4000 ? frameSum : null)); autoSave(); checkLogin(); }
       else if (r) sendToTop(r);
     }
+    if (document.hidden) { receiptBehind(); return; }
     if (bookieKey === 'pokerstars') findCardsMarket();
     renderOverlay();
     if (!bookieKey) {
@@ -2251,7 +2255,17 @@
   // address changes without a reload, and when a login box closes on the
   // home page (sites that log in without reloading).
   let lastHref = location.href, hadPassword = false;
+  // PokerStars, a match in play: this address, without «en-directo», doesn't open it
+  function toLivePage() {
+    const p = pending;
+    if (bookieKey !== 'pokerstars' || !p || Date.now() - p.ts > 2 * 60e3 || !/\/en-directo\//.test(p.href || '')) return;
+    if (!sameUrl(location.origin + location.pathname, String(p.href).split(/[?#]/)[0].replace('/en-directo/', '/'))) return;
+    if (sessionStorage.getItem('osc-directo') === String(p.ts)) return;
+    sessionStorage.setItem('osc-directo', String(p.ts));
+    location.replace(p.href);
+  }
   if (window === window.top) {
+    if (bookieKey === 'pokerstars') setInterval(() => { try { toLivePage(); } catch (e) { /* next time */ } }, 500);
     setTimeout(() => { lastHref = location.href; tryReturn(true); }, 1500);
     setInterval(() => {
       try { keepBetPage(); } catch (e) { /* next time */ }

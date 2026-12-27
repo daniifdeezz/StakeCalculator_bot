@@ -51,8 +51,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'saveBet' && msg.id && msg.body) { logBet(msg.id, msg.body); return; }
   if (msg.type === 'dropBets') { editLog((log) => { for (const e of log) if ((msg.ids || []).includes(e.id)) Object.assign(e, { state: 'drop', err: '' }); }).then(sendBets); return; }
   // "Leer todas" in Casas y saldos: tabs opened here, closed once read.
-  if (msg.type === 'readOpen') { readOpen(msg.urls || []); return; }
-  if ((msg.type === 'readSaved' || msg.type === 'readLogin') && sender.tab) { readDone(sender.tab.id, msg.domain, msg.type === 'readSaved' ? 'ok' : 'login'); return; }
+  if (msg.type === 'readOpen') { inTurn(() => readOpen(msg.urls || [], sender.tab ? sender.tab.id : 0)); return; }
+  if ((msg.type === 'readSaved' || msg.type === 'readLogin') && sender.tab) { inTurn(() => readDone(sender.tab.id, msg.domain, msg.type === 'readLogin' ? 'login' : msg.part ? 'part' : 'ok')); return; }
   // Open-bets sum read inside an iframe: hand it to the page's main frame.
   if (msg.type === 'cardsFound' && sender.tab && sender.frameId) {
     chrome.tabs.sendMessage(sender.tab.id, { type: 'cardsTop' }, { frameId: 0 }, () => void chrome.runtime.lastError);
@@ -167,36 +167,65 @@ async function postBet(e, botCode) {
 }
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'inbox') sendBets(); });
 
-// ---- Reading balances: one background tab per casa, closed when its cash
-// and open bets are saved. A casa showing its login form keeps its tab (your
-// password manager logs you in; then it reads and closes). Kept in storage:
-// the service worker may restart in between.
+// ---- «Leer todas» (Casas y saldos): one casa after another, each in its tab, which stays
+// open. On to the next when its balance is saved, when it asks to log in (it is read when you
+// do) or when nothing comes out of it. Kept in storage: this worker may restart in between.
 const domainOf = (u) => { try { return new URL(u).hostname.split('.').slice(-2).join('.'); } catch (e) { return ''; } };
-async function readOpen(urls) {
-  const { readTabs = {}, readStatus = {} } = await chrome.storage.local.get(['readTabs', 'readStatus']);
-  for (const url of urls) {
-    const domain = domainOf(url);
-    const tab = await chrome.tabs.create({ url, active: false });
-    readTabs[tab.id] = { domain, ts: Date.now() };
-    readStatus[domain] = { state: 'reading', ts: Date.now() };
+const READ_WAIT = 0.75;                                  // minutes for a casa that shows nothing
+let reading = Promise.resolve();
+const inTurn = (fn) => (reading = reading.then(fn, fn).catch(() => {}));
+const readState = () => chrome.storage.local.get({ readRun: null, readTabs: {}, readStatus: {}, readRequest: {} });
+const isFront = async (id) => { const t = await chrome.tabs.get(id).catch(() => null); return !!t && t.active; };
+async function readOpen(urls, home) {
+  const { readStatus } = await readState();
+  for (const u of urls) readStatus[domainOf(u)] = { state: 'wait', ts: Date.now() };
+  await chrome.storage.local.set({ readStatus, readRun: { queue: urls, tab: 0, home } });
+  await readNext();
+}
+async function readNext() {
+  const { readRun: run, readTabs, readStatus, readRequest } = await readState();
+  if (!run) return;
+  const front = await isFront(run.tab || run.home);      // you went to another tab: not taken from it
+  const url = run.queue.shift();
+  if (!url) {
+    chrome.alarms.clear('readNext');
+    await chrome.storage.local.remove('readRun');
+    if (front && run.home) chrome.tabs.update(run.home, { active: true }).catch(() => {});
+    return;
   }
-  await chrome.storage.local.set({ readTabs, readStatus });
+  const domain = domainOf(url), now = Date.now();
+  readRequest[domain] = now;
+  readStatus[domain] = { state: 'reading', ts: now };
+  await chrome.storage.local.set({ readRequest, readStatus });
+  // its tab from the last time, if it's still there
+  const old = +Object.keys(readTabs).find((id) => readTabs[id].domain === domain) || 0;
+  let tab = old && await chrome.tabs.update(old, front ? { url, active: true } : { url }).catch(() => null);
+  if (tab && url.includes('#')) await chrome.tabs.reload(old).catch(() => {});      // (only what follows the # may differ)
+  if (!tab) tab = await chrome.tabs.create({ url, active: front });
+  if (old && old !== tab.id) delete readTabs[old];
+  readTabs[tab.id] = { domain, ts: now };
+  run.tab = tab.id;
+  await chrome.storage.local.set({ readTabs, readRun: run });
+  chrome.alarms.create('readNext', { delayInMinutes: READ_WAIT });
 }
 async function readDone(tabId, domain, state) {
-  const { readTabs = {}, readStatus = {} } = await chrome.storage.local.get(['readTabs', 'readStatus']);
-  const mine = readTabs[tabId];
-  if (!mine && state !== 'ok') return;           // a tab you opened yourself: nothing to report
+  const { readRun, readTabs, readStatus } = await readState();
+  if (!readTabs[tabId] && state !== 'ok') return;        // a tab you opened yourself: nothing to report
   readStatus[domain] = { state, ts: Date.now() };
-  if (state === 'ok' && mine) {
-    delete readTabs[tabId];
-    chrome.tabs.remove(tabId).catch(() => {});
-  }
-  await chrome.storage.local.set({ readTabs, readStatus });
+  await chrome.storage.local.set({ readStatus });
+  if (readRun && readRun.tab === tabId) await readNext();
 }
-chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const { readTabs = {} } = await chrome.storage.local.get('readTabs');
-  if (readTabs[tabId]) { delete readTabs[tabId]; chrome.storage.local.set({ readTabs }); }
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'readNext') inTurn(async () => { const { readRun } = await readState(); if (readRun) await readDone(readRun.tab, (await readState()).readTabs[readRun.tab]?.domain || '', 'none'); });
 });
+chrome.tabs.onRemoved.addListener((tabId) => inTurn(async () => {
+  const { readRun, readTabs, readStatus } = await readState(), t = readTabs[tabId];
+  if (!t) return;
+  delete readTabs[tabId];
+  if ((readStatus[t.domain] || {}).state === 'reading') readStatus[t.domain] = { state: 'none', ts: Date.now() };
+  await chrome.storage.local.set({ readTabs, readStatus });
+  if (readRun && readRun.tab === tabId) await readNext();
+}));
 
 // After an update (or a reload in chrome://extensions) the scripts in open
 // OddsHub tabs are cut off from the extension. Each time the background

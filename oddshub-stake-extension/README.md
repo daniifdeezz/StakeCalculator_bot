@@ -209,12 +209,11 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   siguen en el historial: se recupera con "↺" debajo de la tabla.
 - **En juego:** lo pendiente en cada casa, leído al abrir My Bets → abiertas.
 - **Leer saldos (nada se lee solo):** el botón **Leer** de cada fila abre la
-  página de apuestas abiertas de esa casa, y **Leer todas** abre a la vez las de
-  todas las casas activas en segundo plano: cada pestaña se cierra sola en
-  cuanto ha guardado el efectivo y todo lo que hay en juego, y al lado del botón
-  pone qué casas se han leído. Una casa que pide iniciar sesión deja su pestaña
-  abierta y sale en «inicia sesión en…»: entra (tu gestor de contraseñas, p. ej.
-  Bitwarden, rellena los datos) y se lee y se cierra sola. La extensión nunca
+  página de apuestas abiertas de esa casa, y **Leer todas** va casa por casa:
+  guarda el efectivo y lo que hay en juego de una y pasa a la siguiente, sin
+  cerrar pestañas (la próxima vez usa las mismas). Al lado del botón pone cuáles
+  se han leído. Una casa que pide iniciar sesión sale en «inicia sesión en…» y
+  se lee cuando entras; de la que no enseña nada en 45 s, pasa. La extensión nunca
   usa ni guarda contraseñas. En esas páginas sale abajo a la izquierda "En juego
   X € · Saldo Y € · Total Z € [Leer]", y la extensión guarda solo el efectivo y
   lo que hay en juego en cuanto la página se queda quieta (y otra vez si cambia,
@@ -1038,6 +1037,14 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.5.11 — Versus, y PokerStars en directo
+
+- Versus en las alertas y en «Buscar en OddsHub», y en su página lo mismo que en Sportium (es la misma web): líneas del partido,
+  boleto, recibo y saldo (Casas y saldos → «Leer»). Lo que tienes en juego, todavía no.
+- **PokerStars, partidos en directo:** su enlace lleva «en-directo», que es como abre. En las alertas y en «Buscar en OddsHub» sale
+  ya así; desde la página de OddsHub, la pestaña pasa sola a esa dirección.
+- **«Leer todas»** va casa por casa y ya no cierra las pestañas.
 
 ### 2.5.10 — Alertas por partido
 

@@ -19,7 +19,7 @@ const CASA = `<title>Stoke - Millwall</title><style>body{font:12px sans-serif;ma
   .o{width:46px;background:#ddd;text-align:center;margin-left:2px}.w{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style><div id="slip"></div><div id="find"></div><div id="list"></div><script>
   window.search = () => { list.innerHTML = ${JSON.stringify(row('EQUIPO 1: MAS/MENOS DE 2.5 PUNTOS POR TARJETAS (MAX. 2 POR JUGADOR)', '3.25', '1.30') + row('EQUIPO 2: MAS/MENOS DE 2.5 PUNTOS POR TARJETAS (MAX. 2 POR JUGADOR)', '1.75', '1.95'))}; };
   window.pick = () => { slip.innerHTML = '<div class="ticket-card-item-theme"><a href="/apuestas-deportivas/eventos-deportivos/futbol/x/stoke-millwall"><div>Stoke</div><div>Millwall</div></a><span>1.75 </span><button data-qa="ticket-delete-7">x</button></div>'; };</script>`;
-let ctx, dir, sw;
+let ctx, dir, sw, matchIs = 'pending';
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_ta_'));
   fs.cpSync(EXT, path.join(dir, 'ext'), { recursive: true });
@@ -32,6 +32,7 @@ before(async () => {
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   await ctx.route(/^https?:\/\//, (r) => {
     const u = new URL(r.request().url()), html = (body) => r.fulfill({ contentType: 'text/html; charset=utf-8', body });
+    if (u.pathname === '/api/odds/1') return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 1, status: matchIs }) });
     if (u.host === 'oddshub.io' && !u.pathname.startsWith('/api/')) return html(OH);
     if (u.host === 'www.pokerstars.es') return html(CASA);
     return r.fulfill({ status: 404, body: '' });
@@ -134,4 +135,20 @@ test('Con un buscador cerca de otras cuotas no cree que la apuesta esté en el b
     assert.deepEqual(p.errs, []);
     await p.close();
   }
+});
+
+test('En directo, el enlace de OddsHub pasa a «en-directo»; antes del partido, no', async () => {
+  const LIVE = URL_.replace('/eventos-deportivos/', '/en-directo/eventos-deportivos/');
+  for (const [is, want] of [['live', LIVE], ['pending', URL_]]) {
+    matchIs = is;
+    const oh = await start();
+    await press(oh);
+    await oh.waitForTimeout(500);
+    const p = await casa();
+    assert.equal(p.url(), want, is);
+    await p.goto(URL_); await p.waitForTimeout(1500);
+    assert.equal(p.url(), URL_, 'una sola vez');
+    assert.deepEqual(p.errs, []);
+  }
+  matchIs = 'pending';
 });

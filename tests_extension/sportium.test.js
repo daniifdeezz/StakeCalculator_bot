@@ -27,14 +27,14 @@ before(async () => {
     args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server'] });
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   id = new URL(sw.url()).host;
-  await ctx.route(/^https?:\/\//, (r) => (new URL(r.request().url()).host === 'www.sportium.es' ? r.fulfill({ contentType: 'text/html; charset=utf-8', body }) : odds(r)));
+  await ctx.route(/^https?:\/\//, (r) => (/^www\.(sportium|versus)\.es$/.test(new URL(r.request().url()).host) ? r.fulfill({ contentType: 'text/html; charset=utf-8', body }) : odds(r)));
   await (await ctx.newPage()).goto('https://oddshub.io/');
 });
 after(async () => { if (ctx) await ctx.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
 
 const get = (k) => sw.evaluate((k) => chrome.storage.local.get(k).then((o) => o[k]), k);
 async function open(market = 'Spread', side = 'a', over = {}) {
-  for (const x of ctx.pages()) if (/sportium/.test(x.url())) await x.close();
+  for (const x of ctx.pages()) if (/sportium|versus/.test(x.url())) await x.close();
   await sw.evaluate(async ([market, side, over]) => {
     await chrome.storage.local.remove(['cardPos', 'overlayMin', 'overlayDismissed', 'bookieReading', 'bookieStatus']);
     const total = market === 'Totals', hdp = total ? 155.5 : 2.5, fairs = {};
@@ -44,7 +44,7 @@ async function open(market = 'Spread', side = 'a', over = {}) {
       rule: { kelly: 0.15, tiers: [[8, 2], [15, 3], [30, 5]], minEv: 8, unit: 10, push: 0 }, ...over } });
   }, [market, side, over]);
   const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
-  await p.goto(URL_);
+  await p.goto(over.at || URL_);
   return p;
 }
 const side = (p, t, edit) => p.evaluate(([t, edit]) => { const s = document.querySelector('#side'); let h = t ? document.querySelector('#' + t).innerHTML : ''; for (const [a, b] of edit || []) h = h.replaceAll(a, b); s.innerHTML = h; }, [t, edit]);
@@ -198,5 +198,36 @@ test('Sportium sale en las alertas, y «Apostar» abre su partido o, sin enlace,
   assert.deepEqual(await run(URL_), { ...ok, href: URL_, deep: '1' });
   for (const l of ['https://www.sportium.es/apuestas', 'https://www.sportium.es/', null]) assert.deepEqual(await run(l), { ...ok, href: 'https://www.sportium.es/apuestas', deep: '0' });
   assert.deepEqual(errs, []);
+  await a.close();
+});
+
+// Versus is the same site: its slip and its receipt say a few things their own way
+test('Versus: el boleto, el recibo, el saldo, y su fila en las alertas', async () => {
+  const at = 'https://www.versus.es/apuestas/sports/basketball/events/36335454', over = { bookie: 'versus', at, host: 'www.versus.es', bookName: 'Versus ES', href: at };
+  body = HTML.replace(/<span class="Balance__balance[^<]*<\/span>/, '') + '<span class="Balance__balance--20B cms-balance cms-balance-casino_gaming_balance">42,50 €</span>';
+  let p = await open('Totals', 'a', over);
+  await until(async () => /boleto vac/.test(((await get('bookieStatus')) || {}).detail), 'boleto vacío');
+  await side(p, 'slip', [['Dubai Basketball +2.5', 'Más de 155.5'], ['Ganador con Handicap (Prórroga Incl.)', 'Total Puntos (incluida la prórroga)'], ['Simples', 'Sencillas']]);
+  const r = await reading((x) => x.odds === 1.8, 'cuota');
+  assert.deepEqual([r.bookie, r.name, r.slipHdp], ['versus', 'Versus', 155.5]);
+  await side(p, 'receipt', [['Dubai Basketball +2.5', 'Más de 155.5'], ['Simple ', 'Sencilla '], ['Recibo Nº: ', 'Recibo: '], ['16,00', '0,25']]);
+  const b = await reading((x) => x.placed, 'recibo');
+  assert.deepEqual([b.odds, b.betEuros, b.pick], [1.85, 0.25, 'Más de 155.5']);
+  await sw.evaluate(() => chrome.storage.local.set({ balances: {}, readRequest: { 'versus.es': Date.now() } }));
+  await until(async () => ((await get('balances')) || {})['Versus ES'] === 42.5, 'saldo');
+  await sw.evaluate(() => chrome.storage.local.remove(['readRequest', 'balances']));
+  assert.deepEqual(p.errs, []);
+  await p.close();
+  body = HTML;
+  const a = await ctx.newPage();
+  await a.goto(`chrome-extension://${id}/alertas.html`);
+  await a.waitForTimeout(300);
+  const link = (book, href, live) => a.evaluate(([b, h, l]) => linkOf({ book: b, link: h }, [], l).href, [book, href, live]);
+  assert.ok(await a.evaluate(() => books.includes('versus')));
+  assert.equal(await link('Versus ES', at, true), at);
+  assert.equal(await link('Versus ES', 'https://www.versus.es/', true), 'https://www.versus.es/apuestas');
+  // PokerStars: «en-directo» only in play, and once
+  const P = 'https://www.pokerstars.es/apuestas-deportivas/', E = 'eventos-deportivos/baloncesto/x/a-b';
+  assert.deepEqual([await link('PokerStars ES', P + E, true), await link('PokerStars ES', P + E, false), await link('PokerStars ES', P + 'en-directo/' + E, true)], [P + 'en-directo/' + E, P + E, P + 'en-directo/' + E]);
   await a.close();
 });

@@ -226,7 +226,7 @@ const evTxt = (r, e) => (r.how === 'modelo' ? '≈' : '') + pctTxt(e);
 const isOpen = (k, else_) => ((openBoxes.has(k) ? openBoxes.get(k) : else_) ? ' open' : '');
 function betRow(x, small, ev, side, rows) {
   const { r, c } = x, name = (y) => nl(side.market ? lineShort(y) : lineTxt(y, ev));
-  const l = linkOf(r, rows), s = slip[r.from || c.k], mine = edits[c.k] > 1;
+  const l = linkOf(r, rows, ev.status === 'live'), s = slip[r.from || c.k], mine = edits[c.k] > 1;
   const oh = r.slip ? r.oh : r.odds;
   const sub = [Math.abs(c.odds - oh) > 1e-9 && r.was == null ? 'OddsHub ' + n2(oh) : '', r.was != null ? 'OddsHub: ' + name({ ...r, hdp: r.was }) + ' @' + n2(r.oh) : '', 'justa ' + n2(fairOf(r))].filter(Boolean).join(' · ');
   return '<div class="bet' + (small ? ' sm' : '') + (c.st && c.st.eur > 0 ? '' : ' zero') + (lastOpen && lastOpen.key === (r.from || c.k) ? ' open' : '') + '" data-k="' + esc(c.k) + '">' +

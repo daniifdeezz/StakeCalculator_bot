@@ -25,6 +25,7 @@ const OPEN_BETS_URL = {
   'leovegas': 'https://www.leovegas.es/apuestas-deportivas#bethistory',
   'speedybet': 'https://www.speedybet.es/',
   'sportium': 'https://www.sportium.es/apuestas',      // only its balance
+  'versus': 'https://www.versus.es/apuestas',          // the same
   '888sport': 'https://www.888sport.es/',              // its slip, at the side: «Mis apuestas»
 };
 // Casas where the account is closed (banned): not active unless ticked again,
@@ -1119,10 +1120,11 @@ function renderReadStatus() {
   const rows = Object.entries(st.readStatus || {}).filter(([, v]) => now - v.ts < 30 * 60 * 1000);
   const name = (d) => d.split('.')[0].replace(/^./, (c) => c.toUpperCase());
   const by = (s) => rows.filter(([, v]) => v.state === s).map(([d]) => name(d));
-  const ok = by('ok'), login = by('login'), reading = by('reading');
-  box.textContent = [ok.length ? '✓ ' + ok.join(', ') : '', reading.length ? 'leyendo: ' + reading.join(', ') : '',
-    login.length ? 'inicia sesión en: ' + login.join(', ') + ' (la pestaña sigue abierta)' : ''].filter(Boolean).join(' · ');
-  box.className = 'muted' + (login.length ? ' warn' : '');
+  const ok = by('ok'), login = by('login'), reading = by('reading'), wait = by('wait'), part = by('part'), none = by('none');
+  box.textContent = [ok.length ? '✓ ' + ok.join(', ') : '', reading.length ? 'leyendo: ' + reading.join(', ') + (wait.length ? ' (después: ' + wait.join(', ') + ')' : '') : '',
+    part.length ? 'saldo sí, en juego a medias: ' + part.join(', ') : '', none.length ? 'sin leer: ' + none.join(', ') : '',
+    login.length ? 'inicia sesión en: ' + login.join(', ') + ' (al entrar, se lee)' : ''].filter(Boolean).join(' · ');
+  box.className = 'muted' + (login.length || none.length ? ' warn' : '');
 }
 
 // Remove a casa from this page (table, chart, proposal). Its typed values go;
@@ -1130,14 +1132,14 @@ function renderReadStatus() {
 // Open the casas' open-bets pages; there the extension saves what it reads
 // (cash and stake in play) as soon as the page settles.
 function openToRead(keys, focus) {
-  const req = { ...(st.readRequest || {}) };
   const d = new Date(), hoy = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const urls = keys.map((k) => OPEN_BETS_URL[k]).filter(Boolean).map((u) => u.replace('{hoy}', hoy));
+  // «Leer todas»: one after another (background.js); one casa: opened in front
+  if (!focus) { chrome.runtime.sendMessage({ type: 'readOpen', urls }); return; }
+  const req = { ...(st.readRequest || {}) };
   for (const u of urls) req[new URL(u).hostname.split('.').slice(-2).join('.')] = Date.now();
   chrome.storage.local.set({ readRequest: req }, () => {
-    // "Leer todas": background tabs that close once read; one casa: opened in front
-    if (focus) urls.forEach((url, i) => chrome.tabs.create({ url, active: i === 0 }));
-    else chrome.runtime.sendMessage({ type: 'readOpen', urls });
+    urls.forEach((url, i) => chrome.tabs.create({ url, active: i === 0 }));
   });
 }
 $('readAll').addEventListener('click', () => openToRead(JSON.parse($('readAll').dataset.keys || '[]'), false));
