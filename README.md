@@ -1,4 +1,4 @@
-# Apuestas: tracker y extensión
+# Apuestas: tracker, extensión y cuotas
 
 Todo en un solo repo, cada parte en su carpeta:
 
@@ -6,6 +6,7 @@ Todo en un solo repo, cada parte en su carpeta:
 |---|---|---|
 | [`bet_tracker/`](bet_tracker/) | **BetTracker**: bot de Telegram y web que lee tus picks y apuestas (capturas o historial), las une y exporta a Bet-Analytix. | Railway, servicio con *Root Directory* `/bet_tracker` |
 | [`oddshub-stake-extension/`](oddshub-stake-extension/) | **Extensión de Chrome** para OddsHub y las casas (stake, avisos, copiar historial, «Copiar para BetTracker»). | Se carga en Chrome (carpeta descomprimida) |
+| [`versus_api/`](versus_api/) | **API de cuotas de Versus**: busca al momento las cuotas de versus.es. Privada, para uso personal. | Railway, servicio con *Root Directory* `/versus_api` |
 
 El tracker venía del repo `daniifdeezz/bet_tracker`; su historial está aquí entero
 (`git log --follow bet_tracker/app/bot.py`).
