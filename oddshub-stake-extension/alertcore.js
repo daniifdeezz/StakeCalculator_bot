@@ -294,6 +294,8 @@ function linkOf(r, rows, live) {
     if (/retabet\.es\/?(?:apuestas\/?)?(?:[?#].*)?$/i.test(href)) href = null;
     // Sportium, Versus: a match has its number («/apuestas/inplay/events/20032103»); without it, only its sports page
     if ((k === 'sportium' || k === 'versus') && !/\d{5,}/.test(href)) href = null;
+    // (and always under «/apuestas»: without it, its home page opens)
+    if (href && k === 'versus') href = href.replace(/^https?:\/\/(?:www\.)?versus\.es\/(?=(?:sports|inplay)\/)/i, 'https://www.versus.es/apuestas/');
   }
   if (href && live && k === 'pokerstars') href = liveLink(href);
   // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)

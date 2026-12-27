@@ -2256,16 +2256,25 @@
   // home page (sites that log in without reloading).
   let lastHref = location.href, hadPassword = false;
   // PokerStars, a match in play: this address, without «en-directo», doesn't open it
-  function toLivePage() {
-    const p = pending;
-    if (bookieKey !== 'pokerstars' || !p || Date.now() - p.ts > 2 * 60e3 || !/\/en-directo\//.test(p.href || '')) return;
-    if (!sameUrl(location.origin + location.pathname, String(p.href).split(/[?#]/)[0].replace('/en-directo/', '/'))) return;
+  // Versus: without «/apuestas» in front, an address ends at its home page: on to the match
+  // (or to its sports page, if the link says no match)
+  function toRightPage() {
+    const p = pending, href = String((p && p.href) || '');
+    if (!p || Date.now() - p.ts > 2 * 60e3) return;
+    let to = '';
+    if (bookieKey === 'pokerstars' && /\/en-directo\//.test(href)
+      && sameUrl(location.origin + location.pathname, href.split(/[?#]/)[0].replace('/en-directo/', '/'))) to = href;
+    if (bookieKey === 'versus' && p.bookie === 'versus' && location.pathname === '/') {
+      const m = /\/((?:sports\/[^/?#]+|inplay)\/events\/\d+)/.exec(href);
+      to = '/apuestas' + (m ? '/' + m[1] : '');
+    }
+    if (!to) return;
     if (sessionStorage.getItem('osc-directo') === String(p.ts)) return;
     sessionStorage.setItem('osc-directo', String(p.ts));
-    location.replace(p.href);
+    location.replace(to);
   }
   if (window === window.top) {
-    if (bookieKey === 'pokerstars') setInterval(() => { try { toLivePage(); } catch (e) { /* next time */ } }, 500);
+    if (bookieKey === 'pokerstars' || bookieKey === 'versus') setInterval(() => { try { toRightPage(); } catch (e) { /* next time */ } }, 500);
     setTimeout(() => { lastHref = location.href; tryReturn(true); }, 1500);
     setInterval(() => {
       try { keepBetPage(); } catch (e) { /* next time */ }

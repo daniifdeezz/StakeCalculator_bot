@@ -1038,6 +1038,11 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.12 — Enlaces de Versus
+
+- Si al abrir una apuesta Versus te deja en su portada, la pestaña pasa sola al partido. Si el enlace no
+  dice qué partido es, a sus apuestas.
+
 ### 2.5.11 — Versus, y PokerStars en directo
 
 - Versus en las alertas y en «Buscar en OddsHub», y en su página lo mismo que en Sportium (es la misma web): líneas del partido,

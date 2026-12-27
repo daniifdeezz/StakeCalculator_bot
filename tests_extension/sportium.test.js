@@ -226,6 +226,15 @@ test('Versus: el boleto, el recibo, el saldo, y su fila en las alertas', async (
   assert.ok(await a.evaluate(() => books.includes('versus')));
   assert.equal(await link('Versus ES', at, true), at);
   assert.equal(await link('Versus ES', 'https://www.versus.es/', true), 'https://www.versus.es/apuestas');
+  assert.equal(await link('Versus ES', at.replace('/apuestas', ''), false), at);
+  // left at its home page: on to the match, once; without a match, to its bets
+  for (const [href, end] of [[at.replace('/apuestas', ''), at], ['https://www.versus.es/', 'https://www.versus.es/apuestas']]) {
+    p = await open('Totals', 'a', { ...over, at: 'https://www.versus.es/', href });
+    await p.waitForURL(end);
+    await p.goto('https://www.versus.es/'); await p.waitForTimeout(1500);
+    assert.equal(p.url(), 'https://www.versus.es/', 'solo una vez');
+    await p.close();
+  }
   // PokerStars: «en-directo» only in play, and once
   const P = 'https://www.pokerstars.es/apuestas-deportivas/', E = 'eventos-deportivos/baloncesto/x/a-b';
   assert.deepEqual([await link('PokerStars ES', P + E, true), await link('PokerStars ES', P + E, false), await link('PokerStars ES', P + 'en-directo/' + E, true)], [P + 'en-directo/' + E, P + E, P + 'en-directo/' + E]);
