@@ -222,12 +222,13 @@ Icono de la extensión → **Casas y saldos** (se abre en una pestaña):
   guarda al pulsar su botón **Leer**.
   - Efectivo: exacto en Retabet, Betfair (sin bonos), Luckia, PokerStars (bloque
     "Balance"), Winamax (sin freebets), PAF (botón del perfil) y LeoVegas (botón
-    del saldo); en las demás, un "Saldo" con su cifra,
+    del saldo) y 888sport (su menú de cuenta); en las demás, un "Saldo" con su cifra,
     marcado "compruébalo".
   - En juego: Betfair (Mis apuestas → Abiertas) y Retabet (Mis apuestas →
     Activas): desliza hasta el final, va sumando según aparecen. Winamax
     (historial): pasa por todas las páginas. PokerStars: panel Mis apuestas →
-    Abiertas. Luckia: panel de tickets, filtro "todas".
+    Abiertas. Luckia: panel de tickets, filtro "todas". 888sport: Mis apuestas →
+    Apuestas abiertas (ver 2.5.9).
   - PAF y LeoVegas: abre directamente "Mis apuestas" (#bethistory) y suma el
     importe "Apuesta" de los cupones "Pendiente" / "0 de 3 finalizadas", por ID
     de cupón (si sale "Mostrar más", púlsalo hasta el final). Si te pide iniciar
@@ -1037,6 +1038,11 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.5.9 — 888sport: saldo y apuestas abiertas
+
+- «Casas y saldos» → «Leer» también en 888sport: abre su portada, pasa a «Mis apuestas» → «Apuestas abiertas» y guarda el saldo.
+- Sin apuestas abiertas, guarda 0 € en juego. Si tienes alguna, guarda solo el saldo y lo dice: falta ver cómo escribe 888 una abierta.
 
 ### 2.5.8 — Qué apuesta es, siempre a la vista
 

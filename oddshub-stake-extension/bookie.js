@@ -934,6 +934,8 @@
     // Not the toolbar "Balance" (Header_Saldo): it does not match the sports cash.
     pokerstars: ['.your-bonus .js-balance', '.js-balance'],
     // <span class="Balance__balance--20B cms-balance cms-balance-casino_gaming_balance">28,72 €</span>
+    // <a id="leftPanelaCcashierButton">…<span class="balance-value" data-testid="uc-current-balance-deposit-button">28,72 €</span>
+    sport888: ['[data-testid="uc-current-balance-deposit-button"]', '#leftPanelaCcashierButton .balance-value'],
     sportium: ['.site-header__actions--authorized:not(.hidden) .cms-balance-casino_gaming_balance'],
   };
   // Bookmakers without slip reading, by domain.
@@ -1057,6 +1059,7 @@
     'speedybet.es': () => kambiPending(),
     // Sportium: its list of open bets isn't known yet; only the balance, and only when asked from «Casas y saldos»
     'sportium.es': () => (window === window.top && Date.now() - readReqTs < READ_WINDOW && knownBalance() != null ? { items: [], cashOnly: true } : null),
+    '888sport.es': () => pending888(),
     // Winamax: /apuestas-deportivas/history/...; bets "En curso"; several pages.
     'winamax.es': () => {
       if (!/\/history\b/.test(location.pathname)) return null;
@@ -1074,6 +1077,32 @@
       return { items, accumulate: true, hint: pageButtons > 1 ? 'pasa por todas las páginas para sumarlas' : '' };
     },
   };
+
+  // 888sport: «Mis apuestas» → «Apuestas abiertas» in its slip, at the side of any page. The tab
+  // counts the open bets. With none, 0 €; how an open one is written isn't known yet, so then only
+  // the balance is taken, and it says so. Asked from «Casas y saldos», it goes to those two tabs.
+  const TAB888 = '[data-spectate-product="new-betslip;tabs;my-bets"]', OPEN888 = '[data-test-id="bet-history;tab;open-bets"]';
+  let ask888 = 0, press888 = 0, tries888 = 0, none888 = 0;
+  function pending888() {
+    if (window !== window.top) return null;
+    const now = Date.now(), asked = now - readReqTs < READ_WINDOW;
+    if (asked && ask888 !== readReqTs) { ask888 = readReqTs; tries888 = 0; press888 = now; }
+    const tab = document.querySelector(TAB888), open = document.querySelector(OPEN888);
+    const there = !!(tab && tab.matches('.selected') && open && open.matches('.selected'));
+    if (!there) {
+      none888 = 0;
+      if (!asked) return null;
+      const go = tab && !tab.matches('.selected') ? tab : open;
+      if (go && tries888 < 4 && now - press888 > 1500) { press888 = now; tries888++; go.click(); }
+      return tries888 < 4 && now - press888 < 15000 ? null : { items: [], cashOnly: true, note: 'abre «Mis apuestas»' };
+    }
+    if (knownBalance() == null) return { items: [], cashOnly: true, note: 'entra en tu cuenta o abre su menú' };      // (logged out it also says 0)
+    const n = parseInt(textOf(tab.querySelector('.counter')), 10);
+    if (n > 0) { none888 = 0; return { items: [], cashOnly: true, note: n + ' en juego: aún no sé leer su importe' }; }
+    if (n !== 0 || !document.querySelector('.bet-history__open-bets [data-test-id="bet-history;instruction-card"]')) { none888 = 0; return null; }
+    if (!none888) none888 = now;                         // it says 0 while it loads, too
+    return now - none888 < 4000 ? null : { items: [], accumulate: false };
+  }
 
   // Kambi (PAF, LeoVegas) "Mis apuestas" (#/bethistory), real markup:
   //   <div class="KambiBC-my-bets-summary__coupon …__item--pending">
@@ -1163,7 +1192,7 @@
       open = r.items.filter((it) => it.open);
     }
     const out = { eur: Math.round(open.reduce((a, b) => a + b.eur, 0) * 100) / 100, n: open.length,
-      partial: !!r.more, hint: r.hint || '', generic: !!r.generic, ...(r.cashOnly ? { cashOnly: true } : {}) };
+      partial: !!r.more, hint: r.hint || '', generic: !!r.generic, ...(r.cashOnly ? { cashOnly: true } : {}), ...(r.note ? { note: r.note } : {}) };
     // Only the running sum is kept (so pages that reload still add up);
     // nothing goes to Casas y saldos until "Leer" is pressed.
     const key = JSON.stringify(out);
@@ -1241,9 +1270,10 @@
     if (Date.now() - autoKeyTs < 2500 || k === autoSavedKey) return;
     autoSavedKey = k;
     const cur = sumBox.last;
+    if (cur.r.cashOnly && !cur.cash) return;             // nothing read
     saveRead(cur.r, cur.cash, () => {
       // complete reading (cash and every open bet): the tab "Leer todas" opened can go
-      if (cur.cash && !cur.r.partial) chrome.runtime.sendMessage({ type: 'readSaved', domain: baseDomain(location.hostname) }, () => void chrome.runtime.lastError);
+      if (cur.cash && !cur.r.partial && !cur.r.note) chrome.runtime.sendMessage({ type: 'readSaved', domain: baseDomain(location.hostname) }, () => void chrome.runtime.lastError);
       if (!sumBox) return;
       sumBox.ok.textContent = '✓ Guardado' + (cur.cash ? '' : ' (sin saldo)');
     });
@@ -1289,7 +1319,7 @@
     const key = JSON.stringify([r, cash]);
     if (key === sumBox.key) return;
     sumBox.key = key;
-    if (r.cashOnly) { sumBox.c.innerHTML = cash ? 'Saldo <b>' + m(cash.eur) + '</b>' : '<span class="h">saldo no encontrado</span>'; return; }
+    if (r.cashOnly) { sumBox.c.innerHTML = (cash ? 'Saldo <b>' + m(cash.eur) + '</b>' : '<span class="h">saldo no encontrado</span>') + (r.note ? ' <span class="p">' + r.note + '</span>' : ''); return; }
     let html = 'En juego <b>' + m(r.eur) + '</b> (' + r.n + ')';
     html += cash ? ' · Saldo <b>' + m(cash.eur) + '</b>' + (cash.generic ? '<span class="h"> (compruébalo)</span>' : '') + ' · Total <b class="t">' + m(cash.eur + r.eur) + '</b>'
       : ' · <span class="h">saldo no encontrado</span>';
