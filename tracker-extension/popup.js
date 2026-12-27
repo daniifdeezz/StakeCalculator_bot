@@ -118,10 +118,10 @@ async function menu() {
   const on = !!(now && now.on), books = Object.keys(histSrc).sort((a, b) => a.localeCompare(b)), n = books.filter((b) => !histSrc[b].off).length;
   $('now').hidden = !on;
   if (on) { $('nowT').textContent = now.title; $('nowK').textContent = now.n > 1 ? now.i + ' de ' + now.n : ''; $('nowM').textContent = now.detail || now.text || ''; }
-  $('allN').textContent = n ? n + (n === 1 ? ' casa' : ' casas') : 'abre «Mis apuestas» en una casa';
+  $('allN').textContent = n ? '(' + n + ')' : '(abre «Mis apuestas» en una casa)';
   $('onlyOne').hidden = !books.length;
   $('casas').replaceChildren(...books.map((b) => {
-    const el = document.createElement('button'), name = document.createElement('b'), st = document.createElement('span'), r = histLast[b];
+    const el = document.createElement('button'), name = document.createElement('b'), st = document.createElement('span'), go = document.createElement('i'), r = histLast[b];
     el.type = 'button';
     el.className = 'item' + (histSrc[b].off ? ' off' : '');
     el.dataset.read = b;
@@ -129,7 +129,8 @@ async function menu() {
     st.textContent = r ? when(r.at) + ' · ' + short(r.text) : 'sin leer aún';
     st.className = r ? r.state : '';
     el.title = r ? r.text : '';
-    el.append(name, st);
+    go.textContent = 'Leer';
+    el.append(name, st, go);
     return el;
   }));
   for (const el of document.querySelectorAll('#menu button:not(#openLeer), #histOdd')) el.disabled = on || (el.id === 'readAll' && !n);

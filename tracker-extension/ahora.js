@@ -34,7 +34,7 @@ function nowBox(s) {
     $('undo').addEventListener('click', async () => {
       $('undo').hidden = true;
       $('msg').textContent = 'Deshaciendo…';
-      if (!await send({ type: 'leerUndo', book: host.__undo })) $('msg').textContent = 'Ábrelo en Tracker → «Comprobar, deshacer y más».';
+      if (!await send({ type: 'leerUndo', book: host.__undo })) $('msg').textContent = 'Ábrelo en Tracker → «Abrir panel».';
     });
     host.__set = (v) => {
       $('t').textContent = v.title;

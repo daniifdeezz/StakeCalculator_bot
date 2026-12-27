@@ -712,7 +712,14 @@ test('Menú: cada casa con su última lectura; se lee una o todas y vuelves a do
   await menu.goto(rig.url('popup.html'));
   await menu.waitForSelector('[data-read="Winamax"]');
   assert.match(await menu.textContent('[data-read="Winamax"]'), /sin leer aún/);
-  assert.equal(await menu.textContent('#allN'), '2 casas');
+  assert.equal(await menu.textContent('#allN'), '(2)');
+  assert.deepEqual(await menu.locator('#casas i').allTextContents(), ['Leer', 'Leer']);
+  // the panel opens without reading anything
+  const [panel] = await Promise.all([rig.ctx.waitForEvent('page'), menu.evaluate(() => { window.close = () => {}; document.getElementById('openLeer').click(); })]);
+  await panel.waitForSelector('[data-read="Winamax"]');
+  await panel.waitForTimeout(1200);
+  assert.ok(await panel.isVisible('#go') && !(await panel.textContent('#sum')) && !rig.opened.includes('winamax') && !rig.opened.includes('betfair'), 'no lee');
+  await panel.close();
   assert.deepEqual(await menu.evaluate(() => ['✅ 12 leídas · 3 nuevas · 9 resueltas.', '10 vistas desde el 23/11 · ⚠️ 2 faltan en el tracker.', '🔒 Sesión cerrada: te dejo…', '✅ Nada nuevo desde la última vez.', '❌ no he podido conectar con el tracker. No la marco como leída.'].map(short)),
     ['3 nuevas · 9 resueltas', '2 faltan en el tracker', 'sesión cerrada', 'nada nuevo', 'no he podido conectar con el tracker']);
   assert.ok(!(await menu.isVisible('#since')) && !(await menu.isVisible('#oddTo')), 'sin fechas a la vista');

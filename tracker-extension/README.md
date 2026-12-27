@@ -12,7 +12,7 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 ## Uso
 
 - **Leer esta página:** en «Mis apuestas» de una casa. Desde entonces esa casa sale en el menú.
-- **Leer todas**, o pulsa en una casa para leer solo esa: abre su página, lee las nuevas, la cierra y vuelve a la pestaña en la que
+- **Leer todas**, o «Leer» en una casa para leer solo esa: abre su página, lee las nuevas, la cierra y vuelve a la pestaña en la que
   estabas. Al lado de cada casa, cuándo se leyó y qué salió.
 - **Recuadro:** mientras lee, en la página en la que estés (casas, OddsHub y la web del tracker) dice qué casa va, cuántas quedan, qué
   está haciendo y cuántas nuevas lleva, con «Parar». Al acabar, el resultado y, si era una sola casa, «Deshacer». El icono de la
@@ -21,7 +21,7 @@ Lee «Mis apuestas» en las casas y las guarda en BetTracker. Va aparte de
 - **No leer nada anterior al:** en «Más opciones». Lo apostado antes de esa fecha no se lee ni se guarda. Una pendiente más antigua que
   ya está en el tracker solo se resuelve si la casa la enseña antes de llegar a esa fecha.
 
-«Comprobar, deshacer y más» abre la página con todas las casas. En cada una, «Leer», y en «⋯» el resto. Debajo, las apuestas que hay
+**Abrir panel** abre la página con todas las casas, sin leer nada. En cada una, «Leer», y en «⋯» el resto. Debajo, las apuestas que hay
 que mirar; las que ya están, plegadas.
 
 - **Deshacer la última lectura:** quita todo lo que guardó esa lectura y la
@@ -42,6 +42,10 @@ que mirar; las que ya están, plegadas.
 - **Copiar a mano:** si no quieres usar el código del bot.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
+
+### 1.6.2
+
+- En el menú, «Abrir panel» y un botón «Leer» en cada casa.
 
 ### 1.6.1
 
