@@ -1039,6 +1039,13 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.10 — Alertas por partido
+
+- **Juntas por partido:** el partido sale una vez, con todas sus alertas debajo. También en «Ya apostadas» y en «Sin cuota o sin encontrar».
+- **Orden:** arriba el partido con la alerta más nueva; los partidos en los que ya has apostado bajan debajo de los demás.
+- **A la vez = la misma:** dos alertas de la misma apuesta (partido, mercado y lado) con menos de 3 minutos entre ellas cuentan como
+  una, sean Soft y Medium o dos del mismo canal, también si la primera ya está apostada: no vuelve a salir ni suena. Más tarde es otra alerta, con su EV.
+
 ### 2.5.9 — 888sport: saldo y apuestas abiertas
 
 - «Casas y saldos» → «Leer» también en 888sport: abre su portada, pasa a «Mis apuestas» → «Apuestas abiertas» y guarda el saldo.

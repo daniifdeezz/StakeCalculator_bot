@@ -77,13 +77,27 @@ form.sv input { width: 64px; text-align: right; }
 form.sv option { color: #000; background: #fff; }
 form.sv button, .mini button[data-save] { padding: 2px 8px; }
 .ya { color: var(--warn); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.card .ya { display: block; margin-top: 4px; }
+.card .ya, .grp .ya { display: block; margin-top: 4px; }
+/* «📡 Alertas»: a match, and its alerts inside */
+.grp { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--line2); border-radius: 14px; padding: 14px 18px 16px; margin-bottom: 14px; }
+.grp.valor { border-left-color: var(--good); }
+.grp.gone { border-left-color: var(--bad); }
+.grp.dim .match { font-size: 17px; opacity: .5; }
+.grp .card { background: none; border: 0; border-radius: 0; margin: 0; padding: 8px 0 0; }
+.grp .card + .card { border-top: 1px solid var(--line2); margin-top: 14px; padding-top: 12px; }
+.grp .card .top { flex-wrap: wrap; }
+.grp .target { color: var(--text); margin: 0; }
+.mini.again .ic, .mini.again .mm { visibility: hidden; }
+.mini:has(+ .again) { border-bottom: 0; }
 .from { color: var(--muted); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }
 #placedBox { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; }
 #placedBox > summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; user-select: none; }
 .botbad { color: var(--bad); }
 @media (max-width: 600px) {
   .match { font-size: 19px; }
+  .grp .target { flex: 1 1 100%; }
+  .mini.again .ic, .mini.again .mm { display: none; }
+  .mini.again { padding-left: 28px; }
   .bet { grid-template-columns: 1fr auto auto; grid-template-areas: "bk ev st" "ln ln go"; gap: 6px 12px; }
   .bet .ev, .bet .st { text-align: right; }
 }

@@ -138,7 +138,7 @@ test('La alerta se marca sola con el recibo, y las siguientes de ese mercado lo 
           books: { Pinnacle: [k('Totals', 155.5, 1.9), k('Spread', 2.5, 1.9)], 'Winamax ES': [k('Totals', 155.5, 2.4), k('Spread', 2.5, 2.4)] } }; };
     });
   };
-  const send = (what, home = 'Dubai', away = 'Panathinaikos', ch = 'A') => a.evaluate(async ([w, h, v, c]) => { add('🏀 Euro\n' + h + ' vs ' + v + '\n' + w, Date.now(), false, c); for (let i = 0; i < 60 && cards.some((x) => !x.r); i++) await new Promise((r) => setTimeout(r, 100)); renderAll(); return document.getElementById('c-' + cards[0].id).textContent; }, [what, home, away, ch]);
+  const send = (what, home = 'Dubai', away = 'Panathinaikos', ch = 'A') => a.evaluate(async ([w, h, v, c]) => { for (const x of cards) x.got -= 600e3; add('🏀 Euro\n' + h + ' vs ' + v + '\n' + w, Date.now(), false, c); for (let i = 0; i < 60 && cards.some((x) => !x.r); i++) await new Promise((r) => setTimeout(r, 100)); renderAll(); return document.getElementById('c-' + cards[0].id).closest('.grp').textContent; }, [what, home, away, ch]);
   await start();
   assert.doesNotMatch(await send('Handicap 1 (+2.5) bet365'), /Ya tienes apuesta/);
   // the bet, opened from the match's page: Sportium's receipt
@@ -165,15 +165,15 @@ test('La alerta se marca sola con el recibo, y las siguientes de ese mercado lo 
   // out of the list: the alerts still say it; the mark taken off: no more
   await a.locator('#placed [data-xbet]').first().click();
   assert.equal(await a.textContent('#placedN'), '1');
-  assert.match(await a.textContent('.card'), /en este partido: Dubai; Sportium/);
+  assert.match(await a.textContent('.grp'), /en este partido: Dubai; Sportium/);
   await a.locator('#placed [data-unmark]').click();
-  assert.doesNotMatch(await a.textContent('.card'), /Sportium/);
+  assert.doesNotMatch(await a.textContent('.grp'), /Sportium/);
   // one opened from OddsHub (no alert, no number of the match): said too, and gone with it
   const od = (l) => sw.evaluate((x) => chrome.storage.local.set({ splitParts: x }), l);
   await od([{ id: '5#1', ts: Date.now(), pendingTs: 5, match: 'Dubai v Panathinaikos', bet: 'Under 160.5', live: null, book: 'PAF', odds: 1.9, euros: 12, placed: true, alert: false },
     { id: '6#1', ts: Date.now(), pendingTs: 6, match: 'Bulls v Celtics', bet: 'Over 200.5', live: null, book: 'PAF', odds: 1.9, euros: 7, placed: true, alert: false }]);
-  await a.waitForFunction(() => /en este partido: .*PAF · Under 160\.5 @1,90 · 12 €/.test(document.querySelector('.card').textContent));
-  assert.doesNotMatch(await a.textContent('.card'), /200\.5/);
+  await a.waitForFunction(() => /en este partido: .*PAF · Under 160\.5 @1,90 · 12 €/.test(document.querySelector('.grp').textContent));
+  assert.doesNotMatch(await a.textContent('.grp'), /200\.5/);
   await od([]);
   assert.deepEqual(errs, []);
   await a.close();
