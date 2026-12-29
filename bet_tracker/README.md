@@ -58,11 +58,11 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
 - **Conector para Claude** (`app/connector.py`): Claude lee tus apuestas y sus números, y corrige lo que se leyó mal. En la web, botón
   de dispositivos → «Conectar con Claude»: da la dirección (`https://tu-dominio/mcp`) y una clave propia, que vale un año, no abre
   nada más y se revoca sola. En Claude: Conectores → «Add custom connector» → pega la dirección → «Sign-in method»: «API key» →
-  pega la clave («Authorization: Bearer»). Para leer: `resumen`, `estadisticas` (por canal, casa, tipster, deporte,
+  pega la clave («Authorization: Bearer»). Para leer: `por_guardar` (las que esperan tipster, con su pick y si parecen repetidas), `resumen`, `estadisticas` (por canal, casa, tipster, deporte,
   mercado, cuota, directo, mes, hora… cruzando hasta tres), `apuestas` y `dinero_en_casas`. Los números son los mismos que los de la
   web, con el margen del yield para no fiarse de rachas cortas. Para corregir: `corregir` (deporte, mercado, partido, texto,
   competición, casa, canal, tipster, fecha, directo, y la cuota si falta), `quitar_repetida` (a la papelera, y solo si las dos son
-  iguales) y `deshacer`. No cambia importes, resultados ni cobros. Cada cambio sale en «Deshacer» de la web, como «Claude».
+  iguales), `guardar` y `descartar` (solo las de «Por guardar») y `deshacer`. No cambia importes, resultados ni cobros. Cada cambio sale en «Deshacer» de la web, como «Claude».
 - **Menú del bot reducido:** /web, /deshacer, /picks, /estadisticas,
   /exportar, /ayuda. Los demás comandos siguen funcionando aunque no salgan
   en el menú; cada lectura trae «🌐 Revisar en la web».
@@ -207,7 +207,9 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
   - **Ver y borrar picks:** `/picks` en el bot (los 10 últimos, con 🗑), o la
     pestaña **Picks** de la web: subir capturas o pegar listas, ver los últimos
     picks, cuáles ya tienen su apuesta (✓ #12) y borrarlos. Reenviar otra vez
-    el mismo mensaje sustituye lo que guardó.
+    el mismo mensaje sustituye lo que guardó. **«Revisar todos los picks»** hace con todos lo que reenviarlos uno a uno: enlaza las ya
+    guardadas, lee los que se quedaron sin leer y enseña las apuestas que encajan para guardarlas con su tipster (las que habías
+    guardado de otra forma salen sin marcar).
   - **Enlazar la apuesta con su pick, dos vías:** (1) manda la captura de la
     apuesta: si coincide con un pick sale «✅ Guardar con su tipster»; (2) pega
     el historial entero: las que ya conoce (las de OddsHub, las ya guardadas) se

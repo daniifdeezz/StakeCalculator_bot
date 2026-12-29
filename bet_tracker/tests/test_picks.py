@@ -1,8 +1,12 @@
 """Tipsters' picks: which pick (and so which tipster) each new bet comes from."""
 
+import sys
+
+import tests.test_web
 from app import bot, db, picks
 from app.betlogic import clean_extracted
 from tests.test_flow import raw_bet
+from tests.test_web import client  # noqa: F401
 
 UID = 7
 
@@ -1542,3 +1546,46 @@ def test_two_way_total_and_a_team_alone(fresh_db):
     # the other team alone at the break is not it
     b2 = draft(**dict(b, selection="Gudja United (descanso)", team_side="away"))
     assert sugg(b2)["other_market"]
+
+
+def test_review_finds_what_sending_them_again_would(client, monkeypatch):  # noqa: F811
+    """«Revisar todos los picks»: waiting, taken for OddsHub's by hand, saved with another tipster, saved without its pick."""
+    import asyncio
+
+    from app import web
+    monkeypatch.setattr(sys.modules[__name__], "UID", tests.test_web.UID)
+    tips = {n: picks.tipster_named(UID, n) for n in ("Gamester", "Betinum", "OddsHub")}
+    towns = [("Zamora", "Lugo"), ("Teruel", "Cuenca"), ("Soria", "Huelva"), ("Burgos", "Ceuta"), ("Oviedo", "Albacete")]
+    want = []
+    for i, (state, tip) in enumerate([("draft", None), ("oddshub", "OddsHub"), ("saved", "Betinum"), ("saved", "Gamester"), ("draft", None)]):
+        home, away = towns[i]
+        b = draft(**dict(SHOTS_BET, event="%s vs %s" % (home, away), home=home, away=away, stake=10 + i))
+        db.update_bet(UID, b["id"], state=state, tipster_id=tips.get(tip))
+        want.append(b["id"])
+        if i < 4:
+            pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", dict(GAMESTER, home=home, away=away))
+    # one whose message was kept but never read
+    now = picks.now_local().strftime("%Y-%m-%d 12:00")
+    db.update_bet(UID, want[4], placed_at=now)
+    raw = pick("Gamester", "GAMESTER🦈", now, text="el pick de hoy")
+
+    async def read(images=(), text=""):
+        await asyncio.sleep(0)
+        assert text == "el pick de hoy"
+        return [dict(GAMESTER, home="Oviedo", away="Albacete")]
+    monkeypatch.setattr(web, "extract_picks", read)
+    h = {"X-BT": "1"}
+    before = [db.get_bet(UID, i)["state"] for i in want]
+    r = client.post("/api/picks/review", json={}, headers=h).json()
+    assert (r["linked"], r["read"], r["unsure"]) == (1, 1, 0), r
+    assert [db.get_bet(UID, i)["state"] for i in want] == before              # nothing saved by itself
+    got = {x["id"]: x for x in r["found"]}
+    assert set(got) == {want[0], want[1], want[2], want[4]} and {x["tipster"] for x in r["found"]} == {"Gamester"}
+    assert [got[want[i]]["saved_as"] for i in (0, 1, 2, 4)] == ["", "OddsHub", "Betinum", ""] and got[want[4]]["pick_id"] == raw
+    s = client.post("/api/picks/review/save", json={"items": r["found"]}, headers=h).json()
+    assert s == {"saved": 4}
+    for i in want:
+        b = db.get_bet(UID, i)
+        assert (b["state"], b["tipster_id"]) == ("saved", tips["Gamester"]) and b["pick_id"], i
+    r = client.post("/api/picks/review", json={}, headers=h).json()
+    assert (r["linked"], r["read"], r["unsure"], r["found"]) == (0, 0, 0, [])

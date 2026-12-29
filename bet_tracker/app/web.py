@@ -19,6 +19,7 @@ from datetime import timedelta
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 
@@ -736,6 +737,37 @@ async def add_picks(files: list[UploadFile] = File(default=[]), text: str = Form
     return {"saved": len(read), "failed": failed, "found": sum(b["state"] == "draft" for b in found)}
 
 
+@router.post("/api/picks/review")
+async def review_picks(uid: int = Depends(current_user)):
+    """«Revisar todos»: every pick against the bets again, as if it were sent again.
+    Nothing is saved with a tipster here: that is /api/picks/review/save."""
+    again = picks.unread(uid)
+    read = await asyncio.gather(*[extract_picks(text=p["text"]) for p in again], return_exceptions=True)
+    async with undo.action(uid, "web"):
+        undo.label("Picks revisados")
+        got = [picks.fill(uid, p["id"], [x for x in r if x.get("home")]) for p, r in zip(again, read) if not isinstance(r, Exception)]
+        r = await run_in_threadpool(picks.review, uid)
+    names = {t["id"]: t["name"] for t in db.tipsters(uid)}
+    return {"linked": r["linked"], "read": sum(1 for x in got if x), "unsure": r["unsure"], "found": [
+        {"id": f["bet"]["id"], "date": f["bet"].get("placed_at") or "", "event": f["bet"].get("event") or "", "bookmaker": f["bet"].get("bookmaker") or "",
+         "selection": f["bet"].get("selection") or f["bet"].get("market_raw") or "", "odds": f["bet"].get("odds"), "stake": f["bet"].get("stake"),
+         "waiting": f["bet"]["state"] == "draft",
+         "saved_as": "" if f["bet"]["state"] == "draft" else "OddsHub" if f["bet"]["state"] == db.OUTSIDE else names.get(f["bet"]["tipster_id"], "?"),
+         "tipster": names.get(f["tipster_id"], "?"), "pick_id": f["pick"]["id"], "pick": picks.describe(f["pick"]) or (f["pick"].get("text") or "")[:120],
+         "posted": f["pick"].get("posted_at") or "", "channel": f["pick"].get("channel") or ""} for f in r["found"]]}
+
+
+@router.post("/api/picks/review/save")
+async def save_reviewed(body: dict, uid: int = Depends(current_user)):
+    """The bets of the review you said yes to, each with its pick."""
+    saved = []
+    async with undo.action(uid, "web"):
+        for x in (body.get("items") or [])[:300]:
+            saved += service.link_to_pick(uid, int(x.get("pick_id") or 0), int(x.get("id") or 0))
+        service.auto_merge(uid, saved)
+    return {"saved": len(set(saved))}
+
+
 @router.patch("/api/picks/{pick_id}")
 async def edit_pick(pick_id: int, body: dict, uid: int = Depends(current_user)):
     """What you actually took: 'Over 229.5 @ 1.85'."""
@@ -970,22 +1002,12 @@ async def doubts_answer(body: dict, uid: int = Depends(current_user)):
 
 @router.post("/api/drafts/save")
 async def save_drafts(body: dict, uid: int = Depends(current_user)):
-    saved = []
     tips = {t["id"] for t in db.tipsters(uid)}
-    for item in body.get("items", []):
-        b = db.get_bet(uid, int(item["id"]))
-        tid = int(item.get("tipster_id") or 0)
-        if not b or b["state"] != "draft" or tid not in tips:
-            continue
-        # a draft already joined to others (same slip, Asian combo) goes with them
-        legs = [b] + ([o for o in db.bets_where(uid, "state='draft' AND group_id=?", (b["group_id"],))
-                       if o["id"] != b["id"]] if b.get("group_id") else [])
-        for leg in legs:
-            saved += db.save_batch(uid, leg["batch_id"], tid, only_bet=leg["id"])
-    picks.stamp(uid, saved)
+    items = [(int(x["id"]), int(x.get("tipster_id") or 0)) for x in body.get("items", [])]
+    saved, joined = service.save_drafts(uid, [x for x in items if x[1] in tips])
     merged = [{"id": gid, "label": label, "stake": round(sum(l["stake"] for l in legs), 2),
                "event": legs[0].get("event") or "", "n": len(legs)}
-              for gid, label, legs, kind in service.auto_merge(uid, saved)]
+              for gid, label, legs, kind in joined]
     sugg = [{"ids": [l["id"] for l in legs], "label": fit_label(
                 f, legs[0].get("home") or "Local", legs[0].get("away") or "Visitante"),
              "odds": f.odds, "stake": f.stake, "event": legs[0].get("event") or ""}

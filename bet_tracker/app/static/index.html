@@ -876,6 +876,8 @@ select.st-won, select.st-half_won, select.st-lost, select.st-half_lost { backgro
       <div class="row" style="margin-top:10px"><button class="btn primary" id="pk-save">Guardar picks</button></div>
     </details>
     <div id="pk-msg"></div>
+    <div class="row" style="margin:14px 0 12px"><button class="btn" id="pk-review" title="Como si los reenviaras todos: busca su apuesta otra vez">Revisar todos los picks</button><span class="muted small" id="pk-review-msg"></span></div>
+    <div id="pk-found"></div>
     <h3>Últimos picks</h3>
     <div class="tablewrap"><table id="picks" class="cards"></table></div>
   </section>
@@ -1834,6 +1836,49 @@ async function loadPicks() {
   });
 }
 loaders.picks = loadPicks;
+$("#pk-review").addEventListener("click", async e => {
+  const btn = e.currentTarget, msg = $("#pk-review-msg");
+  btn.disabled = true; msg.textContent = "Revisando…";
+  try {
+    const r = await getJSON("/api/picks/review", {method: "POST", json: {}});
+    const n = r.found.length;
+    msg.textContent = [n ? pl(n, "apuesta con pick, sin guardar con su tipster", "apuestas con pick, sin guardar con su tipster") : "Ninguna apuesta nueva",
+      r.linked ? pl(r.linked, "ya guardada, enlazada a su pick", "ya guardadas, enlazadas a su pick") : "",
+      r.read ? pl(r.read, "pick que no se había leído, leído", "picks que no se habían leído, leídos") : "",
+      r.unsure ? pl(r.unsure, "encaja con picks de varios tipsters: elígelo en Por guardar", "encajan con picks de varios tipsters: elígelo en Por guardar") : ""].filter(Boolean).join(" · ");
+    renderReviewed(r.found);
+    if (r.linked || r.read) loadPicks();
+  } catch (err) { msg.textContent = err.message === "401" ? "" : "No se pudo revisar: " + err.message; }
+  finally { btn.disabled = false; }
+});
+/* those waiting are ticked; the ones you had saved another way, only if you tick them */
+function renderReviewed(list) {
+  const box = $("#pk-found");
+  box.innerHTML = !list.length ? "" : `<div class="tablewrap" style="margin-bottom:10px"><table class="cards"><thead><tr><th></th><th>Fecha</th><th>Apuesta</th><th>Pick</th><th>Tipster</th></tr></thead><tbody>` +
+    list.map((x, i) => `<tr><td data-label="Guardar"><input type="checkbox" data-i="${i}" aria-label="Guardar #${x.id}" ${x.waiting ? "checked" : ""}></td>
+      <td data-label="Fecha">${fmtDate(x.date)}</td>
+      <td data-label="Apuesta" class="wide">#${x.id} ${esc(x.event)}<div class="muted small">${esc(x.selection)}${x.odds ? " @ " + x.odds : ""} · ${money(x.stake || 0)} · ${esc(x.bookmaker || "sin casa")}</div></td>
+      <td data-label="Pick" class="wide">${esc(x.pick)}<div class="muted small">${fmtDate(x.posted)} ${esc(x.channel)}</div></td>
+      <td data-label="Tipster">${esc(x.tipster)}${x.saved_as ? `<div class="muted small">ahora: ${esc(x.saved_as)}</div>` : ""}</td></tr>`).join("") +
+    `</tbody></table></div><div class="row" style="margin-bottom:18px"><button class="btn primary" id="pk-found-save"></button></div>`;
+  if (!list.length) return;
+  const go = $("#pk-found-save"), ticked = () => $$("input:checked", box).map(c => list[+c.dataset.i]);
+  const count = () => { const n = ticked().length; go.disabled = !n; go.textContent = n ? `Guardar ${n} con su tipster` : "Marca las que quieras guardar"; };
+  $$("input", box).forEach(c => c.addEventListener("change", count));
+  count();
+  go.addEventListener("click", async () => {
+    const some = ticked();
+    go.disabled = true;
+    try {
+      const s = await getJSON("/api/picks/review/save", {method: "POST", json: {items: some.map(x => ({id: x.id, pick_id: x.pick_id}))}});
+      lastUndo = null;
+      toast(s.saved ? `${s.saved === 1 ? "1 apuesta guardada" : s.saved + " apuestas guardadas"} con su tipster` : "Ya estaban guardadas o descartadas");
+      renderReviewed(list.filter(x => !some.includes(x)));
+      $("#pk-review-msg").textContent = "";
+      loadPicks();
+    } catch (err) { if (err.message !== "401") alert(err.message); count(); }
+  });
+}
 
 /* ── dudas: names that may be the same team ───────────── */
 let doubtsChecking = false;

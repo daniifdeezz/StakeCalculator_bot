@@ -1206,6 +1206,23 @@ def save_found(user_id, tipster_id, ids):
     return saved
 
 
+def save_drafts(user_id, items):
+    """Waiting bets saved, each with its tipster: [(bet id, tipster id)]. Those joined to others
+    (same slip, Asian combo) go with them. Returns (ids saved, auto_merge's)."""
+    from . import picks
+    saved = []
+    for i, tid in items:
+        b = db.get_bet(user_id, i)
+        if not b or b["state"] != "draft":
+            continue
+        legs = [b] + ([o for o in db.bets_where(user_id, "state='draft' AND group_id=?", (b["group_id"],))
+                       if o["id"] != b["id"]] if b.get("group_id") else [])
+        for leg in legs:
+            saved += db.save_batch(user_id, leg["batch_id"], tid, only_bet=leg["id"])
+    picks.stamp(user_id, saved)
+    return saved, auto_merge(user_id, saved)
+
+
 def link_to_pick(user_id, pick_id, bet_id):
     """You say this bet is this pick's (the button of a pick you corrected):
     saved with its tipster and linked to it, whatever the times say."""

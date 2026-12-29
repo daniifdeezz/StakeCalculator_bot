@@ -122,7 +122,7 @@ def test_with_initialize(mcp):
     n = mcp.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
     assert (n.status_code, n.content) == (202, b"")
     r = rpc(mcp, "tools/list", headers={"MCP-Protocol-Version": "2025-06-18"}).json()["result"]
-    assert list(r) == ["tools"] and [t["name"] for t in r["tools"]] == ["resumen", "estadisticas", "apuestas", "dinero_en_casas", "corregir", "quitar_repetida", "deshacer"]
+    assert list(r) == ["tools"] and [t["name"] for t in r["tools"]] == ["resumen", "estadisticas", "apuestas", "por_guardar", "dinero_en_casas", "corregir", "quitar_repetida", "guardar", "descartar", "deshacer"]
     assert mcp.get("/mcp").status_code == mcp.delete("/mcp").status_code == 405
     two = mcp.post("/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "method": "x"}]).json()
     assert two == [{"jsonrpc": "2.0", "id": 1, "result": {}}]
@@ -324,3 +324,37 @@ def test_what_an_other_is_about(mcp, some):
         save(some, None, market_type="OTHER", selection=sel)
     assert ask(mcp, "apuestas", mercado="OTHER · tarjetas")["hay"] == 1 and ask(mcp, "apuestas", mercado="tarjetas")["hay"] == 1
     assert ask(mcp, "apuestas", mercado="OTHER")["hay"] == 7
+
+
+# ── «Por guardar» ────────────────────────────────────────────────────────
+
+def test_the_ones_waiting(mcp, client, some):  # noqa: F811
+    kw = dict(event="Osasuna vs Betis", home="Osasuna", away="Betis", selection="Más de 2.5", team_side="over", line=2.5, stake=17, placed_at="2026-12-10 12:00")
+    there, again, new = save(some, "Canal A", **kw), save(state="draft", **kw), save(state="draft", **dict(kw, event="Elche vs Eibar", home="Elche", away="Eibar", stake=9))
+    r = ask(mcp, "por_guardar")
+    got = {x["id"]: x for x in rows(r["por_guardar"])}
+    assert r["hay"] == 3 and "#%d BetAlert" % there in got[again]["parecida_a"] and got[new]["parecida_a"] is None and got[new]["encaja"] is None
+    assert ask(mcp, "por_guardar", cuantas=1)["siguen"].startswith("Pide `desde_la`: 1")
+    before = db.bets_where(UID)
+    for bad in (dict(apuestas=[{"id": new, "tipster": "Nadie"}]), dict(apuestas=[{"id": new, "tipster": "BetAlert"}, {"id": there, "tipster": "BetAlert"}]),
+                dict(apuestas=[{"id": new}]), dict(apuestas=[]), dict(apuestas=[{"id": new, "tipster": "BetAlert"}] * 2)):
+        assert isinstance(ask(mcp, "guardar", **bad), str), bad
+    assert "No están" in ask(mcp, "descartar", ids=[again, there]) and isinstance(ask(mcp, "descartar", ids=["1"]), str)
+    assert db.bets_where(UID) == before
+    k = ask(mcp, "guardar", apuestas=[{"id": new, "tipster": "betalert"}])
+    d = ask(mcp, "descartar", ids=[again])
+    assert k["guardadas"] == [new] and (db.get_bet(UID, new)["state"], db.get_bet(UID, new)["tipster_id"]) == ("saved", some)
+    assert db.get_bet(UID, again)["state"] == "discarded"
+    for c in (d, k):
+        ask(mcp, "deshacer", cambio=c["cambio"])
+    assert db.get_bet(UID, again)["state"] == db.get_bet(UID, new)["state"] == "draft"
+
+
+def test_a_handicap_read_with_the_wrong_sign(mcp, some):
+    kw = dict(event="Cluj vs Ramla", home="Cluj", away="Ramla", market_type="ASIAN_HANDICAP", team_side="away", odds=1.9, bookmaker="Luckia", placed_at="2026-12-01 15:21")
+    good = save(some, None, selection="Ramla -35.5", line=-35.5, home_handicap=None, **kw)
+    twin = save(some, None, selection="Ramla +35.5", line=35.5, home_handicap=-35.5, **kw)
+    assert "no son la misma" in ask(mcp, "quitar_repetida", repetida=twin, buena=good)
+    ask(mcp, "corregir", cambios=[{"id": twin, "apuesta": "Ramla -35.5"}])
+    assert db.get_bet(UID, twin)["line"] == -35.5
+    assert ask(mcp, "quitar_repetida", repetida=twin, buena=good)["quitada"] == twin

@@ -17,6 +17,7 @@ from functools import lru_cache
 
 from . import db
 from .betlogic import norm_text
+from .config import now_local
 from .matching import TRANSLIT, _token_match, team_key, teams_of
 # a women's side the pick or the export doesn't mark is the same team
 from .matching import loose_same_team as same_team
@@ -1038,6 +1039,49 @@ def late_link(user_id, pick_ids):
         count[t] = count.get(t, 0) + 1
     tid = max(count, key=count.get)
     return [b for t, b in found if t == tid], tid
+
+
+def review(user_id):
+    """«Revisar todos los picks»: what sending each one again would find, all at once.
+    Bets saved with their tipster get their pick here; the rest is only told, to
+    be saved by you: {linked, found: [{bet, pick, tipster_id}], unsure} (`unsure`:
+    waiting bets that picks of several tipsters explain)."""
+    bare = [b["id"] for b in db.bets_where(user_id, "state='saved' AND tipster_id IS NOT NULL AND pick_id IS NULL")]
+    stamp(user_id, bare)
+    linked = sum(1 for i in bare if db.get_bet(user_id, i).get("pick_id"))
+    rows = db.bets_where(
+        user_id, "state='draft' OR (state='oddshub' AND COALESCE(oddshub_claimed,0)=0 AND batch_id IN "
+                 "(SELECT id FROM batches WHERE COALESCE(source,'')!='oddshub')) OR (state='saved' AND tipster_id IS NOT NULL AND "
+                 "(pick_id IS NULL OR pick_id NOT IN (SELECT id FROM picks WHERE picks.tipster_id=bets.tipster_id)))", order="id DESC")
+    sugg, found, unsure = suggestions(user_id, rows), [], 0
+    for b in rows:
+        s = sugg.get(b["id"])
+        if not s or s["other_market"] or not s["tipster_id"] or b["tipster_id"] == s["tipster_id"] and b["state"] == "saved":
+            continue
+        if s["sure"]:
+            found.append({"bet": b, "pick": db.get_pick(user_id, s["pick_id"]), "tipster_id": s["tipster_id"]})
+        elif b["state"] == "draft" and len(s["others"]) > 1:
+            unsure += 1
+    return {"linked": linked, "found": found, "unsure": unsure}
+
+
+def unread(user_id, limit=20):
+    """The latest picks whose message was kept but never read (the AI failed): to read them again."""
+    since = (now_local() - timedelta(days=14)).strftime("%Y-%m-%d")
+    return [p for p in db.recent_picks(user_id, 400) if not p.get("home") and not p.get("market") and (p.get("text") or "").strip()
+            and p.get("tipster_id") and (p.get("posted_at") or "") >= since][:limit]
+
+
+def fill(user_id, pick_id, read):
+    """An unread() pick with what its message says, now read; its other picks are added next to it."""
+    old = db.get_pick(user_id, pick_id)
+    if not old or not read:
+        return []
+    ids = store(user_id, read, old["tipster_id"], old.get("channel"), old["posted_at"], old.get("text"))
+    new = db.get_pick(user_id, ids[0])
+    db.update_pick(user_id, pick_id, **{f: new[f] for f in db.PICK_FIELDS if new.get(f) is not None})
+    db.delete_pick(user_id, ids[0])
+    return [pick_id] + ids[1:]
 
 
 def _when_text(t):
