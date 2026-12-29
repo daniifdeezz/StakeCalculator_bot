@@ -58,7 +58,7 @@ tiene en pestañas separadas (📌 Picks · 🧾 Por guardar · Apuestas).
 - **Conector para Claude** (`app/connector.py`): Claude lee tus apuestas y sus números, y corrige lo que se leyó mal. En la web, botón
   de dispositivos → «Conectar con Claude»: da la dirección (`https://tu-dominio/mcp`) y una clave propia, que vale un año, no abre
   nada más y se revoca sola. En Claude: Conectores → «Add custom connector» → pega la dirección → «Sign-in method»: «API key» →
-  pega la clave («Authorization: Bearer»). Para leer: `por_guardar` (las que esperan tipster, con su pick y si parecen repetidas), `resumen`, `estadisticas` (por canal, casa, tipster, deporte,
+  pega la clave («Authorization: Bearer»). Para leer: `sin_pareja` (picks sin apuesta y apuestas sin pick, sin las de OddsHub), `por_guardar` (las que esperan tipster, con su pick y si parecen repetidas), `resumen`, `estadisticas` (por canal, casa, tipster, deporte,
   mercado, cuota, directo, mes, hora… cruzando hasta tres), `apuestas` y `dinero_en_casas`. Los números son los mismos que los de la
   web, con el margen del yield para no fiarse de rachas cortas. Para corregir: `corregir` (deporte, mercado, partido, texto,
   competición, casa, canal, tipster, fecha, directo, y la cuota si falta), `quitar_repetida` (a la papelera, y solo si las dos son

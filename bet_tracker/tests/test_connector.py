@@ -122,7 +122,7 @@ def test_with_initialize(mcp):
     n = mcp.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
     assert (n.status_code, n.content) == (202, b"")
     r = rpc(mcp, "tools/list", headers={"MCP-Protocol-Version": "2025-06-18"}).json()["result"]
-    assert list(r) == ["tools"] and [t["name"] for t in r["tools"]] == ["resumen", "estadisticas", "apuestas", "por_guardar", "dinero_en_casas", "corregir", "quitar_repetida", "guardar", "descartar", "deshacer"]
+    assert list(r) == ["tools"] and [t["name"] for t in r["tools"]] == ["resumen", "estadisticas", "apuestas", "por_guardar", "sin_pareja", "dinero_en_casas", "corregir", "quitar_repetida", "guardar", "descartar", "deshacer"]
     assert mcp.get("/mcp").status_code == mcp.delete("/mcp").status_code == 405
     two = mcp.post("/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "method": "x"}]).json()
     assert two == [{"jsonrpc": "2.0", "id": 1, "result": {}}]
@@ -395,3 +395,18 @@ def test_a_handicap_read_with_the_wrong_sign(mcp, some):
     ask(mcp, "corregir", cambios=[{"id": twin, "apuesta": "Ramla -35.5"}])
     assert db.get_bet(UID, twin)["line"] == -35.5
     assert ask(mcp, "quitar_repetida", repetida=twin, buena=good)["quitada"] == twin
+
+
+def test_unpaired(mcp):
+    tid = db.add_tipster(UID, "BetAlert")
+    tid = tid["id"] if isinstance(tid, dict) else tid
+    one = db.add_pick(UID, tipster_id=tid, posted_at="2026-12-01 10:00", home="Lakers", away="Celtics", market="Over", text="Lakers  vs\nCeltics")
+    two = db.add_pick(UID, tipster_id=tid, posted_at="2026-12-02 10:00", home="Uno", away="Dos", market="Over")
+    has, lone, oh = save(event="Uno vs Dos"), save(event="Lakers vs Celtics"), save(state=db.OUTSIDE, event="De OddsHub")
+    db.update_bet(UID, has, pick_id=two)
+    r = ask(mcp, "sin_pareja")
+    assert r["hay"] == 1 and rows(r["sin_pareja"])[0]["id"] == one and rows(r["sin_pareja"])[0]["mensaje"] == "Lakers vs Celtics"
+    r = ask(mcp, "sin_pareja", que="apuestas")
+    assert [x["id"] for x in rows(r["sin_pareja"])] == [lone]
+    assert ask(mcp, "sin_pareja", desde="2026-12-02")["hay"] == 0
+    assert "AAAA-MM-DD" in ask(mcp, "sin_pareja", desde="ayer")

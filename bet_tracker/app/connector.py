@@ -619,6 +619,36 @@ def waiting(uid, a):
     return res
 
 
+# ── picks and bets without each other ────────────────────────────────────
+
+def unpaired(uid, a):
+    """The picks no bet is linked to, or (`que`: apuestas) the bets no pick is
+    linked to, for pairing them by eye. OddsHub's bets are left out."""
+    names = {t["id"]: t["name"] for t in db.tipsters(uid)}
+    for k in ("desde", "hasta"):
+        if k in a and (not _day(a[k]) or len(a[k]) != 10):
+            raise Bad("«%s» va como AAAA-MM-DD." % k)
+    lo, hi = a.get("desde", ""), a.get("hasta", "9999") + " 23:59"
+    bets_ = db.bets_where(uid, "state IN ('saved','draft')", order="id DESC")
+    start, size = max(0, a.get("desde_la", 0)), min(MAX_ROWS, max(1, a.get("cuantas", 100)))
+    if a.get("que") == "apuestas":
+        rows = [b for b in bets_ if not b.get("pick_id") and lo <= (b.get("placed_at") or b.get("kickoff") or "") <= hi]
+        out = [{"id": b["id"], "fecha": b.get("placed_at") or "", "empieza": b.get("kickoff"), "casa": book_name(b.get("bookmaker")) if b.get("bookmaker") else None,
+                "tipster": names.get(b.get("tipster_id")), "por_guardar": b["state"] == "draft", "deporte": b.get("sport"), "partido": b.get("event"),
+                "apuesta": b.get("selection") or b.get("market_raw"), "mercado": b.get("market_type"), "cuota": b.get("odds"),
+                "importe": b.get("stake"), "combinada": bool(b.get("is_parlay"))} for b in rows[start:start + size]]
+    else:
+        used = {b["pick_id"] for b in bets_ if b.get("pick_id")}
+        rows = [p for p in db.picks_between(uid, lo, hi) if p["id"] not in used]
+        out = [{"id": p["id"], "fecha": p["posted_at"], "tipster": names.get(p.get("tipster_id")), "canal": p.get("channel"), "deporte": p.get("sport"),
+                "pick": picks.describe(p) or None, "mensaje": " ".join((p.get("text") or "").split())[:200] or None,
+                "por_que_no": picks.why_not(uid, p)} for p in rows[start:start + size]]
+    res = {"hay": len(rows), "sin_pareja": _table(out)}
+    if start + size < len(rows):
+        res["siguen"] = "Pide `desde_la`: %d para las siguientes" % (start + size)
+    return res
+
+
 def _drafts(uid, ids):
     """Those bets, all of them waiting in «Por guardar»; else Bad."""
     if not 0 < len(ids) <= MAX_FIXES:
@@ -725,6 +755,12 @@ TOOLS = OrderedDict([
         "desde_la": {"type": "integer", "description": "Salta tantas, para pedir las siguientes"}},
         "Las apuestas leídas que esperan tipster, con el pick que las explica (`encaja`: seguro, dudoso, otro mercado), si se parecen a otra que ya "
         "está (`parecida_a`: puede ser repetida, o la misma apostada dos veces) y qué hay que revisar en cada una.")),
+    ("sin_pareja", (unpaired, "Picks y apuestas sin pareja", {
+        "que": {"type": "string", "enum": ["picks", "apuestas"], "description": "picks (por defecto): los que no tienen ninguna apuesta; apuestas: las que no tienen pick"},
+        "desde": FILTERS["desde"], "hasta": FILTERS["hasta"],
+        "cuantas": {"type": "integer", "description": "Cuántas (100; hasta %d)" % MAX_ROWS},
+        "desde_la": {"type": "integer", "description": "Salta tantas, para pedir las siguientes"}},
+        "Los picks sin ninguna apuesta enlazada, con por qué el tracker no les encuentra una, o las apuestas sin pick. Las de OddsHub no salen.")),
     ("dinero_en_casas", (money, "Dinero en las casas", {}, "Lo ingresado, lo retirado y el saldo de cada casa, y si cuadra con las apuestas.")),
 ])
 
