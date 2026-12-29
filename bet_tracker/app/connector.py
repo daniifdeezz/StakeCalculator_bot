@@ -24,6 +24,7 @@ from .betlogic import MARKET_TYPES, OU_MARKETS, STATUSES, dedup_key, ou_side, sp
 from .books_fresh import book_name, book_names
 from .config import now_local
 from .export_betanalytix import SPORTS
+from .unit_table import unit_at
 
 log = logging.getLogger("bettracker.connector")
 router = APIRouter()
@@ -513,7 +514,30 @@ def _write(uid, b, new):
             db.update_bet(uid, i, **channel)
 
 
-def _differs(out, stay):
+def _money_of(uid):
+    """bet -> (its stake in euros, how far another's may be): OddsHub's are kept in units.
+    (None, 0) when the value of its unit isn't known."""
+    steps = stats.oddshub_steps(uid)
+
+    def money_(b):
+        if b["state"] != db.OUTSIDE:
+            return b.get("stake") or 0.0, 0.011
+        if not steps:
+            return None, 0.0
+        try:
+            oh = json.loads(b.get("oh") or "{}")
+        except ValueError:
+            oh = {}
+        k = unit_at(steps, stats.oh_date(b, oh))
+        return (oh["stake"] if oh.get("stake") is not None else b.get("stake") or 0.0) * k, 0.01 * k + 0.001     # (units go with two decimals)
+    return money_
+
+
+def _same_money(x, y):
+    return x[0] is not None and y[0] is not None and abs(x[0] - y[0]) <= max(x[1], y[1])
+
+
+def _differs(uid, out, stay):
     """What proves they aren't the same bet, said; []: they are the same."""
     x, y = dict(out, ticket_id=None), dict(stay, ticket_id=None)     # (a reference read wrong is why it is there twice)
     sel = [re.sub(r"[()]", "", (b.get("selection") or "").replace("\u2212", "-").replace(",", ".")) for b in (x, y)]
@@ -522,9 +546,11 @@ def _differs(out, stay):
         for k in ("line", "home_handicap", "team_side"):
             x[k] = y[k] = None
     done = {b["status"] for b in (x, y) if b["status"] != "pending"}
+    of = _money_of(uid)
+    paid = of(out), of(stay)
     said = [name for name, other in (
         ("la casa", book_name(x.get("bookmaker")) != book_name(y.get("bookmaker"))),
-        ("el importe", abs((x.get("stake") or 0) - (y.get("stake") or 0)) > 0.011),
+        ("el importe (%s)" % " y ".join("?" if m[0] is None else ("%.2f €" % m[0]).replace(".", ",") for m in paid), not _same_money(*paid)),
         ("el resultado", len(done) > 1)) if other]
     if db._similar(x, y) >= 2.5:
         return said
@@ -548,7 +574,7 @@ def drop_repeated(uid, a):
         raise Bad("Es la misma apuesta.")
     if out["state"] == db.OUTSIDE:
         raise Bad("#%d es de OddsHub: se quita allí." % out["id"])
-    differs = _differs(out, stay)
+    differs = _differs(uid, out, stay)
     if differs:
         raise Bad("#%d y #%d no son la misma apuesta: cambia %s." % (out["id"], stay["id"], ", ".join(differs)))
     service.discard_bets(uid, [out["id"]])
@@ -566,12 +592,14 @@ def waiting(uid, a):
     unsure = {}
     for d in doubts.view(uid):
         unsure.setdefault(d["bet"]["id"], "¿%s? #%s %s" % (d["other"].get("who") or "pick", d["other"]["id"], d["other"].get("event") or ""))
+    of = _money_of(uid)
+    others = [(o, of(o)) for o in others]
     out = []
     for b in rows:
         s = sugg.get(b["id"])
         p = db.get_pick(uid, s["pick_id"]) if s and s.get("pick_id") else None
         clean = dict(b, ticket_id=None)                  # (a reference read wrong is how one gets in twice)
-        like = [(db._similar(clean, dict(o, ticket_id=None)), o) for o in others if o["id"] != b["id"] and abs((o.get("stake") or 0) - (b.get("stake") or 0)) <= 0.011]
+        like = [(db._similar(clean, dict(o, ticket_id=None)), o) for o, m in others if o["id"] != b["id"] and _same_money(m, of(b))]
         like = sorted((x for x in like if x[0] >= 2.5), key=lambda x: -x[0])[:3]
         out.append({
             "id": b["id"], "fecha": b.get("placed_at") or "", "leida": (b.get("created_at") or "")[:16], "casa": book_name(b.get("bookmaker")) if b.get("bookmaker") else None,

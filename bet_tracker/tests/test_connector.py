@@ -243,6 +243,23 @@ def test_oddshub_counts_with_its_unit(mcp, some, monkeypatch):
     assert (r["beneficio"], r["apostado"], r["ev_medio"]) == (20, 10, 4.5)
 
 
+def test_repeated_of_oddshub_is_compared_in_euros(mcp, some, monkeypatch):
+    tip = db.add_tipster(UID, "OddsHub")
+    kw = dict(event="CSU Cluj-Napoca vs Elizur Ramla", home="CSU Cluj-Napoca", away="Elizur Ramla", market_type="ASIAN_HANDICAP", odds=1.9, bookmaker="Luckia", placed_at="2026-12-01 15:21")
+    good = save(tip if isinstance(tip, int) else tip["id"], state=db.OUTSIDE, **dict(kw, selection="Elizur Ramla -35.5", team_side="away", line=-35.5, stake=1.2))
+    db.update_bet(UID, good, oh=json.dumps({"status": "won", "profit": 1.08, "stake": 1.2, "odds": 1.9, "date": "2026-12-01 15:21"}))
+    twin = save(some, None, selection="Elizur Ramla (-35.5)", team_side="home", line=35.5, home_handicap=35.5, **dict(kw, stake=12))
+    less = save(some, None, selection="Elizur Ramla (-35.5)", team_side="away", line=-35.5, **dict(kw, stake=9))
+    wait = save(None, None, state="draft", selection="Elizur Ramla -35.5", team_side="away", line=-35.5, **dict(kw, stake=12.05))
+    monkeypatch.setattr(unit_table, "load", lambda uid: [])
+    assert "cambia el importe (12,00 € y ?)" in ask(mcp, "quitar_repetida", repetida=twin, buena=good)
+    monkeypatch.setattr(unit_table, "load", lambda uid: [("2026-01-01", 10.0), ("2026-12-15", 14.0)])
+    assert "cambia el importe (9,00 € y 12,00 €)." in ask(mcp, "quitar_repetida", repetida=less, buena=good)
+    assert "#%d OddsHub" % good in next(r for r in rows(ask(mcp, "por_guardar")["por_guardar"]) if r["id"] == wait)["parecida_a"]
+    assert ask(mcp, "quitar_repetida", repetida=twin, buena=good)["quitada"] == twin
+    assert db.get_bet(UID, good)["state"] == db.OUTSIDE and "es de OddsHub" in ask(mcp, "quitar_repetida", repetida=good, buena=less)
+
+
 # ── putting right ────────────────────────────────────────────────────────
 
 def test_fix_and_undo(mcp, client, some):  # noqa: F811
