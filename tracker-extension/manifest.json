@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tracker",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "description": "Lee tus apuestas en las casas y las guarda en BetTracker.",
   "icons": {
     "16": "icon16.png",
@@ -42,7 +42,6 @@
     "*://*.marcaapuestas.es/*",
     "*://*.kirolbet.es/*",
     "*://*.betway.es/*",
-    "*://*.versus.es/*",
     "*://*.casumo.es/*",
     "*://*.interwetten.es/*"
   ],

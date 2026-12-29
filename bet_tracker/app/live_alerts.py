@@ -253,6 +253,23 @@ def _select(body):
     return market, side, rows, any(_fits(r, market, side) for r in rows), best
 
 
+KAMBI = ("paf", "speedybet", "leovegas")     # the same platform: the same prices
+
+
+def _casas(rows):
+    """[(row, its casas' names)]: the same line at several Kambi casas is one."""
+    out = []
+    for r in rows:
+        name = r["book"].replace(" ES", "")
+        same = next((x for x in out if name.lower() in KAMBI and x[1][0].lower() in KAMBI and all(
+            x[0].get(k) == r.get(k) for k in ("market", "side", "hdp", "odds"))), None)
+        if same:
+            same[1].append(name)
+        else:
+            out.append((r, [name]))
+    return out
+
+
 def compose(user_id, pick_id, body):
     """The message (HTML), shaped like the channel's: league, match, Pinnacle's
     line; then the casas with value, most EV first: casa, line @odds, EV, stake."""
@@ -282,13 +299,13 @@ def compose(user_id, pick_id, body):
     elif not mine:
         out.append("Ninguna de tus casas tiene valor en esta línea ahora mismo.")
     lines = []
-    for r in mine[:SHOW]:
+    for r, books in _casas(mine)[:SHOW]:
         e = {"ev": r["ev"], "win": r["win"], "lose": r["lose"], "odds": r["odds"]}
         s = staking.stake(user_id, e, live, already)
         money = ("<b>%d €</b>" % s["eur"] if s["eur"] and not s["reason"] else
                  "<b>0 €</b> (tu mínimo es %s %%)" % _n(staking.plan(user_id)["min_ev"]) if s["reason"] == "low" else "<b>tope ✔️</b>")
         lines.append("🟢 %s · %s @%s · %s%s · %s" % (
-            esc(r["book"].replace(" ES", "")), _row_line(r, market, ev) if market else esc(_label(r, ev)), _odds(r["odds"]),
+            esc(" · ".join(books)), _row_line(r, market, ev) if market else esc(_label(r, ev)), _odds(r["odds"]),
             "≈" if r.get("how") == "modelo" else "", _pct(r["ev"]), money))
     if lines:
         out.append("\n".join(lines))

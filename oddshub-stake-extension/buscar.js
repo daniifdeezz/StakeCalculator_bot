@@ -141,10 +141,12 @@ function render(r) {
         (p ? ' <span class="muted">justa ' + n2(1 / p) + '</span>' : '') + '</td><td>' + n2(l.b) +
         (p ? ' <span class="muted">justa ' + n2(1 / (1 - p)) + '</span>' : '') + '</td><td class="hide-sm muted" data-at="' + esc(x.pinAt) + '">' + esc(ago(x.pinAt)) + '</td></tr>';
     }
-    const rows = [];
+    const rows = [], kambi = new Map();
     for (const c of x.casas) {
       for (const l of c.lines) {
         if (l.hdp == null) continue;
+        const same = isKambi(c.book) && [l.hdp, l.a, l.b].join('|'), there = same && kambi.get(same);
+        if (there) { there.books.push(c.book); continue; }
         const cell = (side, odds) => {
           if (!(odds > 1)) return { html: '–', ev: -9 };
           const pr = EVM.prob(m, side, l.hdp);
@@ -155,12 +157,14 @@ function render(r) {
             (pr.how === 'modelo' ? '<span class="muted"> ~</span>' : '') + (s && s.eur > 0 ? '<span class="st">' + s.eur + ' €' + (s.capped ? ' tope' : '') + '</span>' : '') };
         };
         const a = cell('a', l.a), b = cell('b', l.b);
-        rows.push({ best: Math.max(a.ev, b.ev), html: '<tr><td class="bk">' + esc(c.book) + '</td><td>' + esc(nl(label(l.hdp))) + '</td><td' + (a.hit ? ' class="hit"' : '') + '>' + a.html +
-          '</td><td' + (b.hit ? ' class="hit"' : '') + '>' + b.html + '</td><td class="hide-sm muted" data-at="' + esc(c.at) + '">' + esc(ago(c.at)) + '</td></tr>' });
+        const row = { best: Math.max(a.ev, b.ev), books: [c.book], html: '</td><td>' + esc(nl(label(l.hdp))) + '</td><td' + (a.hit ? ' class="hit"' : '') + '>' + a.html +
+          '</td><td' + (b.hit ? ' class="hit"' : '') + '>' + b.html + '</td><td class="hide-sm muted" data-at="' + esc(c.at) + '">' + esc(ago(c.at)) + '</td></tr>' };
+        rows.push(row);
+        if (same) kambi.set(same, row);
       }
     }
     rows.sort((p, q) => q.best - p.best);
-    html += rows.map((x) => x.html).join('') + '</table></div></section>';
+    html += rows.map((x) => '<tr><td class="bk">' + esc(x.books.length > 1 ? x.books.map(shortBook).join(' · ') : x.books[0]) + x.html).join('') + '</table></div></section>';
   }
   html += '<p class="muted">≈ y ~: línea que Pinnacle no tiene, por modelo. Stake: Kelly ' + (live ? '15 %' : '25 %') + ' con tope por EV.</p></details>';
   const fe = document.activeElement;
@@ -224,19 +228,28 @@ const lineShort = (r) => (r.kind === 'spread' ? sgn(r.side === 'a' ? r.hdp : -r.
 const stTxt = (st) => (st && st.eur > 0 ? st.eur + ' €' : unit > 0 ? '0 €' : '–');
 const evTxt = (r, e) => (r.how === 'modelo' ? '≈' : '') + pctTxt(e);
 const isOpen = (k, else_) => ((openBoxes.has(k) ? openBoxes.get(k) : else_) ? ' open' : '');
-function betRow(x, small, ev, side, rows) {
+// mates: the same bet at the other Kambi casas, each with its button and its slip in this row
+function betRow(x, small, ev, side, rows, mates = []) {
   const { r, c } = x, name = (y) => nl(side.market ? lineShort(y) : lineTxt(y, ev));
-  const l = linkOf(r, rows, ev.status === 'live'), s = slip[r.from || c.k], mine = edits[c.k] > 1;
+  const all = [x, ...mates], mine = edits[c.k] > 1;
+  const isLast = all.some((m) => lastOpen && lastOpen.key === (m.r.from || m.c.k));
+  const go = all.map((m) => {
+    const l = linkOf(m.r, rows, ev.status === 'live');
+    return l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-k="' + esc(m.c.k) + '" data-deep="' + (l.deep ? 1 : 0) + '"' + (l.deep ? '' : ' title="Abre la portada de la casa"') + '>' +
+      (mates.length ? esc(shortBook(m.r.book)) + (n2(m.c.odds) !== n2(c.odds) ? ' ' + n2(m.c.odds) : '') : 'Apostar') + '</a>' : '';
+  }).join('');
   const oh = r.slip ? r.oh : r.odds;
   const sub = [Math.abs(c.odds - oh) > 1e-9 && r.was == null ? 'OddsHub ' + n2(oh) : '', r.was != null ? 'OddsHub: ' + name({ ...r, hdp: r.was }) + ' @' + n2(r.oh) : '', 'justa ' + n2(fairOf(r))].filter(Boolean).join(' · ');
-  return '<div class="bet' + (small ? ' sm' : '') + (c.st && c.st.eur > 0 ? '' : ' zero') + (lastOpen && lastOpen.key === (r.from || c.k) ? ' open' : '') + '" data-k="' + esc(c.k) + '">' +
-    '<span class="bk">' + esc(r.book.replace(/ ES$/, '')) + '</span>' +
+  return '<div class="bet' + (small ? ' sm' : '') + (c.st && c.st.eur > 0 ? '' : ' zero') + (isLast ? ' open' : '') + '" data-k="' + esc(c.k) + '">' +
+    '<span class="bk">' + esc(all.map((m) => shortBook(m.r.book)).join(' · ')) + '</span>' +
     '<span class="ln">' + esc(name(r)) + ' <b>@</b><input class="od' + (mine ? ' mine' : '') + '" data-k="' + esc(c.k) + '" inputmode="decimal" aria-label="Cuota en la casa" title="Escribe la cuota que ves en la casa" value="' +
       esc(n2(mine ? edits[c.k] : r.odds)) + '"> <span class="muted">' + esc(sub) + '</span></span>' +
     '<span class="ev' + (c.e > 0 ? '' : ' neg') + '">' + evTxt(r, c.e) + '</span>' +
     '<span class="st"' + (c.st && c.st.capped ? ' title="Con el tope por EV"' : '') + '>' + stTxt(c.st) + '</span>' +
-    (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-k="' + esc(c.k) + '" data-deep="' + (l.deep ? 1 : 0) + '"' + (l.deep ? '' : ' title="Abre la portada de la casa"') + '>Apostar</a>' : '<span></span>') + '</div>' +
-    (s ? '<div class="slip">🧾 En el boleto: @' + n2(s.odds) + (s.euros > 0 ? ' · stake <b>' + s.euros + ' €</b>' : s.novalue ? ' · <b>sin valor</b>' : '') + '</div>' : '');
+    '<span class="gos">' + go + '</span></div>' + all.map((m) => {
+      const s = slip[m.r.from || m.c.k];
+      return s ? '<div class="slip">🧾 En el boleto' + (mates.length ? ' de ' + esc(shortBook(m.r.book)) : '') + ': @' + n2(s.odds) + (s.euros > 0 ? ' · stake <b>' + s.euros + ' €</b>' : s.novalue ? ' · <b>sin valor</b>' : '') + '</div>' : '';
+    }).join('');
 }
 // -> { html, value }: a row per casa with value, best first; the rest under «Sin valor»
 function casasBlock(ans) {
@@ -249,12 +262,14 @@ function casasBlock(ans) {
     list.sort((p, q) => q.c.e - p.c.e);
     const held = heldAt(book), top = list.filter((x, i) => i === 0 || held.row(x));
     const value = list[0].c.e * 100 >= EVM.MIN_EV;
-    return { book, base: list[0].r, top, more: list.filter((x) => !top.includes(x)), best: list[0].c.e, value, shown: value || held.casa || top.some(held.row) };
+    return { book, mineOpen: +top.some((x) => lastOpen && lastOpen.key === (x.r.from || x.c.k)), base: list[0].r, top, more: list.filter((x) => !top.includes(x)), best: list[0].c.e, value, shown: value || held.casa || top.some(held.row) };
   }).sort((p, q) => q.best - p.best);
-  const one = (k) => '<div class="casa" data-book="' + esc(k.book) + '">' + k.top.map((x, i) => betRow(x, i > 0, ev, side, rows)).join('') +
+  // (the casa opened here first: the row has what its slip says)
+  const join = (list) => joinKambi(list, (k) => k.base).map((g) => g.sort((p, q) => q.mineOpen - p.mineOpen));
+  const one = ([k, ...same]) => '<div class="casa" data-book="' + esc(k.book) + '">' + k.top.map((x, i) => betRow(x, i > 0, ev, side, rows, i ? [] : same.map((m) => m.top[0]))).join('') +
     '<details class="weak" data-box="' + esc(k.book) + '"' + isOpen(k.book) + '><summary>' + (k.more.length ? 'Más líneas (' + k.more.length + ')' : 'Otra línea') + '</summary>' +
     k.more.map((x) => betRow(x, true, ev, side, rows)).join('') + otherLine(k.book, k.base, ev) + '</details></div>';
-  const up = casas.filter((k) => k.shown), weak = casas.filter((k) => !k.shown), value = casas.some((k) => k.value);
+  const up = join(casas.filter((k) => k.shown)), weak = join(casas.filter((k) => !k.shown)), value = casas.some((k) => k.value);
   return { value, html: up.map(one).join('') + (weak.length ? '<details class="weak" data-box="*"' + isOpen('*', !up.length) + '><summary>Sin valor (' + weak.length + ')</summary>' + weak.map(one).join('') + '</details>' : '') };
 }
 // ---- the line the casa has now, typed with its odds («-16,5» @ «1,85»): Pinnacle's fair for it, EV and stake

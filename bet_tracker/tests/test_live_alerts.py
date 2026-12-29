@@ -300,6 +300,12 @@ def test_alert_says_its_line_pinnacles_then_and_now(fresh_db):
     msg = bot.sent[0]
     assert "📣 Alerta: <b>Más de 179,5</b> (Bet365) · Pinnacle <b>183</b>\n📌 Pinnacle ahora: <b>189,5</b>" in msg
     assert "🟢 Speedybet · Más de 184,5 @2,04 · +10 %" in msg
+    # the Kambi casas share prices: one line for them, while line and odds are the same
+    same = [dict(rows[0], book="PAF ES"), rows[0], dict(rows[0], book="Winamax ES")]
+    for key, extra, want in (("k", same, "🟢 PAF · Speedybet · Más de 184,5 @2,04"), ("l", [dict(same[0], odds=2.1), rows[0]], "🟢 PAF · Más de 184,5 @2,10")):
+        bot = Bot()
+        asyncio.run(live_alerts.update(bot, UID, dict(body, key=key, rows=[dict(r) for r in extra])))
+        assert want in bot.sent[0] and bot.sent[0].count("Más de 184,5 @") == 2
     bot = Bot()
     asyncio.run(live_alerts.update(bot, UID, dict(body, key="u", pin={"Totals": {"hdp": 183, "a": 1.9, "b": 1.9}})))
     assert "Pinnacle <b>183</b> (sigue igual)" in bot.sent[0]

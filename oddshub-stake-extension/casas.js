@@ -25,7 +25,6 @@ const OPEN_BETS_URL = {
   'leovegas': 'https://www.leovegas.es/apuestas-deportivas#bethistory',
   'speedybet': 'https://www.speedybet.es/',
   'sportium': 'https://www.sportium.es/apuestas',      // only its balance
-  'versus': 'https://www.versus.es/apuestas',          // the same
   '888sport': 'https://www.888sport.es/',              // its slip, at the side: «Mis apuestas»
 };
 // Casas where the account is closed (banned): not active unless ticked again,

@@ -245,3 +245,80 @@ for (const [how, head] of Object.entries(HEADS)) test('La segunda casa, desde «
   assert.match(b.note, /Suma: 5 € en Speedybet a 3,1 \+ 4 € en PAF a 3,1/);
   await ctx.unroute('https://oddshub.io/terminal');
 });
+
+// ---- by hand: whatever was read of the casas or not
+const rows = (oh) => oh.evaluate(() => [...document.querySelectorAll('[name="osc-book"]')].map((b) => [b, ...['euros', 'odds'].map((k) => b.parentElement.querySelector('[name="osc-' + k + '"]'))].map((i) => i.value)));
+const cell = (oh, k, n) => oh.locator('[name="osc-' + k + '"]').nth(n);
+const parts = () => sw.evaluate(async () => (await chrome.storage.local.get('splitParts')).splitParts || []);
+
+test('Track, «Varias casas»: sin nada leído, se escriben y pasa una sola; luego consta como guardada', async () => {
+  const oh = await start();
+  await oh.evaluate(() => track('PAF ES'));
+  await oh.click('text=Varias casas');
+  assert.deepEqual((await rows(oh)).length, 2);
+  await cell(oh, 'book', 0).fill('Paf'); await cell(oh, 'euros', 0).fill('5'); await cell(oh, 'odds', 0).fill('2,5');
+  await cell(oh, 'book', 1).fill('Speedybet'); await cell(oh, 'euros', 1).fill('4');
+  await until(() => oh.textContent('[role=dialog]'), (t) => /Total 5 € a 2,5 · falta importe o cuota/.test(t), 'a medias');
+  await cell(oh, 'odds', 1).fill('2,40');
+  await until(() => box(oh), (b) => b.units === 0.9 && b.odds === 2.456, 'la suma');
+  await until(() => oh.textContent('label[for=track-stake]'), (t) => /0\.9u · 9€/.test(t), 'la etiqueta, al día');
+  await cell(oh, 'odds', 1).press('Enter');
+  if (SHOTS) await oh.screenshot({ path: SHOTS + '/varias.png' });
+  await oh.click('text=+ casa');
+  await cell(oh, 'euros', 2).fill('1'); await cell(oh, 'odds', 2).fill('2');
+  await until(() => box(oh), (b) => b.units === 1 && b.odds === 2.41, 'tres');
+  await oh.locator('button[title="Quitar esta casa"]').nth(2).click();
+  await until(() => box(oh), (b) => b.units === 0.9 && b.odds === 2.456, 'otra vez dos');
+  await oh.waitForTimeout(500);
+  await oh.click('#save');
+  assert.deepEqual(await saved(oh), [['PAF ES', 2.456, 0.9]]);
+  const l = await until(parts, (x) => x.length === 2, 'apuntadas');
+  assert.deepEqual(l.map((x) => [x.book, x.euros, x.odds, x.saved]), [['Paf', 5, 2.5, true], ['Speedybet', 4, 2.4, true]]);
+  const sp = await go(oh, 'Speedybet');
+  assert.match((await until(() => card(sp), (x) => x.split, 'lo que llevas')).split, /^Ya llevas 5 € en Paf a 2,5 \+ 4 € en Speedybet a 2,4\./);
+  assert.deepEqual([...oh.errs, ...sp.errs], []);
+});
+
+test('Track: falta el recibo de la segunda; lo dice y «Sumar» lo pone; su recibo después lo corrige', async () => {
+  const oh = await start(), paf = await go(oh, 'PAF');
+  await place(paf, '2.50', '5.00');
+  const sp = await go(oh, 'Speedybet');
+  await sp.evaluate(() => slip('2.40')); await sp.waitForTimeout(1200);
+  await sp.fill('.mod-KambiBC-stake-input', '4'); await sp.waitForTimeout(1500);
+  await oh.bringToFront();
+  await until(() => oh.evaluate(() => document.querySelector('[data-osc="ask"]')?.textContent || ''), (t) => t === 'Falta 4 € en Speedybet a 2,4, sin recibo. Sumar', 'lo dice');
+  if (SHOTS) await oh.screenshot({ path: SHOTS + '/falta.png' });
+  await oh.click('text=Sumar');
+  assert.deepEqual(await rows(oh), [['PAF', '5', '2,5'], ['Speedybet', '4', '2,4']]);
+  await until(() => box(oh), (b) => b.units === 0.9 && b.odds === 2.456, 'la suma');
+  await sp.bringToFront();
+  await sp.evaluate(() => receipt('2.50', '5.00'));
+  await oh.bringToFront();
+  await until(() => box(oh), (b) => b.units === 1 && b.odds === 2.5, 'el recibo');
+  await oh.click('#save');
+  await until(parts, (x) => x.length === 2 && x.every((p) => p.saved), 'guardadas las dos');
+});
+
+test('En la casa: «La he metido» sin recibo, corregible; OddsHub la suma, y el recibo no la repite', async () => {
+  const oh = await start(), paf = await go(oh, 'PAF');
+  const put = (p, f, a) => p.evaluate(([f, a]) => { const r = document.querySelector('#osc-card').shadowRoot.querySelector('.put'); return (0, eval)('(' + f + ')')(r, a); }, [String(f), a]);
+  const say = async (p, first, odds, eur) => { await put(p, (r, t) => [...r.querySelectorAll('button')].find((b) => b.textContent === t).click(), first);
+    await put(p, (r, [o, e]) => { r.querySelector('[name=odds]').value = o; r.querySelector('[name=eur]').value = e; r.querySelector('form').requestSubmit(); }, [odds, eur]); };
+  await paf.evaluate(() => slip('2.50')); await paf.waitForTimeout(1200);
+  assert.equal(await put(paf, (r) => r.textContent), 'La he metido');
+  await say(paf, 'La he metido', '2,5', '6');
+  assert.match((await until(() => card(paf), (c) => /Apuesta hecha/.test(c.own), 'apuntada')).own, /6 € a 2[.,]5/);
+  await say(paf, 'Corregir', '2,5', '5');
+  await until(parts, (l) => l.length === 1 && l[0].euros === 5, 'corregida, no otra');
+  await paf.waitForTimeout(1500);                                      // the slip is still there with it
+  const sp = await go(oh, 'Speedybet');
+  assert.match((await until(() => card(sp), (x) => x.split, 'lo de Paf')).split, /^Ya llevas 5 € en PAF a 2,5\./);
+  await say(sp, 'La he metido', '2.4', '4');
+  await oh.bringToFront();
+  await until(() => box(oh), (b) => b.units === 0.9 && b.odds === 2.456, 'sumadas');
+  await sp.bringToFront();
+  await sp.evaluate(() => receipt('2.40', '4.00'));
+  await until(() => put(sp, (r) => r.textContent), (t) => t === '', 'el recibo');
+  assert.equal((await parts()).length, 2);
+  assert.deepEqual([...oh.errs, ...paf.errs, ...sp.errs], []);
+});

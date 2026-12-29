@@ -4,10 +4,26 @@
 'use strict';
 const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
 // your bookmakers (Casas y saldos can switch one off; a closed one stays out)
-const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'speedybet', 'sportium', 'versus'];
+const MINE = ['betfair', 'retabet', 'pokerstars', 'winamax', 'paf', 'luckia', '888sport', 'speedybet', 'sportium'];
 const CLOSED = ['leovegas'];
 // not yours (yet): left out even when OddsHub's own lists have them
-const NOT_MINE = ['betano', 'codere'];
+const NOT_MINE = ['betano', 'codere', 'versus'];
+
+// Paf, Speedybet and LeoVegas are the same platform (Kambi) with the same prices: the same bet at
+// them is one row, with a button per casa. -> the list as groups, the best of each first
+const isKambi = (book) => ['paf', 'speedybet', 'leovegas'].includes(bookKey(book));
+const shortBook = (book) => String(book).replace(/ ES$/, '');
+function joinKambi(list, rowOf = (x) => x) {
+  const out = [];
+  for (const x of list) {
+    const r = rowOf(x), g = isKambi(r.book) && out.find((q) => {
+      const o = rowOf(q[0]);
+      return isKambi(o.book) && o.market === r.market && o.side === r.side && Math.abs(o.hdp - r.hdp) < 1e-9;
+    });
+    if (g) g.push(x); else out.push([x]);
+  }
+  return out;
+}
 
 async function oddsHubTab() {
   const tabs = await chrome.tabs.query({ url: ['https://oddshub.io/*', 'https://*.oddshub.io/*'] });
@@ -292,10 +308,8 @@ function linkOf(r, rows, live) {
     if (m) href = 'https://madrid.retabet.es/' + m[1];
     // OddsHub's Retabet link is often just its sports page ("/apuestas"), not the match's
     if (/retabet\.es\/?(?:apuestas\/?)?(?:[?#].*)?$/i.test(href)) href = null;
-    // Sportium, Versus: a match has its number («/apuestas/inplay/events/20032103»); without it, only its sports page
-    if ((k === 'sportium' || k === 'versus') && !/\d{5,}/.test(href)) href = null;
-    // (and always under «/apuestas»: without it, its home page opens)
-    if (href && k === 'versus') href = href.replace(/^https?:\/\/(?:www\.)?versus\.es\/(?=(?:sports|inplay)\/)/i, 'https://www.versus.es/apuestas/');
+    // Sportium: a match has its number («/apuestas/inplay/events/20032103»); without it, only its sports page
+    if (k === 'sportium' && !/\d{5,}/.test(href)) href = null;
   }
   if (href && live && k === 'pokerstars') href = liveLink(href);
   // Speedybet: the Kambi event of PAF / LeoVegas (the same numbers)
@@ -306,7 +320,7 @@ function linkOf(r, rows, live) {
   return { href: href || HOME[k] || null, deep: !!href && !isHome(href) };
 }
 const BOOKIE = [[/retabet/i, 'retabet'], [/pokerstars/i, 'pokerstars'], [/betfair/i, 'betfair'], [/luckia/i, 'luckia'], [/winamax/i, 'winamax'],
-  [/(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, 'kambi'], [/(^|\.)888sport\.(es|com)$/i, 'sport888'], [/(^|\.)sportium\.es$/i, 'sportium'], [/(^|\.)versus\.es$/i, 'versus']];
+  [/(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, 'kambi'], [/(^|\.)888sport\.(es|com)$/i, 'sport888'], [/(^|\.)sportium\.es$/i, 'sportium']];
 const GENERIC = new Set('fc sc cf cd ud sd ac as afc bk fk sk nk hk if bc kk hc cb club united real deportivo sporting athletic atletico women ladies basket basketball de del la los el the'.split(' '));
 const termOf = (team) => {
   const w = String(team || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z0-9]+/).filter((x) => x.length >= 3 && !GENERIC.has(x.toLowerCase()));
@@ -369,4 +383,4 @@ async function updateBet(ts, slot, change) {
 const HOME = { betfair: 'https://www.betfair.es/sport/', retabet: 'https://madrid.retabet.es/', pokerstars: 'https://www.pokerstars.es/sports/',
   winamax: 'https://www.winamax.es/apuestas-deportivas', paf: 'https://www.paf.es/apuestas', luckia: 'https://www.luckia.es/apuestas/',
   '888sport': 'https://www.888sport.es/', speedybet: 'https://www.speedybet.es/betting', leovegas: 'https://www.leovegas.es/apuestas',
-  sportium: 'https://www.sportium.es/apuestas', versus: 'https://www.versus.es/apuestas' };
+  sportium: 'https://www.sportium.es/apuestas' };

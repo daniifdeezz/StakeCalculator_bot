@@ -37,7 +37,7 @@
   // ("BETTRACKER_CASA: Betfair") so the tracker marks every bet with it.
   const BOOKS = [
     [/betfair/, "Betfair"], [/winamax/, "Winamax"], [/pokerstars|stars\.?bet/, "PokerStars"], [/retabet/, "Retabet"],
-    [/888/, "888sport"], [/luckia/, "Luckia"], [/daznbet|dazn/, "DAZN Bet"], [/versus/, "Versus"],
+    [/888/, "888sport"], [/luckia/, "Luckia"], [/daznbet|dazn/, "DAZN Bet"],
     [/speedybet/, "Speedybet"], [/bet365/, "bet365"], [/codere/, "Codere"], [/sportium/, "Sportium"],
     [/bwin/, "bwin"], [/williamhill/, "William Hill"], [/kirolbet/, "Kirolbet"], [/marcaapuestas/, "Marca Apuestas"],
     [/betway/, "Betway"], [/leovegas/, "LeoVegas"], [/paf/, "Paf"], [/interwetten/, "Interwetten"],
@@ -60,7 +60,7 @@
   // Casas whose bets are found their own way. Luckia: each bet is a card
   // (data-pin = its number) opened by tapping it, with no "ver detalles";
   // closed it shows neither the selection nor the odds ("Hándicap #X#").
-  // Sportium and Versus: the last ones settled are whole cards (FLAT_SEL, below);
+  // Sportium: the last ones settled are whole cards (FLAT_SEL, below);
   // «Historial de apuestas completo» is a list of rows without the match or the
   // number, each opened by tapping it (taOpen).
   const TA_LIST = '[data-testid="ta-BetHistoryView"] [data-testid="item"]';
@@ -72,14 +72,14 @@
     one: true,
     menu: ".c-tickets-menu__button",                   // its lists' buttons: «Cerradas» is c-tickets-menu__closed
     done: ".c-tickets-menu__closed",
-  } : /(^|\.)(sportium|versus)\./.test(topHost) || /(^|\.)(sportium|versus)\./.test(host) ? {
+  } : /(^|\.)sportium\./.test(topHost) || /(^|\.)sportium\./.test(host) ? {
     cards: TA_LIST,
     target: (card) => card,
     key: (card) => ["ta-BetHistory-dateTime", "ta-selectionNames", "ta-betItemOddsText", "ta-stakeValue"].map((id) => taWord(card, id)).join("|").toLowerCase(),
     one: true,
     open: (it, real) => taOpen(it, real),
   } : null;
-  // Casas whose bet cards already show everything (Versus: "ta-BetView-<id>",
+  // Casas whose bet cards already show everything (Sportium: "ta-BetView-<id>",
   // with selection, market, match, odds, stake, payout, status and date):
   // nothing to open, each card is read as it is. Its number, only in the
   // page's code, goes in as "ID de la apuesta" (the tracker keeps it as the
@@ -351,7 +351,7 @@
     /N[uú]mero de apuesta\s*[.:]\s*(\d{6,})/gi, /(?:ID de (?:la )?apuesta|Ref(?:erencia)?)\s*[.:]\s*([A-Z0-9][A-Z0-9\/\-]{5,40})/gi];
   // Casas that print a reference in every bet: a card without one is a bet
   // that did not open, never one to hand over half read.
-  const HAS_REF = /(^|\.)(betfair|winamax|paf|speedybet|retabet|pokerstars|luckia|versus|sportium)\./;
+  const HAS_REF = /(^|\.)(betfair|winamax|paf|speedybet|retabet|pokerstars|luckia|sportium)\./;
   const needsRef = () => HAS_REF.test(topHost) || HAS_REF.test(host);
   // not "open" ("US Open") nor "en juego" (live markets): words of a status only
   const PENDING_RE = /\b(pendientes?|abiert[ao]s?|activ[ao]|en curso|sin resolver|pending|unsettled|en cours)\b/i;
@@ -854,7 +854,7 @@
     return !(d.isConnected && shown(d));
   }
 
-  // Sportium's and Versus' whole history: a row opens its bet's own page, with the
+  // Sportium's whole history: a row opens its bet's own page, with the
   // match, the market and the number. It may come in the list's place or beside it.
   const TA_PAGE = '[data-testid="ta-detailsPage"]';
   const taSeen = new Set();                            // the numbers already read, to know a new page from the last one
@@ -1825,9 +1825,9 @@
       finishPages(texts, state.stop, reason, entries, [reportButton(lastSig)]);
     },
 
-    // Versus, Paf, Speedybet, Retabet: the cards of the list, read as they are (nothing to open).
+    // Sportium, Paf, Speedybet, Retabet: the cards of the list, read as they are (nothing to open).
     // Going down: if the list loads more as you scroll, it scrolls to them
-    // (Versus: only scrolling, no clicks). New only: from the top until one already
+    // (Sportium: only scrolling, no clicks). New only: from the top until one already
     // copied, as on the other casas.
     async flat(opts = {}) {
       curMode = "flat";
@@ -1921,7 +1921,7 @@
       }
       if (wheel) chrome.runtime.sendMessage({ trustedDone: true }).catch(() => {});
       flags.shut = [...half].filter(([c]) => c.isConnected).map(([, t]) => t);
-      // Sportium, Versus: these are only the last ones settled; the rest, in the whole history
+      // Sportium: these are only the last ones settled; the rest, in the whole history
       const all = SITE && SITE.open && walk && !inOpen && !reached && !state.stop && onPage('[data-testid="ta-betHistoryButton"]')[0];
       if (all) {
         const have = new Map();

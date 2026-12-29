@@ -359,7 +359,7 @@
     if (p.price && Math.abs(odds - p.price) / p.price > 0.15) return null;
     return { odds, euros };
   }
-  // Sportium and Versus (the same site; real markup, every piece has its data-testid):
+  // Sportium (real markup, every piece has its data-testid):
   // the slip: [data-testid="ta-SingleBetContainer-<selection id>"]
   //     ta-DefaultBetContent-selectionName "Dubai Basketball +2.5" / "+de 153.5"
   //     ta-DefaultBetContent-marketName "Ganador con Handicap (Prórroga Incl.)"
@@ -591,7 +591,6 @@
     receipt: sportiumReceipt,
     noGeneric: true,
   };
-  BOOKIES.versus = { ...BOOKIES.sportium, host: /(^|\.)versus\.es$/i, name: 'Versus' };
   // OddsHub's staking plan, as read by content.js from its settings panel.
   const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
   let plan = { ...PLAN_DEFAULTS };
@@ -913,7 +912,7 @@
     'retabet.es': 'Retabet ES', 'pokerstars.es': 'PokerStars ES', 'betfair.es': 'Betfair ES', 'luckia.es': 'Luckia ES',
     'winamax.es': 'Winamax ES', '888sport.es': '888Sport ES', 'betsson.es': 'Betsson', 'codere.es': 'Codere ES',
     'leovegas.es': 'LeoVegas ES', 'paf.es': 'PAF ES', 'speedybet.es': 'Speedybet ES', 'daznbet.es': 'DAZN Bet ES',
-    'sportium.es': 'Sportium ES', 'versus.es': 'Versus ES',
+    'sportium.es': 'Sportium ES',
   };
   const MONEY_FIG = /(\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})|\d+(?:[.,]\d{1,2})?)\s*€|€\s*(\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})|\d+(?:[.,]\d{1,2})?)/;
   function parseMoney(t) {
@@ -938,7 +937,6 @@
     // <a id="leftPanelaCcashierButton">…<span class="balance-value" data-testid="uc-current-balance-deposit-button">28,72 €</span>
     sport888: ['[data-testid="uc-current-balance-deposit-button"]', '#leftPanelaCcashierButton .balance-value'],
     sportium: ['.site-header__actions--authorized:not(.hidden) .cms-balance-casino_gaming_balance'],
-    versus: ['.cms-balance-casino_gaming_balance'],
   };
   // Bookmakers without slip reading, by domain.
   const BALANCE_SEL_DOMAIN = {
@@ -1059,8 +1057,7 @@
     'paf.es': () => kambiPending(),
     'leovegas.es': () => kambiPending(),
     'speedybet.es': () => kambiPending(),
-    // Sportium, Versus: the list of open bets isn't known yet; only the balance, and only when asked from «Casas y saldos»
-    'versus.es': () => PENDING_READERS['sportium.es'](),
+    // Sportium: the list of open bets isn't known yet; only the balance, and only when asked from «Casas y saldos»
     'sportium.es': () => (window === window.top && Date.now() - readReqTs < READ_WINDOW && knownBalance() != null ? { items: [], cashOnly: true } : null),
     '888sport.es': () => pending888(),
     // Winamax: /apuestas-deportivas/history/...; bets "En curso"; several pages.
@@ -1364,6 +1361,8 @@
     }
     const rc = bookie.receipt ? bookie.receipt(pending) : null;
     if (rc) { slipBack = 0; placedReading(rc); return; }
+    // said by hand: the slip still there with it is that bet, not one more to put
+    if (!pending.rule && puts && puts.ts === pending.ts && puts.st === 'manual') { placedFor = pending.ts; return; }
     placedFor = null;
     let odds = null;
     let known = { none: true };
@@ -1459,9 +1458,10 @@
     return p.ts + '#' + n;
   }
   const liveOf = (p) => (p.live && p.live.id ? { id: p.live.id, market: p.live.market, side: p.live.side } : null);
-  function placedReading(rc, manual) {
+  // fix: the numbers of the one said by hand before, corrected (not another bet)
+  function placedReading(rc, manual, fix) {
     if (puts === undefined) return;
-    const betId = putNo(manual);
+    const betId = fix ? puts.ts + '#' + puts.n : putNo(manual);
     const inPick = rc.pick ? lineIn(rc.pick, pending) : null;
     const hdp = rc.hdp != null ? rc.hdp : inPick ? inPick.hdp : seenLine && seenLine.ts === pending.ts ? seenLine.hdp
       : live && live.pick != null ? live.pick : pending.live ? pending.live.hdp : null;
@@ -1493,10 +1493,11 @@
   // «La he metido»: for the casas whose receipt isn't read (or when it wasn't): the line, the
   // odds and the stake, as in the slip, to correct them before saving
   function drawPut() {
-    const box = ov.el.put, p = pending, on = !!(p.alert && p.live) && puts !== undefined;
+    // (OddsHub's bet: only odds and stake, and they go to its Track; an alert's, to the tracker)
+    const box = ov.el.put, p = pending, oh = !p.rule && !!p.bet, on = (oh || !!(p.alert && p.live)) && puts !== undefined;
     const mine = on && puts && puts.ts === p.ts && puts.st !== 'closed' ? puts : null;
     const e = mine && betLog.find((x) => x.id === mine.ts + '#' + mine.n);
-    const key = !on ? '' : ov.putOpen === p.ts ? 'form' : mine ? 'in|' + (e ? e.state + '|' + (e.err || '') + '|' + (e.tipster || '') : '') : 'btn';
+    const key = !on ? '' : ov.putOpen === p.ts ? 'form' : mine && oh ? 'oh|' + mine.st : mine ? 'in|' + (e ? e.state + '|' + (e.err || '') + '|' + (e.tipster || '') : '') : 'btn';
     if (box.dataset.key === key) return;
     box.dataset.key = key;
     box.textContent = '';
@@ -1504,6 +1505,7 @@
     const btn = (t, f, c) => { const b = document.createElement('button'); b.textContent = t; if (c) b.className = c; b.addEventListener('click', f); return b; };
     const open = () => { ov.putOpen = p.ts; drawPut(); };
     if (key === 'btn') { box.append(btn('La he metido', open)); return; }
+    if (key.startsWith('oh|')) { if (mine.st === 'manual') box.append(btn('Corregir', open, 'lnk')); return; }
     if (key !== 'form') {
       const d = document.createElement('div');
       d.className = 'sv' + (e && e.state === 'ok' ? ' ok' : '');
@@ -1513,10 +1515,10 @@
       if (mine.st === 'manual') box.append(btn('He metido otra', open, 'lnk'));
       return;
     }
-    const away = /spread/i.test(p.live.market) && p.live.side === 'b', cl = lineNow(), s = slipStake();
-    const h = cl ? cl.hdp : seenLine && seenLine.ts === p.ts ? seenLine.hdp : p.live.hdp, o = parseNum(ov.el.input.value), c = o > 1 ? computeStake(o) : null;
+    const away = !oh && /spread/i.test(p.live.market) && p.live.side === 'b', cl = lineNow(), s = slipStake() || (typedHere && typedHere.ts === p.ts ? typedHere.euros : null);
+    const h = oh ? null : cl ? cl.hdp : seenLine && seenLine.ts === p.ts ? seenLine.hdp : p.live.hdp, o = parseNum(ov.el.input.value), c = o > 1 ? computeStake(o) : null;
     const f = document.createElement('form'), inp = {};
-    for (const [k, t, v] of [['line', 'Línea', h == null ? '' : (away ? -h || 0 : h)], ['odds', 'Cuota', o > 1 ? o : ''], ['eur', '€', s || (c && c.euros) || '']]) {
+    for (const [k, t, v] of [...(oh ? [] : [['line', 'Línea', h == null ? '' : (away ? -h || 0 : h)]]), ['odds', 'Cuota', o > 1 ? o : ''], ['eur', '€', s || (c && c.euros) || '']]) {
       const l = document.createElement('label'), i = inp[k] = document.createElement('input');
       i.name = k; i.inputMode = 'decimal'; i.autocomplete = 'off'; i.value = v === '' ? '' : String(v).replace('.', ',');
       l.append(t, i); f.append(l);
@@ -1527,11 +1529,11 @@
     f.addEventListener('submit', (x) => {
       x.preventDefault();
       const num = (i) => { const t = i.value.replace(/[\s€+]/g, '').replace(/\u2212/g, '-').replace(',', '.'); return /^-?\d+(\.\d+)?$/.test(t) ? +t : NaN; };
-      const line = num(inp.line), odds = num(inp.odds), euros = num(inp.eur);
+      const line = oh ? null : num(inp.line), odds = num(inp.odds), euros = num(inp.eur);
       bad.textContent = Number.isNaN(line) ? 'Falta la línea' : !(odds > 1) ? 'Falta la cuota' : !(euros > 0) ? 'Falta el importe' : '';
       if (bad.textContent || pending !== p && pending.ts !== p.ts) return;
       ov.putOpen = null;
-      placedReading({ odds, euros, hdp: away ? -line || 0 : line }, true);
+      placedReading({ odds, euros, hdp: away ? -line || 0 : line }, true, oh && mine && mine.st === 'manual');
       renderOverlay();
     });
     // what you type is for this form, not for the casa's keyboard shortcuts
@@ -2256,25 +2258,16 @@
   // home page (sites that log in without reloading).
   let lastHref = location.href, hadPassword = false;
   // PokerStars, a match in play: this address, without «en-directo», doesn't open it
-  // Versus: without «/apuestas» in front, an address ends at its home page: on to the match
-  // (or to its sports page, if the link says no match)
   function toRightPage() {
     const p = pending, href = String((p && p.href) || '');
-    if (!p || Date.now() - p.ts > 2 * 60e3) return;
-    let to = '';
-    if (bookieKey === 'pokerstars' && /\/en-directo\//.test(href)
-      && sameUrl(location.origin + location.pathname, href.split(/[?#]/)[0].replace('/en-directo/', '/'))) to = href;
-    if (bookieKey === 'versus' && p.bookie === 'versus' && location.pathname === '/') {
-      const m = /\/((?:sports\/[^/?#]+|inplay)\/events\/\d+)/.exec(href);
-      to = '/apuestas' + (m ? '/' + m[1] : '');
-    }
-    if (!to) return;
+    if (!p || Date.now() - p.ts > 2 * 60e3 || !/\/en-directo\//.test(href)
+      || !sameUrl(location.origin + location.pathname, href.split(/[?#]/)[0].replace('/en-directo/', '/'))) return;
     if (sessionStorage.getItem('osc-directo') === String(p.ts)) return;
     sessionStorage.setItem('osc-directo', String(p.ts));
-    location.replace(to);
+    location.replace(href);
   }
   if (window === window.top) {
-    if (bookieKey === 'pokerstars' || bookieKey === 'versus') setInterval(() => { try { toRightPage(); } catch (e) { /* next time */ } }, 500);
+    if (bookieKey === 'pokerstars') setInterval(() => { try { toRightPage(); } catch (e) { /* next time */ } }, 500);
     setTimeout(() => { lastHref = location.href; tryReturn(true); }, 1500);
     setInterval(() => {
       try { keepBetPage(); } catch (e) { /* next time */ }

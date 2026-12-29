@@ -207,6 +207,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 });
 
 // ---- «Leer apuestas» pressed in the web: asked every 30 s
+// Versus isn't read any more: out of the list of casas
+chrome.runtime.onInstalled.addListener(async () => {
+  const { histSrc } = await chrome.storage.local.get('histSrc');
+  if (histSrc && Object.keys(histSrc).some((b) => /^versus( es)?$/i.test(b))) await chrome.storage.local.set({ histSrc: Object.fromEntries(Object.entries(histSrc).filter(([b]) => !/^versus( es)?$/i.test(b))) });
+});
 chrome.alarms.create('inbox', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name !== 'inbox') return;

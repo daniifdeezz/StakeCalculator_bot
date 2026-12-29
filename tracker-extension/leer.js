@@ -26,7 +26,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const MODES = { run: 'abre cada apuesta', pages: 'pasa páginas', openPages: 'abre las apuestas y pasa páginas', flat: 'lee la lista' };
 // how a casa is read when you add its page from a tab (the popup's own choice)
-const MODE_BY_HOST = [[/winamax\./, 'pages'], [/pokerstars\./, 'openPages'], [/(versus|sportium)\./, 'flat']];
+const MODE_BY_HOST = [[/winamax\./, 'pages'], [/pokerstars\./, 'openPages'], [/sportium\./, 'flat']];
 const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], .c-tickets-menu__button, [data-testid^="ta-BetView-"], [data-testid="ta-BetHistoryView"] [data-testid="item"], .KambiBC-my-bets-summary__coupon';
 const READ_MS = 16 * 60e3, CHECK_MS = 62 * 60e3;
 const BATCH = 20;                                      // bets in one upload
@@ -309,7 +309,7 @@ const headline = (c) => {
     const vs = /^\d{1,2}:\d{2}$/.test(l[3] || '') ? 4 : 5, end = l.findIndex((x, i) => i > vs && /^(importe|apuesta )/i.test(x));
     if (l[vs]) l = [l[0].split(' - ')[0], l[1], l[2] + ' - ' + l[vs], ...l.slice(vs + 1, end < 0 ? undefined : end)];
   }
-  const d = l.findIndex((x) => /^detalles$/i.test(x));     // Sportium's and Versus' opened bets: what was bet comes last
+  const d = l.findIndex((x) => /^detalles$/i.test(x));     // Sportium's opened bets: what was bet comes last
   if (d > 3) l = [...l.slice(0, 3), ...l.filter((x, i) => i < d && /^apuesta:/i.test(x)), ...l.slice(d + 1, d + 5)];
   return ((c.ref ? c.ref + ' · ' : '') + l.slice(0, 8).join(' · ')).slice(0, 220);
 };

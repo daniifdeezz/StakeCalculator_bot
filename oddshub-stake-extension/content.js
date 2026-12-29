@@ -614,7 +614,10 @@
     const ctx = dialogContext(input);
     const rec = stakeRec(input);
     syncMoneyField(input);
-    if (applyReading(input, ctx)) return; // odds just filled: finish on the next pass
+    const mf = moneyFields.get(input);
+    if (mf && mf.many) joinMany(input, ctx);           // written by hand there: nothing else fills it
+    else if (applyReading(input, ctx)) return; // odds just filled: finish on the next pass
+    askMany(input, ctx);
     manageStakeInput(input, rec, ctx);
 
     const base = siteText(node).replace(/\s+$/, '');
@@ -637,7 +640,7 @@
 
   function removeMoneyField(input) {
     const rec = moneyFields.get(input);
-    if (rec) { rec.wrap.remove(); if (rec.split) rec.split.remove(); }
+    if (rec) { rec.wrap.remove(); for (const k of ['split', 'ask']) if (rec[k]) rec[k].remove(); if (rec.many) rec.many.el.remove(); }
     moneyFields.delete(input);
   }
 
@@ -649,7 +652,7 @@
     if (!rec) {
       const wrap = document.createElement('div');
       wrap.setAttribute('data-osc', 'money');
-      wrap.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;opacity:.9;';
+      wrap.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:12px;opacity:.9;';
       const field = document.createElement('input');
       field.setAttribute('data-osc', 'money');
       field.type = 'text';
@@ -659,7 +662,9 @@
         'width:80px;padding:4px 6px;border:1px solid #f5a623;border-radius:4px;' +
         'background:transparent;color:inherit;font:inherit;';
       const unit = document.createElement('span');
-      wrap.append(field, unit);
+      const many = linkButton('Varias casas', () => openMany(input));
+      many.title = 'La misma apuesta en dos o más casas: escribe lo de cada una';
+      wrap.append(field, unit, many);
       rec = { wrap, field, unit, lastUnits: null };
       field.addEventListener('input', () => {
         const amount = parseNum(field.value.trim());
@@ -669,6 +674,7 @@
         sr.user = rec.lastUnits; // what was really bet: never resized
         sr.ours = null;
         setSiteInput(input, rec.lastUnits);
+        schedule();
       });
       input.insertAdjacentElement('afterend', wrap);
       moneyFields.set(input, rec);
@@ -701,7 +707,7 @@
   // ---------- bookmaker link → odds read on the bookmaker → Track bet ----------
 
   // Bookmakers whose bet slip the extension reads (bookie.js).
-  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i, sportium: /(^|\.)sportium\.es$/i, versus: /(^|\.)versus\.es$/i };
+  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i, sportium: /(^|\.)sportium\.es$/i };
   const READING_MAX_AGE = 30 * 60 * 1000;
   let lastReading = null;   // { bookie, odds, fair, units, euros, ts }
   let appliedReading = '', appliedTo = null;  // a reading fills Track bet only once (re-sends included), and the field it filled
@@ -1055,14 +1061,173 @@
     const own = r.placed ? null : { book: r.name, odds: r.odds, euros: r.betEuros > 0 ? r.betEuros : r.units > 0 ? r.euros : null };
     if (cash) {
       const all = own && !r.readsReceipt && own.euros > 0 ? [...parts, own] : parts, t = SPLIT.sum(all);
-      const step = parseNum(ctx.oddsInput.step), dec = step > 0 && step < 1 ? Math.min(4, decimalsOf(String(ctx.oddsInput.step))) : 3;
-      return { odds: parseFloat(t.odds.toFixed(dec)), euros: t.euros, parts: all, ids: parts.map((x) => x.id), own: all.length > parts.length ? own : null, saved,
+      return { odds: oddsFor(ctx.oddsInput, t.odds), euros: t.euros, parts: all, ids: parts.map((x) => x.id), own: all.length > parts.length ? own : null, saved,
         waits: own && all.length === parts.length ? own.book : '' };
     }
     return { odds: r.odds, euros: r.betEuros > 0 && unitValue() > 0 ? r.betEuros : r.units > 0 ? r.euros : null, units: r.units, parts: [], ids: r.placed && r.part ? [r.part.id] : [], own, saved, waits: '' };
   }
 
-  let splitParts = [], oddsTry = { key: '', n: 0 };
+  // the odds with the decimals OddsHub's box takes
+  function oddsFor(oddsInput, v) {
+    const step = parseNum(oddsInput.step), dec = step > 0 && step < 1 ? Math.min(4, decimalsOf(String(oddsInput.step))) : 3;
+    return parseFloat(v.toFixed(dec));
+  }
+
+  let splitParts = [], slipTyped = [], oddsTry = { key: '', n: 0 };
+
+  // ---- «Varias casas»: the same bet at several, by hand, whatever was read of them or not: each
+  // one's euros and odds; Track gets the sum and the odds that pay the same.
+  // (never the words this script looks for in the window: «stake», «fair»)
+  function linkButton(text, f) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('data-osc', 'many');
+    b.textContent = text;
+    b.style.cssText = 'text-decoration:underline;cursor:pointer;background:none;border:0;padding:0;color:inherit;font:inherit;';
+    b.addEventListener('click', f);
+    return b;
+  }
+  // what is known of this window's bet and isn't in a saved Track: receipts, and what was typed
+  // in a slip whose receipt wasn't seen
+  function knownHere(input, ctx) {
+    const here = { ...betInfo(input), fair: ctx ? ctx.fair : null };
+    const all = SPLIT.of(splitParts, here).filter((x) => !x.alert && x.euros > 0 && x.odds > 1);
+    const typed = SPLIT.of(slipTyped, here).filter((x) => !x.alert && x.euros > 0 && x.odds > 1 && Date.now() - x.ts < 2 * 3600e3 &&
+      !all.some((q) => q.pendingTs === x.pendingTs && q.book === x.book));
+    return { here, placed: all.filter((x) => x.placed && !x.saved), typed };
+  }
+  // two or more casas known, and the money in Track isn't theirs: said, with a button to add them
+  function askMany(input, ctx) {
+    const mf = moneyFields.get(input);
+    if (!mf) return;
+    let t = '';
+    if (!mf.many) {
+      const { placed, typed } = knownHere(input, ctx), all = [...placed, ...typed];
+      if (all.length > 1 && Math.abs(SPLIT.sum(all).euros - parseNum(input.value) * unitValue()) > 0.02) {
+        t = !typed.length ? 'Tienes ' + SPLIT.say(placed, currency()) + '.' : (placed.length ? 'Falta ' : 'Escribiste ') + SPLIT.say(typed, currency()) + ', sin recibo.';
+      }
+    }
+    if (!mf.ask) {
+      if (!t) return;
+      mf.ask = document.createElement('div');
+      mf.ask.setAttribute('data-osc', 'ask');
+      mf.ask.style.cssText = 'margin-top:4px;font-size:12px;color:#f5a623;';
+      (mf.split || mf.wrap).insertAdjacentElement('afterend', mf.ask);
+    }
+    if (mf.ask.dataset.text === t) return;
+    mf.ask.dataset.text = t;
+    mf.ask.textContent = t;
+    if (t) mf.ask.append(' ', linkButton('Sumar', () => openMany(input)));
+  }
+  function openMany(input) {
+    const mf = moneyFields.get(input), ctx = dialogContext(input);
+    if (!mf || mf.many || !ctx || !ctx.oddsInput) return;
+    const el = document.createElement('div'), list = document.createElement('div'), foot = document.createElement('div'), total = document.createElement('span');
+    el.setAttribute('data-osc', 'many');
+    el.style.cssText = 'margin-top:6px;font-size:12px;display:grid;gap:4px;';
+    list.style.cssText = 'display:grid;gap:4px;';
+    foot.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;';
+    foot.append(total, linkButton('+ casa', () => addRow(input, {}).book.focus()), linkButton('Quitar', () => closeMany(input)));
+    el.append(list, foot);
+    // what is typed here is not for the window's shortcuts, nor sends its form
+    for (const t of ['keydown', 'keyup', 'keypress']) el.addEventListener(t, (e) => { if (e.key !== 'Escape' && e.key !== 'Tab') e.stopPropagation(); if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
+    mf.many = { el, list, total, rows: [], seen: new Set() };
+    (mf.ask || mf.split || mf.wrap).insertAdjacentElement('afterend', el);
+    joinMany(input, ctx);
+    // nothing known: what the window has is the first casa's
+    if (!mf.many.rows.length) {
+      const o = parseNum(ctx.oddsInput.value), uv = unitValue(), u = parseNum(input.value);
+      addRow(input, { book: bookHere(input), odds: o > 1 ? o : null, euros: parseNum(mf.field.value) || (u > 0 ? Math.round(u * uv * 100) / 100 : null) });
+    }
+    if (mf.many.rows.length < 2) addRow(input, {}).book.focus();
+    writeMany(input);
+  }
+  // the casa chosen in the window: «Open PAF ES»
+  function bookHere(input) {
+    const box = input.closest('[role=dialog]') || input.closest('form'), a = box && [...box.querySelectorAll('a')].find((x) => /^\s*open\s+\S/i.test(x.textContent));
+    return a ? a.textContent.replace(/^\s*open\s+/i, '').replace(/\s+ES\s*$/, '').trim() : '';
+  }
+  function closeMany(input) {
+    const mf = moneyFields.get(input);
+    if (!mf || !mf.many) return;
+    mf.many.el.remove();
+    mf.many = null;
+    schedule();
+  }
+  // each casa known goes in once (also one placed while this is open): in its row if it has it empty
+  function joinMany(input, ctx) {
+    const m = moneyFields.get(input).many, { placed, typed } = knownHere(input, ctx);
+    let any = false;
+    for (const x of [...placed, ...typed]) {
+      const old = m.rows.find((r) => r.part && r.part.pendingTs === x.pendingTs && r.part.book === x.book);
+      if (old) {
+        // its receipt came out: its real numbers, unless you changed them
+        if (!old.part.placedSure && x.placed && placed.includes(x) && !old.touched) { old.euros.value = num2(x.euros); old.odds.value = num2(x.odds); old.part = { ...x, placedSure: true }; any = true; }
+        continue;
+      }
+      if (m.seen.has(x.id)) continue;
+      m.seen.add(x.id);
+      const free = m.rows.find((r) => !r.part && (!r.book.value.trim() || sameBook(r.book.value, x.book)) && !r.euros.value.trim() && !r.odds.value.trim());
+      if (free) { free.el.remove(); m.rows.splice(m.rows.indexOf(free), 1); }
+      else if (m.rows.some((r) => !r.part && sameBook(r.book.value, x.book))) continue;        // written by hand already
+      addRow(input, { ...x, part: { ...x, placedSure: placed.includes(x) } });
+      any = true;
+    }
+    if (any) writeMany(input);
+  }
+  const num2 = (v) => (v > 0 ? String(v).replace('.', ',') : '');
+  const sameBook = (a, b) => [a, b].map((x) => x.toLowerCase().replace(/\s+es$/, '').replace(/[^a-z0-9]/g, '')).every((x, i, l) => x && x === l[0]);
+  function addRow(input, { book, euros, odds, part = null }) {
+    const m = moneyFields.get(input).many, el = document.createElement('div'), row = { el, part, touched: false };
+    el.style.cssText = 'display:flex;gap:4px;align-items:center;';
+    for (const [k, hint, w, v] of [['book', 'casa', 'flex:1;min-width:0;', book || ''], ['euros', currency(), 'width:58px;', num2(euros)], ['odds', 'cuota', 'width:58px;', num2(odds)]]) {
+      const i = row[k] = document.createElement('input');
+      i.type = 'text';
+      i.setAttribute('data-osc', 'many');
+      i.name = 'osc-' + k;
+      i.placeholder = hint;
+      i.autocomplete = 'off';
+      if (k !== 'book') i.inputMode = 'decimal';
+      i.value = v;
+      i.style.cssText = w + 'padding:4px 6px;border:1px solid #f5a623;border-radius:4px;background:transparent;color:inherit;font:inherit;';
+      i.addEventListener('input', () => { row.touched = true; writeMany(input); });
+      el.append(i);
+    }
+    const x = linkButton('×', () => { el.remove(); m.rows.splice(m.rows.indexOf(row), 1); writeMany(input); });
+    x.title = 'Quitar esta casa';
+    x.style.textDecoration = 'none';
+    el.append(x);
+    m.list.append(el);
+    m.rows.push(row);
+    return row;
+  }
+  const rowsOf = (m) => m.rows.map((r) => ({ r, book: r.book.value.trim(), euros: parseNum(r.euros.value.trim()), odds: parseNum(r.odds.value.trim()) }));
+  const whole = (x) => x.euros > 0 && x.odds > 1;
+  function writeMany(input) {
+    const mf = moneyFields.get(input), ctx = dialogContext(input);
+    if (!mf || !mf.many || !ctx || !ctx.oddsInput || !(unitValue() > 0)) return;
+    const all = rowsOf(mf.many), ok = all.filter(whole), half = all.some((x) => !whole(x) && (x.r.euros.value.trim() || x.r.odds.value.trim()));
+    const t = ok.length ? SPLIT.sum(ok) : null, odds = t && oddsFor(ctx.oddsInput, t.odds);
+    mf.many.total.textContent = (t ? 'Total ' + SPLIT.n2(t.euros) + ' ' + currency() + ' a ' + String(odds).replace('.', ',') : '') + (half ? (t ? ' · ' : '') + 'falta importe o cuota' : '');
+    if (!t) return;
+    const v = unitsText(t.euros / unitValue()), sr = stakeRec(input);
+    sr.user = v; sr.ours = null; sr.sizing = null;
+    if (Math.abs(parseNum(ctx.oddsInput.value) - odds) > 1e-9) setSiteInput(ctx.oddsInput, String(odds));
+    setSiteInput(input, v);
+    mf.field.value = num2(t.euros); mf.lastUnits = v;
+    schedule();                       // the label beside it, with the new amount
+  }
+  // Track saved with them: each casa's is noted as in OddsHub, so it isn't added again
+  function manySaved(input) {
+    const mf = moneyFields.get(input);
+    if (!mf || !mf.many) return false;
+    const { here } = knownHere(input, dialogContext(input)), now = Date.now();
+    rowsOf(mf.many).filter(whole).forEach(({ r, book, euros, odds }, i) => {
+      const { placedSure, ...p } = r.part || { id: 'mano|' + now + '|' + i, pendingTs: now + i / 100, match: here.match || '', bet: here.bet || '', live: null, moved: null, fair: here.fair, units: null, alert: false };
+      tell({ type: 'splitAdd', part: { ...p, ts: r.part ? p.ts : now, book: book || p.book || 'otra casa', euros, odds, placed: true, saved: true } });
+    });
+    return true;
+  }
   function applyReading(input, ctx) {
     const r = lastReading;
     if (!r || Date.now() - r.ts > READING_MAX_AGE) return false;
@@ -1150,10 +1315,11 @@
   // OddsHub, and that the bet went in at a casa whose receipt wasn't read.
   let trackSplit = null;
   function trackSaved(target) {
-    if (!trackSplit || Date.now() - trackSplit.ts > 30 * 60 * 1000) return;
     const stake = document.getElementById('track-stake');
     const box = stake && (stake.closest('[role=dialog]') || stake.closest('form'));
     if (!box || !box.contains(target)) return;
+    if (manySaved(stake)) { closeMany(stake); trackSplit = null; return; }
+    if (!trackSplit || Date.now() - trackSplit.ts > 30 * 60 * 1000) return;
     const { r, ids, own } = trackSplit, units = parseNum(stake.value);
     trackSplit = null;
     if (ids.length) tell({ type: 'splitSaved', ids, saved: true });
@@ -1524,9 +1690,9 @@
 
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
     chrome.storage.sync.get(DEFAULTS, applySettings);
-    chrome.storage.local.get(['bookieReading', 'ohPlan', 'splitParts'], (o) => {
+    chrome.storage.local.get(['bookieReading', 'ohPlan', 'splitParts', 'slipTyped'], (o) => {
       lastReading = o.bookieReading || null;
-      splitParts = o.splitParts || [];
+      splitParts = o.splitParts || []; slipTyped = o.slipTyped || [];
       setPlan(o.ohPlan);
       restoreAll();
       scan();
@@ -1539,6 +1705,7 @@
         schedule();
       }
       if (area === 'local' && changes.splitParts) { splitParts = changes.splitParts.newValue || []; schedule(); }
+      if (area === 'local' && changes.slipTyped) { slipTyped = changes.slipTyped.newValue || []; schedule(); }
       if (area === 'local' && changes.bookieReading) {
         lastReading = changes.bookieReading.newValue || null;
         schedule();

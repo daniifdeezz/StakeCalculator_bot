@@ -33,7 +33,7 @@ que mirar; las que ya están, plegadas.
   «parecida» si coinciden cuota, importe, equipos y fecha: esas míralas tú.
 - **Buscar las que no sé leer:** en «Más opciones» del menú (la página en la que estás), en «⋯» (una casa) o en «Más opciones» de la página (todas). Mira las apuestas desde hoy hasta la fecha y dice cuáles no entienden las reglas y por qué: combinada,
   mercado o deporte nuevo, cash out, importes que no cuadran… No guarda nada ni usa la IA. Las casas sin reglas (tienen
-  Betfair, Retabet, Paf, Speedybet, Winamax, PokerStars, Luckia, Sportium y Versus) también salen. «Copiar para Claude» copia uno o dos ejemplos de cada tipo,
+  Betfair, Retabet, Paf, Speedybet, Winamax, PokerStars, Luckia y Sportium) también salen. «Copiar para Claude» copia uno o dos ejemplos de cada tipo,
   sin el número de la apuesta.
 - **Entrar solo:** en «⋯» de cada casa, apagado si no lo activas. Con la sesión cerrada, espera a que
   Bitwarden (u otro gestor que rellene al cargar la página) ponga usuario y contraseña y pulsa «Entrar» una vez. No
@@ -42,6 +42,10 @@ que mirar; las que ya están, plegadas.
 - **Copiar a mano:** si no quieres usar el código del bot.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
+
+### 1.6.5
+
+- Versus, quitada: ya no sale en la lista de casas. Sus apuestas siguen en el tracker.
 
 ### 1.6.4
 

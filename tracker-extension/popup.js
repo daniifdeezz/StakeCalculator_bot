@@ -53,7 +53,6 @@ const CASAS = [
   { re: /betfair\./, name: 'Betfair', show: ['secNew', 'secOpen', 'secTeachOpen', 'secHtml'], newOnly: 'run', how: 'Mis apuestas → Liquidadas' },
   { re: /winamax\./, name: 'Winamax', show: ['secNew', 'secPages', 'secTeachNext', 'secHtml'], newOnly: 'pages', how: 'Mis apuestas → Finalizadas' },
   { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages', how: 'Mis apuestas → Resueltas' },
-  { re: /versus\./, name: 'Versus', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas. Las antiguas, en «Historial de apuestas completo»' },
   { re: /sportium\./, name: 'Sportium', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas → Saldadas. Las antiguas, en «Historial de apuestas completo»' },
   { re: /luckia\./, name: 'Luckia', show: ['secPage', 'secNew', 'secOpen', 'secHtml'], newOnly: 'run', how: 'Mis apuestas → Cerradas' },
   { re: /(paf|speedybet|leovegas|retabet)\./, name: '', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas' },

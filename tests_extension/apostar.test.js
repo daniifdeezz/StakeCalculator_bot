@@ -225,6 +225,32 @@ test('Alertas: juntas por partido; Soft y Medium a la vez son la misma, también
   await page.close();
 });
 
+test('Alertas: Paf, Speedybet y LeoVegas a la misma línea son una fila, con un botón por casa', async () => {
+  const page = await ctx.newPage(), errs = [];
+  page.on('pageerror', (e) => errs.push(e.message));
+  await page.goto(`chrome-extension://${id}/alertas.html`);
+  await page.waitForTimeout(400);
+  const see = (paf, speedy, line = 181.5) => page.evaluate(async ([p, s, h]) => {
+    cards.length = 0; bets = []; await chrome.storage.local.remove('alertBets');
+    const at = new Date().toISOString(), k = (x, hdp = 181.5, link) => [{ name: 'Totals', updatedAt: at, link, lines: [{ hdp, a: x, b: 1.6 }] }];
+    window.ohLookup = async () => ({ event: { id: 91, home: 'Lakers', away: 'Celtics', sport: 'basketball', status: 'live', date: at }, at: Date.now(), searched: [], others: [], books: {
+      Pinnacle: [{ name: 'Totals', updatedAt: at, lines: [{ hdp: 181.5, a: 1.9, b: 1.9 }, { hdp: 182.5, a: 1.95, b: 1.85 }] }], 'PAF ES': k(p), 'Winamax ES': k(2.3), 'Speedybet ES': k(s, h) } });
+    add('🏀 NBA\nLakers vs Celtics\nTotal Over 181.5', Date.now());
+    const c = cards[0];
+    for (let i = 0; i < 60 && !c.r; i++) await new Promise((r) => setTimeout(r, 100));
+    const el = document.getElementById('c-' + c.id);
+    return { rows: [...el.querySelectorAll('.bet')].map((b) => [b.querySelector('.bk').textContent, ...[...b.querySelectorAll('a.go')].map((a) => a.textContent + '>' + c.pick.best[+a.dataset.i].book)]),
+      weak: [...el.querySelectorAll('.weak div')].map((d) => d.querySelector('b').textContent) };
+  }, [paf, speedy, line]);
+  assert.deepEqual((await see(2.4, 2.4)).rows, [['PAF · Speedybet', 'PAF>PAF ES', 'Speedybet>Speedybet ES'], ['Winamax', 'Apostar>Winamax ES']]);
+  if (process.env.SHOTS) for (const [n, w] of [['ancha', 1000], ['movil', 390]]) { await page.setViewportSize({ width: w, height: 600 }); await page.screenshot({ path: process.env.SHOTS + '/kambi-' + n + '.png' }); }
+  assert.deepEqual((await see(2.35, 2.4)).rows[0], ['Speedybet · PAF', 'Speedybet>Speedybet ES', 'PAF 2,35>PAF ES'], 'otra cuota: lo dice su botón');
+  assert.equal((await see(2.4, 2.4, 182.5)).rows.length, 3, 'otra línea: otra fila');
+  assert.deepEqual((await see(1.8, 1.8)).weak, ['PAF · Speedybet']);
+  assert.deepEqual(errs, []);
+  await page.close();
+});
+
 test('Alertas: OddsHub pide esperar, o es nuestra cola: qué se para y qué dice', async () => {
   const page = await ctx.newPage();
   await page.goto(`chrome-extension://${id}/alertas.html`);
@@ -331,6 +357,25 @@ test('Buscar en OddsHub: sin valor en ninguna, se ven igual; y si lo pliegas, pl
   await page.click('details[data-box="*"] > summary');
   await page.evaluate(() => search('', 77));
   assert.equal(await page.locator('.casa[data-book="Paf ES"] .bet').isVisible(), false);
+  assert.deepEqual(errs, []);
+  await page.close();
+});
+
+test('Buscar en OddsHub: Paf y Speedybet, una fila; la que abres manda y su boleto sale en ella', async () => {
+  const { page, errs } = await buscar(ALERT);
+  await page.evaluate(() => { document.addEventListener('click', (e) => { if (e.target.closest('a.go')) e.preventDefault(); });
+    window.L = lookup; lookup = async () => { const r = await window.L(); r.books['Speedybet ES'] = r.books['Paf ES']; return r; }; return search('', 77); });
+  const casa = () => page.evaluate(() => [...document.querySelectorAll('#out .casa')].filter((x) => x.checkVisibility()).map((x) => [x.querySelector('.bk').textContent, ...[...x.querySelector('.bet').querySelectorAll('a.go')].map((a) => a.textContent)]));
+  assert.deepEqual(await casa(), [['Winamax', 'Apostar'], ['Paf · Speedybet', 'Paf', 'Speedybet']]);
+  await page.click('.casa[data-book="Paf ES"] a.go >> text=Speedybet');
+  assert.match(await page.evaluate(() => lastOpen.key), /^Speedybet ES/);
+  await page.evaluate(() => chrome.storage.local.set({ bookieReading: { pendingTs: lastOpen.ts, odds: 2.15, ev: 0.07, euros: 12 } }));
+  await page.waitForSelector('.casa[data-book="Speedybet ES"] .slip');
+  assert.deepEqual((await casa())[1], ['Speedybet · Paf', 'Speedybet', 'Paf 2,20']);
+  assert.match(await page.textContent('.slip'), /En el boleto de Speedybet: @2,15 · stake 12 €/);
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/buscar-kambi.png', fullPage: true });
+  await page.click('#allm > summary');
+  assert.match(await page.textContent('#allm'), /Paf · Speedybet/);
   assert.deepEqual(errs, []);
   await page.close();
 });

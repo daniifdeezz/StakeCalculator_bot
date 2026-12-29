@@ -505,12 +505,6 @@ manera**: el icono mira la dirección de la pestaña y enseña solo lo de esa ca
   Su historial va dentro de un marco (iframe) de la página: el copiador, el
   guardado de la página y los clics reales entran en ese marco. Si falla, **💾 Guardar la página (.html)** descarga la página limpia (sin
   scripts, estilos ni lo escrito en los campos) para pasársela a Claude.
-- **Versus**: **📋 Copiar la lista** — cada apuesta es una tarjeta que ya
-  enseña todo (selección, mercado, partido, cuota, importe, ganancias, estado y
-  fecha): no hay que abrir nada, la copia tal cual, con su número de apuesta
-  («ID de la apuesta», que en la página solo está en el código). Si la lista
-  carga más al bajar, baja sola (solo desplaza, no pulsa). Para las antiguas,
-  abre «Historial de apuestas completo» y vuelve a pulsar.
 - Cualquier otra casa: todas las herramientas, y en el icono el orden en que
   probarlas: «Leer esta página»; si salen plegadas, «Empezar» (o
   «Enseñar el botón de desplegar»); si van por páginas, «Pasar páginas y
@@ -1037,6 +1031,16 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.5.13 — Una fila para las casas Kambi, y la misma apuesta en varias casas a mano
+
+- **Alertas y «Buscar en OddsHub»:** Paf, Speedybet y LeoVegas a la misma línea salen en una sola fila, con un botón por casa. Si una
+  paga distinto, su botón dice la cuota; si la línea es otra, va aparte. El mensaje del bot también las junta (hay que desplegar Railway).
+- **Track de OddsHub, «Varias casas»** (al lado del importe en dinero): escribe casa, importe y cuota de cada una y Track recibe el
+  total y la cuota media. Lo que ya se leyó viene puesto. Funciona aunque no se haya leído ningún recibo.
+- Si escribiste un importe en el boleto de una casa y no se vio su recibo, Track dice cuánto falta, con «Sumar».
+- **«La he metido»** en la tarjeta de la casa sale también en las apuestas de OddsHub, no solo en las alertas: importe y cuota, y «Corregir».
+- Versus, quitada.
 
 ### 2.5.12 — Enlaces de Versus
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Apostar",
-  "version": "2.5.12",
+  "version": "2.5.13",
   "description": "OddsHub, el cuadro del stake en las casas, alertas de Telegram y casas y saldos.",
   "permissions": [
     "storage",
@@ -58,7 +58,6 @@
         "*://*.marcaapuestas.es/*",
         "*://*.kirolbet.es/*",
         "*://*.betway.es/*",
-        "*://*.versus.es/*",
         "*://*.casumo.es/*",
         "*://*.interwetten.es/*"
       ],
@@ -94,7 +93,6 @@
         "*://*.marcaapuestas.es/*",
         "*://*.kirolbet.es/*",
         "*://*.betway.es/*",
-        "*://*.versus.es/*",
         "*://*.casumo.es/*",
         "*://*.interwetten.es/*",
         "*://*.sofascore.com/*"
@@ -148,7 +146,6 @@
     "*://*.marcaapuestas.es/*",
     "*://*.kirolbet.es/*",
     "*://*.betway.es/*",
-    "*://*.versus.es/*",
     "*://*.casumo.es/*",
     "*://*.interwetten.es/*",
     "https://web.telegram.org/*"

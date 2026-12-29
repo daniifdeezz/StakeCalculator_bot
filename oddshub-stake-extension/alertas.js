@@ -173,7 +173,7 @@ function betInfo(c) {
     books: [...new Set((c.rawRows || c.rows || []).map((r) => r.book))].slice(0, 30) };
 }
 const awaySpread = (L) => L.market === 'Spread' && L.side === 'b';      // written as that side's handicap
-const CASAS = { betfair: 'Betfair', retabet: 'Retabet', pokerstars: 'PokerStars', winamax: 'Winamax', paf: 'Paf', luckia: 'Luckia', speedybet: 'Speedybet', leovegas: 'LeoVegas', sportium: 'Sportium', versus: 'Versus',
+const CASAS = { betfair: 'Betfair', retabet: 'Retabet', pokerstars: 'PokerStars', winamax: 'Winamax', paf: 'Paf', luckia: 'Luckia', speedybet: 'Speedybet', leovegas: 'LeoVegas', sportium: 'Sportium',
   bet365: 'Bet365', codere: 'Codere', bwin: 'Bwin', betano: 'Betano', '888sport': '888sport', williamhill: 'William Hill' };
 function savedNote(b) {
   const L = (b.ids || []).map((id) => betLog.find((e) => e.id === id)).filter(Boolean);
@@ -550,22 +550,26 @@ function body(c) {
   const pk = c.pick;
   if (pk && pk.best.length) {
     const live = c.r.event.status === 'live';
-    h += pk.best.map((r, i) => {
-      const st = EVM.stake(r, r.odds, live, unit);
-      const l = linkFor(c, r);
-      return '<div class="bet"><span class="bk">' + esc(r.book.replace(/ ES$/, '')) + '</span>' +
+    h += joinKambi(pk.best).map((g) => {
+      const r = g[0], st = EVM.stake(r, r.odds, live, unit);
+      const go = g.map((x) => {
+        const l = linkFor(c, x);
+        return l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-card="' + c.id + '" data-i="' + pk.best.indexOf(x) + '" data-deep="' + (l.deep ? 1 : 0) + '">' +
+          (g.length > 1 ? esc(shortBook(x.book)) + (n2(x.odds) !== n2(r.odds) ? ' ' + n2(x.odds) : '') : 'Apostar') + '</a>' : '';
+      }).join('');
+      return '<div class="bet"><span class="bk">' + esc(g.map((x) => shortBook(x.book)).join(' · ')) + '</span>' +
         '<span class="ln">' + esc(rowName(c, r)) + ' <b>@' + n2(r.odds) + '</b>' + movedTxt(r) + '</span>' +
         '<span class="ev">' + (r.how === 'modelo' ? '≈' : '') + pctTxt(r.ev) + '</span>' +
         '<span class="st">' + (st ? st.eur + ' €' : unit > 0 ? '0 €' : '–') + '</span>' +
-        (l.href ? '<a class="go" target="_blank" rel="noopener" href="' + esc(l.href) + '" data-card="' + c.id + '" data-i="' + i + '" data-deep="' + (l.deep ? 1 : 0) + '">Apostar</a>' : '<span></span>') +
-        '</div>';
+        '<span class="gos">' + go + '</span></div>';
     }).join('');
   }
   const note = { sinlinea: 'Sin línea en tus casas', esperando: '⏳ Esperando valor…', sinvalor: 'Sin valor', 'sinvalor-ya': 'Ya sin valor' }[c.state];
   if (note) h += '<div class="note">' + note + '</div>';
   if (pk && pk.weak.length && c.state !== 'sinlinea') {
-    h += '<details class="weak" data-card="' + c.id + '"' + (c.weakOpen ? ' open' : '') + '><summary>Sin valor (' + pk.weak.length + ')</summary>' + pk.weak.map((r) =>
-      '<div><b>' + esc(r.book.replace(/ ES$/, '')) + '</b> ' + esc(rowName(c, r)) + ' @' + n2(r.odds) + ' <span class="neg">' + pctTxt(r.ev) + '</span>' +
+    const weak = joinKambi(pk.weak);
+    h += '<details class="weak" data-card="' + c.id + '"' + (c.weakOpen ? ' open' : '') + '><summary>Sin valor (' + weak.length + ')</summary>' + weak.map(([r, ...same]) =>
+      '<div><b>' + esc([r, ...same].map((x) => shortBook(x.book)).join(' · ')) + '</b> ' + esc(rowName(c, r)) + ' @' + n2(r.odds) + ' <span class="neg">' + pctTxt(r.ev) + '</span>' +
       (r.was != null ? movedTxt(r) : r.slip ? ' <span class="muted">(cuota de la casa al abrirla; OddsHub decía ' + n2(r.oh) + ')</span>' : '') + '</div>').join('') + '</details>';
   }
   if (c.warn && c.r) h += '<div class="note warn">⚠️ ' + esc(c.warn) + '</div>';
