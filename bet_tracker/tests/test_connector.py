@@ -350,6 +350,16 @@ def test_the_ones_waiting(mcp, client, some):  # noqa: F811
     assert db.get_bet(UID, again)["state"] == db.get_bet(UID, new)["state"] == "draft"
 
 
+@pytest.mark.parametrize("side", ["home", "other", None])
+def test_a_handicap_read_with_the_other_side(mcp, some, side):
+    kw = dict(home="CSU Cluj-Napoca", away="Elizur Ramla", market_type="ASIAN_HANDICAP", odds=1.9, bookmaker="Luckia", placed_at="2026-12-01 15:21")
+    good = save(some, None, event="CSU Cluj-Napoca vs Elizur Ramla", selection="Elizur Ramla -35.5", team_side="away", line=-35.5, home_handicap=None, **kw)
+    twin = save(some, None, event="F/CSU Cluj-Napoca vs Elizur Ramla", selection="Elizur Ramla +35.5", team_side=side, line=35.5, home_handicap=None, **kw)
+    ask(mcp, "corregir", cambios=[{"id": twin, "apuesta": "Elizur Ramla -35.5", "partido": "CSU Cluj-Napoca vs Elizur Ramla"}])
+    assert (db.get_bet(UID, twin)["line"], db.get_bet(UID, twin)["team_side"]) == (-35.5, "away")
+    assert ask(mcp, "quitar_repetida", repetida=twin, buena=good)["quitada"] == twin
+
+
 def test_a_handicap_read_with_the_wrong_sign(mcp, some):
     kw = dict(event="Cluj vs Ramla", home="Cluj", away="Ramla", market_type="ASIAN_HANDICAP", team_side="away", odds=1.9, bookmaker="Luckia", placed_at="2026-12-01 15:21")
     good = save(some, None, selection="Ramla -35.5", line=-35.5, home_handicap=None, **kw)

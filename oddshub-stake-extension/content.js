@@ -398,6 +398,56 @@
       }
     }
     while (twinLinks.size > 2000) twinLinks.delete(twinLinks.keys().next().value);
+    mergeKambi(rows);
+  }
+
+  // Paf, Speedybet and LeoVegas are the same platform with the same prices: the same bet at them is
+  // one row, the best price's, with a button for each of the others beside its link (it presses the
+  // hidden row's own link). Their names are in attributes: this script reads the row's text.
+  const KAMBI_BOOK = /^(paf|speedybet|leovegas)( es)?$/i;
+  const rowLink = (tr) => tr.querySelector('a[data-testid="bet-at"]');
+  const rowParts = (tr) => { const id = tr.getAttribute('data-row'), cut = id.lastIndexOf('|'); return { id, bet: id.slice(0, cut), book: id.slice(cut + 1) }; };
+  const priceIn = (a) => parseNum(a.getAttribute('data-price') || (a.querySelector('[data-price]') || a).getAttribute('data-price') || (a.textContent.match(/\d+[.,]\d+/g) || []).pop() || '');
+  function mergeKambi(rows) {
+    const bets = new Map(), others = new Map(), hidden = new Set();
+    for (const tr of rows) {
+      const p = rowParts(tr), a = !tr.hasAttribute('data-osc-twin') && KAMBI_BOOK.test(p.book) && rowLink(tr);
+      if (!a) continue;
+      if (!bets.has(p.bet)) bets.set(p.bet, []);
+      bets.get(p.bet).push({ tr, a, ...p, price: priceIn(a) || 0 });
+    }
+    for (const list of bets.values()) {
+      if (list.length < 2) continue;
+      list.sort((x, y) => y.price - x.price);              // (the same price: as OddsHub orders them)
+      others.set(list[0].tr, list);
+      for (const x of list.slice(1)) hidden.add(x.tr);
+    }
+    for (const tr of rows) {
+      if (hidden.has(tr) !== tr.hasAttribute('data-osc-kin')) tr.toggleAttribute('data-osc-kin', hidden.has(tr));
+      const list = others.get(tr), was = tr.querySelector('span[data-osc="kambi"]');
+      if (!list) { if (was) was.remove(); continue; }
+      const key = list.map((x) => x.id + '@' + x.price).join('/');
+      if (was && was.dataset.key === key && was.previousElementSibling === list[0].a) continue;
+      if (was) was.remove();
+      const box = document.createElement('span');
+      box.setAttribute('data-osc', 'kambi');
+      box.dataset.key = key;
+      for (const x of list.slice(1)) {
+        const b = document.createElement('button'), name = x.book.replace(/ ES$/, '');
+        b.type = 'button';
+        b.setAttribute('data-osc', 'kambi');
+        b.setAttribute('data-osc-label', name + (x.price > 1 && x.price !== list[0].price ? ' ' + fmt(x.price) : ''));
+        b.title = 'Apostar en ' + name;
+        b.setAttribute('aria-label', b.title);
+        b.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const there = [...document.querySelectorAll('tr[data-row]')].find((r) => r.getAttribute('data-row') === x.id), a = there && rowLink(there);
+          if (a) a.click();
+        });
+        box.append(b);
+      }
+      list[0].a.insertAdjacentElement('afterend', box);
+    }
   }
   // the ES row's link: its twin's match (888sport.com is then sent to 888sport.es)
   function twinLink(el) {
@@ -881,6 +931,35 @@
     });
   }
 
+  function linkInfo(el, match) {
+    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(el.host)) || null, price = priceOf(el);
+    // ".../12345678/" or 888's ".../avila-contra-real-madrid-e-8762105/"
+    // or Betfair Sportsbook's ".../e-35012345", "...?eventId=35012345"
+    const href = el.getAttribute('href') || '';
+    const ev = href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || href.match(/-e-(\d{5,})\/?(?:[?#]|$)/)
+      || (bookie === 'betfair' ? href.match(/\/e-(\d{5,})(?!\d)/) || href.match(/[?&#]event_?id=(\d{5,})/i) || href.match(/(\d{7,})(?!.*\d{7})/) : null);
+    // Betfair's opens the match (Sportsbook's link) unless it is just its home page
+    const bfHome = bookie === 'betfair' && !ev && el.pathname.split('/').filter(Boolean).length < 3;
+    // Betfair ES (links to its home page) and Luckia (its betting page has no
+    // per-event links): copy a bit of a team's name to paste into the search.
+    // Not when the link opens the event ("Betfair Sportsbook").
+    // 888Sport ES too: OddsHub links its home page only.
+    const searchTerms = (bfHome || bookie === 'luckia' || (/(^|\.)888sport\.es$/i.test(el.host) && !ev)) && match ? searchTermsFor(match) : null;
+    return { bookie, price: price > 1 ? Math.round(price * 1000) / 1000 : null, eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, host: el.host, searchTerms };
+  }
+  // the same bet's rows at your other casas, for «Apostar en segunda casa» (bookie.js)
+  function matesOf(el, match) {
+    const tr = el.closest('tr[data-row]');
+    if (!tr) return [];
+    const me = rowParts(tr), out = [];
+    for (const r of document.querySelectorAll('tr[data-row]')) {
+      const p = rowParts(r), a = p.bet === me.bet && p.id !== me.id && !r.hasAttribute('data-osc-twin') && rowLink(r);
+      if (!a || !/^https?:/i.test(a.href)) continue;
+      twinLink(a); fixLink(a);
+      out.push({ ...linkInfo(a, match), bookName: p.book });
+    }
+    return out;
+  }
   function handleBetClick(el) {
     const isRowLink = el.matches('a[data-testid="bet-at"]');
     // Terminal row link: also press that row's "Track" button.
@@ -897,27 +976,13 @@
       note({ step: 'sin fair en la fila', track, bookie });
       return;
     }
-    const price = priceOf(el);
-    // ".../12345678/" or 888's ".../avila-contra-real-madrid-e-8762105/"
-    // or Betfair Sportsbook's ".../e-35012345", "...?eventId=35012345"
-    const href = el.getAttribute('href') || '';
-    const ev = href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || href.match(/-e-(\d{5,})\/?(?:[?#]|$)/)
-      || (bookie === 'betfair' ? href.match(/\/e-(\d{5,})(?!\d)/) || href.match(/[?&#]event_?id=(\d{5,})/i) || href.match(/(\d{7,})(?!.*\d{7})/) : null);
-    // Betfair's opens the match (Sportsbook's link) unless it is just its home page
-    const bfHome = bookie === 'betfair' && !ev && el.pathname.split('/').filter(Boolean).length < 3;
-    // Betfair ES (links to its home page) and Luckia (its betting page has no
-    // per-event links): copy a bit of a team's name to paste into the search.
-    // Not when the link opens the event ("Betfair Sportsbook").
-    // 888Sport ES too: OddsHub links its home page only.
-    const searchTerms = (bfHome || bookie === 'luckia' || (/(^|\.)888sport\.es$/i.test(el.host) && !ev)) && info.match ? searchTermsFor(info.match) : null;
+    const { searchTerms, ...link } = linkInfo(el, info.match);
     if (searchTerms && searchTerms.length) {
       try { chrome.runtime.sendMessage({ type: 'copyText', text: searchTerms[0] }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
     }
     const ts = Date.now();
     chrome.storage.local.set({ pendingBet: {
-      bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null,
-      eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, host: el.host,
-      ...info, searchTerms, ts,
+      ...link, fair: bc.fair, ...info, searchTerms, ts, group: ts, mates: matesOf(el, info.match),
     } });
     watchRow(el, ts, 'bet:' + (bookie && bookie !== 'kambi' ? bookie : el.host.toLowerCase().split('.').slice(-2)[0]));
     if (bookie === 'pokerstars') pokerLive(el, ts).catch(() => {});
@@ -1654,7 +1719,9 @@
       'span[data-osc-fairps]::before{font-size:11px;}' +
       '[data-osc-fairtone=bad]::before{color:#ff4d4d;}' +
       '[data-osc-fairtone=up]::before{color:#2ecc71;}' +
-      'tr[data-osc-twin]{display:none !important;}';
+      'tr[data-osc-twin],tr[data-osc-kin]{display:none !important;}' +
+      'button[data-osc=kambi]{margin-left:6px;padding:1px 7px;border:1px solid currentColor;border-radius:4px;background:none;color:inherit;font:inherit;font-size:12px;opacity:.8;cursor:pointer;white-space:nowrap;}' +
+      'button[data-osc=kambi]:hover{opacity:1;}button[data-osc=kambi]::after{content:attr(data-osc-label);}';
     (document.head || document.documentElement).appendChild(style);
   }
 

@@ -58,7 +58,8 @@ async function start() {
 async function go(oh, book) {
   await oh.bringToFront();
   const link = oh.locator('a[data-testid="bet-at"]', { hasText: book }), href = await link.getAttribute('href');
-  const [tab] = await Promise.all([ctx.waitForEvent('page'), link.click()]);
+  // (Speedybet is in Paf's row: its button there)
+  const [tab] = await Promise.all([ctx.waitForEvent('page'), (await link.isVisible() ? link : oh.locator('button[title="Apostar en ' + book + '"]')).click()]);
   await tab.close();                                       // (its first request goes out before it can be answered here)
   const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
   await p.goto(href);
@@ -321,4 +322,63 @@ test('En la casa: «La he metido» sin recibo, corregible; OddsHub la suma, y el
   await until(() => put(sp, (r) => r.textContent), (t) => t === '', 'el recibo');
   assert.equal((await parts()).length, 2);
   assert.deepEqual([...oh.errs, ...paf.errs, ...sp.errs], []);
+});
+
+test('Tabla de OddsHub: Paf y Speedybet son una fila, con el botón de la otra; sigue a las cuotas', async () => {
+  const oh = await start();
+  const seen = () => oh.evaluate(() => [...document.querySelectorAll('tr[data-row]')].filter((r) => r.checkVisibility()).map((r) => [r.dataset.row.split('|').pop(), ...[...r.querySelectorAll('button[data-osc-label]')].map((b) => b.dataset.oscLabel)]));
+  assert.deepEqual(await until(seen, (x) => x.length === 2, 'dos filas'), [['PAF ES', 'Speedybet 2.4'], ['Codere ES']]);
+  if (SHOTS) await oh.screenshot({ path: SHOTS + '/tabla.png' });
+  const price = (book, v) => oh.evaluate(([b, v]) => { const a = document.querySelector('tr[data-row$="' + b + '"] a'); a.dataset.price = v; a.textContent = b + ' ' + v; }, [book, v]);
+  await price('Speedybet ES', '2.60');
+  assert.deepEqual((await until(seen, (x) => x[0][0] === 'Speedybet ES', 'la que más paga'))[0], ['Speedybet ES', 'PAF 2.5']);
+  await price('Speedybet ES', '2.50');
+  assert.deepEqual((await until(seen, (x) => x[0][0] === 'PAF ES', 'iguales'))[0], ['PAF ES', 'Speedybet']);
+  await go(oh, 'Speedybet');
+  const p = await sw.evaluate(async () => (await chrome.storage.local.get('pendingBet')).pendingBet);
+  assert.deepEqual([p.host, p.price, p.bookName, p.bet, p.mates.map((m) => m.bookName)], ['www.speedybet.es', 2.5, 'Speedybet ES', 'Over 2.5', ['PAF ES', 'Codere ES']]);
+  assert.ok(await oh.locator('#track-odds').isVisible(), 'y su Track');
+  await oh.evaluate(() => document.querySelector('tr[data-row$="Speedybet ES"]').remove());
+  assert.deepEqual(await until(seen, (x) => x[0].length === 1, 'sin la otra, sin botón'), [['PAF ES'], ['Codere ES']]);
+  assert.deepEqual(oh.errs, []);
+});
+
+const next = (p) => p.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.next').innerText.split('\n').filter(Boolean));
+async function second(p, name) {
+  const [tab] = await Promise.all([ctx.waitForEvent('page'), p.evaluate((n) => [...document.querySelector('#osc-card').shadowRoot.querySelectorAll('.next button')].find((b) => b.textContent.startsWith(n)).click(), name)]);
+  tab.errs = []; tab.on('pageerror', (e) => tab.errs.push(e.message));
+  await tab.waitForLoadState().catch(() => {});
+  if (!/^https/.test(tab.url()) || !(await tab.locator('h1').count())) await tab.goto(await sw.evaluate(async () => (await chrome.storage.local.get('pendingBet')).pendingBet.href));
+  await until(() => card(tab), () => true, 'la tarjeta de ' + name);
+  await tab.waitForTimeout(1200);
+  return tab;
+}
+
+test('«Apostar en segunda casa»: sale al tener el recibo, abre la otra y OddsHub recibe la suma', async () => {
+  const oh = await start(), paf = await go(oh, 'PAF');
+  assert.deepEqual(await next(paf), [], 'antes de apostar, no');
+  await place(paf, '2.50', '5.00');
+  assert.deepEqual(await until(() => next(paf), (x) => x.length, 'el botón'), ['Apostar en segunda casa:', 'Speedybet 2.4', 'Codere 2.3']);
+  if (SHOTS) await paf.screenshot({ path: SHOTS + '/segunda.png' });
+  const sp = await second(paf, 'Speedybet');
+  assert.match(sp.url(), /speedybet\.es\/betting#event\/1001/);
+  assert.match((await until(() => card(sp), (x) => x.split, 'lo de Paf')).split, /^Ya llevas 5 € en PAF a 2,5\./);
+  assert.match((await place(sp, '2.40', '4.00')).own, /En total 9 €/);
+  assert.deepEqual(await until(() => next(sp), (x) => x.length, 'una más'), ['Apostar en otra casa:', 'Codere 2.3']);
+  await oh.bringToFront();
+  await until(() => box(oh), (b) => b.units === 0.9 && b.odds === 2.456, 'sumadas');
+  assert.deepEqual([...oh.errs, ...paf.errs, ...sp.errs], []);
+});
+
+test('«Apostar en segunda casa» sin recibo: cuenta lo escrito en el boleto, y otro nombre de la apuesta da igual', async () => {
+  const oh = await start(), paf = await go(oh, 'PAF');
+  await paf.evaluate(() => slip('2.50')); await paf.waitForTimeout(1200);
+  await paf.fill('.mod-KambiBC-stake-input', '5');
+  assert.equal((await until(() => next(paf), (x) => x.length, 'con lo escrito'))[0], 'Ya la he metido. Apostar en segunda casa:');
+  const sp = await second(paf, 'Speedybet');
+  assert.match((await until(() => card(sp), (x) => x.split, 'lo de Paf')).split, /^Ya llevas 5 € en PAF a 2,5\./);
+  await place(sp, '2.40', '4.00');
+  await oh.bringToFront();
+  await until(() => box(oh), (b) => b.units === 0.9 && b.odds === 2.456, 'sumadas');
+  assert.ok(SPLIT.sameBet({ group: 5, match: 'A v B', bet: 'x' }, { group: 5, match: 'C v D', bet: 'y' }) && !SPLIT.sameBet({ group: 5, match: 'A v B', bet: 'x' }, { group: 6, match: 'C v D', bet: 'y' }));
 });

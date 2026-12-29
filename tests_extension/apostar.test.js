@@ -246,6 +246,11 @@ test('Alertas: Paf, Speedybet y LeoVegas a la misma línea son una fila, con un 
   if (process.env.SHOTS) for (const [n, w] of [['ancha', 1000], ['movil', 390]]) { await page.setViewportSize({ width: w, height: 600 }); await page.screenshot({ path: process.env.SHOTS + '/kambi-' + n + '.png' }); }
   assert.deepEqual((await see(2.35, 2.4)).rows[0], ['Speedybet · PAF', 'Speedybet>Speedybet ES', 'PAF 2,35>PAF ES'], 'otra cuota: lo dice su botón');
   assert.equal((await see(2.4, 2.4, 182.5)).rows.length, 3, 'otra línea: otra fila');
+  // opened, it takes the other casas along (for «Apostar en segunda casa»), each with its own bet
+  await see(2.4, 2.35);
+  const p = await page.evaluate(async () => { goWin = false; window.matchTab = () => {}; document.addEventListener('click', (e) => e.preventDefault());
+    document.querySelector('.bet a.go').click(); await new Promise((r) => setTimeout(r, 200)); return (await chrome.storage.local.get('pendingBet')).pendingBet; });
+  assert.deepEqual([p.bookName, p.group === p.ts, p.mates.map((m) => [m.bookName, m.price, !!m.rule, m.live.hdp, m.bet])], ['PAF ES', true, [['Speedybet ES', 2.35, true, 181.5, 'Over 181.5'], ['Winamax ES', 2.3, true, 181.5, 'Over 181.5']]]);
   assert.deepEqual((await see(1.8, 1.8)).weak, ['PAF · Speedybet']);
   assert.deepEqual(errs, []);
   await page.close();

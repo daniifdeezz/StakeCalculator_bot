@@ -1,7 +1,7 @@
 // One bet placed at several casas (Paf and then Speedybet): each part, as its receipt says it, so
 // the next casa's card tells what is already on it and OddsHub's Track gets the whole, once.
 // splitParts (storage): [{ id, ts, pendingTs, match, bet, live, moved, fair, book, odds, euros, units,
-// placed (its receipt was read), alert (from an alert, not from OddsHub), akey (which alert), saved (in a saved Track) }]
+// group (the first casa's link), placed (its receipt was read), alert (from an alert, not from OddsHub), akey (which alert), saved (in a saved Track) }]
 (function () {
   'use strict';
   const KEEP = 6 * 3600e3;
@@ -22,6 +22,7 @@
   const sameTeams = (a, b) => !!(a.match && b.match && (teams(a.match) === teams(b.match) || glued(a.match) === glued(b.match)));
   const sameMatch = (a, b) => (a.live && b.live ? a.live.id === b.live.id : !!(kambi(a) && kambi(a) === kambi(b)) || sameTeams(a, b));
   function sameBet(a, b) {
+    if (a.group && a.group === b.group) return true;         // one opened from the other's card («Apostar en segunda casa»)
     if (alertKey(a) !== alertKey(b)) return false;
     if (a.live && b.live) return a.live.id === b.live.id && a.live.market === b.live.market && a.live.side === b.live.side;
     if (!a.bet || !b.bet) return false;

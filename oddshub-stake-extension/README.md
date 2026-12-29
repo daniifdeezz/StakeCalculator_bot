@@ -1032,6 +1032,14 @@ de «Leer apuestas».
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
 
+### 2.5.14 — «Apostar en segunda casa», y Kambi en una fila también en OddsHub
+
+- **Tabla de OddsHub:** Paf, Speedybet y LeoVegas a la misma apuesta son una fila, la de la mejor cuota, con un botón al lado de su
+  enlace para cada una de las otras (con su cuota, si es distinta). El botón hace lo mismo que el enlace de su fila: abre la casa y su Track.
+- **«Apostar en segunda casa»:** al salir el recibo, la tarjeta de la casa ofrece las otras casas con esa apuesta y su cuota. La que
+  abres sale con lo que ya llevas descontado, y a OddsHub pasan sumadas aunque cada casa la llame distinto. Si el recibo no se lee, sale en
+  cuanto escribes el importe en el boleto («Ya la he metido»): al pulsarlo se apunta lo escrito. También en las alertas.
+
 ### 2.5.13 — Una fila para las casas Kambi, y la misma apuesta en varias casas a mano
 
 - **Alertas y «Buscar en OddsHub»:** Paf, Speedybet y LeoVegas a la misma línea salen en una sola fila, con un botón por casa. Si una

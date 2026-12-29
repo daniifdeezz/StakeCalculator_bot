@@ -458,8 +458,8 @@ function onGo(e) {
   const shown = c && c.pick && c.pick.best[+a.dataset.i];
   if (!shown) return;
   // a line the casa moved: opened as OddsHub's (the casa's card reads the new line and its fair)
-  const r = (shown.from && (c.rawRows || []).find((x) => slipKey(x) === shown.from)) || shown;
-  const p = openBet(r, c.r, a.href, a.dataset.deep === '1', unit, alertInfo(c));
+  const asOh = (s) => (s.from && (c.rawRows || []).find((x) => slipKey(x) === s.from)) || s, r = asOh(shown);
+  const p = openBet(r, c.r, a.href, a.dataset.deep === '1', unit, alertInfo(c), c.pick.best.map((s) => ({ r: asOh(s), ...linkFor(c, s) })));
   const ts = p.ts;
   // kept: its price and fair go on to the casa's card as this card is read again
   c.bet = { book: r.book, market: r.market, hdp: r.hdp, side: r.side, ts, slot: betSlot(p) };

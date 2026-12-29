@@ -483,10 +483,10 @@ def fix(uid, a):
     return dict({"corregidas": done}, **({"ya_estaban_asi": same} if same else {}))
 
 
-def _handicap(b, text):
+def _handicap(text):
     """The line written in a handicap's selection («Ramla -35.5» -> -35.5); None: it doesn't say one."""
     m = re.search(r"(?<![\d.,])([+-]\s?\d+(?:[.,]\d+)?)\s*\)?\s*$", (text or "").replace("\u2212", "-"))
-    return float(m.group(1).replace(" ", "").replace(",", ".")) if m and b.get("team_side") in ("home", "away") else None
+    return float(m.group(1).replace(" ", "").replace(",", ".")) if m else None
 
 
 def _write(uid, b, new):
@@ -500,9 +500,11 @@ def _write(uid, b, new):
     if side:                                             # "Menos de 2.5" -> "Más de 2.5": the side too
         new["team_side"], new["line"] = side
     if "selection" in new and kind == "ASIAN_HANDICAP":  # and the handicap: its sign, or its number
-        line = _handicap(b, new["selection"])
-        if line is not None:
-            new["line"], new["home_handicap"] = line, None
+        at = dict(b, event=new["event"], home=None, away=None) if "event" in new else b
+        home_away = picks._side_in(new["selection"], at, {}) or (b.get("team_side") if b.get("team_side") in ("home", "away") else None)
+        line = _handicap(new["selection"]) if home_away else None
+        if line is not None:                             # (read with the other team's side: it goes too)
+            new["line"], new["home_handicap"], new["team_side"] = line, None, home_away
     for i in ids:
         if new:
             db.update_bet(uid, i, dedup_key=dedup_key(dict(db.get_bet(uid, i), **new)), **new)

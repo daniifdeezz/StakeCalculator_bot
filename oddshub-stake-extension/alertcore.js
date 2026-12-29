@@ -336,7 +336,15 @@ const betLabel = (r, ev) => {
 // it as when you click it in OddsHub. r: the row (rowsFor), ans: the OddsHub answer,
 // href/deep: linkOf's. -> the pendingBet written (its ts identifies the casa's readings)
 // alert: { text, channel } it came from: placed, the bet goes to the tracker with its tipster (background.js)
-function openBet(r, ans, href, deep, unit, alert) {
+// others: [{ r, href, deep }], the same bet at your other casas
+function openBet(r, ans, href, deep, unit, alert, others = []) {
+  const ts = Date.now(), p = { ...slipFor(r, ans, href, deep, unit, alert), ts, group: ts };
+  p.mates = others.filter((x) => x.href && x.r.book !== r.book).map((x) => slipFor(x.r, ans, x.href, x.deep, unit, alert));
+  if (p.searchTerms && p.searchTerms.length) navigator.clipboard.writeText(p.searchTerms[0]).catch(() => {});
+  chrome.storage.local.set({ pendingBet: p });
+  return p;
+}
+function slipFor(r, ans, href, deep, unit, alert) {
   let host = '';
   try { host = new URL(href).host; } catch (err) { /* no link */ }
   const bookie = (BOOKIE.find(([re]) => re.test(host)) || [])[1] || null;
@@ -345,16 +353,13 @@ function openBet(r, ans, href, deep, unit, alert) {
   const evId = (href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || href.match(/-e-(\d{5,})/) || href.match(/#event\/(\d{5,})/)
     || (bookie === 'betfair' ? href.match(/\/e-(\d{5,})(?!\d)/) || href.match(/[?&#]event_?id=(\d{5,})/i) || href.match(/(\d{7,})(?!.*\d{7})/) : null) || [])[1] || null;
   const terms = deep ? null : [termOf(ev.home), termOf(ev.away)].filter(Boolean);
-  if (terms && terms.length) navigator.clipboard.writeText(terms[0]).catch(() => {});
-  const ts = Date.now(), f3 = fair ? Math.round(fair * 1000) / 1000 : null;
+  const f3 = fair ? Math.round(fair * 1000) / 1000 : null;
   const line = fairsOf(ans, { book: r.book, market: r.market, hdp: r.hdp, side: r.side });
-  const p = { bookie, live: { id: ev.id, home: ev.home, away: ev.away, sport: ev.sport || '', on: ev.status === 'live', market: r.market, side: r.side, hdp: r.hdp,
+  return { bookie, live: { id: ev.id, home: ev.home, away: ev.away, sport: ev.sport || '', on: ev.status === 'live', market: r.market, side: r.side, hdp: r.hdp,
     scores: ev.scores || null, clock: clockTxt(ev), league: ev.league || '' }, alert: alertOf(alert, ev), fair: f3, price: r.oh != null ? r.oh : r.odds, eventId: evId,
-    href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betLabel(r, ev), searchTerms: terms, ts, line,
+    href, host, bookName: r.book, match: ev.home + ' v ' + ev.away, bet: betLabel(r, ev), searchTerms: terms, line,
     // the page's stake rule (the line alerts' one): the casa's card uses it, not OddsHub's plan
     rule: EVM.rule(ev.status === 'live', unit, r.push || 0) };
-  chrome.storage.local.set({ pendingBet: p });
-  return p;
 }
 
 const alertOf = (a, ev) => ({ text: String((a && a.text) || '').slice(0, 1500), channel: (a && a.channel) || '', at: (a && a.at) || 0, key: a && a.text ? ev.id + '|' + hash(a.text) : '' });
