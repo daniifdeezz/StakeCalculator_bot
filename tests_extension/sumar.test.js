@@ -382,3 +382,34 @@ test('«Apostar en segunda casa» sin recibo: cuenta lo escrito en el boleto, y 
   await until(() => box(oh), (b) => b.units === 0.9 && b.odds === 2.456, 'sumadas');
   assert.ok(SPLIT.sameBet({ group: 5, match: 'A v B', bet: 'x' }, { group: 5, match: 'C v D', bet: 'y' }) && !SPLIT.sameBet({ group: 5, match: 'A v B', bet: 'x' }, { group: 6, match: 'C v D', bet: 'y' }));
 });
+
+test('EV mínimo: 5 %, y 10 % con cuota mayor de 3; con más del 20 % el stake es el del 20 %. Una alerta, por su regla', async () => {
+  const oh = await start(), paf = await go(oh, 'PAF');
+  const put = (fair, rule) => sw.evaluate(async ([f, r]) => { const { pendingBet: p } = await chrome.storage.local.get('pendingBet'); await chrome.storage.local.set({ pendingBet: { ...p, fair: f, rule: r || undefined, ts: Date.now(), group: Date.now() } }); }, [fair, rule]);
+  const hint = () => paf.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.hint').textContent);
+  const type = async (v) => { await paf.evaluate((x) => { const i = document.querySelector('#osc-card').shadowRoot.querySelector('input'); i.value = x; i.dispatchEvent(new Event('input', { bubbles: true })); }, v); await paf.waitForTimeout(150); return (await card(paf)).res; };
+  assert.match(await hint(), /^Cuota mínima para apostar: 2[.,]1 \(EV 5 %\)\./);
+  assert.match(await type('2.5'), /3[.,]33u/);                        // EV 25 %: Kelly (25 %) with 20 %
+  await put(2.8); await paf.reload(); await until(() => hint(), (t) => /por encima de 3/.test(t), 'las dos mínimas');
+  assert.match(await hint(), /2[.,]94 \(EV 5 %\); por encima de 3, 3[.,]08 \(EV 10 %\)/);
+  assert.match(await type('2.95'), /^→/);
+  assert.match(await type('3'), /^→/);
+  assert.match(await type('3.05'), /No apuestes.*por debajo del 10 %/);
+  assert.match(await type('3.1'), /^→/);
+  await put(4); await paf.reload(); await until(() => hint(), (t) => /4[.,]4 \(EV 10 %\)\./.test(t), 'solo la de 10 %');
+  assert.match(await type('4.3'), /por debajo del 10 %/);
+  // an alert's: its rule, whatever the odds
+  await put(4, { minEv: 6, tiers: [[0, 1], [10, 2]], kelly: 0.25, bank: 0, unit: 10 }); await paf.reload();
+  await until(() => hint(), (t) => /4[.,]24 \(EV 6 %\)/.test(t), 'la de la alerta');
+  assert.match(await type('4.3'), /^→/);
+  assert.deepEqual([...oh.errs, ...paf.errs], []);
+});
+
+test('Tabla de OddsHub: «EV<10» con cuota mayor de 3, «EV<5» hasta 3', async () => {
+  const oh = await start();
+  await oh.evaluate(() => { const t = document.createElement('table'); t.id = 'q'; document.body.append(t);
+    t.innerHTML = [['+8.0%', '3.00'], ['+12.0%', '3.00'], ['+8.0%', '2.00'], ['+4.0%', '2.00'], ['+30.0%', '4.00']].map(([ev, f]) => `<tr><td><b>${ev}</b> <i>fair ${f}</i></td><td><div><span>stake 0.80u</span></div></td></tr>`).join(''); });
+  const warn = () => oh.evaluate(() => [...document.querySelectorAll('#q tr')].map((r) => [...r.querySelectorAll('[data-osc-warntext]')].map((x) => x.getAttribute('data-osc-warntext')).join('') || [...r.querySelectorAll('[data-osc-money]')].map((x) => x.getAttribute('data-osc-money')).join('')));
+  const w = await until(warn, (x) => /EV/.test(x[0]), 'los avisos');
+  assert.deepEqual(w.map((x) => (x.match(/EV[<>]\d+/) || [''])[0]), ['EV<10', '', '', 'EV<5', 'EV>20']);
+});

@@ -360,6 +360,16 @@ def test_a_handicap_read_with_the_other_side(mcp, some, side):
     assert ask(mcp, "quitar_repetida", repetida=twin, buena=good)["quitada"] == twin
 
 
+def test_repeated_says_what_differs_and_goes_by_what_is_seen(mcp, some):
+    kw = dict(event="Cluj vs Ramla", home="Cluj", away="Ramla", market_type="ASIAN_HANDICAP", odds=1.9, bookmaker="Luckia", placed_at="2026-12-01 15:21")
+    good = save(some, None, selection="Ramla -35.5", team_side="home", line=35.5, home_handicap=35.5, **kw)        # kept with another side and sign
+    twin = save(some, None, selection="Ramla (\u221235,5)", team_side="away", line=-35.5, home_handicap=None, **kw)
+    other = save(some, None, selection="Ramla +35.5", team_side="away", line=35.5, home_handicap=None, **dict(kw, odds=2.5, bookmaker="Paf"))
+    said = ask(mcp, "quitar_repetida", repetida=other, buena=good)
+    assert "cambia la casa, la cuota, el lado (away y home)" in said
+    assert ask(mcp, "quitar_repetida", repetida=twin, buena=good)["quitada"] == twin
+
+
 def test_a_handicap_read_with_the_wrong_sign(mcp, some):
     kw = dict(event="Cluj vs Ramla", home="Cluj", away="Ramla", market_type="ASIAN_HANDICAP", team_side="away", odds=1.9, bookmaker="Luckia", placed_at="2026-12-01 15:21")
     good = save(some, None, selection="Ramla -35.5", line=-35.5, home_handicap=None, **kw)

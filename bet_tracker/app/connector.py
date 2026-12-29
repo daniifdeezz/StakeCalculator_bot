@@ -513,6 +513,33 @@ def _write(uid, b, new):
             db.update_bet(uid, i, **channel)
 
 
+def _differs(out, stay):
+    """What proves they aren't the same bet, said; []: they are the same."""
+    x, y = dict(out, ticket_id=None), dict(stay, ticket_id=None)     # (a reference read wrong is why it is there twice)
+    sel = [re.sub(r"[()]", "", (b.get("selection") or "").replace("\u2212", "-").replace(",", ".")) for b in (x, y)]
+    if sel[0].strip() and " ".join(_plain(sel[0]).split()) == " ".join(_plain(sel[1]).split()):
+        # the same words with the same signed number: a line or a side kept otherwise is how one was read
+        for k in ("line", "home_handicap", "team_side"):
+            x[k] = y[k] = None
+    done = {b["status"] for b in (x, y) if b["status"] != "pending"}
+    said = [name for name, other in (
+        ("la casa", book_name(x.get("bookmaker")) != book_name(y.get("bookmaker"))),
+        ("el importe", abs((x.get("stake") or 0) - (y.get("stake") or 0)) > 0.011),
+        ("el resultado", len(done) > 1)) if other]
+    if db._similar(x, y) >= 2.5:
+        return said
+    tx, ty = db._teams(x), db._teams(y)
+    wx, wy = db._when(x), db._when(y)
+    said += [name for name, other in (
+        ("el partido", not all(p and q and db._same_team(p, q) for p, q in zip(tx, ty))),
+        ("la cuota", bool(x.get("odds") and y.get("odds")) and abs(x["odds"] - y["odds"]) > max(0.02, 0.015 * max(x["odds"], y["odds"]))),
+        ("el día", bool(wx and wy) and abs((wx - wy).total_seconds()) > 24 * 3600),
+        ("la línea (%s y %s)" % (x.get("line"), y.get("line")), x.get("line") is not None and y.get("line") is not None and abs(x["line"] - y["line"]) > 0.01),
+        ("el lado (%s y %s)" % (x.get("team_side"), y.get("team_side")), bool(x.get("team_side") and y.get("team_side")) and x["team_side"] != y["team_side"]),
+        ) if other]
+    return said or ["lo apostado"]
+
+
 def drop_repeated(uid, a):
     if "repetida" not in a or "buena" not in a:
         raise Bad("Hacen falta `repetida` (la que se va) y `buena` (la que se queda).")
@@ -521,11 +548,9 @@ def drop_repeated(uid, a):
         raise Bad("Es la misma apuesta.")
     if out["state"] == db.OUTSIDE:
         raise Bad("#%d es de OddsHub: se quita allí." % out["id"])
-    done = [b["status"] for b in (out, stay) if b["status"] != "pending"]
-    alike = db._similar(dict(out, ticket_id=None), dict(stay, ticket_id=None))      # (a reference read wrong is why it is there twice)
-    if alike < 2.5 or abs((out.get("stake") or 0) - (stay.get("stake") or 0)) > 0.011 or len(set(done)) > 1 \
-            or book_name(out.get("bookmaker")) != book_name(stay.get("bookmaker")):
-        raise Bad("#%d y #%d no son la misma apuesta: cambia el partido, la casa, la cuota, el importe, el resultado o el día." % (out["id"], stay["id"]))
+    differs = _differs(out, stay)
+    if differs:
+        raise Bad("#%d y #%d no son la misma apuesta: cambia %s." % (out["id"], stay["id"], ", ".join(differs)))
     service.discard_bets(uid, [out["id"]])
     undo.label("Claude: quitada #%d, repetida de #%d" % (out["id"], stay["id"]))
     return {"quitada": out["id"], "se_queda": stay["id"], "nota": "Está en la papelera de la web"}

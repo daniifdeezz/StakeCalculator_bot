@@ -843,7 +843,14 @@
   // A bet opened from the alerts' pages («Buscar en OddsHub», «📡 Alertas») carries their stake
   // rule (pending.rule: the line alerts' one, as on that page): Kelly over 100 u capped by EV
   // tiers, whole euros. From OddsHub, nothing changes: its plan below.
-  const evMinOf = (p) => (p && p.rule ? p.rule.minEv : cfg.evMin);
+  // (from OddsHub, odds over 3 ask for more; an alert goes by its own rule)
+  const evMinOf = (p, odds) => (p && p.rule ? p.rule.minEv : odds > 3 + 1e-9 ? Math.max(cfg.evMin || 0, cfg.evMinHigh || 0) : cfg.evMin);
+  // [the least odds to bet at, its EV %, and the same over 3 when it isn't that one]
+  function minOddsOf(p) {
+    const fair = fairFor(p), at = (ev) => fair * (1 + (ev > 0 ? ev / 100 : 0)), lo = evMinOf(p, 0), hi = evMinOf(p, 99);
+    if (hi === lo || at(hi) <= 3) return [at(lo), lo];
+    return at(lo) > 3 ? [at(hi), hi] : [at(lo), lo, at(hi), hi];
+  }
   // where the bet came from, as the card says it: an alert's page, or OddsHub
   const fromName = (p) => (p && p.rule ? 'Alerta' : 'OddsHub');
   function alertStake(odds, R, at) {
@@ -875,7 +882,7 @@
     const ev = odds / fairFor(pending) - 1;
     const evCap = cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
     const kellyUnits = (plan.bankroll * plan.kelly) / 100;
-    const evMin = cfg.evMin > 0 ? cfg.evMin / 100 : 0;
+    const evMin = Math.max(0, evMinOf(pending, odds) || 0) / 100;
     // Below the minimum EV there is no bet (0 units: nothing is copied).
     let units = ev > 0 && ev >= evMin - 1e-9 ? (kellyUnits * Math.min(ev, evCap)) / (odds - 1) : 0;
     units = Math.min(units, plan.maxUnits);
@@ -1994,7 +2001,7 @@
     if (!(s.units > 0)) {
       o.el.res.classList.add('no');
       o.el.res.innerHTML = s.belowMin
-        ? '<b>No apuestes:</b> EV +' + fmtN(s.ev * 100, 1) + '%, por debajo del ' + evMinOf(pending) + ' %'
+        ? '<b>No apuestes:</b> EV +' + fmtN(s.ev * 100, 1) + '%, por debajo del ' + evMinOf(pending, odds) + ' %'
         : '<b>Sin valor</b> a esta cuota (EV ' + fmtN(s.ev * 100, 1) + '%)';
       o.el.copy.setAttribute('disabled', '');
       return;
@@ -2109,10 +2116,9 @@
       if (hr) {
         for (const n of hr.notes) { const d = document.createElement('div'); d.textContent = n; ov.el.rule.append(d); }
       }
-      const evMin = evMinOf(p);
-      const minOdds = fairFor(p) * (1 + (evMin > 0 ? evMin / 100 : 0));
+      const [minOdds, evMin, highOdds, highEv] = minOddsOf(p);
       ov.el.hint.textContent = (hr && hr.info ? hr.info + ' · ' : '') + 'Cuota mínima para apostar: ' + fmtN(minOdds) +
-        (evMin > 0 ? ' (EV ' + evMin + ' %)' : '') + '.' + (p.rule ? ' Stake de la alerta (Kelly ' + Math.round(p.rule.kelly * 100) +
+        (evMin > 0 ? ' (EV ' + evMin + ' %)' : '') + (highOdds ? '; por encima de 3, ' + fmtN(highOdds) + ' (EV ' + highEv + ' %)' : '') + '.' + (p.rule ? ' Stake de la alerta (Kelly ' + Math.round(p.rule.kelly * 100) +
         ' % sobre ' + (p.rule.bank > 0 ? 'tu banca' : '100 u') + ', tope por EV), no el plan de OddsHub.' : '');
       if (p.live) ov.el.hint.textContent = 'Mínima para apostar a ' + lineName(p, cl ? cl.hdp : p.live.hdp) + ': ' + fmtN(minOdds).replace('.', ',') + ' (EV ' + evMin + ' %)';
     }
@@ -2569,7 +2575,7 @@
     slipTimer = setTimeout(step, 300);
   }
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, bookieCopy: true, overlay: true, autoCash: true, hideRegBanners: true,
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, evMinHigh: 10, bookieCopy: true, overlay: true, autoCash: true, hideRegBanners: true,
     cardsRule: true, cardsRuleStake: true, houseRules: [], roundEuros: true };
   const setPlan = (p) => { plan = { ...PLAN_DEFAULTS, ...(p || {}) }; };
   chrome.storage.sync.get(DEFAULTS, (c) => { cfg = c; });
@@ -2867,10 +2873,10 @@
 
   const farTxt = (r) => (live.stuck != null && same(live.stuck, r.hdp) ? 'mueve tú el slider' : going && same(going.hdp, r.hdp) ? 'moviendo el slider…' : 'púlsala y muevo el slider');
   function drawLive() {
-    const p = pending, rows = rowsNow(), min = evMinOf(p) / 100, stale = isStale();
+    const p = pending, rows = rowsNow(), min = (r) => evMinOf(p, r.odds) / 100, stale = isStale();
     const closed = !fromPage() && live.hadRows;           // it was reading them: the casa has closed the market (or you left it)
     const usable = !stale && !closed;
-    const best = usable ? rows.filter((r) => r.ev >= min - 1e-9).sort((a, b) => b.ev - a.ev)[0] || null : null;
+    const best = usable ? rows.filter((r) => r.ev >= min(r) - 1e-9).sort((a, b) => b.ev - a.ev)[0] || null : null;
     live.best = best;
     const slip = slipLine && slipLine.ts === p.ts ? slipLine.hdp : null, mine = slip != null ? slip : live.pick;
     const show = closed && live.lastRows ? live.lastRows.map((r) => ({ ...r, ev: ((live.chances || {})[key4(r.hdp)] || [0, 0])[0] * r.odds + ((live.chances || {})[key4(r.hdp)] || [0, 0])[1] - 1 })) : rows;
@@ -2887,7 +2893,7 @@
       rows: show.map((r) => {
         const s = usable && r.fair && p.rule ? alertStake(r.odds, p.rule, r) : null;
         const b = !!best && same(best.hdp, r.hdp), me = mine != null && same(mine, r.hdp);
-        return { hdp: r.hdp, name: shortName(p, r.hdp), odds: r.odds, ev: r.ev, money: s && s.euros != null ? s.copyText + ' €' : '', ok: r.ev >= min - 1e-9, best: b, pick: me,
+        return { hdp: r.hdp, name: shortName(p, r.hdp), odds: r.odds, ev: r.ev, money: s && s.euros != null ? s.copyText + ' €' : '', ok: r.ev >= min(r) - 1e-9, best: b, pick: me,
           tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : r.far ? 'Apuesta a esta · ' + farTxt(r) : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : r.far ? 'Elegida por ti · ' + farTxt(r) : 'Elegida por ti') : '',
           title: r.fair ? 'Justa ' + comma(r.fair) + (r.exact ? ' (Pinnacle tiene esta línea)' : ' (calculada con las líneas de Pinnacle)') : '' };
       }) });

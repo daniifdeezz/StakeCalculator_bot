@@ -15,7 +15,7 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true,
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, evMinHigh: 10, oddsWarn: 5, bookieCopy: true, autoTrack: true,
     cardsRule: true, cardsRuleStake: true };
   let cfg = { ...DEFAULTS };
 
@@ -109,6 +109,8 @@
 
   // ---------- sizing ----------
 
+  // the minimum EV at these odds (%): long odds ask for more
+  const evMinAt = (odds) => (odds > 3 + 1e-9 ? Math.max(cfg.evMin, cfg.evMinHigh) : cfg.evMin);
   function evCapFrac() {
     return cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
   }
@@ -140,7 +142,8 @@
     const w = [];
     if (ctx.cardsFair) w.push(ctx.ev <= 0 ? 'sin EV en PokerStars' : 'fair PokerStars ' + fmt(ctx.cardsFair, '.', 2));   // the EV itself: big, next to OddsHub's
     if (ctx.ev > evCapFrac()) w.push('EV>' + cfg.evCap);
-    if (!ctx.cardsFair && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) w.push('EV<' + cfg.evMin);
+    const evMin = evMinAt(ctx.odds);
+    if (!ctx.cardsFair && evMin > 0 && ctx.ev < evMin / 100 - 1e-9) w.push('EV<' + evMin);
     if (cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) w.push('cuota>' + cfg.oddsWarn);
     return w.length ? ' ⚠ ' + w.join(' ') : '';
   }
@@ -153,13 +156,13 @@
       fmt(ctx.under.ev * 100, '.', 1) + '%, más que el ' + fmt(ctx.ev * 100, '.', 1) + '% de OddsHub (el stake no se sube)');
     if (s.evCapped) parts.push('EV ' + fmt(ctx.ev * 100, '.', 1) + '% → stake calculado con EV ' + cfg.evCap + '%: ' + fmt(s.target) + 'u');
     if (ctx && cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) parts.push('cuota ' + fmt(ctx.odds) + ' > ' + cfg.oddsWarn);
-    if (ctx && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) parts.push('EV por debajo del mínimo (' + cfg.evMin + ')');
+    if (ctx && evMinAt(ctx.odds) > 0 && ctx.ev < evMinAt(ctx.odds) / 100 - 1e-9) parts.push('EV por debajo del mínimo (' + evMinAt(ctx.odds) + ')');
     return 'Stake ' + parts.join(' · ');
   }
 
   function ctxKey(ctx) {
     return ctx ? ctx.ev.toFixed(4) + '|' + ctx.odds.toFixed(3) + (ctx.cardsFair ? '|c' + (cfg.cardsRuleStake !== false) : '') +
-      (ctx.under ? '|u' + ctx.under.ev.toFixed(4) : '') + '|m' + cfg.evMin : '-';
+      (ctx.under ? '|u' + ctx.under.ev.toFixed(4) : '') + '|m' + evMinAt(ctx.odds) : '-';
   }
 
   // ---------- text-node bookkeeping ----------
@@ -269,7 +272,7 @@
     const fairEls = markCardsFair(tr, siteFair, ps === 'over' ? ctx.cardsFair : ctx.under.fair, ps === 'over' ? 'bad' : 'up');
     had.forEach((e) => { if (e !== evEl && !fairEls.includes(e)) clearCardsEv(e); });
     if (!evEl) return;
-    const min = cfg.evMin > 0 ? cfg.evMin : 0;
+    const min = evMinAt(ctx.odds);
     let text, tone, tip;
     if (ps === 'over') {
       const v = ctx.ev * 100;
@@ -1736,6 +1739,7 @@
     cfg.unitValue = num(cfg.unitValue, 0);
     cfg.evCap = num(cfg.evCap, DEFAULTS.evCap);
     cfg.evMin = num(cfg.evMin, DEFAULTS.evMin);
+    cfg.evMinHigh = num(cfg.evMinHigh, DEFAULTS.evMinHigh);
     cfg.oddsWarn = num(cfg.oddsWarn, DEFAULTS.oddsWarn);
     cfg.currency = String(cfg.currency || '').trim().slice(0, 4);
     scan();

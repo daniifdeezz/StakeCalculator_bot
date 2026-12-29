@@ -109,7 +109,7 @@ la cuota de OddsHub, la justa y el EV, y una casilla **"Cuota aquí"**:
   importe escrito) y, si ya está, el justificante de la apuesta hecha. No
   copia saldo, usuario, correo ni números largos. Sirve para pegárselo a
   Claude y que escriba el lector de esa casa.
-- **EV mínimo (5 %):** por debajo dice **No apuestes** y no deja copiar. Muestra
+- **EV mínimo (5 %; 10 % con cuota mayor de 3):** por debajo dice **No apuestes** y no deja copiar. Muestra
   la cuota mínima para apostar (fair × 1,05). También se aplica al importe que
   se copia solo y al aviso `NO` del icono.
 - Calcula al momento el stake en unidades y euros, o avisa de **Sin valor**
@@ -1031,6 +1031,13 @@ de «Leer apuestas».
 
 No inicia sesión ni escribe nada. Si una casa tiene la sesión cerrada, te deja su pestaña abierta y
 sigue con las demás. La web enseña cómo va cada casa.
+
+### 2.5.15 — EV mínimo del 10 % con cuota mayor de 3
+
+- **Solo lo de OddsHub** (en las alertas manda su regla): con cuota mayor de 3 hace falta un 10 % de EV; hasta 3, el 5 % de siempre. Por
+  debajo, «No apuestes» en la casa y `EV<10` en la tabla. La tarjeta dice las dos cuotas mínimas cuando caen a los dos lados del 3.
+  En Configuración → Stake: «EV mínimo con cuota mayor de 3 (%)».
+- El tope sigue igual: con más de un 20 % de EV, el stake es el de un 20 %.
 
 ### 2.5.14 — «Apostar en segunda casa», y Kambi en una fila también en OddsHub
 
