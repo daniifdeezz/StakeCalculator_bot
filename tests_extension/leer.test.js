@@ -821,4 +821,11 @@ test('Winamax: la lista dice cuántas selecciones de una combinada ha leído', a
     `Simple\n\n${state}\n10/12\nShindeN\n${mid}\nDENDELE\n${bet}\nImporte\n5,00 €\nABCD1234 / 3000000002\n18:12 - 10 diciembre 2026`);
   assert.deepEqual(await one('Cashout', '22:59', 'Ganador\n\nShindeN\n\n1,72'), ['ShindeN - DENDELE', 'Ganador · ShindeN · 1,72', '10/12cashout']);
   assert.deepEqual(await one('Reembolsado - Has cancelado esta apuesta', '3\n0', 'Realiza 1 o más remates Uno\n2,00'), ['ShindeN - DENDELE', 'Realiza 1 o más remates Uno · 2,00', '10/12reembolsado']);
+  // «Ganador» is its market, not how it ended
+  assert.deepEqual(await one('En curso', '16:00', 'Ganador\n\nDENDELE\n\n12,50'), ['ShindeN - DENDELE', 'Ganador · DENDELE · 12,50', '10/12pendiente']);
+  assert.deepEqual(await one('En curso', '16:00', 'Resultado\n\nEmpate\n\n3,10'), ['ShindeN - DENDELE', 'Resultado · Empate · 3,10', '10/12pendiente']);
+  assert.deepEqual(await one('Perdida', '1\n0', 'Ganador\n\nDENDELE\n\n2,10'), ['ShindeN - DENDELE', 'Ganador · DENDELE · 2,10', '10/12perdida']);
+  // the day missing (their row in the list as it came): still pending
+  const row = await rig.page.evaluate(() => { const d = document.createElement('div'); d.innerHTML = betRow({ state: 'new', what: 'ABCD1234 / 3000000003 · En curso · Uno · 16:00 · Dos · Ganador · Uno · 12,50' }); return [d.querySelector('.end').textContent, !!d.querySelector('.r-w')]; });
+  assert.deepEqual(row, ['pendiente', false]);
 });

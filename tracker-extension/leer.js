@@ -67,14 +67,15 @@ const opened = new Set();                              // casas with their bets 
 const STATES = { new: 'nueva', updated: 'resuelta', dup: 'ya estaba', unread: 'sin leer', failed: 'no guardada', shut: 'no se abrió', missing: 'no la veo',
   trash: 'papelera', absent: 'falta', stale: 'ya resuelta', maybe: 'parecida', have: 'está' };
 // A bet's line (headline) laid out: the match, what was bet, when and how it ended.
-const RESULT = /^(ganad[ao]r?a?|perdid[ao]|perdedora|cancelad[ao]|anulad[ao]|nul[ao]|devuelt[ao]|cobrad[ao]|reembolsad[ao]|cerrad[ao]|cash ?out|pendiente|abiert[ao]|en juego)$/i;
+// («Ganador» is a market, never a result.)
+const RESULT = /^(ganad[ao]|ganadora|perdid[ao]|perdedora|cancelad[ao]|anulad[ao]|nul[ao]|devuelt[ao]|cobrad[ao]|reembolsad[ao]|cerrad[ao]|cash ?out|pendiente|abiert[ao]|en curso|en juego)$/i;
 function betRow(b) {
   let [what, like] = String(b.what || '').split(' ↔ '), odd = '';
   if (b.state === 'odd' && what.includes(' → ')) [odd, what] = [what.slice(0, what.indexOf(' → ') + 2), what.slice(what.indexOf(' → ') + 3)];
   const rest = what.split(' · ').filter(Boolean);
   const take = (re) => { const i = rest.findIndex((x) => re.test(x)); return i < 0 ? '' : rest.splice(i, 1)[0]; };
   const ref = /\d{5,}/.test(rest[0]) && /^\S+( ?\/ ?\S+)?$/.test(rest[0]) ? rest.shift() : '';   // («ABCD1234 / 3000000001» in Winamax)
-  const day = take(/^\d{1,2}\/\d{1,2}(\/20\d\d.*)?$/), end = take(RESULT);
+  const day = take(/^\d{1,2}\/\d{1,2}(\/20\d\d.*)?$/), end = take(RESULT).replace(/^(en curso|en juego|abiert[ao])$/i, 'pendiente');
   const title = take(/[a-zá-ú]{2}.* (-|–|vs?\.?|@) .*[a-zá-ú]{2}/i) || rest.shift() || ref;
   return `<div class="bet"><span class="tag s-${b.state}">${esc(b.say || STATES[b.state] || b.state)}</span><div>${odd ? `<em>${esc(odd)}</em> ` : ''}<strong>${esc(title)}</strong>`
     + `<div class="sub">${esc(rest.join(' · '))}</div>${like ? `<div class="sub">Se parece a: ${esc(like)}</div>` : ''}<div class="ref">${esc(ref)}</div></div>`
