@@ -268,6 +268,31 @@ for (const [what, bets, n] of [['ninguna abierta', settled(3), 3], ['ninguna cer
     assert.equal((await rig.tracker.bets()).length, n);
   });
 }
+test('PokerStars: un marcador en la página («1 2») no son números de página, ni su «›» la siguiente', async () => {
+  await rig.reset();
+  rig.bets.pokerstars = Object.assign(settled(5).map((b) => ({ ...b, open: b.n > 3 })), { live: true });
+  const r = (await rig.read('pokerstars')).PokerStars;
+  assert.equal(r.state, 'ok', r.text);
+  assert.deepEqual(nums((await rig.tracker.bets()).filter((b) => b.status === 'pending')), [4, 5]);
+});
+test('PokerStars: si no ve todas las abiertas, dice por qué', async () => {
+  await rig.reset();
+  rig.bets.pokerstars = Object.assign(settled(6), { tab: 'stuck' });
+  assert.match((await rig.read('pokerstars')).PokerStars.text, /no he visto todas las abiertas \(la página no cambia a ellas\)/);
+});
+for (const n of [0, 1, 14]) {
+  test(`888sport con ${n}: va a su historial, y «Más información» no es una apuesta`, async () => {
+    await rig.reset();
+    rig.bets.sport888 = settled(n);
+    const r = (await rig.read('sport888'))['888sport'];
+    assert.deepEqual(nums(await rig.tracker.bets()), n ? range(1, n) : [], r.text);
+    if (!n) { assert.match(r.text, /No veo apuestas/); return; }
+    assert.equal(r.state, 'ok', r.text);
+    assert.match(r.text, new RegExp(n + ' leídas?'));
+    assert.match((await rig.read('sport888'))['888sport'].text, /Nada nuevo/);
+    assert.equal((await rig.tracker.bets()).length, n);
+  });
+}
 test('PokerStars, pestañas: si «Abiertas» enseña las cerradas, ninguna entra como pendiente', async () => {
   await rig.reset();
   rig.bets.pokerstars = Object.assign(settled(6), { tab: 'stuck' });

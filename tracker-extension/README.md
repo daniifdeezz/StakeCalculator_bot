@@ -43,6 +43,12 @@ que mirar; las que ya están, plegadas.
 
 Cómo lee cada casa está en el README de Apostar. Las pruebas, en `tests_extension/`.
 
+### 1.6.6
+- **888sport:** lee su historial («Ver todo tu historial de apuestas») por el número de cada apuesta, y va solo a él si la página guardada no
+  enseña ninguna. Antes tomaba el enlace «Más información» del pie por una apuesta. Lee las liquidadas; las abiertas, cuando se resuelven.
+- **PokerStars:** un marcador en directo («1 2») o una flecha de la página ya no pasan por números de página: la lista de abiertas se da por
+  vista entera. Si no la ve, dice por qué.
+
 ### 1.6.5
 
 - Versus, quitada: ya no sale en la lista de casas. Sus apuestas siguen en el tracker.

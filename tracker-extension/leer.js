@@ -26,12 +26,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const MODES = { run: 'abre cada apuesta', pages: 'pasa páginas', openPages: 'abre las apuestas y pasa páginas', flat: 'lee la lista' };
 // how a casa is read when you add its page from a tab (the popup's own choice)
-const MODE_BY_HOST = [[/winamax\./, 'pages'], [/pokerstars\./, 'openPages'], [/sportium\./, 'flat']];
+const MODE_BY_HOST = [[/winamax\./, 'pages'], [/pokerstars\./, 'openPages'], [/sportium\./, 'flat'], [/888sport\./, 'flat']];
 const BET_FRAMES = '.c-tickets-betscontainer-content-card[data-pin], .c-tickets-menu__button, [data-testid^="ta-BetView-"], [data-testid="ta-BetHistoryView"] [data-testid="item"], .KambiBC-my-bets-summary__coupon';
 const READ_MS = 16 * 60e3, CHECK_MS = 62 * 60e3;
 const BATCH = 20;                                      // bets in one upload
 // where a casa keeps its open bets when that is another page (not a tab beside the settled ones)
 const OPEN_URL = [[/(^|\.)paf\./, (u) => u.origin + u.pathname + '#/bethistory/' + today() + '/open']];
+// where a casa keeps its settled bets, for when the page kept shows none (888sport: its front page, with the slip)
+const HISTORY_URL = [[/(^|\.)888sport\./, '/apuestas/b/']];
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
 let srcs = {}, results = {}, undos = {}, running = false, stopAll = false, reading = 0;
@@ -185,7 +187,7 @@ function finish(patch) {                               // all well: it goes away
 async function betFrame(tabId) {
   try {
     const res = await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true }, func: (sel) => document.querySelectorAll(sel).length, args: [BET_FRAMES],
+      target: { tabId, allFrames: true }, func: (sel) => document.querySelectorAll(sel).length || (/(^|\.)888sport\./.test(location.hostname) ? (document.body.innerText.match(/Id\. de la apuesta/gi) || []).length : 0), args: [BET_FRAMES],
     });
     const hit = res.filter((r) => r.result > 0).sort((a, b) => b.result - a.result)[0];
     return hit ? hit.frameId : 0;
@@ -443,7 +445,15 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
     await loaded(tab.id, 45e3);
     await chrome.runtime.sendMessage({ type: 'armTrusted', tabId: tab.id });
     set('Esperando a que salgan sus apuestas…');
-    let w = await waitBets(tab.id, s.mode, here ? 10e3 : 40e3, !here && s.login, true), no = '';
+    const past = here ? null : HISTORY_URL.find(([re, path]) => re.test(new URL(s.url).hostname) && !new URL(s.url).pathname.startsWith(path));
+    let w = await waitBets(tab.id, s.mode, here || past ? 10e3 : 40e3, !here && s.login, true), no = '';
+    if (past && !w.n && !stopAll && !(await loginShown(tab.id))) {
+      const url = new URL(s.url).origin + past[1];
+      set('Abriendo su historial…');
+      await goUrl(tab.id, url);
+      w = await waitBets(tab.id, s.mode, 40e3, s.login, true);
+      if (w.n) { s.url = url; await save(); }
+    }
     if (!here && s.login && !w.n && !w.empty && !w.menu && !stopAll && await loginShown(tab.id)) {
       no = await signIn(tab.id, s, set);
       if (!no) {
@@ -490,7 +500,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
     };
 
     // 1) the open bets, in the casas where a bet that settles stays where it was placed
-    let openSeen = false, moved = false, unmoved = false, stillOpen = [];
+    let openSeen = false, openWhy = '', moved = false, unmoved = false, stillOpen = [];
     if (known.order === 'placed') {
       const home = (await chrome.tabs.get(tab.id)).url;
       set('Abriendo sus apuestas abiertas…');
@@ -510,7 +520,12 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
           await send(name, r.cards || []);
           openSeen = !r.stopped && !r.error && !r.none && !r.wrong && (r.ended || r.reached) && !(r.shut || []).length && !(r.twins || []).length;
           if (!r.wrong) stillOpen = r.seen || [];
-        } else openSeen = o.empty;
+          const shut = (r.shut || []).length + (r.twins || []).length;
+          openWhy = r.wrong ? 'la página no cambia a ellas' : r.error || (shut ? pl(shut, 'no se abrió', 'no se abrieron') : r.none ? 'no encuentro cómo abrirlas' : r.reason || '');
+        } else {
+          openSeen = o.empty;
+          openWhy = go.wrong ? 'la página no cambia a ellas' : 'no salen, y no dice que no haya';
+        }
         if (stopAll) return ended();
         moved = true;
         if (other) await goUrl(tab.id, /\/open$/.test(home) ? srcUrl(s.url) : home);
@@ -557,7 +572,7 @@ async function readOne(book, s, me, { here = 0, days = 0, check = '', odd = fals
     if (r.error) why.push(r.error);
     if (r.none) why.push('no encuentro apuestas que leer');
     if (!r.reached && !r.ended && !r.stopped && !r.error && !r.none) why.push('no he llegado hasta el ' + dayOf(known.floor) + ', que es hasta donde hay que mirar');
-    if (known.order === 'placed' && !openSeen && moved) why.push('no he visto todas las abiertas');
+    if (known.order === 'placed' && !openSeen && moved) why.push('no he visto todas las abiertas' + (openWhy ? ' (' + openWhy + ')' : ''));
     if (check) {
       return await compare(why);
     }

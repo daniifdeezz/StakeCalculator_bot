@@ -12,6 +12,7 @@ const REF = {
   betfair: (n) => 'O/14203801/' + p2(n).padStart(7, '0'),
   winamax: (n) => '6KTB' + (1000 + n) + ' / ' + (2967710000 + n),
   pokerstars: (n) => 'ES01FQJH3I6HZNKUAO' + p2(n),
+  sport888: (n) => '10234481' + String(n).padStart(3, '0'),
   paf: (n) => String(9876543000 + n),
   retabet: (n) => String(745000000 + n),
   sportium: (n) => String(187300000 + n),
@@ -84,7 +85,7 @@ function pokerstars(bets) {
   const head = (b) => `<div>Apuesta total: 10,00€</div><div>${b.open ? 'Ganancias potenciales: 18,00€' : b.won === false ? 'No has ganado' : 'Ganancia: 18,00€'}</div>`;
   const body = (b) => `<div>Local${b.n} - Visitante${b.n}</div><div>Más de 2,5 @ 1.80</div>${b.open ? '' : b.won === false ? '<div>Ganancia potencial: 18,00€</div>' : '<div>Has ganado 18,00€</div>'}<div>placed ${iso(at(b.days))}</div><div>Código de la hoja de apuesta ${REF.pokerstars(b.n)}</div>${bets.nodate ? '' : `<div>Fecha de venta ${slashed(at(b.days))}</div>`}`;
   const data = (l) => l.map((b) => ({ head: head(b), body: body(b) }));
-  return shell(`<nav><a href="#" aria-current="page">Mis apuestas</a><button data-active-tab="true" id="t0">Abiertas</button><button data-active-tab="false" id="t1">Resueltas</button></nav><style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}</style><div id="l"></div><div aria-label="pagination" id="pg" style="display:flex"></div>`, `
+  return shell(`<nav><a href="#" aria-current="page">Mis apuestas</a><button data-active-tab="true" id="t0">Abiertas</button><button data-active-tab="false" id="t1">Resueltas</button></nav><style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}</style>${bets.live ? '<aside style="display:flex;gap:9px"><span>1</span><span>2</span><button onclick="window.wrong = 1">›</button></aside>' : ''}<div id="l"></div><div aria-label="pagination" id="pg" style="display:flex"></div>`, `
     const L = { 0: ${JSON.stringify(data(by(true)))}, 1: ${JSON.stringify(data(by(false)))} };
     let tab = ${bets.tab ? 1 : 0}, page = 1, opened = -1, clicks = 0;
     const HOW = '${bets.tab || ''}', SLOW = ${bets.slow || 40};
@@ -99,8 +100,12 @@ function pokerstars(bets) {
       pg.innerHTML = n < 2 ? '' : arrow('go previous page', page === 1) + shown.map((k, i) => (i && k > shown[i - 1] + 1 ? '<span>…</span>' : '') + num(k)).join('') + arrow('go to next page', page >= n);
       pg.querySelectorAll('button').forEach((b) => (b.onclick = () => { const k = +b.innerText; page = k || page + (/next/.test(b.innerText) ? 1 : -1); opened = -1; setTimeout(draw, 60); }));
       t0.dataset.activeTab = tab === 0; t1.dataset.activeTab = tab === 1;
-      document.querySelectorAll('.d').forEach((b) => (b.onclick = () => { const i = +b.dataset.i; opened = opened === i ? -1 : i; window.clicks = ++clicks; setTimeout(draw, SLOW); }));
+      document.querySelectorAll('.d').forEach((b) => (b.onclick = () => { const i = +b.dataset.i; opened = opened === i ? -1 : i; window.clicks = ++clicks; setTimeout(${bets.live ? 'inPlace' : 'draw'}, SLOW); }));
     }
+    // (as the real one: the cards stay, only the opened one changes)
+    function inPlace() { document.querySelectorAll('[data-qa="mybets-card"]').forEach((c, i) => { const s = c.querySelector('section'); if (s) s.remove();
+      c.querySelector('.d').textContent = i === opened ? 'Ocultar detalle' : 'Ver detalle';
+      if (i === opened) c.insertAdjacentHTML('beforeend', '<section>' + L[tab][(page - 1) * 10 + i].body + '</section>'); }); }
     t0.onclick = (e) => { if (HOW === 'real' && !e.isTrusted) return; tab = 0; page = 1; opened = -1;
       if (HOW === 'late') { document.querySelector('header').textContent = 'Cargando…'; t0.dataset.activeTab = true; t1.dataset.activeTab = false; }
       setTimeout(draw, HOW === 'late' ? 2500 : 60); }; t1.onclick = () => { tab = 1; page = 1; opened = -1; setTimeout(draw, 60); };
@@ -249,7 +254,20 @@ function luckia(bets) {
     }
     draw();`);
 }
+// 888sport: every card shows it all, its number in «Id. de la apuesta», and nothing marks the card. «Más información»
+// at the foot is no bet. Its front page keeps the slip, with no settled bets in sight; the history is /apuestas/b/.
+const MES = 'ene feb mar abr may jun jul ago sep oct nov dic'.split(' ');
+const d888 = (d) => { const s = iso(d); return s.slice(11, 16) + ' ' + +s.slice(8, 10) + ' ' + MES[+s.slice(5, 7) - 1] + ' ' + s.slice(0, 4); };
+function sport888(bets, url = '') {
+  const foot = '<footer><a href="#" class="i">MÁS INFORMACIÓN</a><p>Juega con responsabilidad</p></footer>';
+  if (!/^\/apuestas\/b/.test(url)) return shell('<aside><ul><li>Selecciones</li><li>Mis apuestas</li></ul><div>Tus apuestas abiertas aparecerán aquí</div></aside>' + foot, '');
+  const L = bets.filter((b) => !b.open).sort((a, b) => a.days - b.days).map((b) => `<div class="x1"><div><span>Simple</span><span style="float:right">1.80</span></div><div><b>Más de 2.5</b><span>Total de goles</span></div>
+    <div><div>Importe</div><div>10,00 €</div></div><div><span>${b.won === false ? 'Perdida' : 'Ganada'}</span><span>${b.won === false ? '0,00' : '18,00'} €</span></div>
+    <div>Asentadas: ${d888(at(b.days - 0.1))}</div><div>Id. de la apuesta: <span>${REF.sport888(b.n)}</span>, ${d888(at(b.days))}</div></div><div class="x2">Local${b.n} contra Visitante${b.n},${d888(at(b.days - 0.05))} <i hidden>placed</i></div>`);
+  return shell('<h1>Historial</h1><div id="l">' + L.map((c) => '<div class="w">' + c + '</div>').join('') + '</div>' + foot, '');
+}
 const PAGES = {
+  sport888: { host: 'www.888sport.es', url: 'https://www.888sport.es/', mode: 'run', html: sport888, book: '888sport' },
   luckia: { host: 'www.luckia.es', url: 'https://www.luckia.es/apuestas/', mode: 'run', html: () => shell('<p>Luckia</p><iframe src="https://sb.luckia.es/tickets" width="900" height="900"></iframe>', ''), book: 'Luckia' },
   betfair: { host: 'www.betfair.es', url: 'https://www.betfair.es/apuestas/mis-apuestas/liquidadas/', mode: 'run', html: betfair, book: 'Betfair' },
   winamax: { host: 'www.winamax.es', url: 'https://www.winamax.es/apuestas-deportivas/history', mode: 'pages', html: winamax, book: 'Winamax' },

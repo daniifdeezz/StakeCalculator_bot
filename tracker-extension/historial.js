@@ -90,8 +90,30 @@
   const WHOLE_SEL = ".KambiBC-my-bets-summary__coupon, .userbets.jbet";
   const onPage = (sel) => [...document.querySelectorAll(sel)].filter((c) => c.getClientRects().length > 0);
   const isWhole = (t) => idsIn(t).length > 0 && /^\s*(Apuesta:|Importe apostado)/im.test(t) && /\S - \S/.test(t) && MONEYISH.test(t);
+  // 888sport: whole cards with no mark of their own. Each one is what holds one «Id. de la apuesta: 10234481745,
+  // 11:30 16 dic 2026», with its stake and, last, «Local contra Visitante». Nothing to open: its
+  // «Más información» is a link of the page, not a bet's button.
+  const IS888 = /(^|\.)888sport\./.test(topHost) || /(^|\.)888sport\./.test(host);
+  const ID888 = /Id\. de la apuesta\s*:?\s*\d{6,}/gi;
+  function cards888() {
+    const has = (el) => (el.textContent.match(ID888) || []).length, out = [];
+    const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = words.nextNode(); n; n = words.nextNode()) {
+      if (!/Id\. de la apuesta/i.test(n.nodeValue) || SKIP_TAGS.test(n.parentElement.tagName)) continue;
+      let box = n.parentElement, card = null;
+      while (!has(box) && box.parentElement && box.parentElement !== document.body) box = box.parentElement;
+      for (; box && box !== document.body && has(box) === 1; box = box.parentElement) {
+        if (!/Importe/i.test(box.textContent)) continue;
+        card = card || box;                            // (one with no match to print ends here)
+        if (/\S contra \S/.test(box.textContent)) { card = box; break; }
+      }
+      if (card && card.getClientRects().length && !out.includes(card)) out.push(card);
+    }
+    return out;
+  }
   let whole = false;                                   // told once: a card still being drawn later on doesn't change it
   function flatCards() {
+    if (IS888) return cards888();
     const own = onPage(FLAT_SEL);
     if (own.length) return own;
     const cards = onPage(WHOLE_SEL);
@@ -100,7 +122,7 @@
   }
   // how this page is really read: nothing is opened when nothing needs to be
   const listed = () => !!SITE && onPage(SITE.cards).length > 0;
-  const realMode = (mode) => (mode === "run" && !listed() && (!SITE || SITE.open) && flatCards().length ? "flat"
+  const realMode = (mode) => (IS888 ? "flat" : mode === "run" && !listed() && (!SITE || SITE.open) && flatCards().length ? "flat"
     : mode === "flat" && !flatCards().length && (onPage(WHOLE_SEL).length || listed()) ? "run" : mode);
   function flatText(card) {
     if (card.matches(WHOLE_SEL)) {                     // (side by side in the page: "Activo23/12/2026 - 16:31Nº de boleto: …")
@@ -348,10 +370,10 @@
   const ID_RES = [/\b[0-9A-Z]{8} ?\/ ?\d{9,}\b/g, /\b[A-Z]\/\d{6,}\/\d+\b/g,
     /ID\s+del\s+cup[oó]n\s*[.:]?\s*(\d{5,})/gi, /(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\s*[.:]?\s*(\d{5,})/gi,
     /(?:C[oó]digo|Detalle)\s+de\s+la\s+hoja\s+de\s+apuesta\s*[.:]?\s*([A-Z0-9]{8,40})/gi, /\bPIN\s*[.:]\s*(\d{10,})/g,
-    /N[uú]mero de apuesta\s*[.:]\s*(\d{6,})/gi, /(?:ID de (?:la )?apuesta|Ref(?:erencia)?)\s*[.:]\s*([A-Z0-9][A-Z0-9\/\-]{5,40})/gi];
+    /N[uú]mero de apuesta\s*[.:]\s*(\d{6,})/gi, /(?:ID\.? de (?:la )?apuesta|Ref(?:erencia)?)\s*[.:]\s*([A-Z0-9][A-Z0-9\/\-]{5,40})/gi];
   // Casas that print a reference in every bet: a card without one is a bet
   // that did not open, never one to hand over half read.
-  const HAS_REF = /(^|\.)(betfair|winamax|paf|speedybet|retabet|pokerstars|luckia|sportium)\./;
+  const HAS_REF = /(^|\.)(betfair|winamax|paf|speedybet|retabet|pokerstars|luckia|sportium|888sport)\./;
   const needsRef = () => HAS_REF.test(topHost) || HAS_REF.test(host);
   // not "open" ("US Open") nor "en juego" (live markets): words of a status only
   const PENDING_RE = /\b(pendientes?|abiert[ao]s?|activ[ao]|en curso|sin resolver|pending|unsettled|en cours)\b/i;
@@ -392,7 +414,7 @@
     // "5 dic 2026 • 15:13", "19 de diciembre de 2026 a las 14:05"
     for (const m of text.matchAll(/\b(\d{1,2})\s+(?:de\s+)?([a-záéíóú]{3,10})\.?\s+(?:de\s+)?(20\d{2})(?:[\s•·,\-]*(?:a\s+las\s+)?(\d{1,2}):(\d{2}))?/gi)) {
       // Winamax: the time comes first ("18:29 - 1 noviembre 2026")
-      const t = m[4] ? null : /(\d{1,2}):(\d{2})\s*-\s*$/.exec(text.slice(Math.max(0, m.index - 12), m.index));
+      const t = m[4] ? null : (IS888 ? /(\d{1,2}):(\d{2})\s*$/ : /(\d{1,2}):(\d{2})\s*-\s*$/).exec(text.slice(Math.max(0, m.index - 12), m.index));
       put(m, m[3], mon(m[2]), +m[1], t ? t[1] : m[4], t ? t[2] : m[5]);
     }
     return out.sort((a, b) => a.index - b.index);
@@ -404,7 +426,7 @@
     const all = datesIn(text), now = Date.now() + 864e5;
     const after = (re) => { const m = re.exec(text); return m ? (all.find((d) => d.index >= m.index && d.index < m.index + 60) || {}).at : null; };
     const first = all.find((d) => Date.parse(d.at.replace(" ", "T")) < now);
-    return { placed: after(/\bRealizada\b/i) || after(/Fecha de (venta|realizaci[oó]n|la apuesta)/i) || (first ? first.at : null),
+    return { placed: after(/\bRealizada\b/i) || (IS888 && after(/Id\. de la apuesta/i)) || after(/Fecha de (venta|realizaci[oó]n|la apuesta)/i) || (first ? first.at : null),
       closed: after(/\b(Asentadas?|Liquidadas?|Saldada|Fecha de liquidaci[oó]n)\b/i) || null };
   }
   // A bet as it is read: its reference, whether it is settled (null: the card
@@ -1218,6 +1240,7 @@
       seenCards.add(it.card);
       const e = describe(withNumber(t, it.card), inOpen);
       if (!e.ref && needsRef()) { res.shut.push(t); continue; }
+      if (auto && !e.ref && !MONEYISH.test(t)) { res.done--; continue; }      // no amount, no odds, no number: a link of the page, not a bet
       const same = e.ref && byRef.get(e.key);
       if (same) { if (t.length > same.text.length) Object.assign(same, e); continue; }
       if (e.ref) byRef.set(e.key, e);
@@ -1443,6 +1466,9 @@
     return !!(row.length && cur && cur >= +(row[row.length - 1].innerText || "").trim());
   }                             // the page we went to last, when the page doesn't say
   // One page only, with no buttons to turn it: the open bets, or a handful.
+  // PokerStars says which its bar of pages is: without it there is one page, whatever other numbers
+  // («1 2», a live score) or arrows the page has.
+  const onlyPage = (known, page, n) => BOOK === "PokerStars" && page === 1 && !pagerButtons().length && (n < 8 || !!(known && known.server && known.server.all));
   const shortList = (known, page, n) => page === 1 && !pageRow().length && (n < 8 || !!(known && known.server && known.server.all));
   async function findNext() {
     const bar = pagerNext();
@@ -1686,7 +1712,7 @@
       return e.length;
     },
     async run(opts = {}) {
-      if (onPage(FLAT_SEL).length && !listed()) return window.__betTracker.flat(opts);     // whole cards: nothing to open
+      if (IS888 || onPage(FLAT_SEL).length && !listed()) return window.__betTracker.flat(opts);     // whole cards: nothing to open
       curMode = "run";
       const known = opts.newOnly ? await loadMark() : undefined;
       // new ones: from the top until one already copied (the first time,
@@ -1789,6 +1815,7 @@
         if (known && r.stopAt != null) { reached = flags.reached = true; reason = "hasta las que ya copiaste"; break; }
         if (i === total) { if (known) reason = "⚠️ no he llegado a ninguna que ya copiaras en " + total + " páginas"; break; }
         const before = pageText();
+        if (onlyPage(known, i, n)) { flags.ended = true; reason = "era la última página"; break; }
         const next = await findNext();
         if (!next || isDisabled(next)) {
           flags.ended = !!next || lastNumbered() || shortList(known, i, n);
@@ -1895,7 +1922,7 @@
         };
         if (!(await come(600))) { await toEnd(); await come(1600); }
         if (!more && [...half.keys()].some((c) => c.isConnected) && waits++ < 3) continue;
-        if (!more && whole) {                          // «Mostrar más», or the next page
+        if (!more && (whole || IS888)) {               // «Mostrar más», or the next page
           const next = await findNext();
           if (next && !isDisabled(next)) {
             if (next.__btPage) pageHint = next.__btPage;

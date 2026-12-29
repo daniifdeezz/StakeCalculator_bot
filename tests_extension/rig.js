@@ -61,7 +61,7 @@ async function start() {
         if (l.away) return html('<!doctype html><h1>Portada</h1>');
       } else return html(loginPage(l));
     }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[casa].html(bets[casa] || []));
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[casa].html(bets[casa] || [], req.url));
   });
   await new Promise((ok) => casas.listen(0, '127.0.0.1', ok));
 

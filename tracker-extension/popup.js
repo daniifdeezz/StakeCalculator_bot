@@ -21,7 +21,7 @@ async function betFrame(tabId) {
   try {
     const res = await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
-      func: (sel) => document.querySelectorAll(sel).length,
+      func: (sel) => document.querySelectorAll(sel).length || (/(^|\.)888sport\./.test(location.hostname) ? (document.body.innerText.match(/Id\. de la apuesta/gi) || []).length : 0),
       args: [BET_FRAMES],
     });
     const hit = res.filter((r) => r.result > 0).sort((a, b) => b.result - a.result)[0];
@@ -55,6 +55,7 @@ const CASAS = [
   { re: /pokerstars\./, name: 'PokerStars', show: ['secNew', 'secOpenPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'openPages', how: 'Mis apuestas → Resueltas' },
   { re: /sportium\./, name: 'Sportium', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas → Saldadas. Las antiguas, en «Historial de apuestas completo»' },
   { re: /luckia\./, name: 'Luckia', show: ['secPage', 'secNew', 'secOpen', 'secHtml'], newOnly: 'run', how: 'Mis apuestas → Cerradas' },
+  { re: /888sport\./, name: '888sport', show: ['secFlat', 'secNew', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas → Ver todo tu historial de apuestas' },
   { re: /(paf|speedybet|leovegas|retabet)\./, name: '', show: ['secFlat', 'secNew', 'secOpen', 'secHtml'], newOnly: 'flat', how: 'Mis apuestas' },
 ];
 const OTHER = { name: '', show: ['secNew', 'secOpen', 'secPages', 'secTeachOpen', 'secTeachNext', 'secHtml'], newOnly: 'run', how: 'Mis apuestas, en las resueltas' };
