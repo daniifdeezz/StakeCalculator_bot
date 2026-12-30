@@ -242,15 +242,18 @@ def test_delete_can_be_undone(client, monkeypatch):
     assert client.get("/api/discarded").json()["bets"] == []
 
 
-def test_restore_skips_a_bet_imported_again(client, monkeypatch):
+def test_a_deleted_bet_does_not_come_back_by_reading_it_again(client, monkeypatch):
     monkeypatch.setattr(service, "extract", fake_extract([raw_bet(ticket_id="O/1/0000001")]))
     client.post("/api/import", data={"text": "x", "note": ""}, headers=H)
     old = client.get("/api/drafts").json()["bets"][0]["id"]
     client.post("/api/bets/discard", json={"ids": [old]}, headers=H)
-    client.post("/api/import", data={"text": "x", "note": ""}, headers=H)          # read again
-    assert len(client.get("/api/drafts").json()["bets"]) == 1
-    assert client.get("/api/discarded").json()["bets"] == []           # nothing to recover: it is back
-    assert client.post("/api/bets/restore", json={"ids": [old]}, headers=H).json() == {"restored": 0, "skipped": 1}
+    r = client.post("/api/import", data={"text": "x", "note": ""}, headers=H).json()          # read again
+    assert r["trashed"] == 1 and r["new"] == 0
+    assert client.get("/api/drafts").json()["bets"] == []
+    assert [b["id"] for b in client.get("/api/discarded").json()["bets"]] == [old]
+    assert client.post("/api/bets/restore", json={"ids": [old]}, headers=H).json() == {"restored": 1, "skipped": 0}
+    r = client.post("/api/import", data={"text": "x", "note": ""}, headers=H).json()
+    assert r["dups"] == 1 and r["trashed"] == 0
 
 
 def test_reset_absolutely_everything(fresh_db):
@@ -276,18 +279,37 @@ def test_unit_table_pasted_in_the_web(client):
     assert r.status_code == 400 and "no he guardado nada" in r.json()["detail"]
 
 
-def test_widget_summary_is_public_and_small(fresh_db, monkeypatch):
-    monkeypatch.setattr(web, "ALLOWED_USERS", {UID})
-    settled = [{"tipster_id": 1, "date": "2026-01-0%d 10:00" % (i % 9 + 1), "odds": 2.0, "stake": 10.0,
-                "profit": 10.0 if i % 2 else -10.0, "label": "x"} for i in range(150)]
-    monkeypatch.setattr(stats, "units", lambda uid: (settled, [{"stake": 5.0}]))
-    app = FastAPI()
-    app.include_router(web.router)
-    r = TestClient(app).get("/api/widget")                 # no cookie at all
-    assert r.status_code == 200
-    d = r.json()
-    assert set(d) == {"at", "total", "last30", "month", "today", "pending", "at_risk", "curve", "months"}
-    assert d["total"]["n"] == 150 and d["pending"] == 1 and d["at_risk"] == 5.0
-    assert len(d["curve"]) <= 61 and d["curve"][-1] == 0.0
-    monkeypatch.setattr(web, "ALLOWED_USERS", {1, 2})
-    assert TestClient(app).get("/api/widget").status_code == 404
+def _fake_oddshub(monkeypatch):
+    """OddsHub's bets (kept in OddsHub, read from its export) as its tipster's."""
+    from app import db as _db
+    tid = _db.add_tipster(UID, "OddsHub")
+    done = {"tipster_id": tid, "book": "PAF", "sport": "Football", "channel": "", "date": "2026-12-13 20:30",
+            "event": "Real Potosi vs Always Ready", "label": "Más de 3.5", "odds": 1.65, "stake": 10.0,
+            "profit": 6.5, "clv": 11.29, "status": "won"}
+    waiting = dict(done, date="2026-12-14 10:00", stake=5.0)
+    for k in ("odds", "profit", "clv", "status"):
+        waiting.pop(k)
+    monkeypatch.setattr(stats, "oddshub_as_tipster",
+                        lambda uid: ([done], [waiting], {"tipster_id": tid, "rows": 2, "unit": True}))
+
+
+def test_stats_and_widget_count_oddshub(client, monkeypatch):
+    """A web.py uploaded by hand dropped with_oddshub: OddsHub's bets left the stats."""
+    _fake_oddshub(monkeypatch)
+    rep = client.get("/api/stats").json()
+    assert rep["total"]["n"] == 1 and rep["total"]["profit"] == pytest.approx(6.5)
+    w = client.get("/api/widget").json()
+    assert w["total"]["n"] == 1 and w["total"]["profit"] == pytest.approx(6.5)
+    assert w["pending"] == 1 and w["at_risk"] == pytest.approx(5.0)
+
+
+def test_widget_week_from_monday(client, monkeypatch):
+    """The widget shows this week (from Monday) under the month."""
+    from datetime import datetime
+    from app import web
+    _fake_oddshub(monkeypatch)                                   # a win on Sunday 13 Dec
+    monkeypatch.setattr(web, "now_local", lambda: datetime(2026, 12, 13, 22, 0))
+    assert client.get("/api/widget").json()["week"]["n"] == 1   # Sunday: still its week
+    monkeypatch.setattr(web, "now_local", lambda: datetime(2026, 12, 16, 9, 0))
+    w = client.get("/api/widget").json()
+    assert w["week"]["n"] == 0 and w["month"]["n"] == 1         # Wednesday: a new week

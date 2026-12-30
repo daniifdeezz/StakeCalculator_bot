@@ -11,7 +11,8 @@ import re
 
 import httpx
 
-from .betlogic import MARKET_TYPES, STATUSES, TEAM_SIDES
+from . import rules
+from .betlogic import MARKET_TYPES, STATUSES, TEAM_SIDES, book_named
 from .config import OPENROUTER_API_KEY, OPENROUTER_MODEL, now_local
 from .export_betanalytix import SPORTS
 
@@ -148,7 +149,8 @@ Card variants on that page:
 - "Apuesta Freebets 1,00 €" in place of "Importe" -> is_freebet true, stake 1.00.
 - "The Walking Bet - Día 6" and similar lines are promotion labels: ignore them (never the stake, market or selection).
 - "La Gran Supercuota: Racing de Santander - Real Madrid" (no date/score) -> event "Racing de Santander vs Real Madrid", market_type OTHER, selection = the special ("Real Madrid marca al menos 3 goles"); placed_at from the "Ref" line below.
-Retabet history (bookmaker "Retabet"; one card per ticket): state ("Premiado" = won, "No premiado" = lost, "Pendiente"/"En juego" = pending, "Anulado"/"Nulo"/"Devuelto" = void, "Cobrado"/"Cash out" = cashout) | date and time the ticket was placed ("05/12/2026 - 15:56" -> placed_at "2026-12-05 15:56") | "Nº de boleto: 742669873" (ticket_id "742669873") | sport and league ("BALONCESTO > SEGUNDA FEB": sport Basketball, competition "Segunda FEB") | the match's date ("05/12/2026 - 19:14" -> kickoff, never placed_at) | "Home - Away" (event "Home vs Away") | "Market: selection" | "Resultado: ..." | "Cuota: 1,65" (odds) | "Importe apostado 14,00 €" (stake) | "Ganancia 23,10 €" (payout: gross return, stake included). "Resultado:" is what happened in the match (or the winning selection), NOT the bet's selection: never use it for selection, line or status. The selection is ONLY the "Market: selection" line above it: "Más/menos goles: + de 2,5" / "Resultado: - de 2,5" / "No premiado" is OVER 2.5 (selection "Más de 2.5", team_side over), lost — never "Menos". "+ de" is always Más (over), "- de" always Menos (under). A "LIVE" tag next to the sport -> is_live. "Ganancia máxima" (on lost or pending tickets) is only the potential return: payout 0 if lost, null if pending. Markets: "Ganador partido: 1" / "1-X-2: 1" -> MATCH_1X2 home ("X" draw, "2" away); "Más/menos goles: - de 51,5" -> TOTAL under 51.5 ("+ de" = over; also for handball/basketball points); "Hándicap: Busan Bnk Sum (-3,5)" -> ASIAN_HANDICAP on that team, line -3.5 (team_side from where it plays in "Home - Away"); "Doble oportunidad: 1X" -> DOUBLE_CHANCE home_draw. Several matches under one ticket -> is_parlay with one leg each.
+888sport history (bookmaker "888sport"; one card per bet, as its "Asentadas"/"Abiertas" page copies): "Simple" (or "Combinada": a parlay) | the odds ("1.50") | the selection glued to the market name, no space between them: "Por encima de (3.5)Total de goles - Por encima/debajo" -> TOTAL over 3.5 (selection "Más de 3.5"; "Por debajo de (2.5)" -> under 2.5), "Hangzhou JingweiGanador" -> selection "Hangzhou Jingwei", market "Ganador" (MATCH_1X2 for that team) — the market starts where its capitalised name starts | "Importe" | the stake ("10,00 €") | the result glued to the gross return: "Ganada15,00 €" -> won, payout 15.00; "Perdida" / "Perdida0,00 €" -> lost, payout 0; "Anulada"/"Reembolsada"/"Nula" -> void; "Cerrada"/"Cash out" -> cashout | "Asentadas: 13:10 16 dic 2026" (when it settled: never placed_at) | "Id. de la apuesta: 10234481745, 11:30 16 dic 2026" -> ticket_id "10234481745", placed_at "2026-12-16 11:30" | "Home contra Away,12:00 16 dic 2026" -> event "Home vs Away", kickoff "2026-12-16 12:00". That event line comes LAST, after the "Id." line: it belongs to the card above it, never to the next "Simple".
+Retabet history (bookmaker "Retabet"; one card per ticket): state ("Premiado" = won, "No premiado" = lost, "Activo"/"Pendiente"/"En juego" = pending, "Anulado"/"Nulo"/"Devuelto" = void, "Cobrado"/"Cash out" = cashout) | date and time the ticket was placed ("05/12/2026 - 15:56" -> placed_at "2026-12-05 15:56") | "Nº de boleto: 742669873" (ticket_id "742669873") | sport and league ("BALONCESTO > SEGUNDA FEB": sport Basketball, competition "Segunda FEB") | the match's date ("05/12/2026 - 19:14" -> kickoff, never placed_at) | "Home - Away" (event "Home vs Away") | "Market: selection" | "Resultado: ..." | "Cuota: 1,65" (odds) | "Importe apostado 14,00 €" (stake) | "Ganancia 23,10 €" (payout: gross return, stake included). "Resultado:" is what happened in the match (or the winning selection), NOT the bet's selection: never use it for selection, line or status. The selection is ONLY the "Market: selection" line above it: "Más/menos goles: + de 2,5" / "Resultado: - de 2,5" / "No premiado" is OVER 2.5 (selection "Más de 2.5", team_side over), lost — never "Menos". "+ de" is always Más (over), "- de" always Menos (under). A "LIVE" tag next to the sport -> is_live. "Ganancia máxima" (on lost or pending tickets) is only the potential return: payout 0 if lost, null if pending. Markets: "Ganador partido: 1" / "1-X-2: 1" -> MATCH_1X2 home ("X" draw, "2" away); "Más/menos goles: - de 51,5" -> TOTAL under 51.5 ("+ de" = over; also for handball/basketball points); "Hándicap: Busan Bnk Sum (-3,5)" -> ASIAN_HANDICAP on that team, line -3.5 (team_side from where it plays in "Home - Away"); "Doble oportunidad: 1X" -> DOUBLE_CHANCE home_draw. Several matches under one ticket -> is_parlay with one leg each.
 PokerStars history (bookmaker "PokerStars"; one ticket per bet, as the extension copies it): "Apuesta total: 10,91€" / "Ganancia: 19,63€" (or "No has ganado") / "Ver detalle" / "Individual" / "05/12/2026 12:28:11" / "Has ganado 19,63€" (won) or "No has ganado" (lost) / competition ("Premier League") / an event number ("4995545": ignore) / home team / away team / kickoff ("5/12 16:00" -> kickoff, year from the placed date) / two numbers, the final score (never odds) / the MARKET line / the SELECTION line with, in brackets, the price when it was added ("MÁS DE (1.80)": not the odds) / sometimes "Informe: MENOS DE" — the market's RESULT, what happened, NEVER the bet: never use it for selection, side or status / "Cuota: 1.79" (the odds: always this one) / "Apuesta Total: 10,91€" (stake) / "Ganancia: 19,63€" (payout, gross) or "Ganancia potencial: 24,50€" (lost: payout 0) / "Código de la hoja de apuesta ES01FQJH3I6HZNKUAO5S" (ticket_id "ES01FQJH3I6HZNKUAO5S") / "Fecha de venta 05/12/2026 - 12:28:11" (placed_at "2026-12-05 12:28"). "Fecha de caducidad" is not a date of the bet. market_raw is the MARKET line alone, as printed (not the selection). These are normal on every PokerStars ticket and never a doubt: the bracket price differing from "Cuota:", an "Informe:" that disagrees with the selection, "Ver detalle", "Número de cuenta". Leave doubts empty unless something really is missing or contradictory. The line of an over/under is in the MARKET line, the side in the selection line:
 - "MÁS/MENOS DE 2.5" + "MÁS DE (1.65)" -> TOTAL over 2.5, selection "Más de 2.5" (match goals).
 - "MENOS/MÁS DE 1.5 - EQUIPO 2" + "MÁS DE (2.30)" -> TEAM_TOTAL of the away team, over 1.5, selection "<away team> Más de 1.5" (EQUIPO 1 = home, EQUIPO 2 = away).
@@ -161,6 +163,7 @@ Luckia history (bookmaker "Luckia"; the extension copies each ticket's window; o
 - Two tickets alike in everything but the PIN are two bets (placed twice): read both.
 - "Ganador sin empate" + "1"/"2" -> DNB home/away. "1X2" / "Ganador del partido" + "1"/"X"/"2" -> MATCH_1X2 ("Ganador del partido (incluida prórroga)" too).
 - "Total goles"/"Más/Menos" + "Más de 2.5"/"Menos de 2.5" -> TOTAL over/under with that line.
+Sportium history (and Versus, the same page; the bookmaker is the one named at the top): "SIMPLE" / "Ganada", "Perdida", "Anulada" or "Cash Out Cobrado" (cashout: payout = "Ganancias") / "23/11/2026, 21:48" (placed_at "2026-11-23 21:48") / the SELECTION / the MARKET / "Home v Away" / odds / "Apuesta Total" (stake) / "Ganancias" (payout, gross) / "ID de la apuesta: 187300001" (ticket_id "187300001"). Opened from the whole history it is "Número de apuesta:" / the id, then after "DETALLES" the selection, the odds, the market and the match, and "Fecha inicio:23 nov, 20:30" is the kickoff. "+De 166.5"/"-De 166.5" -> TOTAL over/under; "Ganador con Handicap" + "Team +12.5" -> ASIAN_HANDICAP; "Empate No Cuenta" -> DNB; "Ganador del Partido" -> MATCH_1X2. It never names the sport or the competition: take the sport from the teams and the line.
 Paf history (bookmaker "Paf"; one card per ticket): "Sencilla @ 4.50 • Perdida" (type, odds, state: "Ganadas"/"Ganada" = won, "Perdida" = lost, "Nula" = void, "Abierta"/"Pendiente" = pending; the parts may come on separate lines: "Sencilla", "@", "4.50", "Perdida") | "5 dic 2026 • 15:13" (placed_at "2026-12-05 15:13") | "ID del cupón: 13430798391" (ticket_id "13430798391") | "Market: selection" | the event line | "Apuesta: 2.85€" (stake) | "Pago: 8.69€" (payout, gross; missing when lost -> payout 0). Odds in brackets ("@ (2.15)" on a "Nula" ticket) are still the odds. "Cuotas del partido: Isabella Barrera Aguirre" with the event "Luciana Moyano - Isabella Barrera Aguirre" -> MATCH_1X2 on that player (team_side from her place in the event: away here); a tennis-looking pair of names with no sport shown -> sport Tennis. "Mejor Posición Final: Miha Hrobat (Cameron Alexander - Miha Hrobat)" is a head-to-head: who of the two finishes better -> market_type MATCH_1X2, event "Cameron Alexander vs Miha Hrobat", home/away those two, selection "Miha Hrobat", team_side from his place in the brackets (away here); the line below ("Super G Men Beaver Creek (FIS World Cup 2026/27)") is the competition, and sport follows from it (skiing: "Winter sports"). "Total de goles de Libertad Asuncion: Más de 2.5" (event "Sportivo Ameliano - Libertad Asuncion") -> TEAM_TOTAL, selection "Libertad Asuncion Más de 2.5", team_side over, line 2.5 (one team's goals, never the match TOTAL). "Apuesta sin empate: Norddjurs Haandbold" (event "Elitesport Vendsyssel - Norddjurs Haandbold") -> DNB, team_side away (where that team plays in the event); "Haandbold", "HK", "Handball" in a team's name -> sport Handball. Paf shows no sport: take it from the competition and team names (two people's names in a match line -> Tennis unless the competition says otherwise)."""
 
 
@@ -293,12 +296,12 @@ BET_START = re.compile(
 # ticket (the match's) must not split it.
 # Retabet: "Premiado" / "05/12/2026 - 15:56" / "Nº de boleto: 742669873"
 # (state, date and reference may come on one line or on three).
-RETABET_REF = re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\b", re.I)
+RETABET_REF = re.compile(r"(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\b", re.I)
 RETABET_HEAD = re.compile(r"^\s*([A-Za-zÁÉÍÓÚáéíóúÑñ ]{3,20}|[\d/:\s-]{8,20})\s*$")
 # Paf: "Sencilla @ 4.50 • Perdida" (or "Sencilla" alone, the rest below) ...
 # "ID del cupón: 13430798391"
 PAF_REF = re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I)
-PAF_START = re.compile(r"^\s*(sencilla|combinada|doble|triple|sistema)\b", re.I)
+PAF_START = re.compile(r"^\s*(sencilla|combinada|doble|triple|cu[aá]druple|qu[ií]ntuple|s[eé]xtuple|s[eé]ptuple|[oó]ctuple|sistema)(?:\b|(?=(?:ganad|perdid|pendient|nula|abiert)))(?!\s+oportunidad)", re.I)
 
 
 # PokerStars (copied by the extension, one ticket per bet): "Apuesta total:"
@@ -324,8 +327,38 @@ def _luckia_starts(lines):
     return out
 
 
+# Winamax's cards end with "Ref: 6KTB7WAW / 2967746184"; Sportium's and Versus' say
+# "ID de la apuesta: …" (or "Número de apuesta:"). All start with their type, alone.
+TYPED_REF = re.compile(r"^\s*(?:Ref:\s*[A-Z0-9]{8}\s*/\s*\d{8,12}\s*$|ID de la apuesta:\s*\d{6,}|N[úu]mero de apuesta:)", re.I)
+TYPED_START = re.compile(r"^\s*(?:simple|doble|triple|combinada|m[uú]ltiple|sistema)\s*$", re.I)
+
+
+# Betfair: "Ganada" / "Simple @ 2.35" / … / "ID de Apuesta" / "O/14203801/0002790" /
+# "Realizada" / "3 de diciembre de 2026 a las 12:14" / "Asentadas" / date. Its dates
+# and its reference come at the END of a card: a ticket starts at "Simple @" (or
+# "Doble @"…), with the state line just above it.
+BETFAIR_REF = re.compile(r"\b[A-Z]/\d{6,}/\d+\b")
+BETFAIR_HEAD = re.compile(r"^\s*(simple|doble|triple|cu[aá]druple|combinada|m[uú]ltiple|acumulada|sistema|trixie|"
+                          r"yankee|patent|lucky\s*\d+|canadian|heinz|goliath|\w+fold)\b[^\n]{0,20}@\s*\d", re.I)
+BETFAIR_STATE = re.compile(r"^\s*(ganada|perdida|abierta|nula|anulada|reembolsada|apuesta retirada|cash ?out|"
+                           r"pendiente|en curso|medio ganada|medio perdida)\s*$", re.I)
+# The copier puts this line between two bets: there and only there a piece may be cut.
+CARD_MARK = "BETTRACKER_APUESTA"
+
+
+def _betfair_starts(lines):
+    out = set()
+    for i, l in enumerate(lines):
+        if BETFAIR_HEAD.match(l):
+            j = i - 1 if i and BETFAIR_STATE.match(lines[i - 1]) else i
+            out.add(j)
+    return out
+
+
 def _site_starts(lines):
-    """The lines that start a ticket on Retabet's, Paf's, PokerStars' or Luckia's page, or None."""
+    """The lines that start a ticket on Retabet's, Paf's, PokerStars', Luckia's or Betfair's page, or None."""
+    if any(l.strip() == CARD_MARK for l in lines):
+        return {i for i, l in enumerate(lines) if l.strip() == CARD_MARK}
     if any(LUCKIA_REF.match(l) for l in lines) and any(re.search(r"Importe apostado", l, re.I) for l in lines):
         return _luckia_starts(lines) or None
     if any(PS_REF.search(l) for l in lines):
@@ -341,6 +374,10 @@ def _site_starts(lines):
         return out
     if any(PAF_REF.search(l) for l in lines):
         return {i for i, l in enumerate(lines) if PAF_START.match(l)}
+    if any(BETFAIR_REF.search(l) for l in lines) and any(BETFAIR_HEAD.match(l) for l in lines):
+        return _betfair_starts(lines) or None
+    if any(TYPED_REF.match(l) for l in lines):
+        return {i for i, l in enumerate(lines) if TYPED_START.match(l)} or None
     return None
 
 
@@ -351,7 +388,13 @@ def _boundaries(lines):
     site = _site_starts(lines)
     strong = ({0} | site) if site else {i for i, l in enumerate(lines) if i == 0 or BET_START.search(l)}
     weak = {i for i in range(1, len(lines)) if not lines[i - 1].strip()}
+    if site:
+        weak = set()                       # the site's own starts only: a blank line inside a ticket isn't one
     return strong, weak
+
+
+def _unmark(text):
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(l for l in text.splitlines() if l.strip() != CARD_MARK)).strip()
 
 
 def chunk_text(text, size=TEXT_CHUNK):
@@ -375,7 +418,7 @@ def chunk_text(text, size=TEXT_CHUNK):
             begin, last_strong, last_weak = cut, None, None
             length = sum(len(l) + 1 for l in lines[begin:i + 1])
     chunks.append("\n".join(lines[begin:]).strip())
-    return [c for c in chunks if c]
+    return [c for c in (_unmark(c) for c in chunks) if c]
 
 
 def split_half(chunk):
@@ -392,12 +435,17 @@ def split_half(chunk):
 
 async def extract(images=(), text="", note="", typed=False):
     """(bets, failed_requests) for the given images (list of (bytes, mime))
-    and/or text. Each image and each text chunk is one request, run
+    and/or text. The tickets of a copied history that a casa's rules account for
+    whole are read without the AI (rules.py, `_rule`); the rest: each image and each text chunk is one request, run
     concurrently; raises ExtractError only if every request failed.
 
     Every bet carries `_src`: ("img", n) for the n-th image, ("txt", n) for
     the n-th piece of text. A text piece the model can't finish is halved and
     retried rather than lost."""
+    # (a note may say something of the bets: then the AI reads it with them)
+    ruled, whole = [], text
+    if text and not typed and (not (note or "").strip() or book_named(note)):
+        ruled, text = rules.read(text)
     jobs = []
     hint = ("Nota del usuario sobre estas apuestas: " + note.strip() + "\n") if note and note.strip() else ""
     for data, mime in images:
@@ -408,7 +456,7 @@ async def extract(images=(), text="", note="", typed=False):
         ]))
     pieces = chunk_text(text) if text and text.strip() else []
     if not jobs and not pieces:
-        return [], 0
+        return _in_order(ruled, [], whole), 0
     sem = asyncio.Semaphore(CONCURRENCY)
     async with httpx.AsyncClient() as client:
         async def call(content, max_tokens=16000):
@@ -439,11 +487,27 @@ async def extract(images=(), text="", note="", typed=False):
             for b in r:
                 b["_src"] = src          # which screenshot / text piece it came from
             bets.extend(r)
-    if errors and not bets:
+    if errors and not bets and not ruled:
         raise errors[0] if isinstance(errors[0], ExtractError) else ExtractError(str(errors[0]))
     for e in errors:
         log.warning("partial extraction failure: %s", e)
-    return bets, len(errors)
+    return _in_order(ruled, bets, whole), len(errors)
+
+
+def _in_order(ruled, bets, text):
+    """The bets read by rule among the AI's, as they come in the text (by where
+    their reference is; one without it, after the one before it)."""
+    if not ruled:
+        return bets
+    squash = lambda s: re.sub(r"\s+", "", s or "").upper()
+    flat = squash(text)
+    out, last = [], -1
+    for b in ruled + bets:
+        b.setdefault("_src", ("rule", 0))
+        at = flat.find(squash(b.get("ticket_id"))) if b.get("ticket_id") else -1
+        last = at if at >= 0 else last
+        out.append((last, len(out), b))
+    return [b for _, _, b in sorted(out, key=lambda x: x[:2])]
 
 
 # ── tipsters' picks ─────────────────────────────────────────────────────
@@ -520,6 +584,8 @@ and "Uni Girona CB" are the same club.
 - Another club with a word in common is NOT the same ("Real Madrid" / "Real Sociedad").
 - Reserves, youth (U19, U21...) and first teams are different teams, unless the match makes \
 clear both names are the same side.
+- Two clubs of different cities or countries, with nothing in common in their names, are "no": \
+don't answer "unsure" just because you found no page that says so.
 - "yes" or "no" only when you are sure (checked, or plainly obvious); otherwise "unsure".
 - why: one short sentence in Spanish, what you found."""
 
@@ -559,6 +625,49 @@ async def same_teams(pairs):
             log.warning("same_teams with web search failed (%s): without it", e)
             got = await _call(client, content, max_tokens=3000, system=NAMES_PROMPT, schema=NAMES_RESPONSE,
                               key="answers")
+    out = {}
+    for a in got:
+        i = a.get("i")
+        if isinstance(i, int) and 0 <= i < len(pairs):
+            out[i] = ({"yes": 1, "no": 0}.get(a.get("same")), (a.get("why") or "").strip()[:300])
+    return out
+
+
+BETS_PROMPT = """You decide whether a bet the user placed at a bookmaker (A) is the SAME bet as \
+a candidate (B): the same bet tracked on OddsHub, or a tipster's pick the user followed. \
+A deterministic matcher already found them close (same day, similar match, similar odds) but \
+could not be sure. You see both as they were read.
+
+The same bet means: the same match, the same market (full match / a half / a team's count / \
+cards / corners...), the same side, and the same line, or a line the user could take for that \
+pick (a pick's line often moves a point or so before you place it; an alert for a line at one \
+bookmaker is taken at another with its own line; "Home -0.5 first half" is the 1st-half winner).
+
+Read the way each side writes things:
+- Team names change between sources: sponsors, city, "CB"/"FC", "(W)"/"Women", abbreviations \
+("Glint Korfez Basket" = "Korfez Basket", "Ravens de Geneve Women" = "Geneve Elite Basket (W)"). \
+Another club with a word in common is NOT the same team ("Real Madrid" / "Real Sociedad").
+- OddsHub writes a spread's line as the HOME team's handicap: "Spread · away -11.5" is the away \
+team +11.5. A sign read the other way round on one side, with everything else equal, is the same bet.
+- "Más de"/"Over", "Menos de"/"Under"; "Empate"/"Draw"; "Empate no válido"/"Draw No Bet"; \
+"Bookings Totals Away" = the away team's cards; "Total 2-Way" is the match's total.
+- Over is never under; one team is never the other; the 1st half is not the match; a team's \
+count is not the match's.
+
+- "yes" or "no" only when you are sure; otherwise "unsure".
+- why: one short sentence in Spanish."""
+
+
+async def same_bets(pairs):
+    """[{a: text, b: text}] -> {index: (1 / 0 / None, why)}: whether bet A and
+    candidate B are the same bet (no web search: everything is in the texts)."""
+    if not pairs:
+        return {}
+    lines = ["%d.\nA (tu apuesta): %s\nB (%s): %s" % (i, q["a"], q.get("who") or "candidata", q["b"])
+             for i, q in enumerate(pairs)]
+    content = [{"type": "text", "text": _intro("¿Es la misma apuesta?") + "\n\n" + "\n\n".join(lines)}]
+    async with httpx.AsyncClient() as client:
+        got = await _call(client, content, max_tokens=3000, system=BETS_PROMPT, schema=NAMES_RESPONSE, key="answers")
     out = {}
     for a in got:
         i = a.get("i")

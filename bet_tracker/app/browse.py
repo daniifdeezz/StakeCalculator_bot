@@ -12,6 +12,7 @@ from telegram.ext import ContextTypes
 
 from . import db, service
 from .betlogic import MONEY_EPS, norm_text, realized_profit
+from .books_fresh import book_name
 from .ui import RESULT_CODES, esc, fmt_bet, fmt_cluster, money
 
 PAGE_SIZE = 8
@@ -58,6 +59,46 @@ def filtered(user_id, st):
         bets = [b for b in bets if all(w in hay(b) for w in words)]
     bets.sort(key=lambda b: (bet_date(b), b["id"]), reverse=True)
     return bets
+
+
+def outside(user_id, st):
+    """OddsHub's bets (kept in OddsHub, only remembered here: db.OUTSIDE), with
+    the list's filters (state, month, sport, search), newest first. Not in the
+    list itself (they are not edited, exported or grouped here): shown apart.
+    Stake and profit in units (the export's) and, with the unit's history
+    pasted from the extension, in euros."""
+    import json
+    from .stats import oddshub_steps
+    from .unit_table import unit_at
+    words = norm_text(st["q"]).split() if st.get("q") else []
+    steps = oddshub_steps(user_id)
+    out = []
+    for b in db.bets_where(user_id, "state=?", (db.OUTSIDE,)):
+        if words and not _matches(b, words):
+            continue
+        try:
+            oh = json.loads(b.get("oh") or "{}")
+        except ValueError:
+            oh = {}
+        status = oh.get("status") or b.get("status") or "pending"
+        if (st["sec"] == "p") != (status == "pending") and st["sec"] != "a":
+            continue
+        when = oh.get("date") or bet_date(b)
+        if st["month"] and not when.startswith(st["month"]):
+            continue
+        if st.get("sport") and b.get("sport") != st["sport"]:
+            continue
+        k = unit_at(steps, when) if steps else None
+        units, profit = oh.get("stake"), oh.get("profit")
+        out.append({"id": b["id"], "date": when, "event": b.get("event") or "", "selection": b.get("selection") or "",
+                    "sport": b.get("sport") or "", "odds": oh.get("odds") or b.get("odds"), "units": units,
+                    "status": status, "profit_u": profit, "book": b.get("bookmaker") or "",
+                    "casa": book_name(b.get("bookmaker")) or "",
+                    "ev": oh.get("ev"), "clv": b.get("clv"),
+                    "stake": round(units * k, 2) if k and units is not None else None,
+                    "profit": round(profit * k, 2) if k and profit is not None else None})
+    out.sort(key=lambda x: (x["date"], x["id"]), reverse=True)
+    return out
 
 
 def _matches(b, words):
@@ -120,7 +161,7 @@ def group_view(user_id, gid):
     g = db.get_group(user_id, gid)
     if not g or not legs:
         return None
-    t = db.tipster(legs[0]["tipster_id"]) if legs[0].get("tipster_id") else None
+    t = db.tipster(legs[0]["tipster_id"], user_id) if legs[0].get("tipster_id") else None
     text = fmt_cluster(legs, g["label"], "<b>Apuesta unida</b> (grupo %d)" % gid)
     text += "\n    👤 %s" % esc(t["name"] if t else "sin tipster")
     text += "\n\nEn Bet-Analytix va como <b>una sola apuesta</b>. Toca una línea para cambiar su resultado."
@@ -157,7 +198,7 @@ def list_view(user_id, st):
     if st["month"]:
         title.append(month_label(st["month"]))
     if st["tip"]:
-        t = db.tipster(st["tip"])
+        t = db.tipster(st["tip"], user_id)
         title.append("👤 " + (t["name"] if t else "?"))
     if st["q"]:
         title.append("🔍 «%s»" % st["q"])
@@ -212,7 +253,7 @@ def list_view(user_id, st):
 
 def detail_view(user_id, b):
     lines = [fmt_bet(b)]
-    t = db.tipster(b["tipster_id"]) if b.get("tipster_id") else None
+    t = db.tipster(b["tipster_id"], user_id) if b.get("tipster_id") else None
     lines.append("    👤 " + esc(t["name"] if t else "sin tipster"))
     if b.get("market_raw") and b.get("market_raw") != b.get("selection"):
         lines.append("    🏷 " + esc(b["market_raw"]))
@@ -258,8 +299,7 @@ def join_view(user_id, bet_id):
     rows.append([InlineKeyboardButton("« Volver", callback_data=back)])
     what = ("la apuesta unida «%s»" % esc(db.get_group(user_id, b["group_id"])["label"])
             if b.get("group_id") else "la #%d" % bet_id)
-    return ("<b>¿Con cuál unes %s?</b>\nApuestas del mismo partido (%s). Al unirlas pasan a ser una sola "
-            "apuesta en Bet-Analytix, con el tipster de la que elijas." % (what, esc(b["event"])),
+    return ("<b>¿Con cuál unes %s?</b>\nApuestas del mismo partido (%s). Se queda el tipster de la que elijas." % (what, esc(b["event"])),
             InlineKeyboardMarkup(rows))
 
 

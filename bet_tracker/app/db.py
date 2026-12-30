@@ -3,8 +3,10 @@
 import json
 import os
 import re
+from functools import lru_cache
 import sqlite3
 from contextlib import contextmanager
+from datetime import timedelta
 
 from .betlogic import norm_text
 from .config import DATA_DIR, now_str
@@ -136,11 +138,41 @@ CREATE TABLE IF NOT EXISTS doubt_no (            -- "no es esa" answered in the 
     other_id INTEGER NOT NULL,
     PRIMARY KEY (user_id, bet_id, kind, other_id)
 );
+CREATE TABLE IF NOT EXISTS cash_moves (          -- money in and out of a casa (app/casas.py)
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    book TEXT NOT NULL,                          -- as shown ("PAF", "Retabet")
+    kind TEXT NOT NULL,                          -- deposit | withdrawal
+    amount REAL NOT NULL,                        -- euros, > 0
+    at TEXT NOT NULL,                            -- "YYYY-MM-DD HH:MM" or "YYYY-MM-DD"
+    ref TEXT, method TEXT, note TEXT,
+    pending INTEGER NOT NULL DEFAULT 0,          -- a withdrawal not paid out yet
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cash_moves_user ON cash_moves (user_id, book);
+CREATE TABLE IF NOT EXISTS subscriptions (       -- what a tipster's subscription costs (app/subs.py)
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    tipster_id INTEGER NOT NULL,
+    amount REAL NOT NULL,                        -- euros each time
+    every TEXT NOT NULL,                         -- week | month | quarter | half | year | once
+    started TEXT NOT NULL,                       -- "YYYY-MM-DD", the first charge
+    ended TEXT,                                  -- the day access ends: no charge from then on
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (            -- one value per user and key ("oddshub_unit": euros per unit)
     user_id INTEGER NOT NULL,
     key TEXT NOT NULL,
     value TEXT,
     PRIMARY KEY (user_id, key)
+);
+CREATE TABLE IF NOT EXISTS read_refs (           -- references read in a casa's history that no bet row keeps
+    user_id INTEGER NOT NULL,                    -- (OddsHub's bets): not read again
+    book TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    settled INTEGER NOT NULL DEFAULT 0,
+    at TEXT NOT NULL,
+    PRIMARY KEY (user_id, book, ref)
 );
 """
 
@@ -173,6 +205,10 @@ MIGRATIONS = [
     # the OddsHub export's own row (JSON: stake and profit in units, odds, EV,
     # fair odds, profile...), for the OddsHub graphs
     ("bets", "oh", "ALTER TABLE bets ADD COLUMN oh TEXT"),
+    # a bet placed from an alert, saved by the extension (alert_bets.py): its id there
+    ("bets", "alert_id", "ALTER TABLE bets ADD COLUMN alert_id TEXT"),
+    # a pick kept by the extension: the bets and marks it was kept for (JSON list of their ids there)
+    ("picks", "made_for", "ALTER TABLE picks ADD COLUMN made_for TEXT"),
 ]
 
 
@@ -198,6 +234,24 @@ def set_setting(user_id, key, value):
                       "ON CONFLICT (user_id, key) DO UPDATE SET value=excluded.value", (user_id, key, str(value)))
 
 
+def add_read_ref(user_id, book, ref, settled):
+    with conn() as c:
+        c.execute("INSERT INTO read_refs (user_id, book, ref, settled, at) VALUES (?,?,?,?,?) "
+                  "ON CONFLICT (user_id, book, ref) DO UPDATE SET settled=excluded.settled, at=excluded.at",
+                  (user_id, book, ref, 1 if settled else 0, now_str()))
+
+
+def drop_read_refs(user_id, book, refs):
+    with conn() as c:
+        c.executemany("DELETE FROM read_refs WHERE user_id=? AND book=? AND ref=?", [(user_id, book, r) for r in refs])
+
+
+def read_refs(user_id, book):
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT ref, settled FROM read_refs WHERE user_id=? AND book=?",
+                                           (user_id, book)).fetchall()]
+
+
 def init():
     os.makedirs(DATA_DIR, exist_ok=True)
     with conn() as c:
@@ -205,6 +259,11 @@ def init():
         for table, column, sql in MIGRATIONS:          # databases created before the column
             if column not in {r["name"] for r in c.execute("PRAGMA table_info(%s)" % table)}:
                 c.execute(sql)
+        # looking a bet up by its reference and by its stake (find_existing)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(bets)")}
+        for col in ("ticket_id", "stake"):
+            if col in cols:
+                c.execute("CREATE INDEX IF NOT EXISTS bets_%s ON bets (user_id, %s)" % (col, col))
         # bets saved under OddsHub before they stopped being kept here
         if "tipster_id" in {r["name"] for r in c.execute("PRAGMA table_info(bets)")}:
             gone = c.execute("UPDATE bets SET state='oddshub', group_id=NULL WHERE state='saved' AND "
@@ -300,9 +359,13 @@ def tipsters(user_id):
     return [dict(r) for r in rows]
 
 
-def tipster(tipster_id):
+def tipster(tipster_id, user_id=None):
+    """A tipster by id; with `user_id`, only if it is that user's."""
     with conn() as c:
-        r = c.execute("SELECT * FROM tipsters WHERE id=?", (tipster_id,)).fetchone()
+        if user_id is None:
+            r = c.execute("SELECT * FROM tipsters WHERE id=?", (tipster_id,)).fetchone()
+        else:
+            r = c.execute("SELECT * FROM tipsters WHERE id=? AND user_id=?", (tipster_id, user_id)).fetchone()
     return dict(r) if r else None
 
 
@@ -376,7 +439,7 @@ def insert_bet(user_id, batch_id, b):
              now_str() if b.get("status") != "pending" else None] + vals).lastrowid
 
 
-def find_existing(user_id, b, exclude=()):
+def find_existing(user_id, b, exclude=(), trashed=False):
     """A live (draft or saved) bet that is the same bet as `b`, skipping ids in
     `exclude` (already matched in this upload, so two identical bets settle
     two stored bets, not the same one twice).
@@ -387,19 +450,16 @@ def find_existing(user_id, b, exclude=()):
        odds read 1.80 vs 1.81, a history row without odds, a market the model
        classified differently...
     A stored bet with a DIFFERENT ticket reference is always a different bet:
-    placing the same line twice at the same odds and stake is common."""
+    placing the same line twice at the same odds and stake is common.
+    `trashed`: the same question about the deleted ones (the Papelera)."""
+    live = "state='discarded'" if trashed else "state!='discarded'"
     skip = " AND id NOT IN (%s)" % ",".join("%d" % i for i in exclude) if exclude else ""
     with conn() as c:
         if b.get("ticket_id"):
-            r = c.execute(
-                "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND ticket_id=?" + skip
-                + " LIMIT 1", (user_id, b["ticket_id"])).fetchone()
-            if r:
-                return _bet(r)
-            hit = _ticket_match(c, user_id, b["ticket_id"], set(exclude))
+            hit = _by_ticket(c, user_id, b["ticket_id"], exclude, live)
             if hit:
                 return hit
-        q = ("SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND dedup_key=?" + skip
+        q = ("SELECT * FROM bets WHERE user_id=? AND " + live + " AND dedup_key=?" + skip
              + (" AND COALESCE(ticket_id,'')=''" if b.get("ticket_id") else "")
              # a stored pending bet is the likeliest match for a settled screenshot
              + " ORDER BY (status='pending') DESC, id")
@@ -408,9 +468,23 @@ def find_existing(user_id, b, exclude=()):
                 return _bet(r)
         if not b.get("stake"):
             return None
+        # Only rows _similar() could take: with fixed stakes, "the same stake"
+        # alone is almost the whole history. Two referenced bets were settled by
+        # the ticket step, and two dated more than 48 h apart are different bets
+        # (_conflict); rows whose date isn't a plain date are kept, as before.
+        near, args = "", []
+        if b.get("ticket_id"):
+            near += " AND COALESCE(ticket_id,'')=''"
+        when = _when(b)
+        if when:
+            near += (" AND (placed_at IS NULL OR placed_at NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'"
+                     " OR placed_at BETWEEN ? AND ?)")
+            args += [(when - timedelta(days=3)).strftime("%Y-%m-%d"),
+                     (when + timedelta(days=3)).strftime("%Y-%m-%d") + "~"]
         rows = [_bet(x) for x in c.execute(
-            "SELECT * FROM bets WHERE user_id=? AND state!='discarded' AND ABS(stake - ?) < 0.011" + skip
-            + " ORDER BY (status='pending') DESC, id", (user_id, b["stake"])).fetchall()]
+            "SELECT * FROM bets WHERE user_id=? AND " + live + " AND stake > ? AND stake < ?" + near + skip
+            + " ORDER BY (status='pending') DESC, id",
+            [user_id, b["stake"] - 0.011, b["stake"] + 0.011] + args).fetchall()]
     best, best_score = None, 0.0
     for row in rows:
         sc = _similar(b, row)
@@ -433,10 +507,32 @@ def same_ticket(x, y):
     return bool(a and b) and (a <= b or b <= a)
 
 
-def _ticket_match(c, user_id, ticket, excluded):
+def _by_ticket(c, user_id, ticket, exclude, live):
+    skip = " AND id NOT IN (%s)" % ",".join("%d" % i for i in exclude) if exclude else ""
+    r = c.execute("SELECT * FROM bets WHERE user_id=? AND " + live + " AND ticket_id=?" + skip + " LIMIT 1",
+                  (user_id, ticket)).fetchone()
+    return _bet(r) if r else _ticket_match(c, user_id, ticket, set(exclude), live)
+
+
+def in_trash(user_id, ticket):
+    """The deleted bet with this reference, if no bet that is still here has it."""
+    with conn() as c:
+        if _by_ticket(c, user_id, ticket, (), "state!='discarded'"):
+            return None
+        return _by_ticket(c, user_id, ticket, (), "state='discarded'")
+
+
+def _ticket_match(c, user_id, ticket, excluded, live):
     """A stored bet whose reference is the same one written another way."""
-    for r in c.execute("SELECT id, ticket_id FROM bets WHERE user_id=? AND state!='discarded' "
-                       "AND COALESCE(ticket_id,'')!=''", (user_id,)).fetchall():
+    parts = sorted(ticket_parts(ticket))
+    if not parts:
+        return None
+    # same_ticket() needs one reference's parts all in the other's, so a match
+    # contains at least one of these parts: only those rows are compared
+    like = " OR ".join("UPPER(ticket_id) LIKE ?" for _ in parts)
+    for r in c.execute("SELECT id, ticket_id FROM bets WHERE user_id=? AND " + live + " "
+                       "AND COALESCE(ticket_id,'')!='' AND (" + like + ")",
+                       [user_id] + ["%" + p + "%" for p in parts]).fetchall():
         if r["id"] not in excluded and same_ticket(ticket, r["ticket_id"]):
             return _bet(c.execute("SELECT * FROM bets WHERE id=?", (r["id"],)).fetchone())
     return None
@@ -471,8 +567,13 @@ def _teams(bet):
 
 
 def _when(bet):
-    from datetime import datetime
     v = bet.get("placed_at") or ""
+    return _when_str(v if isinstance(v, str) else str(v))
+
+
+@lru_cache(maxsize=200000)
+def _when_str(v):
+    from datetime import datetime
     for fmt, n in (("%Y-%m-%d %H:%M", 16), ("%Y-%m-%d", 10)):
         try:
             return datetime.strptime(v[:n], fmt)
@@ -499,7 +600,7 @@ def _book_key(name):
 _FAMILY = {"TOTAL": "total", "ASIAN_TOTAL": "total", "ASIAN_HANDICAP": "hcap", "EURO_HANDICAP": "hcap"}
 
 
-def find_unit_twin(user_id, b, state, exclude=(), names=True):
+def find_unit_twin(user_id, b, state, exclude=(), names=True, pool=None, siblings=True):
     """The bet in `state` that is `b` read from the other side: a bookmaker's
     bet and the same bet in OddsHub's export, whose stakes are in units
     (1.25u = 12.50 €), so the stake can't tell. Same match, market, side,
@@ -509,21 +610,28 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
     time and odds, wins. One already taken by
     another bet is no longer in `state`.
     names=False: the one where everything but the team names fits, placed
-    within 3 hours, whose names don't tell (a doubt, for the Dudas tab)."""
+    within 3 hours, whose names don't tell (a doubt, for the Dudas tab: matching.name_gaps).
+    pool: the bets in `state` (by id) already loaded, from twin_pool, so that
+    many drafts don't each ask the database again."""
     from datetime import timedelta
-    from .matching import loose_orientation, side_of
+    from .matching import loose_orientation, name_gaps, side_of, teams_of
     wb = _when(b)
-    if not wb or not b.get("odds") or not (b.get("event") or b.get("home")):
+    void = b.get("status") == "void"                   # (Luckia's price of a void bet is 1.00: none is kept)
+    if not wb or not (b.get("odds") or void) or not (b.get("event") or b.get("home")):
         return None
     gap = timedelta(hours=48 if names else 3)
     span = (wb - gap).strftime("%Y-%m-%d %H:%M"), (wb + gap).strftime("%Y-%m-%d %H:%M")
     best, best_score = None, None
-    for row in bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?", (state,) + span):
-        if row["id"] in exclude or not row.get("odds") or _conflict(b, row):
+    rows = (bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?", (state,) + span) if pool is None else
+            [r for r in pool if r.get("state") == state and isinstance(r.get("placed_at"), str)
+             and span[0] <= r["placed_at"] <= span[1]])
+    for row in rows:
+        if row["id"] in exclude or not row.get("odds") or _conflict(b, row, siblings=siblings):
             continue
         if b.get("ticket_id") and row.get("ticket_id"):
             continue                                   # both referenced: find_existing decided
-        if (loose_orientation(b, row) != 1) if names else (loose_orientation(b, row) != 0):
+        if (loose_orientation(b, row) != 1) if names else \
+                (loose_orientation(b, row) != 0 or not name_gaps(teams_of(b), teams_of(row))):
             continue
         mb, mr = b.get("market_type"), row.get("market_type")
         if _FAMILY.get(mb, mb) != _FAMILY.get(mr, mr) and "OTHER" not in (mb, mr) \
@@ -536,8 +644,14 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
             continue                                   # one team's count is not the other's, nor the match's
         if b.get("line") is not None and row.get("line") is not None and abs(b["line"] - row["line"]) > 0.01:
             continue
-        if abs(b["odds"] - row["odds"]) > 0.05 * max(b["odds"], row["odds"]):
-            continue
+        if not _void_price(b, row):
+            if not b.get("odds"):
+                continue
+            apart = abs(b["odds"] - row["odds"])
+            if apart > 0.05 * max(b["odds"], row["odds"]):
+                continue
+        else:
+            apart = 0
         if not _same_scope(b, row):
             continue                                   # another team's total, half, stat...
         if side == "other" and _jaccard(
@@ -545,17 +659,30 @@ def find_unit_twin(user_id, b, state, exclude=(), names=True):
                 selection_tokens(row.get("selection") or row.get("market_raw"))) < 0.3:
             continue                                   # props: the same player and stat
         wr = _when(row)
-        score = abs((wb - wr).total_seconds()) / 3600 + abs(b["odds"] - row["odds"]) * 10
+        score = abs((wb - wr).total_seconds()) / 3600 + apart * 10 + 100 * _other_book(b, row)
         if best_score is None or score < best_score:
             best, best_score = row, score
     return best
 
 
+def twin_pool(user_id, bets, state):
+    """The bets in `state` that find_unit_twin can pick for any of `bets`
+    (placed within 48 hours of one of them), by id."""
+    from datetime import timedelta
+    times = [t for t in (_when(b) for b in bets) if t]
+    if not times:
+        return []
+    gap = timedelta(hours=48)
+    return bets_where(user_id, "state=? AND placed_at BETWEEN ? AND ?",
+                      (state, (min(times) - gap).strftime("%Y-%m-%d %H:%M"), (max(times) + gap).strftime("%Y-%m-%d %H:%M")))
+
+
 def find_split_sibling(user_id, b):
-    """A bet already claimed by OddsHub that `b` tops up: the same match,
-    market, side and line at the same bookmaker, placed within 3 hours, at
-    nearly the same odds (a pick placed in two bets for the bookmaker's limit:
-    6,70 € and then 2,30 €). OddsHub tracks it once."""
+    """A bet of OddsHub's that `b` tops up: the same match, market, side and
+    line, placed within 3 hours, at nearly the same odds: a pick placed in two
+    bets for the bookmaker's limit (6,70 € and then 2,30 €), or at two casas
+    (OddsHub takes one casa per bet: the other one's is the same pick, so
+    OddsHub's too, at odds within 10 %). OddsHub tracks it once."""
     from datetime import timedelta
     from .matching import loose_orientation, side_of
     wb = _when(b)
@@ -563,12 +690,14 @@ def find_split_sibling(user_id, b):
         return None
     gap = timedelta(hours=3)
     span = (wb - gap).strftime("%Y-%m-%d %H:%M"), (wb + gap).strftime("%Y-%m-%d %H:%M")
-    for row in bets_where(user_id, "state IN ('saved', ?) AND oddshub_claimed=1 AND id<>? AND placed_at BETWEEN ? AND ?",
-                          (OUTSIDE, b["id"]) + span):
-        if not row.get("odds") or (b.get("bookmaker") and row.get("bookmaker")
-                                   and _book_key(b["bookmaker"]) != _book_key(row["bookmaker"])):
+    for row in bets_where(user_id, "state IN ('saved', ?) AND (oddshub_claimed=1 OR state=?) AND id<>? "
+                          "AND placed_at BETWEEN ? AND ?", (OUTSIDE, OUTSIDE, b["id"]) + span):
+        if not row.get("odds"):
             continue
-        if row.get("market_type") != b.get("market_type") or loose_orientation(b, row) != 1:
+        other = _other_book(b, row)
+        mb, mr = b.get("market_type"), row.get("market_type")
+        same_kind = mb == mr or (other and (_FAMILY.get(mb, mb) == _FAMILY.get(mr, mr) or "OTHER" in (mb, mr)))
+        if not same_kind or loose_orientation(b, row) != 1:
             continue
         side = side_of(b)
         if side != side_of(row) or (side in ("over", "under") and _ou_team(b) != _ou_team(row)):
@@ -576,7 +705,7 @@ def find_split_sibling(user_id, b):
         if (b.get("line") is None) != (row.get("line") is None) or \
                 (b.get("line") is not None and abs(b["line"] - row["line"]) > 0.01):
             continue
-        if abs(b["odds"] - row["odds"]) > 0.05 * max(b["odds"], row["odds"]) or not _same_scope(b, row):
+        if abs(b["odds"] - row["odds"]) > (0.10 if other else 0.05) * max(b["odds"], row["odds"]) or not _same_scope(b, row):
             continue
         if side == "other" and _jaccard(selection_tokens(b.get("selection") or b.get("market_raw")),
                                         selection_tokens(row.get("selection") or row.get("market_raw"))) < 0.6:
@@ -628,12 +757,22 @@ def _same_scope(b, row):
     return True
 
 
-def _conflict(b, row):
+# Kambi brands whose histories read alike: a Speedybet bet pasted without saying so
+# is read as Paf's, and OddsHub (which knows) has it as Speedybet's
+TWIN_BOOKS = {"paf", "speedybet"}
+
+
+def _other_book(b, row):
+    return bool(b.get("bookmaker") and row.get("bookmaker")) and _book_key(b["bookmaker"]) != _book_key(row["bookmaker"])
+
+
+def _conflict(b, row, siblings=False):
     """Something that proves two reads are different bets, whatever else
-    matches: different references, days apart, opposite picks."""
+    matches: different references, days apart, opposite picks. siblings:
+    Paf and Speedybet may be the same bet (OddsHub's twin of a history)."""
     if b.get("ticket_id") and row.get("ticket_id") and not same_ticket(b["ticket_id"], row["ticket_id"]):
         return True
-    if b.get("bookmaker") and row.get("bookmaker") and _book_key(b["bookmaker"]) != _book_key(row["bookmaker"]):
+    if _other_book(b, row) and not (siblings and {_book_key(b["bookmaker"]), _book_key(row["bookmaker"])} <= TWIN_BOOKS):
         return True                                    # placed at different bookmakers
     wb, wr = _when(b), _when(row)
     if wb and wr and abs((wb - wr).total_seconds()) > 48 * 3600:
@@ -645,6 +784,13 @@ def _conflict(b, row):
     return any((tb_ & p and tr_ & q) or (tb_ & q and tr_ & p) for p, q in OPPOSITES)
 
 
+def _void_price(b, row):
+    """One of them is a void bet as Luckia prints it, at odds 1.00 (what it paid; kept without odds), and the
+    other isn't settled otherwise: its odds say nothing about being the same bet."""
+    one = lambda x: x.get("status") == "void" and (not x.get("odds") or abs(x["odds"] - 1) < 0.001)
+    return bool((one(b) or one(row)) and {b.get("status"), row.get("status")} <= {"void", "pending"})
+
+
 def _similar(b, row):
     """How sure (0 = not the same bet) that stored `row` is new read `b`.
     Same stake is already given by the caller."""
@@ -652,6 +798,8 @@ def _similar(b, row):
         return 0.0                                     # both referenced: the ticket step decided
     # odds: equal within reading noise; a history row may have none
     ob, orow = b.get("odds"), row.get("odds")
+    if _void_price(b, row):
+        ob = orow = None
     if ob and orow and abs(ob - orow) > max(0.02, 0.015 * max(ob, orow)):
         return 0.0
     # the same line and side when both are known
@@ -747,6 +895,11 @@ def save_batch(user_id, batch_id, tipster_id, only_bet=None):
                       [(state, tipster_id, i) for i in ids])
     touch_tipster(tipster_id)
     return ids
+
+
+def channel_titles(user_id):
+    with conn() as c:
+        return [r["title"] for r in c.execute("SELECT title FROM channels WHERE user_id=?", (user_id,)).fetchall()]
 
 
 def discard(user_id, bet_ids):
@@ -853,6 +1006,7 @@ def wipe(user_id):
         c.execute("DELETE FROM bets WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM groups WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM batches WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM read_refs WHERE user_id=?", (user_id,))
     return n
 
 
@@ -869,6 +1023,7 @@ def wipe_all(user_id, keep=BUILT_IN_TIPSTERS):
         c.execute("DELETE FROM bets WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM groups WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM batches WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM read_refs WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM picks WHERE user_id=?", (user_id,))
         low = [k.lower() for k in keep]
         marks = ",".join("?" * len(low)) or "''"
@@ -877,6 +1032,7 @@ def wipe_all(user_id, keep=BUILT_IN_TIPSTERS):
         for tid in gone:
             c.execute("DELETE FROM channels WHERE tipster_id=?", (tid,))
             c.execute("DELETE FROM filters WHERE tipster_id=?", (tid,))
+            c.execute("DELETE FROM subscriptions WHERE tipster_id=?", (tid,))
             c.execute("DELETE FROM tipsters WHERE id=?", (tid,))
         c.execute("UPDATE tipsters SET archived=0 WHERE user_id=?", (user_id,))
         have = {r[0].lower() for r in c.execute("SELECT name FROM tipsters WHERE user_id=?", (user_id,))}

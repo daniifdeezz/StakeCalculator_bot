@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "OddsHub Stake Cap",
-  "version": "1.61.0",
-  "description": "Vigilante para el terminal de oddshub.io: recalcula el stake con EV de más del 20 %, avisa de cuotas altas, copia el importe en las casas, lleva Retabet a madrid.retabet.es y copia el historial de Betfair y Winamax para BetTracker.",
+  "name": "Apostar",
+  "version": "2.6.0",
+  "description": "OddsHub, el cuadro del stake en las casas, alertas de Telegram y casas y saldos.",
   "permissions": [
     "storage",
     "declarativeNetRequest",
@@ -10,7 +10,7 @@
     "clipboardWrite",
     "activeTab",
     "scripting",
-    "debugger"
+    "alarms"
   ],
   "content_scripts": [
     {
@@ -19,8 +19,21 @@
         "https://*.oddshub.io/*"
       ],
       "js": [
+        "pinnhook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://oddshub.io/*",
+        "https://*.oddshub.io/*"
+      ],
+      "js": [
         "cardsrule.js",
-        "content.js"
+        "split.js",
+        "content.js",
+        "pinnfresh.js"
       ],
       "run_at": "document_idle"
     },
@@ -45,12 +58,15 @@
         "*://*.marcaapuestas.es/*",
         "*://*.kirolbet.es/*",
         "*://*.betway.es/*",
-        "*://*.versus.es/*",
         "*://*.casumo.es/*",
         "*://*.interwetten.es/*"
       ],
       "js": [
         "cardsrule.js",
+        "lines.js",
+        "livecard.js",
+        "betname.js",
+        "split.js",
         "bookie.js"
       ],
       "run_at": "document_idle",
@@ -77,7 +93,6 @@
         "*://*.marcaapuestas.es/*",
         "*://*.kirolbet.es/*",
         "*://*.betway.es/*",
-        "*://*.versus.es/*",
         "*://*.casumo.es/*",
         "*://*.interwetten.es/*",
         "*://*.sofascore.com/*"
@@ -87,18 +102,53 @@
       ],
       "run_at": "document_start",
       "all_frames": true
+    },
+    {
+      "matches": [
+        "https://web.telegram.org/*"
+      ],
+      "js": [
+        "tgwatch.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "action": {
-    "default_title": "OddsHub Stake Cap",
-    "default_popup": "popup.html"
+    "default_title": "Apostar",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png"
+    }
   },
   "host_permissions": [
+    "https://*.up.railway.app/*",
     "*://apuestas.retabet.es/*",
     "*://oddshub.io/*",
     "*://*.oddshub.io/*",
     "*://apuestas.luckia.es/*",
-    "*://*.luckia.es/*"
+    "*://*.luckia.es/*",
+    "*://*.retabet.es/*",
+    "*://*.pokerstars.es/*",
+    "*://*.betfair.es/*",
+    "*://*.winamax.es/*",
+    "*://*.888sport.es/*",
+    "*://*.betsson.es/*",
+    "*://*.codere.es/*",
+    "*://*.leovegas.es/*",
+    "*://*.paf.es/*",
+    "*://*.speedybet.es/*",
+    "*://*.daznbet.es/*",
+    "*://*.bet365.es/*",
+    "*://*.sportium.es/*",
+    "*://*.bwin.es/*",
+    "*://*.williamhill.es/*",
+    "*://*.marcaapuestas.es/*",
+    "*://*.kirolbet.es/*",
+    "*://*.betway.es/*",
+    "*://*.casumo.es/*",
+    "*://*.interwetten.es/*",
+    "https://web.telegram.org/*"
   ],
   "declarative_net_request": {
     "rule_resources": [
@@ -120,5 +170,11 @@
   "options_ui": {
     "page": "ajustes.html",
     "open_in_tab": true
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
   }
 }

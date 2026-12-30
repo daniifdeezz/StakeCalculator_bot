@@ -27,7 +27,7 @@
   .opt .lbl { flex: 1; min-width: 0; }
   .opt .lbl b { font-weight: 500; display: block; }
   .opt .lbl span { color: var(--muted); font-size: 12px; }
-  input[type=number], input[type=text], select {
+  input[type=number], input[type=text], input[type=password], select {
     background: var(--field); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 10px; font: inherit; width: 120px; text-align: right; }
   select { text-align: left; width: auto; max-width: 260px; }
   input:focus, select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.2); }
@@ -66,31 +66,38 @@
     <button type="button" id="openCasas">Casas y saldos →</button>
   </header>
   <nav>
-    <a href="#general">General</a><a href="#stake">Stake</a><a href="#casas">En las casas</a>
-    <a href="#reglas">Reglas de las casas</a><a href="#saldos">Casas y saldos</a><a href="#historial">Copiar historial</a><a href="#diag">Diagnóstico</a>
+    <a href="#general">General</a><a href="#oddshub">OddsHub</a><a href="#casas">En las casas</a>
+    <a href="#reglas">Reglas de las casas</a><a href="#alertas">Alertas</a><a href="#saldos">Casas y saldos</a><a href="#bot">Bot</a><a href="#diag">Diagnóstico</a>
   </nav>
 
   <section id="general">
     <h2>General</h2>
-    <div class="opt"><div class="lbl"><b>Extensión activada</b><span>Apagada no toca OddsHub ni las casas.</span></div>
+    <div class="opt"><div class="lbl"><b>Extensión activada</b></div>
       <label class="sw"><input type="checkbox" id="enabled"><i></i></label></div>
-    <div class="opt"><div class="lbl"><b>Abrir «Track bet» al pulsar el enlace</b><span>En OddsHub, al abrir la casa desde una apuesta.</span></div>
+  </section>
+
+  <section id="oddshub">
+    <h2>OddsHub</h2>
+    <div class="opt"><div class="lbl"><b>Abrir «Track bet» al pulsar el enlace</b></div>
       <label class="sw"><input type="checkbox" id="autoTrack"><i></i></label></div>
-    <div class="opt"><div class="lbl"><b>Comprobar si las cuotas siguen en pie</b><span>En la tabla de OddsHub, junto a la cuota de cada casa. De momento, PAF, Speedybet y LeoVegas.</span></div>
+    <div class="opt"><div class="lbl"><b>Cuánto lleva Pinnacle sin moverse</b><span>En cada fila del terminal; si va con un fair viejo, también el fair y el EV nuevos.</span></div>
+      <label class="sw"><input type="checkbox" id="pinnFresh"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Ocultar filas repetidas del terminal</b><span>Deja la primera y pone cuántas ha ocultado («+3 rep.»).</span></div>
+      <label class="sw"><input type="checkbox" id="hideDupRows"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Comprobar si las cuotas siguen en pie</b><span>En la tabla, junto a la cuota. PAF y Speedybet.</span></div>
       <label class="sw"><input type="checkbox" id="checkOdds"><i></i></label></div>
     <div class="opt"><div class="lbl"><b>…cada cuántos minutos</b><span>Con OddsHub a la vista. 0 = solo al pulsar «Comprobar cuotas».</span></div>
       <input type="number" id="checkMins" min="0" step="1" placeholder="0"></div>
-  </section>
-
-  <section id="stake">
-    <h2>Stake</h2>
+    <h2 style="margin-top:14px">Stake</h2>
     <p class="hint" id="plan"></p>
-    <div class="opt"><div class="lbl"><b>Valor de 1 unidad</b><span>Solo si no lo tienes puesto en OddsHub. 0 = usar el de OddsHub.</span></div>
+    <div class="opt"><div class="lbl"><b>Valor de 1 unidad</b><span>0 = el de OddsHub.</span></div>
       <input type="number" id="unitValue" min="0" step="0.5" placeholder="0"></div>
     <div class="opt"><div class="lbl"><b>Moneda</b></div>
       <input type="text" id="currency" maxlength="4"></div>
     <div class="opt"><div class="lbl"><b>EV mínimo para apostar (%)</b><span>Por debajo, «no apostar». 0 = sin mínimo.</span></div>
       <input type="number" id="evMin" min="0" step="0.5" placeholder="0"></div>
+    <div class="opt"><div class="lbl"><b>EV mínimo con cuota mayor de 3 (%)</b><span>0 = el de arriba.</span></div>
+      <input type="number" id="evMinHigh" min="0" step="0.5" placeholder="0"></div>
     <div class="opt"><div class="lbl"><b>EV máximo para el stake (%)</b><span>Con más EV, el stake se calcula como si fuera este. 0 = sin tope.</span></div>
       <input type="number" id="evCap" min="0" step="1" placeholder="0"></div>
     <div class="opt"><div class="lbl"><b>Avisar con cuota mayor de</b><span>0 = sin aviso.</span></div>
@@ -99,15 +106,15 @@
 
   <section id="casas">
     <h2>En las casas</h2>
-    <div class="opt"><div class="lbl"><b>Copiar el stake</b><span>Al abrir el boleto, el importe va al portapapeles.</span></div>
+    <div class="opt"><div class="lbl"><b>Copiar el stake</b></div>
       <label class="sw"><input type="checkbox" id="bookieCopy"><i></i></label></div>
-    <div class="opt"><div class="lbl"><b>Importes en euros enteros</b><span>Copia 12 € en vez de 12,3 €: apostar cantidades redondas parece más de jugador normal. Por debajo de 5 € sigue con un decimal. Lo que pasa a OddsHub es lo que apuestas.</span></div>
+    <div class="opt"><div class="lbl"><b>Importes en euros enteros</b><span>12 € en vez de 12,3 €. Por debajo de 5 €, un decimal.</span></div>
       <label class="sw"><input type="checkbox" id="roundEuros"><i></i></label></div>
-    <div class="opt"><div class="lbl"><b>Mostrar la apuesta en la casa</b><span>Tarjeta con la apuesta de OddsHub, cuota y stake.</span></div>
+    <div class="opt"><div class="lbl"><b>Mostrar la apuesta en la casa</b></div>
       <label class="sw"><input type="checkbox" id="overlay"><i></i></label></div>
     <div class="opt"><div class="lbl"><b>Cuadro «En juego · Saldo · Leer»</b></div>
       <label class="sw"><input type="checkbox" id="autoCash"><i></i></label></div>
-    <div class="opt"><div class="lbl"><b>Ocultar avisos de la DGOJ</b><span>Solo en este navegador.</span></div>
+    <div class="opt"><div class="lbl"><b>Ocultar avisos de la DGOJ</b></div>
       <label class="sw"><input type="checkbox" id="hideRegBanners"><i></i></label></div>
     <div class="opt"><div class="lbl"><b>Retabet → madrid.retabet.es</b></div>
       <label class="sw"><input type="checkbox" id="retabetMadrid"><i></i></label></div>
@@ -117,37 +124,52 @@
 
   <section id="reglas">
     <h2>Reglas de las casas</h2>
-    <p class="hint">Cuando una casa liquida distinto que Pinnacle (de donde sale el fair de OddsHub), la tarjeta de la apuesta lo avisa en naranja.</p>
-    <div class="opt"><div class="lbl"><b>PokerStars: tarjetas</b><span>Cuenta roja directa = 1 y doble amarilla = 2; Pinnacle, 2 y 3. Avisa y calcula el fair con su regla, en PokerStars y ya en las filas «Over … Bookings» de OddsHub (su EV real ahí, sin tener que entrar).</span></div>
+    <div class="opt"><div class="lbl"><b>PokerStars: tarjetas</b><span>Roja = 1 y doble amarilla = 2; en Pinnacle, 2 y 3. Avisa y recalcula el fair y el EV.</span></div>
       <label class="sw"><input type="checkbox" id="cardsRule"><i></i></label></div>
-    <div class="opt"><div class="lbl"><b>…y bajar el stake de los «Más»</b><span>Con su regla valen menos. Los «Menos» valen algo más, pero su stake no se sube.</span></div>
+    <div class="opt"><div class="lbl"><b>…y bajar el stake de los «Más»</b></div>
       <label class="sw"><input type="checkbox" id="cardsRuleStake"><i></i></label></div>
     <h2 style="margin-top:14px">Tus avisos</h2>
-    <p class="hint">Casa: parte de su web o nombre (vacío = todas). Si la apuesta o el partido contiene alguna de las palabras (separadas por comas), sale el aviso.</p>
+    <p class="hint">Casa vacía = todas. Separa las palabras con comas.</p>
     <table class="rules"><thead><tr><th>Casa</th><th>Si contiene</th><th>Aviso</th><th></th></tr></thead><tbody id="rulesBody"></tbody></table>
     <div class="opt"><div class="lbl"></div><button type="button" id="ruleAdd">Añadir aviso</button></div>
   </section>
+
+  <section id="alertas">
+    <h2>Alertas</h2>
+    <div class="opt"><div class="lbl"><b>Leer alertas de Telegram</b><span>Con Telegram Web y OddsHub abiertos.</span></div>
+      <label class="sw"><input type="checkbox" id="tgWatch"><i></i></label></div>
+    <div class="opt"><div class="lbl"><b>Carpeta de Telegram con tus canales de alertas</b><span>Solo se leen sus chats, y con ella seleccionada en Telegram Web.</span></div>
+      <input type="text" id="tgFolder" placeholder="Drops" autocomplete="off" style="width:160px"></div>
+    <div class="opt"><div class="lbl"><b>Abrir el canal para leer la alerta entera</b><span>Marca el canal como leído y vuelve al chat que tenías. Nunca mientras usas Telegram.</span></div>
+      <label class="sw"><input type="checkbox" id="tgOpen"><i></i></label></div>
+  </section>
+
   <section id="saldos">
     <h2>Casas y saldos</h2>
     <div class="opt"><div class="lbl"><b>Saldos en</b></div>
       <select id="balanceUnit"><option value="eur">€</option><option value="u">unidades</option></select></div>
     <div class="opt"><div class="lbl"><b>Bet-Analytix: importes en</b></div>
       <select id="baUnit"><option value="eur">€ (valor de la unidad de cada fecha)</option><option value="u">unidades</option></select></div>
-    <div class="opt"><div class="lbl"><b>Bet-Analytix: fecha de cada apuesta</b><span>La tabla por días de OddsHub usa la del partido.</span></div>
+    <div class="opt"><div class="lbl"><b>Bet-Analytix: fecha de cada apuesta</b></div>
       <select id="baDate"><option value="placed">cuando la hiciste</option><option value="kickoff">la del partido (como OddsHub)</option></select></div>
     <div class="opt"><div class="lbl"><b>Apuestas ya exportadas a Bet-Analytix</b><span id="baDoneInfo"></span></div>
       <button type="button" id="baForget">Olvidar</button></div>
   </section>
 
-  <section id="historial">
-    <h2>Copiar historial</h2>
-    <p class="hint">Se lanza desde el icono, con «Mis apuestas» abierto. Aquí, lo que ha aprendido en cada casa: olvídalo si la casa cambia su página y deja de funcionar.</p>
-    <ul class="learned" id="learned"></ul>
+  <section id="bot">
+    <h2>Bot</h2>
+    <p class="hint">Pide el código con <b>/extension</b> en el bot. No lo compartas.</p>
+    <div class="opt"><div class="lbl"><b>Código del bot</b></div>
+      <input type="password" id="botCode" placeholder="https://…railway.app#ext:…" autocomplete="off" style="flex:1;min-width:200px">
+      <button type="button" id="botTest">Probar</button></div>
+    <div class="opt"><div class="lbl"><b>Extensión Tracker</b><span>Le pasa el código, tus casas y lo aprendido en cada una. No lo compartas.</span></div>
+      <button type="button" id="toTracker">Copiar para Tracker</button></div>
+    <p class="hint" id="botState"></p>
   </section>
 
   <section id="diag">
     <h2>Diagnóstico</h2>
-    <p class="hint">Qué hizo cada paso la última vez. Si algo falla, cópialo y pégalo en el chat.</p>
+    <p class="hint">Qué hizo cada paso la última vez.</p>
     <div id="diagText"></div>
     <div class="opt"><div class="lbl"><b>Copia de todo (ajustes incluidos)</b></div>
       <button type="button" id="diagCopy">Copiar diagnóstico</button></div>

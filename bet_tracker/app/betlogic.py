@@ -3,6 +3,7 @@ keys, and settled profit. Everything numeric about a bet lives here so the
 bot, the export and the tests agree on it."""
 
 import re
+from functools import lru_cache
 import unicodedata
 from datetime import datetime, timedelta
 
@@ -43,6 +44,12 @@ def _str(v):
 def norm_text(s):
     """Lowercase, accent-free, punctuation-free: the same fixture written as
     'Atlético - Getafe' and 'Atletico vs Getafe' must compare equal."""
+    return _norm_text(s or "") if isinstance(s, str) or s is None else _norm_text(str(s))
+
+
+@lru_cache(maxsize=200000)
+def _norm_text(s):
+    # the same team names are compared over and over when matching
     s = unicodedata.normalize("NFKD", s or "")
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     s = re.sub(r"\b(vs|v)\b", " ", s)
@@ -64,7 +71,7 @@ def book_from_ticket(ticket):
 # Copied histories whose bookmaker the words of the page give away: Retabet's
 # tickets say "Nº de boleto: 742669873", Paf's "ID del cupón: 13430798391".
 TEXT_BOOKS = (
-    (re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\b", re.I), "Retabet"),
+    (re.compile(r"(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\b", re.I), "Retabet"),
     (re.compile(r"\bID\s+del\s+cup[oó]n\b", re.I), "Paf"),
     (re.compile(r"\b(?:C[oó]digo|Detalle)\s+de\s+la\s+hoja\s+de\s+apuesta\b", re.I), "PokerStars"),
     # Luckia's ticket: "PIN:" / "1503024922154" … "Importe apostado:" / "Ganancias totales:"
@@ -119,11 +126,19 @@ BOOK_ALIASES = {
     "william hill": "William Hill", "wh": "William Hill", "888": "888sport", "888sport": "888sport",
     "marcaapuestas": "Marca Apuestas", "marca apuestas": "Marca Apuestas", "luckia": "Luckia",
     "betway": "Betway", "kirolbet": "Kirolbet", "interwetten": "Interwetten", "betsson": "Betsson",
-    "leovegas": "LeoVegas", "paf": "Paf", "versus": "Versus", "tonybet": "TonyBet", "dafabet": "Dafabet",
+    "speedybet": "Speedybet", "speedy bet": "Speedybet", "speedy": "Speedybet",
+    "leovegas": "LeoVegas", "betfair sportsbook": "Betfair", "paf": "Paf", "versus": "Versus", "tonybet": "TonyBet", "dafabet": "Dafabet",
 }
-# (not the short or ambiguous ones: "365", "bf", "reta", "versus" are also plain words)
-BOOK_IN_TEXT = re.compile(r"\b(" + "|".join(sorted((re.escape(k) for k in BOOK_ALIASES if len(k) > 3 and k not in (
+# (not the short or ambiguous ones: "365", "bf", "reta", "versus" are also plain words;
+# "paf" is short but no word: a note "paf" / "speedy" tells the Kambi twins apart)
+BOOK_IN_TEXT = re.compile(r"\b(" + "|".join(sorted((re.escape(k) for k in BOOK_ALIASES if (len(k) > 3 or k == "paf") and k not in (
     "reta", "versus")), key=len, reverse=True)) + r")\b", re.I)
+
+
+def book_named(text):
+    """The one casa a note or a line names ("speedybet", "son de Speedybet"), else None."""
+    found = {canonical_book(m.group(1)) for m in BOOK_IN_TEXT.finditer(text or "")}
+    return found.pop() if len(found) == 1 else None
 
 
 def canonical_book(name):

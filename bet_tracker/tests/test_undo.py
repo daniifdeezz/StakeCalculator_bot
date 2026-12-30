@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import db, service, undo, web
+from app.betlogic import clean_extracted
 from tests.test_flow import fake_extract, raw_bet
 
 UID = 7
@@ -140,3 +141,21 @@ def test_saved_bets_say_why_they_are_their_tipsters(fresh_db, monkeypatch):
     assert why[a]["kind"] == "pick" and "Real Madrid" in why[a]["what"]
     assert why[a]["worse_odds"] == 2.30                    # took 2.10, the pick said 2.30
     assert why[b] == {"kind": "manual"}
+
+
+def test_the_log_says_what_changed_exactly(fresh_db):
+    """Each action, line by line: the bet (selection, match, odds, casa) and each
+    field it changed, old → new."""
+    import json
+    from app import undo
+    tid = db.add_tipster(UID, "Betinum")
+    b = clean_extracted(raw_bet(selection="Hull City Menos de 2.5 tarjetas", event="Man City vs Hull City", odds=2.4))
+    b["bookmaker"] = "Paf"
+    bid = db.insert_bet(UID, db.new_batch(UID, "t"), b)
+    with undo.recording(UID, "web") as act:
+        db.update_bet(UID, bid, bookmaker="Speedybet", tipster_id=tid, state="saved")
+    lines = undo.details(json.loads(undo.get(UID, act.id)["data"]))
+    assert len(lines) == 1
+    line = lines[0]
+    assert "Hull City Menos de 2.5 tarjetas" in line and "(Man City vs Hull City)" in line and "@ 2,4" in line
+    assert "casa: Paf → Speedybet" in line and "tipster: — → Betinum" in line and "estado: por guardar → guardada" in line

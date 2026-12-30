@@ -16,6 +16,9 @@ DATA_DIR = os.environ.get("DATA_DIR", "./data")
 # the bot answers with your id so you can add it.
 ALLOWED_USERS = {int(x) for x in os.environ.get("ALLOWED_USERS", "").replace(" ", "").split(",") if x}
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
+# Optional second bot (BotFather) only for the alerts followed from the
+# extension; without it they come from the tracker's bot.
+ALERTS_BOT_TOKEN = os.environ.get("ALERTS_BOT_TOKEN", "")
 # Railway sets RAILWAY_PUBLIC_DOMAIN once a public domain is generated. With a
 # URL the bot runs on a webhook; without one it falls back to polling (local).
 PUBLIC_URL = os.environ.get("PUBLIC_URL") or (
@@ -37,3 +40,11 @@ def now_local():
 
 def now_str():
     return now_local().strftime("%Y-%m-%d %H:%M")
+
+
+# The daily copy of the database goes to your chat from this hour on (0-23);
+# -1 turns it off.
+try:
+    BACKUP_HOUR = int(os.environ.get("BACKUP_HOUR", "5"))
+except ValueError:
+    BACKUP_HOUR = 5

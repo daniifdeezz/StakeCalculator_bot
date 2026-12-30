@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from itertools import combinations
 
 from . import db, undo
-from .betlogic import (HCAP_PRESETS, OU_MARKETS, bet_book, drop_hcap_doubts, book_from_text, book_from_ticket, canonical_book,
+from .betlogic import (HCAP_PRESETS, OU_MARKETS, BOOK_ALIASES, bet_book, book_named, drop_hcap_doubts, book_from_text, book_from_ticket, canonical_book,
                        ou_side, set_ou_side, clean_extracted, to_three_way,
                        whole_line_handicap, dedup_key, norm_text, realized_profit)
 from .config import now_local
@@ -43,8 +43,22 @@ def split_by_bookmaker(text):
         return [(None, text)]
     out = [(None, text[:marks[0].start()])] if text[:marks[0].start()].strip() else []
     for m, nxt in zip(marks, marks[1:] + [None]):
-        out.append((m.group(1)[:40] or None, text[m.end():nxt.start() if nxt else len(text)]))
+        out.append((canonical_book(m.group(1)[:40]), text[m.end():nxt.start() if nxt else len(text)]))
     return out
+
+
+def casa_written(text):
+    """(casa or None, the text without it): written by hand on the first line of what
+    was pasted ("Speedybet", then the bets) or after it ("Ganancia 25,60 € speedy")."""
+    text = (text or "").strip()
+    name = lambda s: canonical_book(s) if s.lower() in BOOK_ALIASES else None
+    first, _, rest = text.partition("\n")
+    book = name(first.strip().rstrip(":"))
+    if book:
+        return book, rest
+    m = re.search(r"(?:\n|€)[ \t]*([^\W\d][\w ]{1,24}?)[ \t]*\.?$", text)
+    book = name(m.group(1)) if m else None
+    return (book, text[:m.start(1)].rstrip()) if book else (None, text)
 
 
 def import_oddshub(user_id, text):
@@ -72,6 +86,7 @@ def import_oddshub(user_id, text):
                 matched.add(draft["id"])
                 claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
                 db.update_bet(user_id, draft["id"], oddshub_claimed=1)
+                _oddshub_book(user_id, draft, b["bookmaker"])
                 keep_oh.append((draft["id"], raw))
                 continue
             kept = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched | set(saved))
@@ -92,7 +107,11 @@ def import_oddshub(user_id, text):
                 matched.add(draft["id"])
                 claimed += db.save_batch(user_id, draft["batch_id"], tid, only_bet=draft["id"])
                 db.update_bet(user_id, draft["id"], oddshub_claimed=1)
+                _oddshub_book(user_id, draft, b["bookmaker"])
             fill_gaps(user_id, old, b)
+            better = _read_better(old, b)
+            if better:
+                db.update_bet(user_id, old["id"], **better)
             if b["closing_odds"]:                       # the latest closing line wins
                 db.update_bet(user_id, old["id"], closing_odds=b["closing_odds"], clv=b["clv"])
             if old["state"] == "draft":                 # waiting for a tipster: it is OddsHub's
@@ -104,6 +123,9 @@ def import_oddshub(user_id, text):
             else:
                 dups += 1
             continue
+        if db.find_existing(user_id, b, exclude=matched, trashed=True):       # deleted here: stays deleted
+            dups += 1
+            continue
         bid = db.insert_bet(user_id, batch_id, b)
         saved += db.save_batch(user_id, batch_id, tid, only_bet=bid)
         keep_oh.append((bid, raw))
@@ -113,6 +135,22 @@ def import_oddshub(user_id, text):
             db.update_bet(user_id, bid, oh=json.dumps(raw["_oh"], ensure_ascii=False))
     return {"rows": len(rows), "new": saved, "updated": updated, "dups": dups, "claimed": claimed,
             "merged": [], "tipster": oddshub.TIPSTER, "batch_id": batch_id}
+
+
+def _read_better(old, b):
+    """What an OddsHub row kept from an earlier export said wrong: a half read as the
+    whole match ("Totals HT"), a team's goals without the team, skiing as «Other»."""
+    out = {}
+    if old["state"] != db.OUTSIDE:
+        return out
+    if old.get("sport") == "Other" and b.get("sport") not in (None, "", "Other"):
+        out["sport"] = b["sport"]
+    was, now = old.get("selection") or "", b.get("selection") or ""
+    if was and was != now and old.get("market_raw") == b.get("market_raw") and now.endswith(was.rsplit(" ", 1)[-1]) and (
+            b["market_type"] == "OTHER" and old.get("market_type") in ("TOTAL", "ASIAN_TOTAL", "ASIAN_HANDICAP")
+            or b["market_type"] == old.get("market_type") == "TEAM_TOTAL" and now.endswith(was)):
+        out.update({k: b.get(k) for k in ("market_type", "selection", "team_side", "line", "dedup_key")})
+    return out
 
 
 def oddshub_status(user_id):
@@ -138,12 +176,15 @@ def recheck_oddshub(user_id):
     (the 'Revisar con OddsHub' button): each goes to OddsHub, without sending
     the export again. Returns the ids saved."""
     claimed, used = [], set()
-    for d in db.bets_where(user_id, "state='draft'", order="id"):
-        twin = db.find_unit_twin(user_id, d, db.OUTSIDE, exclude=used)
-        if not twin:
-            continue
-        used.add(twin["id"])
-        claimed += claim_oddshub(user_id, d["id"], twin["id"])
+    # the same casa first: the same pick at Paf and at Speedybet, OddsHub's one is
+    # the one at its casa; the other casa of the pair only for what is left
+    for siblings in (False, True):
+        for d in db.bets_where(user_id, "state='draft'", order="id"):
+            twin = db.find_unit_twin(user_id, d, db.OUTSIDE, exclude=used, siblings=siblings)
+            if not twin:
+                continue
+            used |= {twin["id"], d["id"]}                 # a bet saved as OddsHub's is no one's twin either
+            claimed += claim_oddshub(user_id, d["id"], twin["id"])
     return claimed + claim_split_bets(user_id)
 
 
@@ -167,7 +208,16 @@ def claim_oddshub(user_id, bet_id, twin_id):
     tid = db.add_tipster(user_id, oddshub.TIPSTER)
     claimed = db.save_batch(user_id, d["batch_id"], tid, only_bet=d["id"])
     db.update_bet(user_id, d["id"], oddshub_claimed=1)
+    twin = db.get_bet(user_id, twin_id) if twin_id else None
+    if twin:
+        _oddshub_book(user_id, d, twin.get("bookmaker"))
     return claimed
+
+
+def _oddshub_book(user_id, d, book):
+    """OddsHub knows the casa: a Speedybet bet read as Paf's takes it."""
+    if book and d.get("bookmaker") and db._other_book(d, {"bookmaker": book}):
+        db.update_bet(user_id, d["id"], bookmaker=book)
 
 
 TYPED = "typed"                # source of bets the user wrote by hand in the chat
@@ -187,17 +237,29 @@ async def ingest(user_id, images=(), text="", source="telegram", note=""):
     # The extension heads what it copies with the bookmaker of the page; the
     # web may join several such files, each read with its own bookmaker.
     raw, failed = [], 0
+    # a casa named in the note ("speedybet"): Speedybet's history reads just like Paf's
+    noted = book_named(note)
     for k, (book, part) in enumerate(split_by_bookmaker(text)):
+        if not book:
+            book, part = casa_written(part)
+        book = book or noted
         if not part.strip() and (k or not images):
             continue
         got, f = await extract(images=images if k == 0 else (), text=part, note=note,
                                **({"typed": True} if source == TYPED else {}))
+        told = bool(book)                              # the extension's header, the note or the first line say it
         book = book or book_from_text(part)            # Retabet's "Nº de boleto", Paf's "ID del cupón"
         for r in got:
             if book:
                 r["_book"] = book
+                r["_told"] = told
         raw += got
         failed += f
+    # «hasta dónde has leído cada casa»: when each casa's history was copied last
+    if source != TYPED and raw:
+        from . import books_fresh
+        books_fresh.copied(user_id, [r.get("_book") or canonical_book(r.get("bookmaker")) or book_from_ticket(r.get("ticket_id"))
+                                     for r in raw])
     # what was read is stored as one change, which can be undone (the slow
     # reading above doesn't hold back the user's other changes)
     async with undo.action(user_id, "web" if source == "web" else "bot"):
@@ -239,6 +301,29 @@ def keep_unread(user_id, text):
     return ids
 
 
+# A card of a casa's history the AI could not read (reading.py): kept with its
+# text and reference, and read again the next time its history is.
+UNREAD = "no he podido leer esta apuesta: complétala, o se vuelve a intentar al leer la casa"
+
+
+def keep_unread_card(user_id, book, ref, text):
+    """The card as a draft in «Por guardar» (one per reference). -> its id"""
+    now = now_local()
+    words = " · ".join(l.strip() for l in (text or "").splitlines() if l.strip())[:300]
+    b = clean_extracted({"market_raw": words, "selection": words, "ticket_id": ref, "doubts": UNREAD,
+                         "placed_at": printed_placed(text).get(ref) if ref else None}, now=now)
+    b["bookmaker"] = book
+    old = db.find_existing(user_id, b) if ref else None
+    if old:
+        return old["id"]
+    return db.insert_bet(user_id, db.new_batch(user_id, "web"), b)
+
+
+def is_unread(b):
+    """Still as keep_unread_card left it (you have not completed it)."""
+    return b.get("state") == "draft" and b.get("doubts") == UNREAD and b.get("selection") == b.get("market_raw")
+
+
 MONTHS_ES = {m: i for i, m in enumerate(("enero febrero marzo abril mayo junio julio agosto septiembre octubre "
                                            "noviembre diciembre").split(), 1)}
 MONTHS_ES["setiembre"] = 9
@@ -260,7 +345,7 @@ PAF_PLACED = re.compile(r"(\d{1,2})\s+([a-z]{3})[a-z]*\.?\s+(\d{4})\s*[•·\-,]
 
 # a ticket's reference, then its lines until the next one (Retabet, Paf)
 TICKET_REF = re.compile(r"(?:N\s*[º°o]\.?\s*de\s+boleto|ID\s+del\s+cup[oó]n)\s*:?\s*(\d{5,})", re.I)
-OU_LINE = re.compile(r"^\s*(?!resultado)([^:\n]{2,80}):\s*((?:\+|-|m[aá]s|menos|over|under)\s*(?:de\s+)?\d+(?:[.,]\d+)?)\s*$", re.I | re.M)
+OU_LINE = re.compile(r"^(?!\W*resultado)[ \t]*([^:\n]{2,80}):\s*((?:\+|-|m[aá]s|menos|over|under)\s*(?:de\s+)?\d+(?:[.,]\d+)?)\s*$", re.I | re.M)
 
 
 def printed_sides(text):
@@ -300,6 +385,17 @@ def fix_printed_side(b, sides):
     return set_ou_side(b, *side)
 
 
+def fix_printed_hcap(b, hcaps):
+    """Luckia prints the home side's handicap: the chosen team's sign, put right."""
+    side, line = hcaps.get(re.sub(r"\D", "", b.get("ticket_id") or "")) or (None, None)
+    was = b.get("line")
+    if side is None or b.get("is_parlay") or b.get("team_side") != side or was is None or was == line or abs(was) != abs(line):
+        return False
+    b["line"] = line
+    b["selection"] = re.sub(r"[+-]?%s\b" % re.escape("%g" % abs(line)), "%+g" % line, (b.get("selection") or "").replace(",", "."), count=1)
+    return True
+
+
 def printed_placed(text):
     """{reference: 'YYYY-MM-DD HH:MM'} from a copied history that prints when
     each bet was placed after its reference (Betfair: "ID de Apuesta" /
@@ -326,14 +422,46 @@ def printed_placed(text):
     return out
 
 
+def printed_ref(ref, printed, text, taken=()):
+    """The reference as the page prints it. One that isn't on the page was copied wrong
+    (a digit), and would pass for another bet: the printed one left that is like it,
+    or none (the bet is then told by its match, odds and stake)."""
+    from difflib import SequenceMatcher
+    flat = lambda s: re.sub(r"[^A-Z0-9]", "", (s or "").upper())
+    if not ref or not printed or flat(ref) in flat(text) or any(db.same_ticket(ref, k) for k in printed):
+        return ref
+    near = [k for k in printed if SequenceMatcher(None, flat(ref), flat(k)).ratio() >= 0.8]
+    if not near:
+        return ref
+    left = [k for k in near if not any(t and db.same_ticket(t, k) for t in taken)]
+    return left[0] if len(left) == 1 else None
+
+
+def _maybe_twice(user_id, b, exclude):
+    """The bet from another upload that reads the same as this one, with another reference: two bets, or one read twice."""
+    when = db._when(b)
+    if not b.get("ticket_id") or not when or not b.get("event"):
+        return None
+    for x in db.bets_where(user_id, "state IN ('draft','saved') AND dedup_key=?", (b["dedup_key"],)):
+        w = db._when(x)
+        if x["id"] not in exclude and x.get("ticket_id") and w and w != when and abs((w - when).total_seconds()) < 6 * 3600 \
+                and not db._other_book(b, x):
+            return x["id"]
+    return None
+
+
 def _store_read(user_id, raw, failed, since, source, text, images):
+    from . import alert_bets, rules
     batch_id = db.new_batch(user_id, source)
     new_ids, updated, dups = [], [], 0
     ask_hcap = {}                                      # bookmaker -> a bet: how is its handicap?
     srcs = [r.get("_src") for r in raw]
     cleaned = fill_missing_events([(s, clean_extracted(r, now=now_local())) for s, r in zip(srcs, raw)])
     placed = printed_placed(text)
-    sides = printed_sides(text)
+    sides, hcaps = printed_sides(text), rules.luckia_handicaps(text)
+    told = {id(b) for b, r in zip(cleaned, raw) if r.get("_told")}   # the casa said (not guessed from the words)
+    for b in cleaned:
+        b["ticket_id"] = printed_ref(b["ticket_id"], placed, text, [x["ticket_id"] for x in cleaned if x is not b])
     for b, r in zip(cleaned, raw):
         # the extension says where it copied from; failing that, the shape of
         # the reference does ("O/14203801/0002512" is Betfair's)
@@ -351,7 +479,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             b["review_reasons"] = "; ".join(_drop_reasons(b, *DATE_REASONS))
             b["needs_review"] = 1 if b["review_reasons"] else 0
             b["dedup_key"] = dedup_key(b)
-        if fix_printed_side(b, sides):                 # "+ de 2,5" printed, "Menos" read
+        if fix_printed_side(b, sides) or fix_printed_hcap(b, hcaps):     # "+ de 2,5" printed, "Menos" read
             b["dedup_key"] = dedup_key(b)
         book = apply_hcap_rule(user_id, b)             # Betfair "-1" (3 outcomes) is -1.5
         if book:
@@ -367,6 +495,9 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     matched, inserted_from, unreadable = set(), {}, 0
     waiting, known = [], {}                            # drafts read again; tipsters of the bets already saved
     seen_tickets = []                                  # references already handled in this upload
+    trashed = 0                                        # in the Papelera: they don't come back by reading them again
+    oh_dups = 0                                        # of the dups, OddsHub's (kept there, not listed here)
+    fates = [("dup", None)] * len(cleaned)             # what became of each one: (new | updated | dup | outside | trash, bet id)
     for i in order:
         b = cleaned[i]
         # A reference is unique: the same one twice in one upload is the same
@@ -385,18 +516,33 @@ def _store_read(user_id, raw, failed, since, source, text, images):
         same_shot = {bid for bid, s in inserted_from.items()
                      if s == srcs[i] or (is_text and isinstance(s, tuple) and s[0] == "txt")}
         old = db.find_existing(user_id, b, exclude=matched | same_shot)
+        if not old:                                    # placed from an alert and saved then, its teams written otherwise
+            old = alert_bets.twin(user_id, b, matched | same_shot)
         if not old and source == TYPED and b["status"] != "pending":
             old = _typed_result_of(user_id, b, matched | same_shot)
         if not old:
             twin = db.find_unit_twin(user_id, b, db.OUTSIDE, exclude=matched)
             if twin:                                   # an OddsHub bet (its export counts in units)
                 matched.add(twin["id"])
+                fates[i] = ("outside", twin["id"])
                 known[twin["tipster_id"]] = known.get(twin["tipster_id"], 0) + 1
                 dups += 1
+                oh_dups += 1
                 continue
         if old:
             matched.add(old["id"])
+            fates[i] = ("dup", old["id"])
+            if is_unread(old) and b.get("doubts") != UNREAD:   # now it is read: the bet instead of its text
+                db.update_bet(user_id, old["id"], **{f: b.get(f) for f in db.BET_FIELDS
+                                                     if f not in ("status", "payout", "closing_odds", "clv")})
+                old = db.get_bet(user_id, old["id"])
+                fates[i] = ("updated", old["id"])
             fill_gaps(user_id, old, b)
+            # the same ticket copied again saying its casa (the extension, the note): that casa
+            # (Speedybet's history reads like Paf's: its bets were saved as Paf's)
+            if id(b) in told and b.get("bookmaker") and old.get("bookmaker") != b["bookmaker"] and b["ticket_id"] \
+                    and old.get("ticket_id") and db.same_ticket(b["ticket_id"], old["ticket_id"]):
+                db.update_bet(user_id, old["id"], bookmaker=b["bookmaker"])
             if old["state"] == "draft":
                 waiting.append(old["id"])              # read before, still without a tipster: ask again
             elif old.get("tipster_id"):
@@ -406,8 +552,18 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             if b["status"] != "pending" and b["status"] != old["status"] and not keep:
                 db.settle(user_id, old["id"], b["status"], b["payout"])
                 updated.append((old["id"], old["status"], b["status"]))
+                fates[i] = ("updated", old["id"])
             else:
                 dups += 1
+                oh_dups += old["state"] == db.OUTSIDE
+            continue
+        # Deleted: it only comes back from the Papelera (or written by hand, which is
+        # also how a misread one is put right).
+        gone = db.find_existing(user_id, b, exclude=matched, trashed=True) if source != TYPED else None
+        if gone:
+            matched.add(gone["id"])
+            fates[i] = ("trash", gone["id"])
+            trashed += 1
             continue
         if since and not (b["placed_at"] or b["event"] or b["ticket_id"]):
             # still collapsed on the page: nothing to tell when or what it was,
@@ -415,8 +571,19 @@ def _store_read(user_id, raw, failed, since, source, text, images):
             # "Desde", loaded at the bottom while the extension finished)
             unreadable += 1
             continue
+        twice = _maybe_twice(user_id, b, set(inserted_from))
+        if twice:
+            b["review_reasons"] = "; ".join(x for x in (b.get("review_reasons"), "¿repetida? igual que la #%d" % twice) if x)
+            b["needs_review"] = 1
         bid = db.insert_bet(user_id, batch_id, b)
         inserted_from[bid] = srcs[i]
+        fates[i] = ("new", bid)
+        if not b.get("is_parlay") and db.find_split_sibling(user_id, db.get_bet(user_id, bid)):
+            claim_oddshub(user_id, bid, None)          # the same pick at another casa (or topped up): OddsHub's
+            fates[i] = ("dup", bid)
+            dups += 1
+            oh_dups += 1
+            continue
         new_ids.append(bid)
     new_ids.sort()                                     # reading order, whatever the matching order
     # drafts read again join this batch, so its buttons (and its picks) cover them
@@ -425,7 +592,7 @@ def _store_read(user_id, raw, failed, since, source, text, images):
     names = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     # a pasted history is a check against what was added from screenshots
     return {"batch_id": batch_id, "new": new_ids, "updated": updated,
-            "dups": dups, "failed": failed,
+            "dups": dups, "oh_dups": oh_dups, "trashed": trashed, "failed": failed, "fates": fates,
             "history": bool(text and text.strip()) and not images and source != TYPED,
             "since": since, "older": older, "unreadable": unreadable, "waiting": sorted(waiting),
             "ask_hcap": ask_hcap,
@@ -439,12 +606,28 @@ GAP_FIELDS = ("odds", "stake", "payout", "event", "home", "away", "competition",
               "closing_odds", "clv")
 
 
+FOLDED = re.compile(r"\W*(?:combinada|m[uú]ltiple|sistema|crea tu apuesta)\W*\d{0,2}\W*|.*\b\d{1,2} selecciones\b.*", re.I)
+
+
+def is_folded(b):
+    """A combined bet read with its card shut: how many selections, not which."""
+    return len(b.get("legs") or []) < 2 and bool(b.get("selection")) and bool(FOLDED.fullmatch(b["selection"]))
+
+
 def fill_gaps(user_id, old, new):
     changes = {k: new[k] for k in GAP_FIELDS
                if new.get(k) not in (None, "") and old.get(k) in (None, "")
                and not (k in ("market_type", "team_side") and old.get(k) not in (None, "", "OTHER", "other"))}
     if old.get("sport") in (None, "", "Football") and new.get("sport") not in (None, "", "Football"):
         changes["sport"] = new["sport"]
+    if is_folded(old) and len(new.get("legs") or []) > 1:       # its card, opened now
+        said = " + ".join(l.get("selection") or "?" for l in new["legs"])[:200]
+        changes.update(legs=new["legs"], is_parlay=1, market_raw=new.get("market_raw") or old.get("market_raw"),
+                       selection=said if FOLDED.fullmatch(new.get("selection") or "") else new["selection"])
+        if new.get("event") and " vs " not in (old.get("event") or ""):
+            changes["event"] = new["event"]
+        if old.get("sport") == "Other" and new.get("sport") not in (None, "", "Other"):
+            changes["sport"] = new["sport"]
     if not changes:
         return
     merged = dict(old, **changes)
@@ -857,7 +1040,7 @@ def discard_bets(user_id, bet_ids):
         rebuild_group(user_id, gid)
 
 
-def restorable(user_id, limit=100):
+def restorable(user_id, limit=500):
     """Deleted bets that can come back: not the ones that are stored again
     (re-imported since, or a copy of a bet that is still there)."""
     return [b for b in db.discarded(user_id, limit) if not db.find_existing(user_id, b)]
@@ -996,6 +1179,15 @@ def drop_ticket_copies():
     return dropped
 
 
+def fix_sportsbook_names():
+    """OddsHub's 'Betfair Sportsbook' is the same Betfair account as 'Betfair
+    ES': bets imported with that name become 'Betfair', so stats and the
+    bookmaker filter show one casa. Returns how many were renamed."""
+    with db.conn() as c:
+        return c.execute("UPDATE bets SET bookmaker='Betfair' "
+                         "WHERE LOWER(TRIM(bookmaker)) IN ('betfair sportsbook', 'betfair sportsbook es')").rowcount
+
+
 def save_found(user_id, tipster_id, ids):
     """Bets a pick explains (picks.late_link) saved with its tipster: those
     waiting, with their slip mates, and those you saved with another tipster."""
@@ -1012,6 +1204,23 @@ def save_found(user_id, tipster_id, ids):
         for leg in legs:
             saved += db.save_batch(user_id, leg["batch_id"], tipster_id, only_bet=leg["id"])
     return saved
+
+
+def save_drafts(user_id, items):
+    """Waiting bets saved, each with its tipster: [(bet id, tipster id)]. Those joined to others
+    (same slip, Asian combo) go with them. Returns (ids saved, auto_merge's)."""
+    from . import picks
+    saved = []
+    for i, tid in items:
+        b = db.get_bet(user_id, i)
+        if not b or b["state"] != "draft":
+            continue
+        legs = [b] + ([o for o in db.bets_where(user_id, "state='draft' AND group_id=?", (b["group_id"],))
+                       if o["id"] != b["id"]] if b.get("group_id") else [])
+        for leg in legs:
+            saved += db.save_batch(user_id, leg["batch_id"], tid, only_bet=leg["id"])
+    picks.stamp(user_id, saved)
+    return saved, auto_merge(user_id, saved)
 
 
 def link_to_pick(user_id, pick_id, bet_id):
@@ -1208,7 +1417,7 @@ def _export_entries(user_id, mode="new", month=None, tipster_id=None):
     tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     for b in bets:
         if b["tipster_id"] not in tips:
-            t = db.tipster(b["tipster_id"])
+            t = db.tipster(b["tipster_id"], user_id)
             tips[b["tipster_id"]] = t["name"] if t else "Sin tipster"
 
     items, pending = [], {}
@@ -1290,12 +1499,17 @@ def export_status(user_id):
     settled bets are not in Bet-Analytix yet, how many wait for a result,
     and when the last export was. {state: 'ok'|'behind'|'none', new,
     tipsters: [{id, name, new, pending, unpriced, exported, last, last_n}]}"""
-    entries, pending = _export_entries(user_id, "new")
+    # every exportable row once; the new ones are those with a leg not exported yet
+    every, pending = _export_entries(user_id, "all")
+    with db.conn() as c:
+        done_ids = {r[0] for r in c.execute("SELECT id FROM bets WHERE user_id=? AND state='saved' "
+                                            "AND exported_at IS NOT NULL", (user_id,))}
+    entries = [e for e in every if not all(i in done_ids for i in e[5])]
     rows = {}
 
     def row(tid):
         if tid not in rows:
-            t = db.tipster(tid) if tid else None
+            t = db.tipster(tid, user_id) if tid else None
             rows[tid] = {"id": tid, "name": t["name"] if t else "Sin tipster", "new": 0, "pending": 0,
                          "unpriced": 0, "exported": 0, "last": None, "last_n": 0}
         return rows[tid]
@@ -1323,7 +1537,7 @@ def export_status(user_id):
     # and how many new, for everyone and per tipster ({tipster id: [all, new]})
     fresh = {tuple(e[5]) for e in entries}
     months = OrderedDict()
-    for tid, tname, m, when, row_, ids in sorted(_export_entries(user_id, "all")[0], key=lambda e: e[2] or "", reverse=True):
+    for tid, tname, m, when, row_, ids in sorted(every, key=lambda e: e[2] or "", reverse=True):
         x = months.setdefault(m or "", {"month": m, "n": 0, "new": 0, "by": {}})
         isnew = tuple(ids) in fresh
         x["n"] += 1

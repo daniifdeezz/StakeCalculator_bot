@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buscar en OddsHub</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  #status.err { color: var(--bad); }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 700; padding: 0 18px; }
+  button.primary:hover { background: #1d4ed8; }
+  #f { display: flex; gap: 8px; margin-bottom: 14px; }
+  #f textarea, #f select { background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; font: inherit; }
+  #f textarea { flex: 1; min-width: 0; resize: vertical; }
+  textarea:focus-visible, select:focus-visible, input:focus-visible { outline: none; border-color: var(--blue) !important; }
+  .others { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .others button { margin: 2px 4px 0 0; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .bet .ln .muted { white-space: nowrap; }
+  @media (min-width: 601px) { .bet { grid-template-columns: minmax(96px, 1fr) minmax(230px, 1.8fr) 84px 72px auto; } }
+  .bet .ev, .bet .st { white-space: nowrap; }
+  .bet input.od { margin-left: 4px; }
+  .bet .ev.neg { color: var(--muted); }
+  .bet.zero .st { color: var(--muted); }
+  .bet.open { border-color: var(--blue); }
+  .bet input, .other input { width: 66px; padding: 3px 6px; background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 7px; font: inherit; font-weight: 700; text-align: right; }
+  .bet input.mine { border-color: var(--warn); }
+  .bet.sm { padding: 6px 8px 6px 14px; margin-top: 6px; grid-template-columns: minmax(120px, 2.2fr) 84px 72px auto; grid-template-areas: "ln ev st go"; }
+  .bet.sm .bk { display: none; }
+  .bet.sm .ln, .bet.sm .ln input { font-size: 15px; }
+  .bet.sm .ev, .bet.sm .st { font-size: 15px; }
+  .bet.sm a.go { padding: 6px 14px; font-size: 13px; }
+  .slip { margin: 4px 0 0 14px; font-size: 13px; color: var(--good); }
+  .weak .casa { padding: 0; margin-top: 10px; }
+  .weak .casa .weak, .weak .casa .weak div { padding-left: 0; }
+  .casa > .weak { margin: 4px 0 0 14px; }
+  .weak .casa .bet, .weak .casa .bet.sm { padding: 6px 8px 6px 14px; }
+  .weak .casa .bet .bk { font-size: 16px; }
+  .weak .casa .bet .ln, .weak .casa .bet .ln input, .weak .casa .bet .ev, .weak .casa .bet .st { font-size: 15px; }
+  .weak .casa a.go { padding: 6px 14px; font-size: 13px; background: var(--card2); border: 1px solid var(--line2); }
+  .weak .casa b { color: inherit; }
+  .other { padding-top: 8px !important; }
+  .other input { font-weight: 400; }
+  .pos { color: var(--good) !important; }
+  .old { color: var(--warn) !important; }
+  #allm { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; }
+  #allm > summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; user-select: none; margin-bottom: 12px; }
+  #allm h3 { font-size: 15px; margin: 0 0 8px; }
+  #allm h3 .muted { font-weight: 400; }
+  .wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 500; }
+  th:first-child, td:first-child { text-align: left; }
+  tr:last-child td { border-bottom: 0; }
+  tr.pin td { background: rgba(255,255,255,.03); }
+  td.bk, td .o { font-weight: 600; }
+  td .neg { color: var(--muted); }
+  td.hit { background: rgba(62,207,142,.12); }
+  td .st { margin-left: 6px; color: var(--good); font-weight: 700; }
+  @media (max-width: 600px) {
+    #f { flex-wrap: wrap; } #f textarea { flex-basis: 100%; } #f button { padding: 8px 18px; }
+    th, td { padding: 6px 5px; } .hide-sm { display: none; }
+    .bet.sm { grid-template-columns: 1fr auto auto; grid-template-areas: "ln ev st" "ln go go"; }
+    .bet .go { text-align: right; } .bet a.go { text-align: center; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔎 Buscar en OddsHub</h1>
+  <div id="status" role="status"></div>
+  <label><input type="checkbox" id="auto"> Actualizar cada 20 s</label>
+  <button type="button" id="follow" title="Manda la alerta al bot con dónde meterla y la va actualizando (necesita el código de /extension en Configuración → Bot)">📨 Mandar al bot y seguir</button>
+  <button type="button" id="copy" title="Copia el resultado en texto (para pegárselo a Claude si algo sale raro)">Copiar</button>
+</header>
+<main>
+  <form id="f">
+    <textarea id="q" rows="2" placeholder="Equipo o partido (debreceni kormend), o pega la alerta entera" autocomplete="off"></textarea>
+    <select id="sport" title="Deporte (si pegas la alerta, sale de su emoji)">
+      <option value="">Cualquier deporte</option><option value="basketball">🏀 Baloncesto</option><option value="football">⚽ Fútbol</option>
+    </select>
+    <button class="primary" type="submit">Buscar</button>
+  </form>
+  <div id="out"><p class="empty">Deja abierto OddsHub en otra pestaña.</p></div>
+</main>
+<script src="evmath.js"></script>
+<script src="alertcore.js"></script>
+<script src="betname.js"></script>
+<script src="buscar.js"></script>
+</body>
+</html>

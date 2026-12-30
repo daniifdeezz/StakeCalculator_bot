@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alertas</title>
+<link rel="icon" href="alertas32.png" sizes="32x32">
+<link rel="icon" href="alertas.svg" type="image/svg+xml">
+<link rel="stylesheet" href="feed.css">
+</head>
+<body>
+<header>
+  <h1>📡 Alertas</h1>
+  <div id="state">Arrancando…</div>
+  <button type="button" id="sound" title="Suena al salir una alerta con valor">🔔 Sonido</button>
+  <button type="button" id="goWin" title="Dónde se abren la casa y la página con todas las cuotas al pulsar «Apostar»">🗗 En ventana nueva</button>
+  <button type="button" id="addBtn">＋ Pegar alerta</button>
+  <button type="button" id="clear">Limpiar terminadas</button>
+</header>
+<main>
+  <form id="paste"><textarea id="pasteText" placeholder="Pega aquí una alerta del canal"></textarea><button type="submit">Añadir</button></form>
+  <div id="feed"><p class="empty">Sin alertas.<br>Deja abiertos Telegram Web (con tu carpeta seleccionada) y OddsHub.</p></div>
+  <details id="placedBox" open hidden><summary>Ya apostadas (<span id="placedN">0</span>)</summary><div id="placed"></div></details>
+  <details id="restBox"><summary>Sin cuota o sin encontrar (<span id="restN">0</span>)</summary><div id="rest"></div></details>
+</main>
+<script src="evmath.js"></script>
+<script src="alertcore.js"></script>
+<script src="donde.js"></script>
+<script src="split.js"></script>
+<script src="betname.js"></script>
+<script src="alertas.js"></script>
+</body>
+</html>

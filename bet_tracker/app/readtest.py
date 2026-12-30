@@ -6,15 +6,17 @@ import json
 import re
 
 from . import extract as ex
+from . import rules
 from .betlogic import book_from_text, canonical_book, book_from_ticket, clean_extracted
 from .config import OPENROUTER_MODEL, now_local
 
 # the references a page prints, to tell a ticket the AI skipped
 REFS = (
-    re.compile(r"\bN\s*[º°o]\.?\s*de\s+boleto\s*:?\s*(\d{5,})", re.I),        # Retabet
+    re.compile(r"(?<![A-Za-z])N\s*[º°o]\.?\s*de\s+boleto\s*:?\s*(\d{5,})", re.I),        # Retabet
     re.compile(r"\bID\s+del\s+cup[oó]n\s*:?\s*(\d{5,})", re.I),                # Paf
     re.compile(r"\bC[oó]digo\s+de\s+la\s+hoja\s+de\s+apuesta\s+([A-Z0-9]{8,})", re.I),   # PokerStars
     re.compile(r"\bPIN:\s*(\d{10,})"),                                            # Luckia
+    re.compile(r"\b(?:ID de la|N[úu]mero de) apuesta:\s*(\d{6,})", re.I),        # Sportium, Versus
     re.compile(r"\bO/\d{6,}/\d+\b"),                                            # Betfair
     re.compile(r"\b[A-Z0-9]{8}\s*/\s*\d{8,12}\b"),                              # Winamax
 )
@@ -41,22 +43,25 @@ def _same_ref(a, b):
 
 
 async def run(text, note=""):
-    from .service import fill_missing_events, fix_printed_side, printed_placed, printed_sides, split_by_bookmaker
+    from .service import casa_written, fill_missing_events, fix_printed_side, printed_placed, printed_sides, split_by_bookmaker
     now = now_local()
     parts, raw = [], []
     for k, (book, part) in enumerate(split_by_bookmaker(text)):
         if not part.strip():
             continue
+        if not book:
+            book, part = casa_written(part)
         book = book or book_from_text(part)
-        chunks = ex.chunk_text(part)
         got, failed = await ex.extract(text=part, note=note)
+        rules_n = sum(1 for r in got if r.get("_rule"))
+        chunks = ex.chunk_text(rules.read(part)[1] if rules_n else part)
         for r in got:
             r["_part"] = len(parts)
             if book:
                 r["_book"] = book
         raw += got
         parts.append({"book": book, "chunks": [{"chars": len(c), "first": c.splitlines()[0][:80]} for c in chunks],
-                      "failed": failed})
+                      "failed": failed, "rules": rules_n})
     cleaned = fill_missing_events([(r.get("_src"), clean_extracted(r, now=now)) for r in raw])
     placed = printed_placed(text)
     sides = printed_sides(text)
@@ -68,7 +73,7 @@ async def run(text, note=""):
             b["placed_at"] = when
         fix_printed_side(b, sides)
         ai = {k: v for k, v in r.items() if not k.startswith("_") and v not in (None, "", [], False)}
-        bets.append({"app": {k: b.get(k) for k in SHOWN}, "ai": ai, "chunk": (r.get("_src") or ("txt", 0))[1],
+        bets.append({"app": {k: b.get(k) for k in SHOWN}, "ai": ai, "rule": bool(r.get("_rule")), "chunk": (r.get("_src") or ("txt", 0))[1],
                      "part": r.get("_part", 0)})
     refs = refs_in(text)
     read = [b["app"]["ticket_id"] for b in bets]
@@ -89,6 +94,8 @@ def report(res, text, note="", wrong=(), comment=""):
     for i, p in enumerate(res.get("parts", [])):
         out.append("Parte %d: casa %s · %d trozo(s)%s" % (i + 1, p.get("book") or "¿?", len(p["chunks"]),
                                                          " · %d fallido(s)" % p["failed"] if p.get("failed") else ""))
+        if p.get("rules"):
+            out.append("  %d leída(s) con reglas, sin IA" % p["rules"])
         for n, c in enumerate(p["chunks"]):
             out.append("  trozo %d (%d caracteres) empieza: %s" % (n + 1, c["chars"], c["first"]))
     out.append("Referencias en el texto: %d · apuestas leídas: %d" % (res.get("refs", 0), len(res.get("bets", []))))
@@ -103,9 +110,9 @@ def report(res, text, note="", wrong=(), comment=""):
     out += ["", "--- Apuestas (✗ = marcada como mal) ---"]
     for i, b in enumerate(res.get("bets", [])):
         a = b["app"]
-        out.append("%s #%d [trozo %d] %s" % ("✗" if i in wrong else "·", i + 1, b["chunk"] + 1,
+        out.append("%s #%d [%s] %s" % ("✗" if i in wrong else "·", i + 1, "regla" if b.get("rule") else "trozo %d" % (b["chunk"] + 1),
                                             json.dumps({k: v for k, v in a.items() if v not in (None, "", 0) or k in ("odds", "stake", "payout")},
                                                        ensure_ascii=False)))
-        out.append("    IA: " + json.dumps(b["ai"], ensure_ascii=False))
+        out.append("    %s: " % ("regla" if b.get("rule") else "IA") + json.dumps(b["ai"], ensure_ascii=False))
     out += ["", "--- Texto pegado ---", text.strip()[:40000], "=== fin ==="]
     return "\n".join(out)

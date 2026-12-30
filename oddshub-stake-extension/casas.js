@@ -10,8 +10,9 @@
 const $ = (id) => document.getElementById(id);
 const DAY = 24 * 3600 * 1000;
 const PLAN_DEFAULTS = { bankroll: 100, kelly: 25, maxUnits: 2, unitValue: 0, currency: '' };
-// Same bookmaker whatever the suffix OddsHub gives it ("PAF" / "PAF ES").
-const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '');
+// Same bookmaker whatever the suffix OddsHub gives it ("PAF" / "PAF ES",
+// "Betfair ES" / "Betfair Sportsbook": the same account).
+const bookKey = (n) => String(n).toLowerCase().replace(/\s+/g, ' ').trim().replace(/ es$/, '').replace(/ sportsbook$/, '');
 // Each casa's open-bets page, where the extension shows "En juego · Saldo" and
 // reads both (by bookKey).
 const OPEN_BETS_URL = {
@@ -23,7 +24,12 @@ const OPEN_BETS_URL = {
   'paf': 'https://www.paf.es/apuestas#/bethistory/{hoy}/open',
   'leovegas': 'https://www.leovegas.es/apuestas-deportivas#bethistory',
   'speedybet': 'https://www.speedybet.es/',
+  'sportium': 'https://www.sportium.es/apuestas',      // only its balance
+  '888sport': 'https://www.888sport.es/',              // its slip, at the side: «Mis apuestas»
 };
+// Casas where the account is closed (banned): not active unless ticked again,
+// so the money plan takes everything out and "Leer todas" skips them.
+const CLOSED = { 'leovegas': 'cuenta cerrada' };
 const STALE_MS = 24 * 3600 * 1000; // a balance not read or typed for a day is marked
 const BUFFER_BETS = 5; // minimum balance in an active bookmaker: 5 bets at the max stake
 const MIN_BUFFER_BETS = 2; // when money is short, down to 2
@@ -124,7 +130,7 @@ function allBets() {
   // minute and stake.
   const byBase = new Map();
   for (const [k, v] of Object.entries(m)) {
-    const base = v.book + '|' + v.event + '|' + v.placed;
+    const base = bookKey(v.book) + '|' + v.event + '|' + v.placed;
     if (!byBase.has(base)) byBase.set(base, []);
     byBase.get(base).push(k);
   }
@@ -134,7 +140,7 @@ function allBets() {
   // otherwise), not a bet the CSV lacks.
   const csvLast = Object.values(m).reduce((a, v) => (v.placed > a ? v.placed : a), '');
   for (const [k, v] of Object.entries(st.liveHistory || {})) {
-    const cands = (byBase.get(v.book + '|' + v.event + '|' + v.placed) || []).filter((c) => !used.has(c));
+    const cands = (byBase.get(bookKey(v.book) + '|' + v.event + '|' + v.placed) || []).filter((c) => !used.has(c));
     const hit = cands.find((c) => m[c].units === v.units) || (cands.length === 1 ? cands[0] : null);
     if (hit) {
       used.add(hit);
@@ -257,7 +263,10 @@ function bookStats() {
     s.inBets = ti.v; s.inBetsTs = ti.ts;
     s.autoIB = newest(st.autoInBets) || null;
     // Not active only if every name of the row was unticked.
-    s.active = !names.every((n) => (st.bookFlags || {})[n] && st.bookFlags[n].active === false);
+    s.closed = CLOSED[bookKey(s.name)] || '';
+    // A closed casa comes back only if ticked again after it was closed.
+    s.active = s.closed ? names.some((n) => ((st.bookFlags || {})[n] || {}).reopen === true)
+      : !names.every((n) => (st.bookFlags || {})[n] && st.bookFlags[n].active === false);
     // Ticking or unticking writes under the shown name; keep the others in step.
     s.aliasNames = names;
   }
@@ -389,7 +398,7 @@ function render() {
         '<div class="small">' + (b.plEur >= 0 ? '+' : '') + fmtM(b.plEur) + ' · ' + b.nAll + (b.nAll === 1 ? ' apuesta' : ' apuestas') + '</div>' : '<span class="small">—</span>';
       const open = b.open > 0 ? ' · ' + fmtU(b.open) + ' en juego' : '';
       return '<tr class="' + (b.active ? '' : 'off') + '" data-book="' + esc(b.name) + '" data-key="' + esc(bookKey(b.name)) + '">' +
-        '<td><div class="bk">' + esc(b.name) + '</div><div class="small">' + fmtU(b.uAll) + ' en total' + open + '</div></td>' +
+        '<td><div class="bk">' + esc(b.name) + (b.closed ? ' <span class="small muted">(' + esc(b.closed) + ')</span>' : '') + '</div><div class="small">' + fmtU(b.uAll) + ' en total' + open + '</div></td>' +
         '<td><span class="bar" style="width:' + Math.max(2, Math.round(pct * 0.9)) + 'px"></span>' + fmtU(b.u30) + ' <span class="small">· ' + pct.toFixed(0) + ' %</span></td>' +
         '<td>' + res + '</td>' +
         '<td class="keep"><div class="cell"><input type="number" min="0" step="any" class="bal" data-field="balances" value="' + shown(balEur) + '" placeholder="—">' +
@@ -503,7 +512,7 @@ function renderDeposit(books) {
   const d = depositSplit(books, depositAmt);
   if (d.error) { box.innerHTML = '<p class="empty">' + d.error + '</p>'; return books; }
   box.innerHTML = '<ul class="moves">' + d.parts.map((x) => '<li>Ingresa <b>' + fmtM(x.amt) + '</b> en <b>' + esc(x.name) + '</b></li>').join('') + '</ul>' +
-    '<p class="muted" style="margin:6px 0 0">Va a las casas que más por debajo están de su objetivo. ' +
+    '<p class="muted" style="margin:6px 0 0">' +
     '<button type="button" id="depDone" title="Suma estas cantidades al efectivo de cada casa">Ya lo he ingresado</button></p>';
   $('depDone').addEventListener('click', () => applyDeposit(d.parts));
   // The proposal below, as if the money were already in.
@@ -523,8 +532,8 @@ function renderPlan(books) {
   const kpi = (v, l) => '<div class="kpi"><div class="v">' + v + '</div><div class="l">' + l + '</div></div>';
   const ib = p.total - p.cash;
   let html = '<div class="kpis">' +
-    kpi(fmtM(p.cash), 'Efectivo total (lo que se puede mover)') +
-    (ib > 0.005 ? kpi(fmtM(ib), 'En apuestas (vuelve a su casa al resolverse)') : '') +
+    kpi(fmtM(p.cash), 'Efectivo total') +
+    (ib > 0.005 ? kpi(fmtM(ib), 'En apuestas') : '') +
     kpi(fmtM(p.total), 'Total en casas') +
     (uv > 0 ? kpi(fmtM(p.buffer), 'Colchón mínimo por casa activa') : '') + '</div>';
   const explain = '<p class="muted" style="margin:0">Reparto del total en casas (efectivo + en apuestas) según ' + p.basis + ', con un colchón de ' +
@@ -541,7 +550,7 @@ function renderPlan(books) {
   html += '<details class="help"><summary>Objetivo por casa y cómo se calcula</summary>' + explain + '<div class="wrap" style="margin-top:10px"><table><tr><th>Casa</th><th>Efectivo</th><th>En apuestas</th><th>Objetivo</th><th>Diferencia</th></tr>' +
     books.filter((b) => b.balance != null).map((b) => {
       const t = p.target.get(b.name) || 0, h = b.balance + (b.inBets || 0), d = h - t;
-      return '<tr><td>' + esc(b.name) + (b.active ? '' : ' <span class="muted">(no activa)</span>') + '</td><td>' + fmtM(b.balance) +
+      return '<tr><td>' + esc(b.name) + (b.active ? '' : ' <span class="muted">(' + (b.closed || 'no activa') + ')</span>') + '</td><td>' + fmtM(b.balance) +
         '</td><td>' + (b.inBets ? fmtM(b.inBets) : '—') + '</td><td>' + fmtM(t) + '</td><td class="' + (d >= 0 ? 'pos' : 'neg') + '">' + (d >= 0 ? '+' : '') + fmtM(d) + '</td></tr>';
     }).join('') + '</table></div></details>';
   box.innerHTML = html;
@@ -896,10 +905,10 @@ function drawYield() { if (yData) drawChart($('yChart'), yData, yHidden); }
 
 // What the numbers say, in one line. Few bets: luck weighs more than anything.
 function yVerdict(n, y, ey) {
-  if (n < 50) return '<span class="muted">Con ' + n + ' apuestas el yield depende sobre todo de la suerte: fíjate más en el esperado (CLV).</span>';
+  if (n < 50) return '<span class="muted">Con ' + n + ' apuestas manda la suerte: mira el esperado (CLV).</span>';
   if (ey == null) return '';
   if (ey > 0.01 && y > 0) return '<span class="pos">Va bien:</span> ganas y el cierre dice que tus cuotas tienen valor.';
-  if (ey > 0.01) return '<span class="warn">Mala racha:</span> el cierre dice que tus cuotas tienen valor (' + pctTxt(ey * 100) + '), pero el resultado aún no acompaña. Con valor real, a la larga se acerca.';
+  if (ey > 0.01) return '<span class="warn">Mala racha:</span> el cierre dice que tus cuotas tienen valor (' + pctTxt(ey * 100) + ').';
   if (y > 0) return '<span class="warn">Ojo:</span> vas ganando, pero el cierre no ve valor en tus cuotas: puede ser suerte.';
   return '<span class="neg">No va bien:</span> pierdes y el cierre tampoco ve valor en tus cuotas.';
 }
@@ -1021,17 +1030,17 @@ function renderStake(books) {
     }
     html += '<p class="verdict ' + cls + '">' + verdict + '</p><p style="margin:0">' + why + '</p>';
     html += '<div class="kpis" style="margin-top:12px">' +
-      kpiBox(fmtM(bank), 'Banca real (efectivo + en apuestas)') + kpiBox(fmtM(uv), 'Unidad actual') +
+      kpiBox(fmtM(bank), 'Banca real') + kpiBox(fmtM(uv), 'Unidad actual') +
       kpiBox(fmtM(rec), '1 % de la banca') + kpiBox(fmtM(rec * plan.maxUnits), 'Máximo por apuesta con ' + fmtM(rec) + '/u') + '</div>';
     html += '<p class="muted">' + (ib.entered
-      ? 'Banca = efectivo + lo que tienes en apuestas en cada casa (todas tus estrategias).'
-      : '⚠ No has puesto "En apuestas": se usa solo lo pendiente de OddsHub. Si tienes otras apuestas abiertas (drops, etc.), rellénalo para que la banca sea la real.') +
+      ? ''
+      : '⚠ Falta «En apuestas»: solo cuento lo pendiente de OddsHub.') +
       (() => {
         const ts = withBal.map((b) => b.balanceTs).filter(Boolean);
         return ts.length ? ' El efectivo más antiguo es de ' + ago(Math.min(...ts)) + '.' : '';
       })() + '</p>';
     if (cls === 'up' || cls === 'down') {
-      html += '<p class="muted">Cámbialo en OddsHub → Staking plan → "1 unit is worth". La extensión lo recoge sola.</p>';
+      html += '<p class="muted">Cámbialo en OddsHub → Staking plan → "1 unit is worth".</p>';
     }
   }
   if (luck) {
@@ -1040,12 +1049,12 @@ function renderStake(books) {
       (luck.actual >= 0 ? '+' : '') + fmtU(luck.actual) + '</b>; según el cierre lo esperado era <b>' +
       (luck.expected >= 0 ? '+' : '') + fmtU(luck.expected) + '</b> (valor frente al cierre ' + (luck.clv * 100).toFixed(1) + ' %). ' +
       (Math.abs(luck.z) < 1 ? 'Vas en línea con lo esperado.'
-        : over > 0 ? 'Vas ' + fmtU(over) + ' por encima: eso es varianza a favor (' + luck.z.toFixed(1) + ' desviaciones) y tenderá a corregirse. No es motivo para subir; la banca sí lo es.'
-          : 'Vas ' + fmtU(-over) + ' por debajo: mala racha (' + luck.z.toFixed(1) + ' desviaciones). Si el valor frente al cierre sigue alto, la ventaja sigue ahí.') + '</div>';
+        : over > 0 ? 'Vas ' + fmtU(over) + ' por encima (' + luck.z.toFixed(1) + ' desviaciones): suerte a favor.'
+          : 'Vas ' + fmtU(-over) + ' por debajo (' + luck.z.toFixed(1) + ' desviaciones): mala racha.') + '</div>';
   } else {
     html += '<p class="muted" style="margin-top:10px">Importa el CSV de OddsHub para comparar tus resultados con lo que predice el cierre.</p>';
   }
-  html += '<details class="help"><summary>Reglas</summary><ul class="rules"><li>El stake sigue a la banca, no a la racha: subir porque vas ganando es la forma típica de devolverlo todo.</li>' +
+  html += '<details class="help"><summary>Reglas</summary><ul class="rules"><li>El stake sigue a la banca, no a la racha.</li>' +
     '<li>Sube solo cuando la banca esté un ' + Math.round((RISE_AT - 1) * 100) + ' % por encima, y como mucho una vez por semana.</li>' +
     '<li>Baja en cuanto caiga un ' + Math.round((1 - DROP_AT) * 100) + ' %, sin esperar.</li>' +
     '<li>Si sacas dinero de las casas, la banca baja: actualiza los saldos.</li></ul></details>';
@@ -1110,10 +1119,11 @@ function renderReadStatus() {
   const rows = Object.entries(st.readStatus || {}).filter(([, v]) => now - v.ts < 30 * 60 * 1000);
   const name = (d) => d.split('.')[0].replace(/^./, (c) => c.toUpperCase());
   const by = (s) => rows.filter(([, v]) => v.state === s).map(([d]) => name(d));
-  const ok = by('ok'), login = by('login'), reading = by('reading');
-  box.textContent = [ok.length ? '✓ ' + ok.join(', ') : '', reading.length ? 'leyendo: ' + reading.join(', ') : '',
-    login.length ? 'inicia sesión en: ' + login.join(', ') + ' (la pestaña sigue abierta)' : ''].filter(Boolean).join(' · ');
-  box.className = 'muted' + (login.length ? ' warn' : '');
+  const ok = by('ok'), login = by('login'), reading = by('reading'), wait = by('wait'), part = by('part'), none = by('none');
+  box.textContent = [ok.length ? '✓ ' + ok.join(', ') : '', reading.length ? 'leyendo: ' + reading.join(', ') + (wait.length ? ' (después: ' + wait.join(', ') + ')' : '') : '',
+    part.length ? 'saldo sí, en juego a medias: ' + part.join(', ') : '', none.length ? 'sin leer: ' + none.join(', ') : '',
+    login.length ? 'inicia sesión en: ' + login.join(', ') + ' (al entrar, se lee)' : ''].filter(Boolean).join(' · ');
+  box.className = 'muted' + (login.length || none.length ? ' warn' : '');
 }
 
 // Remove a casa from this page (table, chart, proposal). Its typed values go;
@@ -1121,14 +1131,14 @@ function renderReadStatus() {
 // Open the casas' open-bets pages; there the extension saves what it reads
 // (cash and stake in play) as soon as the page settles.
 function openToRead(keys, focus) {
-  const req = { ...(st.readRequest || {}) };
   const d = new Date(), hoy = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const urls = keys.map((k) => OPEN_BETS_URL[k]).filter(Boolean).map((u) => u.replace('{hoy}', hoy));
+  // «Leer todas»: one after another (background.js); one casa: opened in front
+  if (!focus) { chrome.runtime.sendMessage({ type: 'readOpen', urls }); return; }
+  const req = { ...(st.readRequest || {}) };
   for (const u of urls) req[new URL(u).hostname.split('.').slice(-2).join('.')] = Date.now();
   chrome.storage.local.set({ readRequest: req }, () => {
-    // "Leer todas": background tabs that close once read; one casa: opened in front
-    if (focus) urls.forEach((url, i) => chrome.tabs.create({ url, active: i === 0 }));
-    else chrome.runtime.sendMessage({ type: 'readOpen', urls });
+    urls.forEach((url, i) => chrome.tabs.create({ url, active: i === 0 }));
   });
 }
 $('readAll').addEventListener('click', () => openToRead(JSON.parse($('readAll').dataset.keys || '[]'), false));
@@ -1149,7 +1159,7 @@ function onActive(e) {
   const flags = { ...(st.bookFlags || {}) };
   // Same casa under another name ("PAF" / "PAF ES"): keep both in step.
   const names = new Set([name, ...Object.keys(flags).filter((n) => bookKey(n) === bookKey(name))]);
-  for (const n of names) flags[n] = { ...(flags[n] || {}), active: e.target.checked };
+  for (const n of names) flags[n] = { ...(flags[n] || {}), active: e.target.checked, reopen: e.target.checked };
   chrome.storage.local.set({ bookFlags: flags });
 }
 

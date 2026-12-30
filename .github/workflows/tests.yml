@@ -1,0 +1,64 @@
+name: Pruebas
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tracker:
+    name: Tracker (servidor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: bet_tracker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: bet_tracker/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  extension:
+    name: Extensión (${{ matrix.part.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: "leer 1", files: leer.test.js, shard: 1/4 }
+          - { name: "leer 2", files: leer.test.js, shard: 2/4 }
+          - { name: "leer 3", files: leer.test.js, shard: 3/4 }
+          - { name: "leer 4", files: leer.test.js, shard: 4/4 }
+          - { name: "resto", files: "", shard: 1/1 }
+    defaults:
+      run:
+        working-directory: tests_extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: bet_tracker/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r ../bet_tracker/requirements.txt
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Sintaxis
+        run: for f in ../oddshub-stake-extension/*.js ../tracker-extension/*.js; do node --check "$f"; done
+      - name: Pruebas
+        env:
+          SHARD: ${{ matrix.part.shard }}
+          FILES: ${{ matrix.part.files }}
+        # «resto»: every file but leer.test.js, so that a new one is never left out
+        run: node --test --test-concurrency=1 ${FILES:-$(ls *.test.js | grep -v '^leer\.')}

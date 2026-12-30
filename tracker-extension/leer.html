@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leer apuestas</title>
+<style>
+  :root {
+    --bg: #0f1114; --card: #161a1f; --line: rgba(255,255,255,.06); --line2: rgba(255,255,255,.1);
+    --muted: #8b949e; --text: #e6e6e6; --accent: #3ec5e0; --good: #3ecf8e; --bad: #ff6b6b; --warn: #f5a623; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 14px; font-weight: 650; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 20px; margin-bottom: 16px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; }
+  button { font: inherit; border-radius: 8px; padding: 8px 14px; cursor: pointer; border: 1px solid var(--line2); background: transparent; color: var(--text); }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:not(:disabled):hover { border-color: rgba(255,255,255,.28); }
+  .casa { padding: 12px 0; border-top: 1px solid var(--line); }
+  .casa:first-of-type { border-top: 0; }
+  .casa.off b { color: var(--muted); }
+  .head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+  .head b { font-weight: 600; }
+  .when { flex: 1; color: var(--muted); font-size: 12px; }
+  .head > button { padding: 5px 16px; }
+  .menu { position: relative; }
+  .menu summary { list-style: none; cursor: pointer; padding: 4px 9px; border-radius: 6px; color: var(--muted); font-size: 18px; line-height: 1.2; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu summary:hover, .menu[open] summary { background: rgba(255,255,255,.07); color: var(--text); }
+  .menu > div { position: absolute; right: 0; top: 34px; z-index: 5; width: 300px; padding: 6px; background: #1d2228; border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.5); }
+  .menu > div button { display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+  .menu > div button:hover { background: rgba(255,255,255,.07); }
+  .menu hr { border: 0; border-top: 1px solid var(--line2); margin: 6px 4px; }
+  .menu p { margin: 6px 10px 4px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+  .st { font-size: 13px; }
+  .st.run { color: var(--accent); } .st.ok { color: var(--good); } .st.bad { color: var(--bad); } .st.warn { color: var(--warn); }
+  .live { font-size: 12px; color: var(--muted); }
+  .acts { margin: 8px 0 4px; } .acts button { padding: 6px 14px; font-size: 13px; }
+  .empty { color: var(--muted); padding: 12px 0; }
+  .add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  select { background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 8px; font: inherit; max-width: 100%; flex: 1; min-width: 0; }
+  #sum { font-size: 13px; flex: 1; }
+  #more { margin-bottom: 16px; }
+  #more > summary, .rest > summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+  .opt { padding: 12px 0; border-top: 1px solid var(--line); } .opt:first-of-type { border-top: 0; }
+  .opt .bar { margin: 6px 0 0; } .opt p { margin: 0; color: var(--muted); font-size: 12px; }
+  .since { font-size: 13px; }
+  .since input { background: #0c0e11; color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 6px 8px; font: inherit; color-scheme: dark; }
+  .bets { margin-top: 6px; font-size: 13px; }
+  .rest > summary { padding: 6px 0; font-size: 12px; }
+  .bet { display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .bet strong { font-weight: 500; } .bet em { font-style: normal; color: var(--warn); }
+  .bet .sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; } .bet .sub:empty, .bet .ref:empty { display: none; }
+  .bet .ref { color: #5d6670; font-size: 11px; overflow-wrap: anywhere; }
+  .bet .end { display: flex; flex-direction: column; align-items: flex-end; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .r-w { color: var(--good); } .r-l { color: var(--bad); }
+  .tag { font-size: 12px; }
+  .s-new, .s-updated { color: var(--good); } .s-dup, .s-have, .s-trash { color: var(--muted); } .s-unread, .s-stale, .s-maybe, .s-odd { color: var(--warn); } .s-failed, .s-shut, .s-absent { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mis apuestas en las casas</h1>
+  <div class="bar">
+    <button class="primary" id="go" type="button">Leer todas</button>
+    <button id="stop" type="button" hidden>Parar</button>
+    <span id="sum"></span>
+    <button id="oddCopy" type="button" hidden>📋 Copiar para Claude</button>
+  </div>
+  <section><div id="list"></div></section>
+  <details id="more"><summary>Más opciones</summary><section>
+    <div class="opt">
+      <label class="since">No leer nada anterior al <input type="date" id="since"></label>
+    </div>
+    <div class="opt">
+      <label class="since">Revisar todas las casas desde el <input type="date" id="checkTo"></label>
+      <div class="bar">
+        <button id="check" type="button">Comprobar que no falta ninguna</button>
+        <button id="odd" type="button" title="Combinadas, deportes o mercados nuevos…">Buscar las que no sé leer</button>
+      </div>
+      <p>No guardan nada: solo lo dicen.</p>
+    </div>
+    <div class="opt add">
+      <select id="tabs"><option value="">Añadir una casa de una pestaña abierta…</option></select>
+      <button id="addTab" type="button">Añadir</button>
+    </div>
+  </section></details>
+</main>
+<script src="since.js"></script>
+<script src="ahora.js"></script>
+<script src="leer.js"></script>
+</body>
+</html>

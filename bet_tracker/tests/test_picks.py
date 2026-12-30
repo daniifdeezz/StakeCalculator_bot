@@ -1,8 +1,12 @@
 """Tipsters' picks: which pick (and so which tipster) each new bet comes from."""
 
+import sys
+
+import tests.test_web
 from app import bot, db, picks
 from app.betlogic import clean_extracted
 from tests.test_flow import raw_bet
+from tests.test_web import client  # noqa: F401
 
 UID = 7
 
@@ -202,6 +206,9 @@ def test_web_drafts_show_the_pick_and_lists_are_read(client, monkeypatch):
     d = {x["id"]: x for x in client.get("/api/drafts").json()["bets"]}[bid]
     assert {k: d["pick"][k] for k in ("tipsters", "sure", "channel")} == {"tipsters": [tid], "sure": True, "channel": ""}
     assert d["pick"]["what"].startswith("FC Barcelona vs Atl. Madrid")
+    # the parts and the message as it came: what the (i) of Por guardar sets against the bet
+    assert d["pick"]["event"].startswith("FC Barcelona") and d["pick"]["odds"] == 1.72 and d["pick"]["market"]
+    assert "text" in d["pick"]
     r = client.post("/api/drafts/save", json={"items": [{"id": bid, "tipster_id": tid}]}, headers=H)
     assert r.json()["saved"] == 1 and db.get_bet(WEB_UID, bid)["pick_id"] == 1
 
@@ -827,12 +834,12 @@ def test_reader_doubt_about_a_betfair_minus_one_push_is_dropped(fresh_db, monkey
 def test_oddshub_csv_sent_again_claims_the_history_read_since(fresh_db, monkeypatch):
     service.import_oddshub(UID, OH_UNITS)                                # first: nothing to claim yet
     # a history read in between that didn't know them (as before the fix): drafts in euros
-    real = db.find_unit_twin
-    db.find_unit_twin = lambda *a, **k: None
+    real, real_split = db.find_unit_twin, db.find_split_sibling
+    db.find_unit_twin = db.find_split_sibling = lambda *a, **k: None
     try:
         res = _ingest(monkeypatch, [AGNI_ML(), FORT()])
     finally:
-        db.find_unit_twin = real
+        db.find_unit_twin, db.find_split_sibling = real, real_split
     assert len(res["new"]) == 2
     r = service.import_oddshub(UID, OH_UNITS)
     assert sorted(r["claimed"]) == sorted(res["new"]) and r["new"] == []
@@ -1474,3 +1481,111 @@ def test_edit_pick_sign_apart_is_the_line(fresh_db):
               selection="Emlak Konut SK Women (+18.5)", team_side="away", line=18.5, home_handicap=-18.5,
               placed_at="2026-12-06 14:38", odds=1.91)
     assert sugg(b)["pick_id"] == pid
+
+
+GENEVE = {"home": "Baden 54 (W)", "away": "Geneve Elite Basket (W)", "sport": "Basketball"}
+
+
+def test_forwarded_alert_with_what_you_took_finds_the_other_name(fresh_db):
+    """'Geneve Elite Basket (W)' in the alert, 'Ravens de Geneve Women' in the slip:
+    the same home team and a word of its own in common, the same day."""
+    pid = pick("BetAlert", "Pinnacle 🏀 Late Prematch Hard", "2026-12-19 14:55", GENEVE,
+               text="🏀 Switzerland SB League Women\nBaden 54 (W) vs Geneve Elite Basket (W)\n"
+                    "Away spread from +11.00 to +6.00\nstarts in 6m")
+    picks.edit(UID, pid, "Away +10.5@1.83")
+    b = draft(event="Baden Basket 54 Women vs Ravens de Geneve Women", home="Baden Basket 54 Women",
+              away="Ravens de Geneve Women", sport="Basketball", market_type="SPREAD", market_raw="Hándicap",
+              selection="Ravens de Geneve Women +10.5", line=10.5, odds=1.83, placed_at="2026-12-19 14:54")
+    s = sugg(b)
+    assert s and s["pick_id"] == pid and s["sure"]
+    # 'Real Madrid' / 'Real Sociedad': a word many clubs share is not the same club
+    pick("Gamester", "GAMESTER🦈", "2026-12-19 14:00", {"home": "Getafe", "away": "Real Madrid", "sport": "Football",
+                                                        "market": "Getafe +1.5", "line": 1.5, "odds": 1.8})
+    b2 = draft(event="Getafe vs Real Sociedad", home="Getafe", away="Real Sociedad", sport="Football",
+               market_type="SPREAD", selection="Getafe +1.5", line=1.5, odds=1.8, placed_at="2026-12-19 14:10")
+    assert not sugg(b2)
+
+
+def test_the_line_and_odds_you_wrote_are_the_pick(fresh_db):
+    """The comment forwarded with the alert ("Under 167.5@1.71") has the bet's
+    line and odds: the pick's, even if the slip's market reads oddly."""
+    pid = pick("BetAlert", "Divergence LIVE Soft", "2026-12-18 18:48",
+               {"home": "Anadolu Efes", "away": "Milano", "sport": "Basketball"},
+               text="🔴🏀 Euroleague\n⏱ 1 - 00:00 Anadolu Efes 18:23 Milano\nTotal Under (168.5) Bet365\n"
+                    "Pinnacle (164.0)\nΔ 4.5 for 28s")
+    picks.edit(UID, pid, "Under 167.5@1.71")
+    b = draft(event="Anadolu Efes vs Milano", home="Anadolu Efes", away="Milano", sport="Basketball",
+              market_type="TOTAL", market_raw="Hándicap y totales", selection="Menos de 167.5", team_side="under",
+              line=167.5, odds=1.71, placed_at="2026-12-18 18:49")
+    s = sugg(b)
+    assert s and s["pick_id"] == pid and s["sure"] and not s["other_market"]
+    # más, not menos: still another market
+    b2 = draft(**dict(b, selection="Más de 167.5", team_side="over"))
+    assert sugg(b2)["other_market"]
+    assert picks.parse_edit("Home -1.5@1.80 21:26") == ("Home -1.5", -1.5, 1.8)
+
+
+def test_two_way_total_and_a_team_alone(fresh_db):
+    """'Total 2-Way Over 170.5' is the match's total, not the away team's (a line
+    moved by a point is still it); 'St. Patrick F.C. (descanso)' is the 1st-half winner."""
+    pid = pick("SUS tg", "OFM", "2026-12-19 11:40", {"home": "Korfez Basket", "away": "Bursaspor", "sport": "Basketball",
+                                                     "market": "Total 2-Way Over 170.5", "line": 170.5, "odds": 1.8})
+    b = draft(event="Glint Korfez Basket vs Bursaspor", home="Glint Korfez Basket", away="Bursaspor", sport="Basketball",
+              market_type="TOTAL", market_raw="Total de puntos", selection="Más de 171.5", team_side="over", line=171.5, odds=1.8,
+              placed_at="2026-12-19 11:41")
+    s = sugg(b)
+    assert s and s["pick_id"] == pid and not s["other_market"]
+    pid = pick("SUS tg", "OFM", "2026-12-19 19:20", {"home": "Saint Patrick FC Zabbar", "away": "Gudja United",
+                                                     "sport": "Football", "market": "Home -0.5 First Half",
+                                                     "line": -0.5, "odds": 1.75})
+    b = draft(event="Zabbar St. Patrick F.C. vs Gudja United", home="Zabbar St. Patrick F.C.", away="Gudja United",
+              sport="Football", market_type="OTHER", market_raw="Descanso", selection="St. Patrick F.C. (descanso)",
+              odds=1.7, placed_at="2026-12-19 19:25")
+    s = sugg(b)
+    assert s and s["pick_id"] == pid and not s["other_market"]
+    # the other team alone at the break is not it
+    b2 = draft(**dict(b, selection="Gudja United (descanso)", team_side="away"))
+    assert sugg(b2)["other_market"]
+
+
+def test_review_finds_what_sending_them_again_would(client, monkeypatch):  # noqa: F811
+    """«Revisar todos los picks»: waiting, taken for OddsHub's by hand, saved with another tipster, saved without its pick."""
+    import asyncio
+
+    from app import web
+    monkeypatch.setattr(sys.modules[__name__], "UID", tests.test_web.UID)
+    tips = {n: picks.tipster_named(UID, n) for n in ("Gamester", "Betinum", "OddsHub")}
+    towns = [("Zamora", "Lugo"), ("Teruel", "Cuenca"), ("Soria", "Huelva"), ("Burgos", "Ceuta"), ("Oviedo", "Albacete")]
+    want = []
+    for i, (state, tip) in enumerate([("draft", None), ("oddshub", "OddsHub"), ("saved", "Betinum"), ("saved", "Gamester"), ("draft", None)]):
+        home, away = towns[i]
+        b = draft(**dict(SHOTS_BET, event="%s vs %s" % (home, away), home=home, away=away, stake=10 + i))
+        db.update_bet(UID, b["id"], state=state, tipster_id=tips.get(tip))
+        want.append(b["id"])
+        if i < 4:
+            pick("Gamester", "GAMESTER🦈", "2026-12-02 15:22", dict(GAMESTER, home=home, away=away))
+    # one whose message was kept but never read
+    now = picks.now_local().strftime("%Y-%m-%d 12:00")
+    db.update_bet(UID, want[4], placed_at=now)
+    raw = pick("Gamester", "GAMESTER🦈", now, text="el pick de hoy")
+
+    async def read(images=(), text=""):
+        await asyncio.sleep(0)
+        assert text == "el pick de hoy"
+        return [dict(GAMESTER, home="Oviedo", away="Albacete")]
+    monkeypatch.setattr(web, "extract_picks", read)
+    h = {"X-BT": "1"}
+    before = [db.get_bet(UID, i)["state"] for i in want]
+    r = client.post("/api/picks/review", json={}, headers=h).json()
+    assert (r["linked"], r["read"], r["unsure"]) == (1, 1, 0), r
+    assert [db.get_bet(UID, i)["state"] for i in want] == before              # nothing saved by itself
+    got = {x["id"]: x for x in r["found"]}
+    assert set(got) == {want[0], want[1], want[2], want[4]} and {x["tipster"] for x in r["found"]} == {"Gamester"}
+    assert [got[want[i]]["saved_as"] for i in (0, 1, 2, 4)] == ["", "OddsHub", "Betinum", ""] and got[want[4]]["pick_id"] == raw
+    s = client.post("/api/picks/review/save", json={"items": r["found"]}, headers=h).json()
+    assert s == {"saved": 4}
+    for i in want:
+        b = db.get_bet(UID, i)
+        assert (b["state"], b["tipster_id"]) == ("saved", tips["Gamester"]) and b["pick_id"], i
+    r = client.post("/api/picks/review", json={}, headers=h).json()
+    assert (r["linked"], r["read"], r["unsure"], r["found"]) == (0, 0, 0, [])

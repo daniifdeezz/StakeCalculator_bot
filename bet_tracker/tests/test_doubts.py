@@ -267,3 +267,91 @@ def test_initials_are_the_same_club_next_to_the_same_rival(fresh_db):
     assert service.recheck_oddshub(UID) == [bid]
     from app.matching import _initials_link
     assert not _initials_link("Manchester United", "Manchester City") and not _initials_link("Paris SG", "Paris FC")
+
+
+def test_ai_joins_a_near_miss_the_rules_turn_down(fresh_db, monkeypatch):
+    """OddsHub's 'Spread · away -11.5' read at the casa with the sign the other way
+    round: the rules turn it down, the AI says it's the same bet -> OddsHub's,
+    flagged; a 'no' is not asked again."""
+    import asyncio
+    from app import doubts, extract, service
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    csv = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+           "2026-12-02T20:41:10.363Z,Basketball,Liga,Balkan Botevgrad v PAOK BC,Spread,away,-11.5,Winamax ES,1.9,1,won,0.9,1.8,5\n")
+    service.import_oddshub(UID, csv)
+    b = clean_extracted(raw_bet(placed_at="2026-12-02 21:43", sport="Basketball", event="Balkan vs PAOK Salonica",
+                                home="Balkan", away="PAOK Salonica", market_raw="Hándicap", market_type="ASIAN_HANDICAP",
+                                selection="PAOK Salonica -11.5", team_side="away", line=-11.5, home_handicap=None,
+                                odds=1.88, stake=10, status="won", payout=18.8))
+    b["bookmaker"] = "Winamax"
+    bid = db.insert_bet(UID, db.new_batch(UID, "t"), b)
+    assert not db.find_unit_twin(UID, db.get_bet(UID, bid), db.OUTSIDE)      # the rules: another line
+    asked = []
+
+    async def fake(pairs):
+        asked.append(pairs)
+        return {0: (1, "OddsHub da la línea del local: es PAOK +11.5 leído con el signo al revés")}
+    monkeypatch.setattr(extract, "same_bets", fake)
+    from app import undo
+    r = asyncio.run(doubts.check(UID, saving=lambda: undo.action(UID, "web")))   # a fresh undo action each time
+    n, joined, err = r["judged"], r["joined"], r["error"]
+    assert n == 1 and joined == [bid] and err is None
+    assert r["joined_lines"][0].startswith("#%d " % bid) and "OddsHub" in r["joined_lines"][0]
+    last = undo.recent(UID, 1)[0]
+    assert last["summary"].startswith("La IA ha unido 1 apuesta") and "#%d" % bid in last["summary"]
+    got = db.get_bet(UID, bid)
+    assert got["state"] == "oddshub" and "unida por la IA" in got["review_reasons"]
+    assert "PAOK" in asked[0][0]["a"] and "away -11.5" in asked[0][0]["b"]
+    assert asyncio.run(doubts.judge(UID))[:3] == (0, [], None)                   # nothing left to ask
+
+
+def test_ai_no_is_remembered(fresh_db, monkeypatch):
+    import asyncio
+    from app import doubts, extract, service
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    csv = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+           "2026-12-02T20:41:10.363Z,Basketball,Liga,Balkan Botevgrad v PAOK BC,Totals,over,160.5,Winamax ES,1.9,1,won,0.9,1.8,5\n")
+    service.import_oddshub(UID, csv)
+    b = clean_extracted(raw_bet(placed_at="2026-12-02 21:43", sport="Basketball", event="Balkan vs PAOK Salonica",
+                                home="Balkan", away="PAOK Salonica", market_raw="Total 1ª mitad", market_type="TOTAL",
+                                selection="Más de 80.5", team_side="over", line=80.5, home_handicap=None,
+                                odds=1.88, stake=10, status="won", payout=18.8))
+    b["bookmaker"] = "Winamax"
+    bid = db.insert_bet(UID, db.new_batch(UID, "t"), b)
+
+    async def fake(pairs):
+        return {0: (0, "Una es de la 1ª mitad")}
+    monkeypatch.setattr(extract, "same_bets", fake)
+    assert asyncio.run(doubts.judge(UID))[0] == 1
+    assert db.get_bet(UID, bid)["state"] == "draft"
+    assert asyncio.run(doubts.judge(UID))[0] == 0
+
+
+def test_names_with_nothing_in_common_are_no_doubt(fresh_db):
+    """"Bnei" was read as short for "Braunschweig" and "Tel" for "Trelleborg":
+    another country's match was asked about. The same hour and odds, or a word
+    half the league has ("Hapoel"), say nothing either."""
+    tid = picks.tipster_named(UID, "BetAlert")
+    ours = ("Hapoel Kfar Shelem", "Bnei Yehuda Tel Aviv")
+    for i, (h, a) in enumerate((("Basketball Lowen Braunschweig", "Ulm Basketball"), ("Trelleborg Pirates", "Norrort"),
+                                ("Hapoel Holon", "Maccabi Tel Aviv"), ("Kfar Saba", "Ness Ziona"))):
+        db.add_pick(UID, tipster_id=tid, channel="BetAlert", posted_at="2026-12-20 15:5%d" % i, sport="Basketball",
+                    home=h, away=a, event="%s vs %s" % (h, a), market="Home", odds=3.1, text="%s vs %s" % (h, a))
+    service.import_oddshub(UID, HEAD + '2026-12-20T15:00:00.000Z,Basketball,Germany - BBL,Lowen Braunschweig v Ulm,'
+                                       'Moneyline,home,,Winamax ES,3.15,1,won,2.15,3.0,1.06\n')
+    bid = winamax(placed_at="2026-12-20 16:05", sport="Basketball", event="%s vs %s" % ours, home=ours[0], away=ours[1],
+                  market_raw="Ganador", market_type="MONEYLINE", selection=ours[0], team_side="home", line=None,
+                  home_handicap=None, odds=3.15, stake=8, status="pending", payout=None)
+    assert doubts.find(UID) == [] and doubts.near(UID) == []
+    # each team with a word of its own in common: that can be asked, whichever is listed first
+    pid = db.add_pick(UID, tipster_id=tid, channel="BetAlert", posted_at="2026-12-20 15:58", sport="Basketball",
+                      home="Bnei Yehuda Jerusalem", away="Kfar Shelem Sharks", event="x", market="Away", odds=3.1, text="x")
+    assert [(f["bet"]["id"], f["other"]["id"]) for f in doubts.find(UID)] == [(bid, pid)]
+
+
+def test_all_the_names_are_asked_not_just_the_first_twelve(fresh_db, monkeypatch):
+    asked = fake_ai(monkeypatch, (0, "Son dos clubes"))
+    found = [{"bet": {"event": "x"}, "other": {}, "pairs": [("Equipo%d" % i, "Otro%d" % i)]} for i in range(30)]
+    assert asyncio.run(doubts.ask(found)) == (30, None) and len(asked) == 30

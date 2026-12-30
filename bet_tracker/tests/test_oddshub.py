@@ -109,3 +109,121 @@ def test_recheck_finds_a_bet_named_otherwise_and_without_side(fresh_db):
     assert service.recheck_oddshub(UID) == [bid]
     assert db.get_bet(UID, bid)["state"] == "oddshub"
     assert service.recheck_oddshub(UID) == []
+
+
+NAVA = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+        "2026-12-17T19:34:00.000Z,Handball,Spain,BM Nava v Eon Horneo Alicante,Draw No Bet,home,,Speedybet ES,2.45,1,won,1.45,2.3,1\n")
+
+
+def test_speedybet_read_as_paf_is_oddshubs_speedybet_bet(fresh_db):
+    """Speedybet's history reads like Paf's: OddsHub (which knows the casa)
+    still finds it, and the bet takes OddsHub's casa."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    service.import_oddshub(UID, NAVA)
+    b = clean_extracted(raw_bet(placed_at="2026-12-17 20:35", sport="Handball", event="Viveros Herol Bm. Nava vs Eon Horneo Alicante",
+                                home="Viveros Herol Bm. Nava", away="Eon Horneo Alicante", market_raw="Empate no válido",
+                                market_type="DNB", selection="Viveros Herol Bm. Nava", team_side="home", home_handicap=None,
+                                odds=2.45, stake=6.89, status="won", payout=16.88))
+    b["bookmaker"] = "Paf"
+    bid = db.insert_bet(UID, db.new_batch(UID, "t"), b)
+    assert service.recheck_oddshub(UID) == [bid]
+    assert db.get_bet(UID, bid)["bookmaker"] == "Speedybet ES" or db.get_bet(UID, bid)["bookmaker"].startswith("Speedybet")
+    # another casa is still another bet
+    b2 = dict(b, bookmaker="Winamax")
+    assert not db.find_unit_twin(UID, b2, db.OUTSIDE)
+
+
+def test_same_pick_at_two_casas_both_are_oddshubs(fresh_db):
+    """The same pick placed at Paf and at Speedybet; OddsHub tracked one (one casa
+    per bet): its twin is the bet at its casa, and the other one is the same
+    pick, OddsHub's too, keeping its own casa."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    service.import_oddshub(UID, NAVA)
+    ids = []
+    for book, odds in (("Paf", 2.35), ("Speedybet", 2.45)):
+        b = clean_extracted(raw_bet(placed_at="2026-12-17 20:35", sport="Handball", event="BM Nava vs Eon Horneo Alicante",
+                                    home="BM Nava", away="Eon Horneo Alicante", market_raw="Empate no válido",
+                                    market_type="DNB", selection="BM Nava", team_side="home", home_handicap=None,
+                                    odds=odds, stake=5, status="won", payout=5 * odds))
+        b["bookmaker"] = book
+        ids.append(db.insert_bet(UID, db.new_batch(UID, "t" + book), b))
+    assert sorted(service.recheck_oddshub(UID)) == sorted(ids)
+    assert db.get_bet(UID, ids[0])["state"] == "oddshub" and db.get_bet(UID, ids[0])["bookmaker"] == "Paf"
+    assert db.get_bet(UID, ids[1])["bookmaker"] == "Speedybet"
+
+
+def test_same_pick_at_another_casa_read_later_is_oddshubs(fresh_db, monkeypatch):
+    """Read from the second casa's history after OddsHub's bet is known: OddsHub's
+    at once. Another pick of the match (the other side) is still asked."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    from tests.test_flow import fake_extract
+    service.import_oddshub(UID, HULL)
+    one = dict(placed_at="2026-12-18 13:40", sport="Football", event="Manchester City FC vs Hull City",
+               home="Manchester City FC", away="Hull City", market_raw="Tarjetas Hull City", market_type="TEAM_TOTAL",
+               selection="Hull City Menos de 2.5 tarjetas", team_side="under", line=2.5, home_handicap=None,
+               odds=2.3, stake=10, status="lost", payout=0, bookmaker="Winamax")
+    one = raw_bet(**one)
+    other = dict(one, selection="Hull City Más de 2.5 tarjetas", team_side="over", odds=1.6)
+    import asyncio
+    monkeypatch.setattr(service, "extract", fake_extract([one, other]))
+    r = asyncio.run(service.ingest(UID, text="historial"))
+    assert r["oh_dups"] == 1 and len(r["new"]) == 1
+    assert db.get_bet(UID, r["new"][0])["team_side"] == "over"
+
+
+HULL = ("Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+        "2026-12-18T12:32:55.685Z,Football,England - Premier League,Manchester City v Hull City,Bookings Totals Away,"
+        "under,2.5,PokerStars ES,2.4,2,lost,-2.00,1.793,25.65\n")
+
+
+def test_a_teams_cards_read_with_the_team_as_its_side(fresh_db):
+    """PokerStars' "Hull City Menos de 2.5 tarjetas" read with side "away" (or
+    none), under a market saying "Más/Menos": OddsHub's away bookings, under."""
+    from app.betlogic import clean_extracted
+    from tests.test_flow import raw_bet
+    service.import_oddshub(UID, HULL)
+    ids = []
+    for side, raw in (("away", "Hull City - Total de tarjetas Más/Menos"), (None, "Tarjetas Hull City")):
+        b = clean_extracted(raw_bet(placed_at="2026-12-18 13:32", sport="Football", event="Manchester City FC vs Hull City",
+                                    home="Manchester City FC", away="Hull City", market_raw=raw, market_type="TEAM_TOTAL",
+                                    selection="Hull City Menos de 2.5 tarjetas", team_side=side, line=2.5, home_handicap=None,
+                                    odds=2.4, stake=16, status="lost", payout=0))
+        b["bookmaker"] = "PokerStars"
+        d = db.get_bet(UID, db.insert_bet(UID, db.new_batch(UID, "t%s" % side), b))
+        assert db.find_unit_twin(UID, d, db.OUTSIDE), side
+        # más is not menos
+        assert not db.find_unit_twin(UID, dict(d, selection="Hull City Más de 2.5 tarjetas", team_side="over"), db.OUTSIDE)
+
+
+def test_halves_teams_and_winter_sports(fresh_db):
+    """"Totals HT" passed for the whole match, "Team Total Home" lost its team and skiing was «Other»;
+    what an earlier export left so is put right when the export is sent again."""
+    from app import db, oddshub, service
+    head = "Date,Sport,League,Event,Market,Selection,Line,Bookmaker,Odds,Stake,Result,Profit,Closing Odds,CLV %\n"
+    rows = ("2026-12-05T10:00:00.000Z,Football,X,Alpha FC v Beta FC,Totals HT,over,1.5,Paf ES,2.1,1,lost,-1,2,1\n"
+            "2026-12-05T10:00:00.000Z,Football,X,Alpha FC v Beta FC,Team Total Home,over,1.5,Paf ES,1.8,1,lost,-1,2,1\n"
+            "2026-12-05T10:00:00.000Z,Winter,Alpine Skiing - Val Gardena,Ana Ski v Eva Nieve,ML,home,,Paf ES,1.9,1,won,0.9,2,1\n")
+    a, b, c = oddshub.parse(head + rows)
+    assert (a["market_type"], a["selection"]) == ("OTHER", "Totals HT: over 1.5")
+    assert (b["market_type"], b["selection"]) == ("TEAM_TOTAL", "Alpha FC Más de 1.5") and c["sport"] == "Winter sports"
+    service.import_oddshub(UID, head + rows)
+    ids = [x["id"] for x in db.bets_where(UID)]
+    db.update_bet(UID, ids[0], market_type="TOTAL", selection="Más de 1.5", dedup_key="x")
+    db.update_bet(UID, ids[1], selection="Más de 1.5")
+    db.update_bet(UID, ids[2], sport="Other")
+    r = service.import_oddshub(UID, head + rows)
+    got = db.bets_where(UID)
+    assert r["new"] == [] and [x["id"] for x in got] == ids
+    assert [x["selection"] for x in got][:2] == ["Totals HT: over 1.5", "Alpha FC Más de 1.5"] and got[2]["sport"] == "Winter sports"
+
+
+def test_double_chance_is_its_own_market():
+    from app.oddshub import _pick
+    for s, side, say in (("1X", "home_draw", "Lazio o empate"), ("home/draw", "home_draw", "Lazio o empate"), ("Draw or Away", "draw_away", "Roma o empate"),
+                         ("Lazio or Draw", "home_draw", "Lazio o empate"), ("12", "home_away", "Lazio o Roma")):
+        assert _pick("Double Chance", s, None, "Lazio", "Roma") == ("DOUBLE_CHANCE", side, say, None)
+    assert _pick("1st Half Double Chance", "1X", None, "Lazio", "Roma")[0] == "OTHER"
+    assert _pick("Double Chance", "?", None, "Lazio", "Roma")[0] == "OTHER"

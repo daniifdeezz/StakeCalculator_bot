@@ -17,6 +17,7 @@ from functools import lru_cache
 
 from . import db
 from .betlogic import norm_text
+from .config import now_local
 from .matching import TRANSLIT, _token_match, team_key, teams_of
 # a women's side the pick or the export doesn't mark is the same team
 from .matching import loose_same_team as same_team
@@ -78,8 +79,8 @@ TYPE_FAMILY = {"MATCH_1X2": "winner", "DNB": "winner", "DOUBLE_CHANCE": "winner"
                "CORRECT_SCORE": "correct_score"}
 # "Goztepe más de 2.5" (the goals of one team) is not "más de 3.5" (the match's)
 ONE_TEAM = re.compile(r"team\s*total|\b(home|away)\s+(team\s+)?(total|over|under|goals)|goles\s+del?\s+(local|visitante)|"
-                      r"\b(local|visitante)\s+(m[aá]s|menos)|\b(over|under|m[aá]s|menos)\s+(del?\s+)?(local|visitante|home|away)\b|\btt\b|\b(it|tt|ti)\s?[12](?![.,\d])|"
-                      r"\btotal\s+[12](?![.,\d])|(total|goles)\s+individual|\btotals?\s+(home|away)\b", re.I)
+                      r"\b(local|visitante)\s+(m[aá]s|menos)|\b(over|under|m[aá]s|menos)\s+(del?\s+)?(local|visitante|home|away)\b|\btt\b|\b(it|tt|ti)\s?[12](?![.,\d]|\s*-\s*way)|"
+                      r"\btotal\s+[12](?![.,\d]|\s*-\s*way)|(total|goles)\s+individual|\btotals?\s+(home|away)\b", re.I)
 COUNTED = {"total", "shots", "sot", "corners", "cards", "fouls", "offsides"}
 # counted things with a line, one way or the other: más / menos
 OVER_UNDER = COUNTED | {"assists", "rebounds", "threes", "saves"}
@@ -138,10 +139,13 @@ def _line_alerts(text):
         first, pin = _f(m.group(1)), _f(m.group(2))
         tail = text[m.end():blocks[i + 1].start() if i + 1 < len(blocks) else len(text)]
         d = re.match(r"\s*\n?\s*Δ\s*([-+]?\d+(?:[.,]\d+)?)\s*(%?)", tail)
+        about_line = re.search(r"total|over|under|spread|h[aá]ndicap|\bline\b|l[ií]nea", label, re.I)
         if d:
-            if d.group(2) or abs(abs(pin - first) - _f(d.group(1))) > 0.01:
+            # a Δ in % is an odds alert; a Δ that is not the gap, a line alert only if
+            # it is about a line (BetAlert's Δ can lag: "+1.5 / -4.0, Δ 3.5")
+            if d.group(2) or (abs(abs(pin - first) - _f(d.group(1))) > 0.01 and not about_line):
                 continue
-        elif not re.search(r"total|over|under|spread|h[aá]ndicap|\bline\b|l[ií]nea", label, re.I):
+        elif not about_line:
             continue
         out.append((label, first, pin))
     return out
@@ -238,7 +242,12 @@ def store(user_id, read, tipster_id, channel, posted_at, text, dated=False):
 
 def _parse(s):
     """(datetime, has_time) of "YYYY-MM-DD[ HH:MM]"; (None, False) if not a date."""
-    s = (s or "").strip()
+    return _parse_str((s or "").strip()) if isinstance(s, str) or s is None else _parse_str(str(s).strip())
+
+
+@lru_cache(maxsize=200000)
+def _parse_str(s):
+    # every bet is matched against every pick: the same dates are read over and over
     for fmt, timed in (("%Y-%m-%d %H:%M", True), ("%Y-%m-%d", False)):
         try:
             return datetime.strptime(s[:16] if timed else s[:10], fmt), timed
@@ -471,7 +480,7 @@ def _side_in(text, b, p):
         sides.add("home")
     if re.search(r"\b(away|visitante|visitantes|visitor)\b", t, re.I):
         sides.add("away")
-    words = _words(t)
+    words = _words(re.sub(r"\b(m[aá]s|menos)\b", " ", t, flags=re.I))    # "Más/Menos" is not "Man(chester)"
     for name, side in _team_sides(b, p):
         if _named_in(name, words):
             sides.add(side)
@@ -663,6 +672,9 @@ def market_fit(b, p):
             return None                          # words of a market not known: you look at it
     if not pfam:
         return 0 if not ptext else None          # the pick only names the match
+    sel = b.get("selection") or ""
+    if not bfam and (b.get("team_side") in ("home", "away", "draw") or _side_in(sel, b, p)) and not re.search(r"\d", sel):
+        bfam = "winner"                          # "St. Patrick F.C. (descanso)": a team alone wins
     if not bfam:
         return None                              # a market not known (fouls of a player...) is not the pick's
     cross = {bfam, pfam} == {"winner", "handicap"}
@@ -767,10 +779,12 @@ def _one_team_near(b, p, bt):
     if not others:
         return 0
     # the other team a word alike but not the same ('Real Madrid' / 'Real Sociedad'):
-    # another club, not another name of the same one
+    # another club, not another name of the same one; unless the word is its own
+    # (a town, not 'Real'): 'Geneve Elite Basket' / 'Ravens de Geneve', a club a day
     o, q = others[0]
-    if any(_token_match(x, y) for x in team_key(o)[1] for y in team_key(q)[1]):
-        return 0
+    shared = [x for x in team_key(o)[1] for y in team_key(q)[1] if _token_match(x, y)]
+    if shared:
+        return 1 if any(len(x) >= 4 and x not in COMMON for x in shared) else 0
     return 0.5
 
 
@@ -787,17 +801,32 @@ def candidates(b, picks):
         if not fx:
             continue
         mf = market_fit(b, p)
+        if mf is None and _same_numbers(b, p):
+            mf = 1                               # the line and odds you wrote for it: the slip read its market oddly
         pt = _parse(p["posted_at"])[0]
         out.append((fx * 2 + (OTHER_MARKET if mf is None else mf), -abs((bt - pt).total_seconds()), p))
     out.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return out
 
 
+def _same_numbers(b, p):
+    """The bet has the pick's line and odds exactly ("Under 167.5@1.71" forwarded
+    with the alert), the same way (más / menos, the sign)."""
+    po, bo, pl, bl = p.get("odds"), b.get("odds"), pick_line(p), b.get("line")
+    if None in (po, bo, pl, bl) or abs(po - bo) > 0.005 or abs(abs(pl) - abs(bl)) > 0.01:
+        return False
+    pd, bd = _direction(_pick_text(p)), _direction(b.get("selection")) or _direction(_bet_text(b))
+    if pd and bd and pd != bd:
+        return False
+    return not (pd is None and bd is None and pl * bl < 0)
+
+
 def name_doubts(b, picks):
     """Picks that would be the bet's if its team names were the same clubs
-    (the names don't tell): a word of a team's name in common, or the same
-    market at nearly the same odds within 3 hours. Best first, at most 3."""
-    from .matching import _shares_word_free
+    (the names don't tell): one team alike, or a word of its own in common in
+    each (matching.name_gaps). Two matches that share nothing but the hour and
+    the odds are no doubt. Best first, at most 3."""
+    from .matching import name_gaps
     bt, timed = bet_time(b)
     bh, ba = teams_of(b)
     if not (bt and bh and ba):
@@ -811,11 +840,7 @@ def name_doubts(b, picks):
             continue
         mf = market_fit(b, p)
         pt = _parse(p["posted_at"])[0]
-        words = any(_shares_word_free(x, y) for x in (ph, pa) if x for y in (bh, ba))
-        po, bo = p.get("odds"), b.get("odds")
-        close = mf is not None and pt and abs(bt - pt) <= timedelta(hours=3) and po and bo \
-            and abs(po - bo) <= 0.08 * max(po, bo)
-        if not (words or close):
+        if not name_gaps((bh, ba), (ph, pa), swap=True):
             continue
         out.append((OTHER_MARKET if mf is None else mf, -abs((bt - pt).total_seconds()) if pt else 0, p))
     out.sort(key=lambda x: (x[0], x[1]), reverse=True)
@@ -1016,6 +1041,49 @@ def late_link(user_id, pick_ids):
     return [b for t, b in found if t == tid], tid
 
 
+def review(user_id):
+    """«Revisar todos los picks»: what sending each one again would find, all at once.
+    Bets saved with their tipster get their pick here; the rest is only told, to
+    be saved by you: {linked, found: [{bet, pick, tipster_id}], unsure} (`unsure`:
+    waiting bets that picks of several tipsters explain)."""
+    bare = [b["id"] for b in db.bets_where(user_id, "state='saved' AND tipster_id IS NOT NULL AND pick_id IS NULL")]
+    stamp(user_id, bare)
+    linked = sum(1 for i in bare if db.get_bet(user_id, i).get("pick_id"))
+    rows = db.bets_where(
+        user_id, "state='draft' OR (state='oddshub' AND COALESCE(oddshub_claimed,0)=0 AND batch_id IN "
+                 "(SELECT id FROM batches WHERE COALESCE(source,'')!='oddshub')) OR (state='saved' AND tipster_id IS NOT NULL AND "
+                 "(pick_id IS NULL OR pick_id NOT IN (SELECT id FROM picks WHERE picks.tipster_id=bets.tipster_id)))", order="id DESC")
+    sugg, found, unsure = suggestions(user_id, rows), [], 0
+    for b in rows:
+        s = sugg.get(b["id"])
+        if not s or s["other_market"] or not s["tipster_id"] or b["tipster_id"] == s["tipster_id"] and b["state"] == "saved":
+            continue
+        if s["sure"]:
+            found.append({"bet": b, "pick": db.get_pick(user_id, s["pick_id"]), "tipster_id": s["tipster_id"]})
+        elif b["state"] == "draft" and len(s["others"]) > 1:
+            unsure += 1
+    return {"linked": linked, "found": found, "unsure": unsure}
+
+
+def unread(user_id, limit=20):
+    """The latest picks whose message was kept but never read (the AI failed): to read them again."""
+    since = (now_local() - timedelta(days=14)).strftime("%Y-%m-%d")
+    return [p for p in db.recent_picks(user_id, 400) if not p.get("home") and not p.get("market") and (p.get("text") or "").strip()
+            and p.get("tipster_id") and (p.get("posted_at") or "") >= since][:limit]
+
+
+def fill(user_id, pick_id, read):
+    """An unread() pick with what its message says, now read; its other picks are added next to it."""
+    old = db.get_pick(user_id, pick_id)
+    if not old or not read:
+        return []
+    ids = store(user_id, read, old["tipster_id"], old.get("channel"), old["posted_at"], old.get("text"))
+    new = db.get_pick(user_id, ids[0])
+    db.update_pick(user_id, pick_id, **{f: new[f] for f in db.PICK_FIELDS if new.get(f) is not None})
+    db.delete_pick(user_id, ids[0])
+    return [pick_id] + ids[1:]
+
+
 def _when_text(t):
     return t.strftime("%d/%m %H:%M") if t else "?"
 
@@ -1061,7 +1129,7 @@ def why_not_offer(user_id, pick):
     if b["state"] == "saved" and b.get("pick_id") == pick["id"]:
         return "Ya está enlazada: apuesta %s." % name, None
     if b["state"] == "saved":
-        who = (db.tipster(b["tipster_id"]) or {}).get("name", "?")
+        who = (db.tipster(b["tipster_id"], user_id) or {}).get("name", "?")
         if b["tipster_id"] == pick["tipster_id"]:
             return "La apuesta %s ya está guardada con %s, con otro pick suyo." % (name, who), None
         return "La apuesta %s está guardada con %s, y otro pick encaja igual o mejor. Si es de este, guárdala con el botón." % (name, who), b
@@ -1149,6 +1217,7 @@ def parse_edit(text):
             odds = _f(last)
             cut = t.rfind(last)
             t = (t[:cut] + t[cut + len(last):]).strip()
+    t = re.sub(r"\s+\d{1,3}:\d{1,3}$", "", t)        # the score when you took it: "Home -1.5@1.80 21:26"
     line = line_in(t) if {"total", "handicap"} & set(families(t)) else None
     return t.strip(" -·@,") or None, line, odds
 

@@ -2,7 +2,8 @@
 //
 // Runs in the background worker. It only reads the public odds feed the
 // bookmaker's own page uses: no account, no cookies, no tabs, no slip.
-// PAF, Speedybet and LeoVegas share a platform (Kambi) and its event ids.
+// PAF and Speedybet are the same platform (Kambi) with the same odds: one feed
+// for both. LeoVegas is Kambi too, but its odds are often others: not checked.
 //
 // Strict on purpose: a bet it does not fully understand, or whose market it
 // cannot find, comes back as "unknown", never as "gone".
@@ -11,7 +12,7 @@ var OHCheck = (() => {
   const API = 'https://eu.offering-api.kambicdn.com/offering/v2018/';
   const QS = 'lang=en_GB&market=ES';
   // OddsHub's bookmaker name -> its feed.
-  const BRANDS = [[/^(paf|speedybet)\b/i, 'pafes'], [/^leo\s?vegas\b/i, 'leoes']];
+  const BRANDS = [[/^(paf|speedybet)\b/i, 'pafes']];
   const brandOf = (book) => (BRANDS.find(([re]) => re.test(String(book || '').trim())) || [])[1] || null;
   const PER_CALL = 4, GAP = 1200, FRESH = 45e3, BACKOFF = 10 * 60e3;
 
@@ -255,7 +256,7 @@ var OHCheck = (() => {
     return ((j && j.resultTerms) || []).filter((x) => x.type === 'PARTICIPANT' && alike(x.englishName, name) >= 0.99 && kindOf(x.englishName) === kindOf(name)).map((x) => x.id);
   }
 
-  // rows: [{ key, book, href, match, bet, market, price }] -> { key: result }
+  // rows: [{ key, book, href, id, match, bet, market, price }] -> { key: result }
   async function check(rows) {
     const out = {}, todo = [];
     for (const r of rows) {
@@ -263,7 +264,7 @@ var OHCheck = (() => {
       if (!brand) { out[r.key] = { state: 'unknown', why: 'casa que aún no compruebo', house: false }; continue; }
       const b = parseBet(r.bet, r.market, r.match);
       if (b.why) { out[r.key] = { state: 'unknown', why: b.why }; continue; }
-      todo.push({ r, b, brand, id: (String(r.href || '').match(/(?:^|\D)(1\d{9})(?!\d)/) || [])[1] || null });
+      todo.push({ r, b, brand, id: r.id || (String(r.href || '').match(/(?:^|\D)(1\d{9})(?!\d)/) || [])[1] || null });
     }
     const fail = (list, e) => {
       const why = e instanceof Wait ? e.message : /^la casa/.test(e.message) ? e.message : 'no he podido conectar con la casa';

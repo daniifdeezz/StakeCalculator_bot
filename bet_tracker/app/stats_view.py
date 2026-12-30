@@ -116,8 +116,8 @@ KIND_OF = {"o": "overview", "b": "breakdown", "t": "trends", "q": "quality", "c"
 CODE_OF = {v: k for k, v in KIND_OF.items()}
 WORDS = {"general": "overview", "resumen": "overview", "desglose": "breakdown", "tendencias": "trends",
          "calidad": "quality", "perfiles": "profiles", "todas": "all", "todo": "all"}
-NO_TABLE = ("Van en <b>unidades</b>: para verlas en euros, copia el valor de la unidad desde la extensión "
-            "(Casas y saldos → Valor de la unidad por fechas → 📋 Copiar para BetTracker) y pégamelo aquí.")
+NO_TABLE = ("Van en <b>unidades</b>. Para verlas en euros: en la extensión, Casas y saldos → Valor de la unidad por fechas → "
+            "📋 Copiar para BetTracker, y pégamelo aquí.")
 
 
 def plural(n, word):
@@ -244,8 +244,8 @@ def unit_table_text(user_id, saved=False):
     if not steps:
         return "<b>Valor de la unidad de OddsHub</b>: no me lo has pasado.\n" + NO_TABLE
     dates = [stats.oh_date(b, oh) for b, oh in stats._oh_rows(user_id)]
-    lines = ["✅ <b>Valor de la unidad guardado</b>, tal cual viene de la extensión:" if saved
-             else "<b>Valor de la unidad de OddsHub</b> (de la extensión):"]
+    lines = ["✅ <b>Valor de la unidad guardado</b>:" if saved
+             else "<b>Valor de la unidad de OddsHub</b>:"]
     for i, (f, x) in enumerate(steps):
         until = steps[i + 1][0] if i + 1 < len(steps) else None
         n = sum(1 for d in dates if d >= f and (until is None or d < until))
@@ -254,9 +254,6 @@ def unit_table_text(user_id, saved=False):
     if before:
         lines.append("⚠️ %s de OddsHub son anteriores al %s: van con %s, como en la extensión."
                      % (plural(before, "apuesta"), _when(steps[0][0]), _euros(steps[0][1])))
-    lines.append("\nCada apuesta de OddsHub va en euros con la unidad de su fecha (unidades × valor), como el CSV "
-                 "para Bet-Analytix. Si cambias la unidad, cópialo otra vez de la extensión y pégamelo: "
-                 "lo nuevo sustituye a lo anterior.")
     return "\n".join(lines)
 
 

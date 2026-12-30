@@ -175,3 +175,28 @@ def test_stored_copies_of_one_reference_are_cleaned(fresh_db, monkeypatch):
     assert sorted(b["id"] for b in live) == sorted([ids[0], other])
     assert db.get_bet(UID, ids[0])["group_id"] is None and db.get_bet(UID, ids[0])["state"] == "saved"
     assert service.drop_ticket_copies() == 0
+
+
+def test_a_reference_read_wrong_is_not_another_bet(fresh_db, monkeypatch):
+    """Betfair prints the reference; the reader copied one digit wrong and took the match's hour: the bet was kept twice."""
+    import asyncio
+    from app import db, service
+    from tests.test_flow import fake_extract, raw_bet
+    text = ("BETTRACKER_CASA: Betfair\n\nPerdida\nSimple @ 1.75\nKeflavik Women -1.5\nCantidad apostada\n10,00 €\n16 dic\n20:16\n"
+            "ID de Apuesta\nO/14203801/0000045\nRealizada\n16 de diciembre de 2026 a las 19:56\nAsentadas\n16 de diciembre de 2026 a las 22:13\n")
+    kw = dict(event="Keflavik Women vs Tindastoll Women", home="Keflavik Women", away="Tindastoll Women", sport="Basketball",
+              market_type="ASIAN_HANDICAP", market_raw="Apuestas con hándicap", selection="Keflavik Women -1.5", team_side="home", line=-1.5,
+              home_handicap=None, odds=1.75, stake=10, status="lost", payout=0, bookmaker="Betfair")
+    for ref, when in (("O/14203801/0000045", "2026-12-16 19:56"), ("O/14203801/0000054", "2026-12-16 20:16")):
+        monkeypatch.setattr(service, "extract", fake_extract([raw_bet(ticket_id=ref, placed_at=when, **kw)]))
+        r = asyncio.run(service.ingest(UID, text=text))
+    assert r["new"] == [] and r["dups"] == 1
+    kept = db.bets_where(UID)
+    assert [(b["ticket_id"], b["placed_at"]) for b in kept] == [("O/14203801/0000045", "2026-12-16 19:56")]
+    printed = {"O/1420/0000045": "", "O/1420/0000046": ""}
+    assert service.printed_ref("O/1420/0000064", printed, "O/1420/0000045 O/1420/0000046") is None                     # either: told by the rest
+    assert service.printed_ref("O/1420/0000064", printed, "O/1420/0000045 O/1420/0000046", ["O/1420/0000045"]) == "O/1420/0000046"
+    # from a picture there is nothing to check it against: kept, and said
+    monkeypatch.setattr(service, "extract", fake_extract([raw_bet(ticket_id="O/14203801/0000054", placed_at="2026-12-16 20:16", **kw)]))
+    r = asyncio.run(service.ingest(UID, images=[(b"x", "image/png")]))
+    assert len(r["new"]) == 1 and "igual que la #%d" % kept[0]["id"] in db.get_bet(UID, r["new"][0])["review_reasons"]

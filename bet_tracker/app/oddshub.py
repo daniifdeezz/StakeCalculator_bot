@@ -57,8 +57,13 @@ def _local(iso):
     return (dt.astimezone(LOCAL_TZ) if LOCAL_TZ else dt).strftime("%Y-%m-%d %H:%M")
 
 
-def _sport(s):
+WINTER = re.compile(r"\s*(alpine|cross[- ]country|biathlon|ski jumping|nordic combined|freestyle ski|snowboard|speed skating|luge|bobsle|skeleton)", re.I)
+
+
+def _sport(s, league=""):
     s = (s or "").strip()
+    if WINTER.match(s) or s.lower() not in {x.lower() for x in SPORTS[:-1]} and WINTER.match(league or ""):
+        return "Winter sports"
     for name in SPORTS:
         if name.lower() == s.lower():
             return name
@@ -66,8 +71,11 @@ def _sport(s):
 
 
 def _bookmaker(s):
-    """'PokerStars ES' -> 'PokerStars' (the country suffix says nothing here)."""
-    return re.sub(r"\s+[A-Z]{2}$", "", (s or "").strip()) or None
+    """'PokerStars ES' -> 'PokerStars' (the country suffix says nothing here);
+    'Betfair Sportsbook' -> 'Betfair' (OddsHub lists Betfair twice, as 'Betfair
+    ES' and 'Betfair Sportsbook': one account)."""
+    s = re.sub(r"\s+[A-Z]{2}$", "", (s or "").strip())
+    return re.sub(r"\s+sportsbook$", "", s, flags=re.I) or None
 
 
 def _fmt_line(x):
@@ -76,7 +84,7 @@ def _fmt_line(x):
 
 # a part of the match, or a count other than goals/points: not a full-match market
 PERIOD = re.compile(r"1st|2nd|3rd|4th|first|second|\bhalf\b|\b[12]h\b|quarter|\bq[1-4]\b|period|\bsets?\b|"
-                    r"inning|\bmap\b", re.I)
+                    r"inning|\bmap\b|\bht\b", re.I)
 STATS = re.compile(r"corner|card|booking|shot|foul|offside|rebound|assist|three", re.I)
 
 
@@ -113,6 +121,13 @@ def _pick(market, selection, line, home, away):
         return "MATCH_1X2", side if team else "other", team or s, None
     if m in ("draw no bet", "dnb"):
         return "DNB", side if team else "other", (team or s) + " (empate no válido)", None
+    if "double chance" in m:                    # «1X», «Home or Draw», «Draw/Away»
+        who = frozenset({"1": "home", "x": "draw", "2": "away"}.get(w, w) for w in
+                        re.findall(r"home|draw|away|[1x2]", side.replace(norm_text(home) or "\0", "home").replace(norm_text(away) or "\0", "away")))
+        for two, name in ((("home", "draw"), "home_draw"), (("draw", "away"), "draw_away"), (("home", "away"), "home_away")):
+            if who == frozenset(two):
+                return "DOUBLE_CHANCE", name, " o ".join({"home": home, "draw": "empate", "away": away}[w] for w in
+                                                         sorted(two, key=lambda w: w == "draw")), None
     if m in ("spread", "handicap", "asian handicap", "ah", "run line", "puck line"):
         return "ASIAN_HANDICAP", side if side in ("home", "away") else "other", \
             "%s %s" % (team or s, _fmt_line(line)), line
@@ -123,7 +138,8 @@ def _pick(market, selection, line, home, away):
                 and round(line * 4) % 2 == 1 else "TOTAL"
             return mt, side, "%s %s" % (word, num), line
     if m in ("team totals", "team total"):
-        who = home if "home" in side else away if "away" in side else ""
+        where = side + " " + (market or "").lower()         # "Team Totals" / "home over", or "Team Total Home" / "over"
+        who = home if "home" in where else away if "away" in where else ""
         if not who:                             # "Miami Heat Over": the team is in the selection
             low = norm_text(s)
             who = next((t for t in (home, away) if t and norm_text(t) and norm_text(t) in low), "")
@@ -159,7 +175,7 @@ def parse(text):
             payout = round(stake + profit, 2) if status != "lost" else 0.0
         out.append({
             "placed_at": _local(r.get("Date")), "kickoff": _local(r.get("Kickoff")),
-            "sport": _sport(r.get("Sport")), "competition": r.get("League") or None,
+            "sport": _sport(r.get("Sport"), r.get("League")), "competition": r.get("League") or None,
             "event": "%s vs %s" % (home, away) if home and away else r["Event"],
             "home": home or None, "away": away or None,
             "market_raw": ("%s · %s%s" % (r.get("Market"), r.get("Selection"),

@@ -9,6 +9,7 @@ from datetime import timedelta
 
 from . import db
 from .betlogic import MONEY_EPS, realized_profit
+from .books_fresh import book_names
 from .config import now_local
 
 EPS = MONEY_EPS
@@ -20,24 +21,26 @@ def _date(b):
 
 def units(user_id):
     """(settled, pending): settled units sorted by date, each a dict with
-    tipster_id, date, stake (money at risk), odds, profit, label."""
+    id (its row, or its first line's), tipster_id, date, stake (money at risk),
+    odds, profit, label."""
     bets = db.bets_where(user_id, "state='saved'")
     settled, pending, groups = [], [], OrderedDict()
     for b in bets:
         if b.get("group_id"):
             groups.setdefault(b["group_id"], []).append(b)
         elif b["status"] == "pending":
-            pending.append({"tipster_id": b["tipster_id"], "stake": b["stake"] or 0.0, "date": _date(b),
-                            "sport": b.get("sport") or "",
+            pending.append({"id": b["id"], "tipster_id": b["tipster_id"], "stake": b["stake"] or 0.0, "date": _date(b),
+                            "sport": b.get("sport") or "", "event": b.get("event") or "",
+                            "label": b.get("selection") or "", "odds": b.get("odds") or 0.0,
                             "book": b.get("bookmaker") or "", "channel": b.get("channel") or ""})
         else:
             settled.append({
-                "tipster_id": b["tipster_id"], "book": b.get("bookmaker") or "", "sport": b.get("sport") or "",
+                "id": b["id"], "tipster_id": b["tipster_id"], "book": b.get("bookmaker") or "", "sport": b.get("sport") or "",
                 "channel": b.get("channel") or "",
                 "date": _date(b), "odds": b["odds"] or 0.0,
                 "stake": 0.0 if b.get("is_freebet") else (b["stake"] or 0.0),
                 "profit": realized_profit(b), "label": b.get("selection") or "",
-                "clv": b.get("clv"),
+                "clv": b.get("clv"), "event": b.get("event") or "", "status": b["status"],
             })
     for gid, legs in groups.items():
         g = db.get_group(user_id, gid)
@@ -49,21 +52,26 @@ def units(user_id):
         for l in legs:
             by_book.setdefault(l.get("bookmaker") or "", []).append(l)
         if any(l["status"] == "pending" for l in legs):
-            pending.append({"tipster_id": legs[0]["tipster_id"], "stake": g["stake"],
+            pending.append({"id": legs[0]["id"], "tipster_id": legs[0]["tipster_id"], "stake": g["stake"],
+                            "event": legs[0].get("event") or "", "label": g["label"], "odds": g["odds"],
                             "date": min(_date(l) for l in legs), "sport": legs[0].get("sport") or "",
                             "book": legs[0].get("bookmaker") or "",
                             "channel": next((l["channel"] for l in legs if l.get("channel")), ""),
-                            "parts": [{"book": k, "stake": sum(l["stake"] or 0.0 for l in v)}
+                            "parts": [{"book": k, "stake": sum(l["stake"] or 0.0 for l in v),
+                                       "date": min(_date(l) for l in legs), "tipster_id": legs[0]["tipster_id"],
+                                       "event": legs[0].get("event") or "", "label": g["label"], "odds": g["odds"]}
                                       for k, v in by_book.items()]})
             continue
         date = min(_date(l) for l in legs)
         settled.append({
-            "tipster_id": legs[0]["tipster_id"], "book": legs[0].get("bookmaker") or "", "sport": legs[0].get("sport") or "",
+            "id": legs[0]["id"], "tipster_id": legs[0]["tipster_id"], "book": legs[0].get("bookmaker") or "", "sport": legs[0].get("sport") or "",
             "channel": next((l["channel"] for l in legs if l.get("channel")), ""),
             "date": date,
             "odds": g["odds"], "stake": g["stake"],
             "profit": sum(realized_profit(l) for l in legs), "label": g["label"],
+            "event": legs[0].get("event") or "",
             "parts": [{"book": k, "date": date, "tipster_id": legs[0]["tipster_id"], "label": g["label"],
+                       "event": legs[0].get("event") or "",
                        "stake": sum(l["stake"] or 0.0 for l in v),
                        "odds": (sum((l["stake"] or 0.0) * (l["odds"] or 0.0) for l in v)
                                 / (sum(l["stake"] or 0.0 for l in v) or 1.0)),
@@ -73,9 +81,10 @@ def units(user_id):
     return settled, pending
 
 
-def _oh_rows(user_id):
+def _oh_rows(user_id, outside_only=False):
     import json
-    for b in db.bets_where(user_id, "oh IS NOT NULL AND state != 'discarded'"):
+    where = "oh IS NOT NULL AND state = '%s'" % db.OUTSIDE if outside_only else "oh IS NOT NULL AND state != 'discarded'"
+    for b in db.bets_where(user_id, where):
         try:
             yield b, json.loads(b["oh"])
         except ValueError:
@@ -147,11 +156,15 @@ def summarize(us):
     }
 
 
-def monthly(us):
+def monthly_units(us):
     by = OrderedDict()
     for u in us:
         by.setdefault(u["date"][:7] or "sin fecha", []).append(u)
-    return OrderedDict((m, summarize(v)) for m, v in by.items())
+    return by
+
+
+def monthly(us):
+    return OrderedDict((m, summarize(v)) for m, v in monthly_units(us).items())
 
 
 def curve(us):
@@ -164,12 +177,65 @@ def curve(us):
     return out
 
 
-def report(user_id, tipster_id=None, month=None, sport=None):
+def oddshub_as_tipster(user_id):
+    """OddsHub's bets as its tipster's, in euros, for the web's stats:
+    (settled, pending, info). Its bets are kept in OddsHub, so they come from
+    its export (one per row) × the value of the unit on each bet's date, as
+    the extension's CSV for Bet-Analytix. Without that value (never pasted)
+    nothing is added and info says so: units and euros don't add up."""
+    tid = next((t["id"] for t in db.tipsters(user_id) if t["name"].lower() == db.OUTSIDE), None)
+    if not tid:
+        return [], [], None
+    rows = list(_oh_rows(user_id, outside_only=True))
+    steps = oddshub_steps(user_id)
+    info = {"tipster_id": tid, "rows": len(rows), "unit": bool(steps)}
+    if not steps:
+        return [], [], info
+    from .unit_table import unit_at
+    settled, pending = [], []
+    for b, oh in rows:
+        date = oh_date(b, oh)
+        k = unit_at(steps, date)
+        base = {"id": b["id"], "tipster_id": tid, "book": b.get("bookmaker") or "", "sport": b.get("sport") or "",
+                "channel": b.get("channel") or "", "date": date, "event": b.get("event") or "",
+                "label": b.get("selection") or ""}
+        if oh.get("status") in (None, "pending") or oh.get("profit") is None:
+            pending.append(dict(base, stake=(oh.get("stake") or 0.0) * k))
+            continue
+        settled.append(dict(base, odds=oh.get("odds") or b.get("odds") or 0.0,
+                            stake=(oh.get("stake") or 0.0) * k, profit=oh["profit"] * k,
+                            clv=b.get("clv"), status=oh.get("status")))
+    return settled, pending, info
+
+
+def report(user_id, tipster_id=None, month=None, sport=None, with_oddshub=False):
     """Everything the bot and the web need. tipster_id None = all tipsters;
-    month 'YYYY-MM' and sport narrow it to that month / sport."""
+    month 'YYYY-MM' and sport narrow it to that month / sport. with_oddshub:
+    OddsHub's bets (kept in OddsHub, see db.OUTSIDE) count as its tipster's,
+    in euros (the web)."""
     settled, pending = units(user_id)
+    oh_info, oh_recent = None, []
+    if with_oddshub:
+        oh_s, oh_p, oh_info = oddshub_as_tipster(user_id)
+        settled = sorted(settled + oh_s, key=lambda u: u["date"])
+        pending = pending + oh_p
+        if oh_info and tipster_id == oh_info["tipster_id"]:
+            # its latest bets, for its page (they are not in the bets list)
+            oh_recent = [{"date": u["date"], "event": u["event"], "selection": u["label"],
+                          "odds": u.get("odds"), "stake": round(u["stake"], 2),
+                          "status": u.get("status") or "pending",
+                          "profit": round(u["profit"], 2) if "profit" in u else None}
+                         for u in sorted(oh_s + oh_p, key=lambda u: u["date"], reverse=True)[:8]]
     months_all = sorted({u["date"][:7] for u in settled + pending if len(u.get("date") or "") >= 7}, reverse=True)
     sports_all = sorted({u.get("sport") or "" for u in settled + pending} - {""})
+    # every month, whatever month is chosen: the month-by-month bars, with each tipster's share
+    every = [u for u in settled if (not sport or u.get("sport") == sport) and (not tipster_id or u["tipster_id"] == tipster_id)]
+    by_month = []
+    for m, us in monthly_units(every).items():
+        s = summarize(us)
+        s.update(month=m, by={str(t or 0): round(sum(u["profit"] for u in us if u["tipster_id"] == t), 2)
+                              for t in {u["tipster_id"] for u in us}})
+        by_month.append(s)
     if month:
         settled = [u for u in settled if (u.get("date") or "").startswith(month)]
         pending = [u for u in pending if (u.get("date") or "").startswith(month)]
@@ -179,7 +245,7 @@ def report(user_id, tipster_id=None, month=None, sport=None):
     tips = {t["id"]: t["name"] for t in db.tipsters(user_id)}
     for u in settled + pending:
         if u["tipster_id"] not in tips:
-            t = db.tipster(u["tipster_id"]) if u["tipster_id"] else None
+            t = db.tipster(u["tipster_id"], user_id) if u["tipster_id"] else None
             tips[u["tipster_id"]] = t["name"] if t else "Sin tipster"
     if tipster_id:
         settled = [u for u in settled if u["tipster_id"] == tipster_id]
@@ -199,9 +265,10 @@ def report(user_id, tipster_id=None, month=None, sport=None):
     by_book_s = [p for u in settled for p in (u.get("parts") or [u])]
     by_book_p = [p for u in pending for p in (u.get("parts") or [u])]
     if any(u["book"] for u in by_book_s + by_book_p):
-        for book in sorted({u["book"] for u in by_book_s + by_book_p}):
-            s = summarize([u for u in by_book_s if u["book"] == book])
-            s.update(name=book or "Sin casa", pending=sum(1 for u in by_book_p if u["book"] == book))
+        shown = book_names([u["book"] for u in by_book_s + by_book_p])       # OddsHub writes them its own way
+        for book in sorted(set(shown.values())):
+            s = summarize([u for u in by_book_s if shown[u["book"]] == book])
+            s.update(name=book or "Sin casa", pending=sum(1 for u in by_book_p if shown[u["book"]] == book))
             per_book.append(s)
         per_book.sort(key=lambda s: (s["name"] == "Sin casa", -s["n"]))
     # by channel: which of a tipster's channels (BetAlert has many) the bets
@@ -219,6 +286,7 @@ def report(user_id, tipster_id=None, month=None, sport=None):
         "total": summarize(settled),
         "last30": summarize([u for u in settled if u["date"] >= since]),
         "months": monthly(settled),
+        "by_month": by_month,
         "curve": curve(settled),
         "pending": len(pending),
         "at_risk": round(sum(u["stake"] for u in pending), 2),
@@ -227,6 +295,8 @@ def report(user_id, tipster_id=None, month=None, sport=None):
         "channels": per_channel,
         "color_order": sorted(tips, key=lambda t: t or 0),
         "all_months": months_all,
+        "oddshub": oh_info,
+        "recent": oh_recent,
         "all_sports": sports_all,
         "per_sport": [dict(summarize([u for u in settled if u.get("sport") == sp]), name=sp,
                            pending=sum(1 for u in pending if u.get("sport") == sp))

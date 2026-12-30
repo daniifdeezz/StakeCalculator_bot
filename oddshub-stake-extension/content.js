@@ -1,4 +1,4 @@
-// OddsHub Stake Cap — a watchdog on top of OddsHub's own staking plan.
+// Apostar (OddsHub Stake Cap) — a watchdog on top of OddsHub's own staking plan.
 //
 // Everything OddsHub can do itself (max per bet, unit value, Kelly fraction)
 // is left to OddsHub, so the site behaves the same on the phone without the
@@ -15,7 +15,7 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true,
+  const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, evMinHigh: 10, oddsWarn: 5, bookieCopy: true, autoTrack: true,
     cardsRule: true, cardsRuleStake: true, checkOdds: true, checkMins: 3 };
   let cfg = { ...DEFAULTS };
 
@@ -109,6 +109,8 @@
 
   // ---------- sizing ----------
 
+  // the minimum EV at these odds (%): long odds ask for more
+  const evMinAt = (odds) => (odds > 3 + 1e-9 ? Math.max(cfg.evMin, cfg.evMinHigh) : cfg.evMin);
   function evCapFrac() {
     return cfg.evCap > 0 ? cfg.evCap / 100 : Infinity;
   }
@@ -140,7 +142,8 @@
     const w = [];
     if (ctx.cardsFair) w.push(ctx.ev <= 0 ? 'sin EV en PokerStars' : 'fair PokerStars ' + fmt(ctx.cardsFair, '.', 2));   // the EV itself: big, next to OddsHub's
     if (ctx.ev > evCapFrac()) w.push('EV>' + cfg.evCap);
-    if (!ctx.cardsFair && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) w.push('EV<' + cfg.evMin);
+    const evMin = evMinAt(ctx.odds);
+    if (!ctx.cardsFair && evMin > 0 && ctx.ev < evMin / 100 - 1e-9) w.push('EV<' + evMin);
     if (cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) w.push('cuota>' + cfg.oddsWarn);
     return w.length ? ' ⚠ ' + w.join(' ') : '';
   }
@@ -153,13 +156,13 @@
       fmt(ctx.under.ev * 100, '.', 1) + '%, más que el ' + fmt(ctx.ev * 100, '.', 1) + '% de OddsHub (el stake no se sube)');
     if (s.evCapped) parts.push('EV ' + fmt(ctx.ev * 100, '.', 1) + '% → stake calculado con EV ' + cfg.evCap + '%: ' + fmt(s.target) + 'u');
     if (ctx && cfg.oddsWarn > 0 && ctx.odds > cfg.oddsWarn + 0.005) parts.push('cuota ' + fmt(ctx.odds) + ' > ' + cfg.oddsWarn);
-    if (ctx && cfg.evMin > 0 && ctx.ev < cfg.evMin / 100 - 1e-9) parts.push('EV por debajo del mínimo (' + cfg.evMin + ')');
+    if (ctx && evMinAt(ctx.odds) > 0 && ctx.ev < evMinAt(ctx.odds) / 100 - 1e-9) parts.push('EV por debajo del mínimo (' + evMinAt(ctx.odds) + ')');
     return 'Stake ' + parts.join(' · ');
   }
 
   function ctxKey(ctx) {
     return ctx ? ctx.ev.toFixed(4) + '|' + ctx.odds.toFixed(3) + (ctx.cardsFair ? '|c' + (cfg.cardsRuleStake !== false) : '') +
-      (ctx.under ? '|u' + ctx.under.ev.toFixed(4) : '') + '|m' + cfg.evMin : '-';
+      (ctx.under ? '|u' + ctx.under.ev.toFixed(4) : '') + '|m' + evMinAt(ctx.odds) : '-';
   }
 
   // ---------- text-node bookkeeping ----------
@@ -269,7 +272,7 @@
     const fairEls = markCardsFair(tr, siteFair, ps === 'over' ? ctx.cardsFair : ctx.under.fair, ps === 'over' ? 'bad' : 'up');
     had.forEach((e) => { if (e !== evEl && !fairEls.includes(e)) clearCardsEv(e); });
     if (!evEl) return;
-    const min = cfg.evMin > 0 ? cfg.evMin : 0;
+    const min = evMinAt(ctx.odds);
     let text, tone, tip;
     if (ps === 'over') {
       const v = ctx.ev * 100;
@@ -373,8 +376,94 @@
     return { ev: odds / f - 1, odds, fair, siteEv: ev, cardsFair: f };
   }
 
+  // OddsHub lists 888Sport and Betfair twice: «888Sport ES» / «Betfair ES» (their link: the
+  // casa's home page) and «888Sport» / «Betfair Sportsbook» (their link: the match). One row
+  // per bet: the ES one stays, the other is hidden, and the ES link opens the other's match.
+  const TWIN_OF = { '888Sport': '888Sport ES', 'Betfair Sportsbook': 'Betfair ES' };
+  const twinLinks = new Map();      // the ES row's data-row -> its twin's match link
+  function mergeTwins() {
+    const rows = document.querySelectorAll('tr[data-row]');
+    if (!rows.length) return;
+    const ids = new Set([...rows].map((tr) => tr.getAttribute('data-row')));
+    for (const tr of rows) {
+      const id = tr.getAttribute('data-row');
+      const cut = id.lastIndexOf('|');
+      const es = TWIN_OF[id.slice(cut + 1)];
+      let hide = false;
+      if (es) {
+        const twinId = id.slice(0, cut + 1) + es;
+        const a = tr.querySelector('a[data-testid="bet-at"]');
+        if (a && /^https?:/i.test(a.href)) twinLinks.set(twinId, a.href);
+        hide = ids.has(twinId);
+      }
+      if (hide !== tr.hasAttribute('data-osc-twin')) {
+        if (hide) tr.setAttribute('data-osc-twin', '1'); else tr.removeAttribute('data-osc-twin');
+      }
+    }
+    while (twinLinks.size > 2000) twinLinks.delete(twinLinks.keys().next().value);
+    mergeKambi(rows);
+  }
+
+  // Paf, Speedybet and LeoVegas are the same platform with the same prices: the same bet at them is
+  // one row, the best price's, with a button for each of the others beside its link (it presses the
+  // hidden row's own link). Their names are in attributes: this script reads the row's text.
+  const KAMBI_BOOK = /^(paf|speedybet|leovegas)( es)?$/i;
+  const rowLink = (tr) => tr.querySelector('a[data-testid="bet-at"]');
+  const rowParts = (tr) => { const id = tr.getAttribute('data-row'), cut = id.lastIndexOf('|'); return { id, bet: id.slice(0, cut), book: id.slice(cut + 1) }; };
+  const priceIn = (a) => parseNum(a.getAttribute('data-price') || (a.querySelector('[data-price]') || a).getAttribute('data-price') || (a.textContent.match(/\d+[.,]\d+/g) || []).pop() || '');
+  function mergeKambi(rows) {
+    const bets = new Map(), others = new Map(), hidden = new Set();
+    for (const tr of rows) {
+      const p = rowParts(tr), a = !tr.hasAttribute('data-osc-twin') && KAMBI_BOOK.test(p.book) && rowLink(tr);
+      if (!a) continue;
+      if (!bets.has(p.bet)) bets.set(p.bet, []);
+      bets.get(p.bet).push({ tr, a, ...p, price: priceIn(a) || 0 });
+    }
+    for (const list of bets.values()) {
+      if (list.length < 2) continue;
+      list.sort((x, y) => y.price - x.price);              // (the same price: as OddsHub orders them)
+      others.set(list[0].tr, list);
+      for (const x of list.slice(1)) hidden.add(x.tr);
+    }
+    for (const tr of rows) {
+      if (hidden.has(tr) !== tr.hasAttribute('data-osc-kin')) tr.toggleAttribute('data-osc-kin', hidden.has(tr));
+      const list = others.get(tr), was = tr.querySelector('span[data-osc="kambi"]');
+      if (!list) { if (was) was.remove(); continue; }
+      const key = list.map((x) => x.id + '@' + x.price).join('/');
+      if (was && was.dataset.key === key && was.previousElementSibling === list[0].a) continue;
+      if (was) was.remove();
+      const box = document.createElement('span');
+      box.setAttribute('data-osc', 'kambi');
+      box.dataset.key = key;
+      for (const x of list.slice(1)) {
+        const b = document.createElement('button'), name = x.book.replace(/ ES$/, '');
+        b.type = 'button';
+        b.setAttribute('data-osc', 'kambi');
+        b.dataset.row = x.id;
+        b.setAttribute('data-osc-label', name + (x.price > 1 && x.price !== list[0].price ? ' ' + fmt(x.price) : ''));
+        b.title = 'Apostar en ' + name;
+        b.setAttribute('aria-label', b.title);
+        b.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const there = [...document.querySelectorAll('tr[data-row]')].find((r) => r.getAttribute('data-row') === x.id), a = there && rowLink(there);
+          if (a) a.click();
+        });
+        box.append(b);
+      }
+      list[0].a.insertAdjacentElement('afterend', box);
+    }
+  }
+  // the ES row's link: its twin's match (888sport.com is then sent to 888sport.es)
+  function twinLink(el) {
+    if (!el.matches('a[data-testid="bet-at"]')) return;
+    const tr = el.closest('tr[data-row]');
+    const deep = tr && twinLinks.get(tr.getAttribute('data-row'));
+    if (deep) el.href = deep;
+  }
+
   function scan() {
     if (!cfg.enabled || !document.body) return;
+    try { mergeTwins(); } catch (e) { /* next time */ }
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) =>
         n.parentElement && /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(n.parentElement.tagName)
@@ -579,7 +668,10 @@
     const ctx = dialogContext(input);
     const rec = stakeRec(input);
     syncMoneyField(input);
-    if (applyReading(input, ctx)) return; // odds just filled: finish on the next pass
+    const mf = moneyFields.get(input);
+    if (mf && mf.many) joinMany(input, ctx);           // written by hand there: nothing else fills it
+    else if (applyReading(input, ctx)) return; // odds just filled: finish on the next pass
+    askMany(input, ctx);
     manageStakeInput(input, rec, ctx);
 
     const base = siteText(node).replace(/\s+$/, '');
@@ -602,7 +694,7 @@
 
   function removeMoneyField(input) {
     const rec = moneyFields.get(input);
-    if (rec) rec.wrap.remove();
+    if (rec) { rec.wrap.remove(); for (const k of ['split', 'ask']) if (rec[k]) rec[k].remove(); if (rec.many) rec.many.el.remove(); }
     moneyFields.delete(input);
   }
 
@@ -614,7 +706,7 @@
     if (!rec) {
       const wrap = document.createElement('div');
       wrap.setAttribute('data-osc', 'money');
-      wrap.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;opacity:.9;';
+      wrap.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:12px;opacity:.9;';
       const field = document.createElement('input');
       field.setAttribute('data-osc', 'money');
       field.type = 'text';
@@ -624,7 +716,9 @@
         'width:80px;padding:4px 6px;border:1px solid #f5a623;border-radius:4px;' +
         'background:transparent;color:inherit;font:inherit;';
       const unit = document.createElement('span');
-      wrap.append(field, unit);
+      const many = linkButton('Varias casas', () => openMany(input));
+      many.title = 'La misma apuesta en dos o más casas: escribe lo de cada una';
+      wrap.append(field, unit, many);
       rec = { wrap, field, unit, lastUnits: null };
       field.addEventListener('input', () => {
         const amount = parseNum(field.value.trim());
@@ -634,6 +728,7 @@
         sr.user = rec.lastUnits; // what was really bet: never resized
         sr.ours = null;
         setSiteInput(input, rec.lastUnits);
+        schedule();
       });
       input.insertAdjacentElement('afterend', wrap);
       moneyFields.set(input, rec);
@@ -666,16 +761,19 @@
   // ---------- bookmaker link → odds read on the bookmaker → Track bet ----------
 
   // Bookmakers whose bet slip the extension reads (bookie.js).
-  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i };
+  const BOOKIE_RE = { retabet: /retabet/i, pokerstars: /pokerstars/i, betfair: /betfair/i, luckia: /luckia/i, winamax: /winamax/i, kambi: /(^|\.)(paf|leovegas|speedybet)\.(es|com)$/i, sport888: /(^|\.)888sport\.(es|com)$/i, sportium: /(^|\.)sportium\.es$/i };
   const READING_MAX_AGE = 30 * 60 * 1000;
   let lastReading = null;   // { bookie, odds, fair, units, euros, ts }
-  let appliedReading = '';  // a reading fills Track bet only once (re-sends included)
+  let appliedReading = '', appliedTo = null;  // a reading fills Track bet only once (re-sends included), and the field it filled
 
   // fair and price of the row (or Track bet dialog) a clicked element is in.
   function betContext(el) {
     const tr = el.closest('tr');
     const fr = tr && tr.textContent.match(FAIR_RE);
     if (fr) return { fair: parseNum(fr[1]) };
+    // the Track window's «Open PAF ES»: the one fair it shows, at its top
+    const win = el.closest('[role="dialog"], dialog'), fw = win && win.textContent.match(FAIR_RE);
+    if (fw) return { fair: parseNum(fw[1]) };
     let a = el;
     for (let i = 0; a && a !== document.body && i < 12; i++, a = a.parentElement) {
       const t = a.textContent;
@@ -693,13 +791,72 @@
   const LINK_FIXES = [
     { re: /^https?:\/\/(?:www\.)?leovegas\.com\/[^#]*(?:#event\/(\d+))?/i,
       to: (m) => 'https://www.leovegas.es/apuestas-deportivas' + (m[1] ? '#event/' + m[1] : '') },
+    // 888sport.com/sport/basketball/.../a-vs-b-e-8740250/ -> 888sport.es/basketball/.../a-vs-b-e-8740250/
+    // (888sport.es opens the English path of the same event without "/sport").
+    { re: /^https?:\/\/(?:www\.)?888sport\.com\/sport\/([^?#]*-e-\d+\/?)/i,
+      to: (m) => 'https://www.888sport.es/' + m[1] },
   ];
   function fixLink(el) {
     for (const f of LINK_FIXES) {
       const m = el.href.match(f.re);
       if (m) { el.href = f.to(m); return true; }
     }
-    return false;
+    return speedybetLink(el);
+  }
+
+  // Speedybet (Kambi) gets no event link from OddsHub, but the same bet is
+  // offered at PAF / LeoVegas with the same Kambi event number:
+  //   paf.es/apuestas#event/1028339557 -> speedybet.es/betting#event/1028339557
+  // The PAF bet is another row of the table (same OddsHub match: same
+  // data-event-id), so the number is taken from the Kambi links of the rows of
+  // that match; rows scrolled out of view are remembered (kambiSeen). Outside
+  // a table, from the boxes around the clicked link, while they name one event.
+  const KAMBI_EVENT = /^https?:\/\/(?:[\w-]+\.)*(?:paf|leovegas|unibet|speedybet)\.[a-z.]+\/[^#]*#event\/(\d{6,})/i;
+  const kambiSeen = new Map(); // OddsHub match id -> Kambi event id
+  function kambiIds(root) {
+    const ids = new Set();
+    for (const a of root.querySelectorAll('a[href*="#event/"]')) {
+      const m = (a.href || '').match(KAMBI_EVENT);
+      if (m) ids.add(m[1]);
+    }
+    return ids;
+  }
+  function rememberKambi() {
+    const byMatch = new Map();
+    for (const row of document.querySelectorAll('[data-event-id]')) {
+      const ids = kambiIds(row);
+      if (!ids.size) continue;
+      const k = row.getAttribute('data-event-id');
+      const all = byMatch.get(k) || new Set();
+      ids.forEach((x) => all.add(x));
+      byMatch.set(k, all);
+    }
+    for (const [k, ids] of byMatch) if (ids.size === 1) kambiSeen.set(k, [...ids][0]);
+    if (kambiSeen.size > 3000) kambiSeen.delete(kambiSeen.keys().next().value);
+  }
+  setInterval(() => { if (!document.hidden) try { rememberKambi(); } catch (e) { /* next time */ } }, 3000);
+  function kambiEventNear(el) {
+    const row = el.closest('[data-event-id]');
+    if (row) {
+      const own = kambiIds(row);
+      if (own.size === 1) return [...own][0];
+      rememberKambi();
+      return kambiSeen.get(row.getAttribute('data-event-id')) || null;
+    }
+    let box = el.parentElement;
+    for (let i = 0; box && box !== document.body && i < 10; i++, box = box.parentElement) {
+      const ids = kambiIds(box);
+      if (ids.size === 1) return [...ids][0];
+      if (ids.size > 1) return null; // several events: not sure which one
+    }
+    return null;
+  }
+  function speedybetLink(el) {
+    if (!/(^|\.)speedybet\.es$/i.test(el.host) || /#event\/\d+/.test(el.href)) return false;
+    const id = kambiEventNear(el);
+    if (!id) return false;
+    el.href = 'https://www.speedybet.es/betting#event/' + id;
+    return true;
   }
 
   // Clicking a bookmaker link remembers which bet is being placed.
@@ -712,6 +869,7 @@
     const el = e.target.closest('a[href]');
     if (!el || !/^https?:/i.test(el.href) || el.host === location.host) return;
     try {
+      twinLink(el);
       fixLink(el); // before the browser follows it
       handleBetClick(el);
     } catch (err) {
@@ -726,17 +884,8 @@
     try { chrome.storage.local.set({ lastClick: { ...info, ts: Date.now() } }); } catch (e) { /* orphaned */ }
   }
 
-  function handleBetClick(el) {
-    const isRowLink = el.matches('a[data-testid="bet-at"]');
-    // Terminal row link: also press that row's "Track" button.
-    const track = cfg.autoTrack && isRowLink ? pressTrack(el) : 'off';
-    // Known bookmakers get their slip read; any bookmaker gets the bet card.
-    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(el.host)) || null;
-    const bc = betContext(el);
-    if (!bc || !(bc.fair > 1)) {
-      note({ step: 'sin fair en la fila', track, bookie });
-      return;
-    }
+  // the row's price: its data-price, else its last number, else the row's odds
+  function priceOf(el) {
     const priceEl = el.querySelector('[data-price]');
     const prices = (el.textContent.match(/\d+[.,]\d+/g) || []).map(parseNum).filter((x) => x > 1);
     let price = priceEl ? parseNum(priceEl.getAttribute('data-price'))
@@ -745,19 +894,102 @@
       const r = rowContext(el);
       price = r ? r.odds : NaN;
     }
-    const ev = (el.getAttribute('href') || '').match(/\/(\d{5,})\/?(?:[?#]|$)/);
-    const info = betInfo(el);
-    // Betfair (links to its home page) and Luckia (its betting page has no
+    return price;
+  }
+
+  // The bet clicked: while its row is on OddsHub's page, its price and fair go to the
+  // bookmaker's card as they change (the same bet: its ts is kept).
+  function watchRow(el, ts, slot) {
+    let last = null;
+    const rowWatch = setInterval(() => {
+      if (!el.isConnected || Date.now() - ts > 30 * 60e3) { clearInterval(rowWatch); return; }
+      const bc = betContext(el);
+      const price = priceOf(el);
+      if (!bc || !(bc.fair > 1) || !(price > 1)) return;
+      const sig = bc.fair + '|' + price;
+      if (last === null) { last = sig; return; }
+      if (sig === last) return;
+      last = sig;
+      try {
+        // the last one clicked, or the one its casa keeps (several casas open)
+        chrome.storage.local.get(['pendingBet', slot], (o) => {
+          const k = ['pendingBet', slot].find((x) => o[x] && o[x].ts === ts), p = o[k];
+          if (!p) { clearInterval(rowWatch); return; }      // another bet clicked for that casa since
+          chrome.storage.local.set({ [k]: { ...p, fair: bc.fair, price: Math.round(price * 1000) / 1000, upd: Date.now() } });
+        });
+      } catch (e) { clearInterval(rowWatch); }      // the extension reloaded
+    }, 1500);
+  }
+
+  // PokerStars opens a match in play only with «en-directo» in its link: asked to OddsHub on the
+  // click, and the tab that opened goes there by itself (bookie.js)
+  const PS_PLAIN = /(pokerstars\.es\/apuestas-deportivas\/)(?=eventos-deportivos\/)/i;
+  async function pokerLive(el, ts) {
+    const row = el.closest('[data-event-id]'), href = el.href;
+    if (!row || !PS_PLAIN.test(href)) return;
+    const r = await fetch('/api/odds/' + encodeURIComponent(row.getAttribute('data-event-id')));
+    if (!r.ok || (await r.json()).status !== 'live') return;
+    chrome.storage.local.get(['pendingBet', 'bet:pokerstars'], (o) => {
+      const k = ['pendingBet', 'bet:pokerstars'].find((x) => o[x] && o[x].ts === ts);
+      if (k) chrome.storage.local.set({ [k]: { ...o[k], href: href.replace(PS_PLAIN, '$1en-directo/') } });
+    });
+  }
+
+  function linkInfo(el, match) {
+    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(el.host)) || null, price = priceOf(el);
+    // ".../12345678/" or 888's ".../avila-contra-real-madrid-e-8762105/"
+    // or Betfair Sportsbook's ".../e-35012345", "...?eventId=35012345"
+    const href = el.getAttribute('href') || '';
+    const ev = href.match(/\/(\d{5,})\/?(?:[?#]|$)/) || href.match(/-e-(\d{5,})\/?(?:[?#]|$)/)
+      || (bookie === 'betfair' ? href.match(/\/e-(\d{5,})(?!\d)/) || href.match(/[?&#]event_?id=(\d{5,})/i) || href.match(/(\d{7,})(?!.*\d{7})/) : null);
+    // Betfair's opens the match (Sportsbook's link) unless it is just its home page
+    const bfHome = bookie === 'betfair' && !ev && el.pathname.split('/').filter(Boolean).length < 3;
+    // Betfair ES (links to its home page) and Luckia (its betting page has no
     // per-event links): copy a bit of a team's name to paste into the search.
-    const searchTerms = (bookie === 'betfair' || bookie === 'luckia') && info.match ? searchTermsFor(info.match) : null;
+    // Not when the link opens the event ("Betfair Sportsbook").
+    // 888Sport ES too: OddsHub links its home page only.
+    const searchTerms = (bfHome || bookie === 'luckia' || (/(^|\.)888sport\.es$/i.test(el.host) && !ev)) && match ? searchTermsFor(match) : null;
+    return { bookie, price: price > 1 ? Math.round(price * 1000) / 1000 : null, eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, host: el.host, searchTerms };
+  }
+  // the same bet's rows at your other casas, for «Apostar en segunda casa» (bookie.js)
+  function matesOf(el, match) {
+    const tr = el.closest('tr[data-row]');
+    if (!tr) return [];
+    const me = rowParts(tr), out = [];
+    for (const r of document.querySelectorAll('tr[data-row]')) {
+      const p = rowParts(r), a = p.bet === me.bet && p.id !== me.id && !r.hasAttribute('data-osc-twin') && rowLink(r);
+      if (!a || !/^https?:/i.test(a.href)) continue;
+      twinLink(a); fixLink(a);
+      out.push({ ...linkInfo(a, match), bookName: p.book });
+    }
+    return out;
+  }
+  function handleBetClick(el) {
+    const isRowLink = el.matches('a[data-testid="bet-at"]');
+    // Terminal row link: also press that row's "Track" button.
+    const track = cfg.autoTrack && isRowLink ? pressTrack(el) : 'off';
+    // Known bookmakers get their slip read; any bookmaker gets the bet card.
+    const bookie = Object.keys(BOOKIE_RE).find((k) => BOOKIE_RE[k].test(el.host)) || null;
+    const bc = betContext(el);
+    const info = betInfo(el);
+    // PokerStars' card markets: the word to paste in the match's search, copied on every click
+    if (bookie === 'pokerstars' && /booking|card|tarjeta/i.test(info.bet || '')) {
+      try { chrome.runtime.sendMessage({ type: 'copyText', text: 'tarjetas' }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
+    }
+    if (!bc || !(bc.fair > 1)) {
+      note({ step: 'sin fair en la fila', track, bookie });
+      return;
+    }
+    const { searchTerms, ...link } = linkInfo(el, info.match);
     if (searchTerms && searchTerms.length) {
       try { chrome.runtime.sendMessage({ type: 'copyText', text: searchTerms[0] }, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ }
     }
+    const ts = Date.now();
     chrome.storage.local.set({ pendingBet: {
-      bookie, fair: bc.fair, price: price > 1 ? Math.round(price * 1000) / 1000 : null,
-      eventId: ev ? ev[1] : null, href: el.getAttribute('href') || null, host: el.host,
-      ...info, searchTerms, ts: Date.now(),
+      ...link, fair: bc.fair, ...info, searchTerms, ts, group: ts, mates: matesOf(el, info.match),
     } });
+    watchRow(el, ts, 'bet:' + (bookie && bookie !== 'kambi' ? bookie : el.host.toLowerCase().split('.').slice(-2)[0]));
+    if (bookie === 'pokerstars') pokerLive(el, ts).catch(() => {});
     note({ step: 'guardado', track, bookie: bookie || el.host, fair: bc.fair });
   }
 
@@ -786,6 +1018,26 @@
 
   // What the bet is, for the card shown on the bookmaker: selection, match
   // and bookmaker name, from the row's own labels or the Track bet header.
+  // an element's words, a space between tags («Arab<span>v</span>Abo»)
+  function spaced(el) {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = [];
+    for (let n, last = null; (n = w.nextNode()); last = n) out.push((last && last.nextSibling === n ? '' : ' ') + n.nodeValue);
+    return out.join('').replace(/\s+/g, ' ').trim();
+  }
+  // its parts: the selection and, each in its tag, the market
+  function partsOf(el) {
+    const out = [];
+    let text = '';
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) { text += n.nodeValue; continue; }
+      if (text.trim()) out.push(text.trim());
+      text = '';
+      if (n.nodeType === 1 && spaced(n)) out.push(spaced(n));
+    }
+    if (text.trim()) out.push(text.trim());
+    return out.map((t) => t.replace(/\s+/g, ' ')).join(' · ');
+  }
+  const VS_RE = /\S\s+vs?\.?\s+\S/i;
   function betInfo(el) {
     const info = {};
     const aria = el.getAttribute('aria-label') || '';
@@ -814,12 +1066,15 @@
     for (let i = 0; box && i < 10 && !FAIR_RE.test(box.textContent); i++) box = box.parentElement;
     const card = box && [...box.querySelectorAll('div')].find((d) => FAIR_RE.test(d.textContent) && d.querySelectorAll('p').length >= 3);
     if (card) {
-      const ps = card.querySelectorAll('p');
-      info.match = ps[0].textContent.replace(/\s+/g, ' ').trim();
-      const sel = ps[2];
-      const span = sel.querySelector('span');
-      info.bet = [...sel.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join('').trim() +
-        (span ? ' · ' + span.textContent.trim() : '');
+      const ps = [...card.querySelectorAll('p')], at = Math.max(0, ps.findIndex((p) => VS_RE.test(spaced(p))));
+      info.match = spaced(ps[at]);
+      if (ps[at + 2]) info.bet = partsOf(ps[at + 2]);
+    }
+    if (box && (!info.bet || !VS_RE.test(info.match || ''))) {
+      // drawn with other tags: the lines as they are seen: match, league and date, the bet, «… fair 2.82»
+      const lines = box.innerText.split('\n').map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean), m = lines.findIndex((t) => VS_RE.test(t) && t.length < 120);
+      const bet = m < 0 ? null : lines.slice(m + 1, m + 5).find((t) => !/\d{1,2}:\d{2}|\s·\s/.test(t) && !FAIR_RE.test(t));
+      if (bet) { info.match = lines[m]; info.bet = bet; }
     }
     return info;
   }
@@ -858,28 +1113,226 @@
     try { chrome.storage.local.set({ trackFill: { state, ts: Date.now() } }); } catch (e) { /* orphaned */ }
   }
 
+  // The bet you come back with, and what else of it you put at other casas and isn't in a saved
+  // Track yet: OddsHub gets it once, with all the money and the odds that pay the same.
+  // -> { odds, euros, ids, parts, tentative, key } | null: nothing to fill
+  function toFill(r, ctx) {
+    const mine = SPLIT.of(splitParts, r).filter((x) => x.placed && !!x.alert === !!r.fromAlert);
+    let parts = mine.filter((x) => !x.saved && (r.placed || !(x.pendingTs === r.pendingTs && x.book === r.name)));
+    if (r.placed && r.part) {
+      parts = parts.filter((x) => x.moved === r.part.moved);
+      if (!mine.some((x) => x.id === r.part.id)) parts.push(r.part);
+    }
+    const saved = mine.filter((x) => x.saved);
+    if (r.placed && !parts.length) return { done: true, saved };
+    const cash = parts.length > 0 && unitValue() > 0;
+    // still to be placed, at a casa whose receipt is read: not in the sum until it is
+    const own = r.placed ? null : { book: r.name, odds: r.odds, euros: r.betEuros > 0 ? r.betEuros : r.units > 0 ? r.euros : null };
+    if (cash) {
+      const all = own && !r.readsReceipt && own.euros > 0 ? [...parts, own] : parts, t = SPLIT.sum(all);
+      return { odds: oddsFor(ctx.oddsInput, t.odds), euros: t.euros, parts: all, ids: parts.map((x) => x.id), own: all.length > parts.length ? own : null, saved,
+        waits: own && all.length === parts.length ? own.book : '' };
+    }
+    return { odds: r.odds, euros: r.betEuros > 0 && unitValue() > 0 ? r.betEuros : r.units > 0 ? r.euros : null, units: r.units, parts: [], ids: r.placed && r.part ? [r.part.id] : [], own, saved, waits: '' };
+  }
+
+  // the odds with the decimals OddsHub's box takes
+  function oddsFor(oddsInput, v) {
+    const step = parseNum(oddsInput.step), dec = step > 0 && step < 1 ? Math.min(4, decimalsOf(String(oddsInput.step))) : 3;
+    return parseFloat(v.toFixed(dec));
+  }
+
+  let splitParts = [], slipTyped = [], oddsTry = { key: '', n: 0 };
+
+  // ---- «Varias casas»: the same bet at several, by hand, whatever was read of them or not: each
+  // one's euros and odds; Track gets the sum and the odds that pay the same.
+  // (never the words this script looks for in the window: «stake», «fair»)
+  function linkButton(text, f) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('data-osc', 'many');
+    b.textContent = text;
+    b.style.cssText = 'text-decoration:underline;cursor:pointer;background:none;border:0;padding:0;color:inherit;font:inherit;';
+    b.addEventListener('click', f);
+    return b;
+  }
+  // what is known of this window's bet and isn't in a saved Track: receipts, and what was typed
+  // in a slip whose receipt wasn't seen
+  function knownHere(input, ctx) {
+    const here = { ...betInfo(input), fair: ctx ? ctx.fair : null };
+    const all = SPLIT.of(splitParts, here).filter((x) => !x.alert && x.euros > 0 && x.odds > 1);
+    const typed = SPLIT.of(slipTyped, here).filter((x) => !x.alert && x.euros > 0 && x.odds > 1 && Date.now() - x.ts < 2 * 3600e3 &&
+      !all.some((q) => q.pendingTs === x.pendingTs && q.book === x.book));
+    return { here, placed: all.filter((x) => x.placed && !x.saved), typed };
+  }
+  // two or more casas known, and the money in Track isn't theirs: said, with a button to add them
+  function askMany(input, ctx) {
+    const mf = moneyFields.get(input);
+    if (!mf) return;
+    let t = '';
+    if (!mf.many) {
+      const { placed, typed } = knownHere(input, ctx), all = [...placed, ...typed];
+      if (all.length > 1 && Math.abs(SPLIT.sum(all).euros - parseNum(input.value) * unitValue()) > 0.02) {
+        t = !typed.length ? 'Tienes ' + SPLIT.say(placed, currency()) + '.' : (placed.length ? 'Falta ' : 'Escribiste ') + SPLIT.say(typed, currency()) + ', sin recibo.';
+      }
+    }
+    if (!mf.ask) {
+      if (!t) return;
+      mf.ask = document.createElement('div');
+      mf.ask.setAttribute('data-osc', 'ask');
+      mf.ask.style.cssText = 'margin-top:4px;font-size:12px;color:#f5a623;';
+      (mf.split || mf.wrap).insertAdjacentElement('afterend', mf.ask);
+    }
+    if (mf.ask.dataset.text === t) return;
+    mf.ask.dataset.text = t;
+    mf.ask.textContent = t;
+    if (t) mf.ask.append(' ', linkButton('Sumar', () => openMany(input)));
+  }
+  function openMany(input) {
+    const mf = moneyFields.get(input), ctx = dialogContext(input);
+    if (!mf || mf.many || !ctx || !ctx.oddsInput) return;
+    const el = document.createElement('div'), list = document.createElement('div'), foot = document.createElement('div'), total = document.createElement('span');
+    el.setAttribute('data-osc', 'many');
+    el.style.cssText = 'margin-top:6px;font-size:12px;display:grid;gap:4px;';
+    list.style.cssText = 'display:grid;gap:4px;';
+    foot.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;';
+    foot.append(total, linkButton('+ casa', () => addRow(input, {}).book.focus()), linkButton('Quitar', () => closeMany(input)));
+    el.append(list, foot);
+    // what is typed here is not for the window's shortcuts, nor sends its form
+    for (const t of ['keydown', 'keyup', 'keypress']) el.addEventListener(t, (e) => { if (e.key !== 'Escape' && e.key !== 'Tab') e.stopPropagation(); if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
+    mf.many = { el, list, total, rows: [], seen: new Set() };
+    (mf.ask || mf.split || mf.wrap).insertAdjacentElement('afterend', el);
+    joinMany(input, ctx);
+    // nothing known: what the window has is the first casa's
+    if (!mf.many.rows.length) {
+      const o = parseNum(ctx.oddsInput.value), uv = unitValue(), u = parseNum(input.value);
+      addRow(input, { book: bookHere(input), odds: o > 1 ? o : null, euros: parseNum(mf.field.value) || (u > 0 ? Math.round(u * uv * 100) / 100 : null) });
+    }
+    if (mf.many.rows.length < 2) addRow(input, {}).book.focus();
+    writeMany(input);
+  }
+  // the casa chosen in the window: «Open PAF ES»
+  function bookHere(input) {
+    const box = input.closest('[role=dialog]') || input.closest('form'), a = box && [...box.querySelectorAll('a')].find((x) => /^\s*open\s+\S/i.test(x.textContent));
+    return a ? a.textContent.replace(/^\s*open\s+/i, '').replace(/\s+ES\s*$/, '').trim() : '';
+  }
+  function closeMany(input) {
+    const mf = moneyFields.get(input);
+    if (!mf || !mf.many) return;
+    mf.many.el.remove();
+    mf.many = null;
+    schedule();
+  }
+  // each casa known goes in once (also one placed while this is open): in its row if it has it empty
+  function joinMany(input, ctx) {
+    const m = moneyFields.get(input).many, { placed, typed } = knownHere(input, ctx);
+    let any = false;
+    for (const x of [...placed, ...typed]) {
+      const old = m.rows.find((r) => r.part && r.part.pendingTs === x.pendingTs && r.part.book === x.book);
+      if (old) {
+        // its receipt came out: its real numbers, unless you changed them
+        if (!old.part.placedSure && x.placed && placed.includes(x) && !old.touched) { old.euros.value = num2(x.euros); old.odds.value = num2(x.odds); old.part = { ...x, placedSure: true }; any = true; }
+        continue;
+      }
+      if (m.seen.has(x.id)) continue;
+      m.seen.add(x.id);
+      const free = m.rows.find((r) => !r.part && (!r.book.value.trim() || sameBook(r.book.value, x.book)) && !r.euros.value.trim() && !r.odds.value.trim());
+      if (free) { free.el.remove(); m.rows.splice(m.rows.indexOf(free), 1); }
+      else if (m.rows.some((r) => !r.part && sameBook(r.book.value, x.book))) continue;        // written by hand already
+      addRow(input, { ...x, part: { ...x, placedSure: placed.includes(x) } });
+      any = true;
+    }
+    if (any) writeMany(input);
+  }
+  const num2 = (v) => (v > 0 ? String(v).replace('.', ',') : '');
+  const sameBook = (a, b) => [a, b].map((x) => x.toLowerCase().replace(/\s+es$/, '').replace(/[^a-z0-9]/g, '')).every((x, i, l) => x && x === l[0]);
+  function addRow(input, { book, euros, odds, part = null }) {
+    const m = moneyFields.get(input).many, el = document.createElement('div'), row = { el, part, touched: false };
+    el.style.cssText = 'display:flex;gap:4px;align-items:center;';
+    for (const [k, hint, w, v] of [['book', 'casa', 'flex:1;min-width:0;', book || ''], ['euros', currency(), 'width:58px;', num2(euros)], ['odds', 'cuota', 'width:58px;', num2(odds)]]) {
+      const i = row[k] = document.createElement('input');
+      i.type = 'text';
+      i.setAttribute('data-osc', 'many');
+      i.name = 'osc-' + k;
+      i.placeholder = hint;
+      i.autocomplete = 'off';
+      if (k !== 'book') i.inputMode = 'decimal';
+      i.value = v;
+      i.style.cssText = w + 'padding:4px 6px;border:1px solid #f5a623;border-radius:4px;background:transparent;color:inherit;font:inherit;';
+      i.addEventListener('input', () => { row.touched = true; writeMany(input); });
+      el.append(i);
+    }
+    const x = linkButton('×', () => { el.remove(); m.rows.splice(m.rows.indexOf(row), 1); writeMany(input); });
+    x.title = 'Quitar esta casa';
+    x.style.textDecoration = 'none';
+    el.append(x);
+    m.list.append(el);
+    m.rows.push(row);
+    return row;
+  }
+  const rowsOf = (m) => m.rows.map((r) => ({ r, book: r.book.value.trim(), euros: parseNum(r.euros.value.trim()), odds: parseNum(r.odds.value.trim()) }));
+  const whole = (x) => x.euros > 0 && x.odds > 1;
+  function writeMany(input) {
+    const mf = moneyFields.get(input), ctx = dialogContext(input);
+    if (!mf || !mf.many || !ctx || !ctx.oddsInput || !(unitValue() > 0)) return;
+    const all = rowsOf(mf.many), ok = all.filter(whole), half = all.some((x) => !whole(x) && (x.r.euros.value.trim() || x.r.odds.value.trim()));
+    const t = ok.length ? SPLIT.sum(ok) : null, odds = t && oddsFor(ctx.oddsInput, t.odds);
+    mf.many.total.textContent = (t ? 'Total ' + SPLIT.n2(t.euros) + ' ' + currency() + ' a ' + String(odds).replace('.', ',') : '') + (half ? (t ? ' · ' : '') + 'falta importe o cuota' : '');
+    if (!t) return;
+    const v = unitsText(t.euros / unitValue()), sr = stakeRec(input);
+    sr.user = v; sr.ours = null; sr.sizing = null;
+    if (Math.abs(parseNum(ctx.oddsInput.value) - odds) > 1e-9) setSiteInput(ctx.oddsInput, String(odds));
+    setSiteInput(input, v);
+    mf.field.value = num2(t.euros); mf.lastUnits = v;
+    schedule();                       // the label beside it, with the new amount
+  }
+  // Track saved with them: each casa's is noted as in OddsHub, so it isn't added again
+  function manySaved(input) {
+    const mf = moneyFields.get(input);
+    if (!mf || !mf.many) return false;
+    const { here } = knownHere(input, dialogContext(input)), now = Date.now();
+    rowsOf(mf.many).filter(whole).forEach(({ r, book, euros, odds }, i) => {
+      const { placedSure, ...p } = r.part || { id: 'mano|' + now + '|' + i, pendingTs: now + i / 100, match: here.match || '', bet: here.bet || '', live: null, moved: null, fair: here.fair, units: null, alert: false };
+      tell({ type: 'splitAdd', part: { ...p, ts: r.part ? p.ts : now, book: book || p.book || 'otra casa', euros, odds, placed: true, saved: true } });
+    });
+    return true;
+  }
   function applyReading(input, ctx) {
     const r = lastReading;
-    const rKey = r && r.pendingTs + '|' + r.odds + '|' + r.units + '|' + r.euros + '|' + r.betEuros;
-    if (!r || rKey === appliedReading || Date.now() - r.ts > READING_MAX_AGE) return false;
+    if (!r || Date.now() - r.ts > READING_MAX_AGE) return false;
     if (!ctx || !ctx.oddsInput) { fillNote('Track abierto pero sin campo de cuota reconocible'); return false; }
     if (!(ctx.fair > 1)) { fillNote('Track abierto pero no encuentro su "fair"'); return false; }
-    if (Math.abs(ctx.fair - r.fair) > Math.max(0.006, 0.01 * r.fair)) {
-      fillNote('el Track abierto es de otra apuesta (fair ' + ctx.fair + ', la lectura es de fair ' + r.fair + ')');
-      return false;
+    // the window's bet: by its fair (the reading's, or another part's), or by its names if the fair has moved
+    const near = (f) => f > 1 && Math.abs(ctx.fair - f) <= Math.max(0.006, 0.01 * f);
+    if (!near(r.fair)) {
+      const here = { ...betInfo(input), fair: ctx.fair };
+      if (!SPLIT.sameBet(here, { match: r.match, bet: r.bet, fair: r.fair })) {
+        fillNote('el Track abierto es de otra apuesta (fair ' + ctx.fair + ', la lectura es de fair ' + r.fair + ')');
+        splitLine(input, null);
+        return false;
+      }
     }
-    if (Math.abs(parseNum(ctx.oddsInput.value) - r.odds) > 1e-9) {
-      setSiteInput(ctx.oddsInput, String(r.odds));
-      return true;
+    const f = toFill(r, ctx);
+    splitLine(input, f);
+    if (f.done) { fillNote('esa apuesta ya está en un Track guardado'); return false; }
+    const rKey = [r.pendingTs, f.odds, f.euros, f.units, f.ids.join(',')].join('|');
+    // filled once; again only in another window of this same bet, with what is placed and not saved
+    if (rKey === appliedReading && (appliedTo === input || !f.ids.length ||
+      !SPLIT.sameBet({ ...betInfo(input), fair: ctx.fair }, { match: r.match, bet: r.bet, fair: r.fair }))) return false;
+    if (Math.abs(parseNum(ctx.oddsInput.value) - f.odds) > 1e-9) {
+      if (oddsTry.key !== rKey) oddsTry = { key: rKey, n: 0 };
+      if (oddsTry.n++ < 4) { setSiteInput(ctx.oddsInput, String(f.odds)); return true; }      // (then: OddsHub keeps fewer decimals)
     }
-    appliedReading = rKey;
+    appliedReading = rKey; appliedTo = input; oddsTry = { key: '', n: 0 };
     // What you typed in the casa's slip, if it was read; else the amount copied.
-    const bet = r.betEuros > 0 && unitValue() > 0 ? r.betEuros : r.units > 0 ? r.euros : null;
-    fillNote('rellenado: cuota ' + r.odds + (r.betEuros > 0 ? ', ' + r.betEuros + ' del boleto' : r.units > 0 ? ', ' + r.units + 'u' : ', sin valor'));
-    if (bet != null || r.units > 0) {
-      const units = bet != null && unitValue() > 0 ? bet / unitValue() : r.units;
+    const bet = f.euros;
+    fillNote('rellenado: cuota ' + f.odds + (f.parts.length > 1 ? ', ' + f.euros + ' de ' + f.parts.length + ' casas' : r.betEuros > 0 ? ', ' + f.euros + ' del boleto' : bet != null ? ', ' + bet : ', sin valor'));
+    if (bet != null || f.units > 0) {
+      const units = bet != null && unitValue() > 0 ? bet / unitValue() : f.units;
       const v = unitsText(units);
-      rememberSplit(r, units);
+      // Filling Track is not betting: at a casa whose receipt isn't read, what goes on this bet
+      // counts for the next casa once Track is saved. Else nothing is noted.
+      trackSplit = { r, ids: f.ids, own: f.own, ts: Date.now() };
       const sr = stakeRec(input);
       sr.user = v; // the amount really bet: never resized
       sr.ours = null;
@@ -891,27 +1344,66 @@
     return true;
   }
 
+  // Under the money box: what the sum is made of, and what is in another Track already.
+  // (never the words this script looks for in the window: «stake», «fair»)
+  function splitLine(input, f) {
+    const mf = moneyFields.get(input);
+    if (!mf) return;
+    const text = [];
+    if (f && f.parts && (f.parts.length > 1 || f.waits)) text.push('Suma: ' + SPLIT.say(f.parts, currency()) + (f.waits ? ' (' + f.waits + ', sin apostar aún)' : ''));
+    if (f && f.saved.length) text.push('Ya guardado en otro Track: ' + SPLIT.say(f.saved, currency()));
+    const t = text.join(' · ');
+    if (!mf.split) {
+      if (!t) return;
+      mf.split = document.createElement('div');
+      mf.split.setAttribute('data-osc', 'split');
+      mf.split.style.cssText = 'margin-top:4px;font-size:12px;opacity:.9;';
+      mf.wrap.insertAdjacentElement('afterend', mf.split);
+    }
+    if (mf.split.dataset.text === t) return;
+    mf.split.dataset.text = t;
+    mf.split.textContent = t;
+    if (!f || !f.saved.length) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('data-osc', 'split');
+    b.textContent = 'Sumar aquí también';
+    b.title = 'Si no llegó a guardarse, o vas a borrar el otro Track';
+    b.style.cssText = 'margin-left:6px;text-decoration:underline;cursor:pointer;background:none;border:0;color:inherit;font:inherit;';
+    const ids = f.saved.map((x) => x.id);
+    b.addEventListener('click', () => tell({ type: 'splitSaved', ids, saved: false }));
+    mf.split.append(b);
+  }
+  const tell = (m) => { try { chrome.runtime.sendMessage(m, () => void chrome.runtime.lastError); } catch (e) { /* orphaned */ } };
+
   // Units for a money amount: 4 decimals, so 10 € at 6 €/u is 1.6667u and
   // OddsHub shows 10,00 € (with 2 decimals, 1.67u, it showed 10,02 €).
   function unitsText(units) { return String(parseFloat(units.toFixed(4))); }
 
-  // A bet split between casas: what was put at each casa on this bet (match
-  // and selection), so the next casa's card asks only for the rest.
-  function rememberSplit(r, units) {
-    if (!r.bet || !(units > 0)) return;
-    const key = (String(r.match || '') + '|' + String(r.bet)).toLowerCase().replace(/\s+/g, ' ').trim();
-    try {
-      chrome.storage.local.get('splitPlaced', (o) => {
-        const all = o.splitPlaced || {};
-        const now = Date.now();
-        for (const k of Object.keys(all)) { all[k] = all[k].filter((x) => now - x.ts < 6 * 3600 * 1000); if (!all[k].length) delete all[k]; }
-        const list = (all[key] || []).filter((x) => x.book !== r.name);
-        list.push({ book: r.name, units: parseFloat(units.toFixed(4)), ts: now });
-        all[key] = list;
-        chrome.storage.local.set({ splitPlaced: all });
-      });
-    } catch (e) { /* orphaned */ }
+  // Track filled from a casa's slip, waiting to be saved: saving it says those parts are in
+  // OddsHub, and that the bet went in at a casa whose receipt wasn't read.
+  let trackSplit = null;
+  function trackSaved(target) {
+    const stake = document.getElementById('track-stake');
+    const box = stake && (stake.closest('[role=dialog]') || stake.closest('form'));
+    if (!box || !box.contains(target)) return;
+    if (manySaved(stake)) { closeMany(stake); trackSplit = null; return; }
+    if (!trackSplit || Date.now() - trackSplit.ts > 30 * 60 * 1000) return;
+    const { r, ids, own } = trackSplit, units = parseNum(stake.value);
+    trackSplit = null;
+    if (ids.length) tell({ type: 'splitSaved', ids, saved: true });
+    if (!own || !(units > 0) || !r.bet) return;
+    const euros = ids.length ? own.euros : unitValue() > 0 ? Math.round(units * unitValue() * 100) / 100 : null;
+    tell({ type: 'splitAdd', part: { id: 'track|' + r.pendingTs + '|' + r.name, ts: Date.now(), pendingTs: r.pendingTs, match: r.match, bet: r.bet, live: null, moved: null, fair: r.fair,
+      book: r.name, odds: own.odds, euros, units: euros > 0 ? null : units, placed: false, alert: !!r.fromAlert, saved: true } });
   }
+  document.addEventListener('submit', (e) => trackSaved(e.target), true);
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('button');
+    if (!b || b.disabled) return;
+    const label = ((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).trim();
+    if (b.form && b.type === 'submit' ? !/cancel|close|cerrar/i.test(label) : /^(track|save|add|confirm|guardar|añadir)\b/i.test(label)) trackSaved(b);
+  }, true);
 
   // ---------- My Bets: history and what is in play, for "Casas y saldos" ----------
 
@@ -1148,16 +1640,11 @@
   // the table's bets at their bookmaker (comprobar.js); each "bet at" link
   // gets the outcome after it, by CSS (the row's own text does not change).
   // Only with the page in view: coming back to it checks at once if due.
+  // Rows merged into another casa's (mergeKambi) are checked as well: the
+  // casa's button says its own result.
   const checks = new Map();                 // bet key -> { state, odds, why, ts }
-  let checking = false, lastFull = 0, lastTry = 0, checkError = '';
+  let checking = false, nextTry = 0, checkError = '';
 
-  const ROW_LINK = 'a[data-testid="bet-at"]';
-  const linkPrice = (a) => {
-    const p = a.querySelector('[data-price]');
-    if (p) return parseNum(p.getAttribute('data-price'));
-    const all = (a.textContent.match(/\d+[.,]\d+/g) || []).map(parseNum).filter((x) => x > 1);
-    return all.length ? all[all.length - 1] : NaN;
-  };
   // The bet's market ("ML HT", "Spread"): what its cell says besides the bet.
   function marketOf(tr, bet) {
     if (!bet) return '';
@@ -1168,15 +1655,17 @@
     for (let n = w.nextNode(); n; n = w.nextNode()) parts.push(siteText(n).trim());
     return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').replace(bet, ' ').trim();
   }
+  // Speedybet's links have no event: another Kambi row of the match has it.
+  const brandHasEvent = (book) => KAMBI_BOOK.test(book || '');
   function checkRows() {
     const rows = [];
-    for (const a of document.querySelectorAll(ROW_LINK)) {
+    for (const a of document.querySelectorAll('a[data-testid="bet-at"]')) {
       const tr = a.closest('tr');
-      if (!tr) continue;
+      if (!tr || tr.hasAttribute('data-osc-twin')) continue;
       const i = betInfo(a), market = marketOf(tr, i.bet), fr = tr.textContent.match(FAIR_RE);
-      rows.push({ a, tr, price: linkPrice(a), fair: fr ? parseNum(fr[1]) : NaN,
+      rows.push({ a, tr, shown: a.getClientRects().length > 0, price: priceOf(a), fair: fr ? parseNum(fr[1]) : NaN,
         key: [i.bookName, i.match, i.bet, market].join('|'),
-        send: { book: i.bookName, href: a.href, match: i.match, bet: i.bet, market } });
+        send: { book: i.bookName, href: a.href, id: brandHasEvent(i.bookName) ? kambiEventNear(a) : null, match: i.match, bet: i.bet, market } });
     }
     return rows;
   }
@@ -1193,7 +1682,7 @@
     const evText = isFinite(ev) ? ' · EV ' + signed(ev, 1) : '';
     if (!(row.price > 1) || Math.abs(r.odds - row.price) < 0.0055) return { tone: 'ok', kind: 'same', text: '✓', tip: 'La cuota sigue en ' + fmt(r.odds) + '.' };
     const down = r.odds < row.price;
-    return { tone: !down ? 'ok' : ev >= (cfg.evMin || 0) && ev > 0 ? 'mid' : 'bad', kind: down ? 'down' : 'up',
+    return { tone: !down ? 'ok' : ev >= evMinAt(r.odds) && ev > 0 ? 'mid' : 'bad', kind: down ? 'down' : 'up',
       text: (down ? '▼ ' : '▲ ') + fmt(r.odds) + evText,
       tip: 'La casa la tiene ahora a ' + fmt(r.odds) + ' (OddsHub: ' + fmt(row.price) + ').' };
   }
@@ -1202,7 +1691,7 @@
     if (a.hasAttribute('data-osc-chktip')) { a.removeAttribute('title'); a.removeAttribute('data-osc-chktip'); }
   }
   function clearChecks() {
-    document.querySelectorAll('[data-osc-chk]').forEach(clearCheck);
+    document.querySelectorAll('[data-osc-chk],[data-osc-chktone]').forEach(clearCheck);
     document.querySelectorAll('[data-osc="check-bar"]').forEach((b) => b.remove());
   }
   const setAttr = (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
@@ -1212,21 +1701,29 @@
     const rows = checkRows();
     if (!rows.length) { clearChecks(); return; }
     const n = { same: 0, up: 0, down: 0, gone: 0, none: 0 };
+    let oldest = 0;
     for (const row of rows) {
       const r = checks.get(row.key), v = verdict(row, r);
-      if (!v) { clearCheck(row.a); n.none++; continue; }
-      n[v.kind]++;
-      setAttr(row.a, 'data-osc-chk', v.text);
-      setAttr(row.a, 'data-osc-chktone', v.tone);
-      if (!row.a.title || row.a.hasAttribute('data-osc-chktip')) {
-        setAttr(row.a, 'data-osc-chktip', '1');
-        setAttr(row.a, 'title', v.tip + ' (' + ageText(r.ts) + ')');
+      const el = row.shown ? row.a : kinButton(row.tr);
+      if (row.shown) { n[v ? v.kind : 'none']++; if (r) oldest = Math.min(oldest || r.ts, r.ts); }
+      if (!el) continue;
+      if (!v) { if (el.hasAttribute('data-osc-chktone')) clearCheck(el); continue; }
+      setAttr(el, 'data-osc-chktone', v.tone);
+      setAttr(el, 'data-osc-chk', v.text);
+      if (row.shown && (!el.title || el.hasAttribute('data-osc-chktip'))) {    // (a button keeps its own title)
+        setAttr(el, 'data-osc-chktip', '1');
+        setAttr(el, 'title', v.tip + ' (' + ageText(r.ts) + ')');
       }
     }
-    renderCheckBar(n);
+    renderCheckBar(n, oldest);
     maybeCheck(rows);
   }
-  function renderCheckBar(n) {
+  // the button of a merged row's casa, in the row that is shown
+  function kinButton(tr) {
+    const id = tr.getAttribute('data-row');
+    return id && tr.hasAttribute('data-osc-kin') ? [...document.querySelectorAll('button[data-osc="kambi"]')].find((b) => b.dataset.row === id) : null;
+  }
+  function renderCheckBar(n, oldest) {
     let bar = document.querySelector('[data-osc="check-bar"]');
     if (!bar) {
       bar = document.createElement('button');
@@ -1235,34 +1732,32 @@
       bar.title = 'Comprobar ahora las cuotas de la tabla';
       bar.style.cssText = 'position:fixed;z-index:2147483000;left:12px;bottom:12px;background:#161b22;color:#e6edf3;border:1px solid #30363d;' +
         'border-radius:999px;padding:7px 13px;font:600 12px sans-serif;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.4);';
-      bar.addEventListener('click', () => { lastFull = 0; runCheck(checkRows(), true); renderChecks(); });
+      bar.addEventListener('click', () => { runCheck(checkRows()); renderChecks(); });
       document.body.appendChild(bar);
     }
     const parts = [n.same + (n.same === 1 ? ' sigue' : ' siguen'), n.up && n.up + (n.up === 1 ? ' sube' : ' suben'), n.down && n.down + (n.down === 1 ? ' baja' : ' bajan'),
       n.gone && n.gone + (n.gone === 1 ? ' ya no está' : ' ya no están'), n.none && n.none + ' sin comprobar'];
     const text = checking ? 'Comprobando cuotas…' : checkError ? 'Cuotas: ' + checkError + ' ↻'
-      : !lastFull ? 'Comprobar cuotas ↻' : 'Cuotas: ' + parts.filter(Boolean).join(' · ') + ' · ' + ageText(lastFull) + ' ↻';
+      : !oldest ? 'Comprobar cuotas ↻' : 'Cuotas: ' + parts.filter(Boolean).join(' · ') + ' · ' + ageText(oldest) + ' ↻';
     if (bar.textContent !== text) bar.textContent = text;
   }
-  // All of them when the time is up; a bet that has just come in, soon.
+  // When one is due, all those past half their time go with it; a bet that has
+  // just come in (or into view: the table only holds the rows on screen), soon.
   function maybeCheck(rows) {
-    if (checking || document.hidden || !(cfg.checkMins > 0) || Date.now() - lastTry < 20000) return;
-    if (Date.now() - lastFull >= cfg.checkMins * 60000) runCheck(rows, true);
-    else {
-      const fresh = rows.filter((r) => !checks.has(r.key));
-      if (fresh.length) runCheck(fresh, false);
-    }
+    if (checking || document.hidden || !(cfg.checkMins > 0) || Date.now() < nextTry) return;
+    const every = cfg.checkMins * 60000, age = (r) => { const c = checks.get(r.key); return c ? Date.now() - c.ts : Infinity; };
+    if (rows.some((r) => age(r) >= every)) runCheck(rows.filter((r) => age(r) >= every / 2));
   }
-  function runCheck(rows, full) {
+  function runCheck(rows) {
     if (checking || dead || !rows.length) return;
-    checking = true; lastTry = Date.now();
+    checking = true;
     const done = (res) => {
+      const ok = !!(res && res.results);
       checking = false;
-      checkError = res && res.results ? '' : 'no se han podido comprobar';
-      if (res && res.results) {
-        if (full) { checks.clear(); lastFull = Date.now(); }
-        for (const k of Object.keys(res.results)) checks.set(k, res.results[k]);
-      }
+      checkError = ok ? '' : 'no se han podido comprobar';
+      nextTry = Date.now() + (ok ? 5000 : 30000);
+      if (ok) for (const k of Object.keys(res.results)) checks.set(k, res.results[k]);
+      for (const [k, r] of checks) if (Date.now() - r.ts > 60 * 60000) checks.delete(k);
       schedule();
     };
     const send = [...new Map(rows.map((r) => [r.key, { ...r.send, key: r.key, price: r.price }])).values()];
@@ -1284,7 +1779,7 @@
     dead = true;
     try { restoreAll(); } catch (e) { /* best effort */ }
     const bar = document.createElement('div');
-    bar.textContent = 'OddsHub Stake Cap se ha actualizado: recarga la página (F5).';
+    bar.textContent = 'La extensión Apostar se ha actualizado: recarga la página (F5).';
     bar.style.cssText = 'position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);' +
       'background:#f5a623;color:#111;font:600 13px sans-serif;padding:8px 14px;border-radius:6px;cursor:pointer;';
     bar.onclick = () => location.reload();
@@ -1363,10 +1858,14 @@
       '[data-osc-fairtone=bad]::before{color:#ff4d4d;}' +
       '[data-osc-fairtone=up]::before{color:#2ecc71;}' +
       '[data-osc-chk]::after{content:attr(data-osc-chk);margin-left:6px;font-size:12px;font-weight:700;white-space:nowrap;}' +
+      'button[data-osc=kambi][data-osc-chk]::after{content:attr(data-osc-label) " " attr(data-osc-chk);margin-left:0;}' +
       '[data-osc-chktone=ok]::after{color:#2ecc71;}' +
       '[data-osc-chktone=mid]::after{color:#f5a623;}' +
       '[data-osc-chktone=bad]::after{color:#ff4d4d;}' +
-      '[data-osc-chktone=none]::after{color:#8b949e;font-weight:500;}';
+      '[data-osc-chktone=none]::after{color:#8b949e;font-weight:500;}' +
+      'tr[data-osc-twin],tr[data-osc-kin]{display:none !important;}' +
+      'button[data-osc=kambi]{margin-left:6px;padding:1px 7px;border:1px solid currentColor;border-radius:4px;background:none;color:inherit;font:inherit;font-size:12px;opacity:.8;cursor:pointer;white-space:nowrap;}' +
+      'button[data-osc=kambi]:hover{opacity:1;}button[data-osc=kambi]::after{content:attr(data-osc-label);}';
     (document.head || document.documentElement).appendChild(style);
   }
 
@@ -1381,6 +1880,7 @@
     cfg.unitValue = num(cfg.unitValue, 0);
     cfg.evCap = num(cfg.evCap, DEFAULTS.evCap);
     cfg.evMin = num(cfg.evMin, DEFAULTS.evMin);
+    cfg.evMinHigh = num(cfg.evMinHigh, DEFAULTS.evMinHigh);
     cfg.oddsWarn = num(cfg.oddsWarn, DEFAULTS.oddsWarn);
     cfg.checkMins = num(cfg.checkMins, DEFAULTS.checkMins);
     cfg.currency = String(cfg.currency || '').trim().slice(0, 4);
@@ -1403,8 +1903,9 @@
 
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
     chrome.storage.sync.get(DEFAULTS, applySettings);
-    chrome.storage.local.get(['bookieReading', 'ohPlan'], (o) => {
+    chrome.storage.local.get(['bookieReading', 'ohPlan', 'splitParts', 'slipTyped'], (o) => {
       lastReading = o.bookieReading || null;
+      splitParts = o.splitParts || []; slipTyped = o.slipTyped || [];
       setPlan(o.ohPlan);
       restoreAll();
       scan();
@@ -1416,6 +1917,8 @@
         restoreAll();
         schedule();
       }
+      if (area === 'local' && changes.splitParts) { splitParts = changes.splitParts.newValue || []; schedule(); }
+      if (area === 'local' && changes.slipTyped) { slipTyped = changes.slipTyped.newValue || []; schedule(); }
       if (area === 'local' && changes.bookieReading) {
         lastReading = changes.bookieReading.newValue || null;
         schedule();
