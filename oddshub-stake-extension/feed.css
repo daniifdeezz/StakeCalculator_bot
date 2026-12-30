@@ -50,6 +50,9 @@ main { max-width: 900px; margin: 0 auto; padding: 14px max(16px, 3vw) 60px; }
 .bet .gos { grid-area: go; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .gos a.go + a.go, .gos a.go:has(+ a.go) { padding: 11px 14px; font-size: 14px; }
 a.go { display: inline-block; background: #2563eb; color: #fff; text-decoration: none; border-radius: 9px; padding: 11px 22px; font-weight: 700; font-size: 16px; text-align: center; }
+button.off { background: none; color: var(--muted); align-self: center; padding: 8px 10px; white-space: nowrap; }
+button.off:hover { color: var(--text); }
+.note button { padding: 2px 8px; margin-left: 4px; }
 a.go:hover { background: #1d4ed8; }
 .note { margin-top: 8px; font-size: 14px; color: var(--muted); }
 .note.warn { color: var(--warn); }

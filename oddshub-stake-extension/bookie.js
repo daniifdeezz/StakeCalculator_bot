@@ -4,7 +4,7 @@
 // fills OddsHub's Track bet. It never types, bets or presses any odds. For an alert's
 // bet in Paf / Speedybet it unfolds the match's section and, when you choose a line in
 // the card, moves the market's slider to it.
-// It may scroll to a market and frame it (PokerStars cards) and, right after an
+// It may scroll to a market and frame it (PokerStars cards, the option of an OddsHub bet) and, right after an
 // OddsHub link, reopen the bet's page (PAF / LeoVegas after logging in).
 (() => {
   'use strict';
@@ -1859,6 +1859,7 @@
         ...(live.why || []).slice(0, 15).map((w) => '  descartada ' + w.hdp + ' @ ' + w.odds + ': ' + w.why + (w.title ? ' («' + scrub(w.title).slice(0, 60) + '»)' : '')),
         'Texto junto al mercado:', ...OHLines.sample({ kind: p.line && p.line.kind, hdp: p.live.hdp }).split('\n').filter((t) => t && !PRIVATE.test(t)).map((t) => '  ' + scrub(t).slice(0, 80)).slice(0, 80), '');
     }
+    if (!p.live && p.bet && spot.want) head.push('Recuadro verde: ' + (spotEl() ? 'puesto' : 'no'), ...spot.why.slice(0, 15).map((w) => '  descartada ' + w.hdp + ' @ ' + w.odds + ': ' + w.why + (w.title ? ' («' + scrub(w.title).slice(0, 60) + '»)' : '')), '');
     const roots = slipRoots();
     if (!roots.length) return head.join('\n') + 'No encuentro ningún boleto en la página (¿está abierto?).';
     // the slip (a stake field) first, each box with its own line budget
@@ -2778,11 +2779,11 @@
   // Paf and Speedybet: the match's lines with their slider are in a folded section («Partido»).
   // Unfolded once for each bet: if you fold it again, it stays so.
   let unfolded = null, opening = null;
-  function unfold() {
-    const key = pending.ts + '|' + location.href, kind = pending.line && pending.line.kind;
-    if (unfolded === key || !kind || !live.at || !onMatchPage(pending)) return;
+  function unfold(kind, market) {
+    const key = pending.ts + '|' + location.href;
+    if (unfolded === key || !kind || !onMatchPage(pending)) return;
     if (baseDomain(location.hostname) === 'winamax.es') {     // the list instead of the slider, and all of it
-      const w = OHLines.winamax({ kind, market: pending.live.market }), was = opening && opening.key === key ? opening : null;
+      const w = OHLines.winamax({ kind, market }), was = opening && opening.key === key ? opening : null;
       if (!w) return;
       if (!was) opening = { key, did: [], at: Date.now() };
       if (w.step && !opening.did.includes(w.step)) {
@@ -2791,7 +2792,7 @@
       } else if (opening.did.includes('más') || Date.now() - opening.at > 1500) unfolded = key;
       return;
     }
-    const s = OHLines.section({ kind, market: pending.live.market });
+    const s = OHLines.section({ kind, market });
     if (!s) return;
     unfolded = key;
     if (!s.open) s.button.click();
@@ -2938,6 +2939,12 @@
       if (near) near.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       return;
     }
+    frameOn(() => (live && live.marked != null && liveOn() && placeOf(live.marked) || {}).el, scroll);
+  }
+  // the green frame: follows get()'s element while there is one
+  function frameOn(get, scroll) {
+    const row = { el: get() };
+    if (!row.el) return;
     if (!mark) {
       const host = document.createElement('div');
       host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483646';
@@ -2945,14 +2952,15 @@
       root.innerHTML = '<style>div{position:fixed;border:2px solid #3ecf8e;border-radius:6px;box-shadow:0 0 0 4px rgba(62,207,142,.3)}div.p{animation:p .6s ease-out 2}@keyframes p{0%{box-shadow:0 0 0 0 rgba(62,207,142,.8)}100%{box-shadow:0 0 0 16px rgba(62,207,142,0)}}@media (prefers-reduced-motion:reduce){div.p{animation:none}}</style><div></div>';
       mark = { host, box: root.querySelector('div'), on: false };
     }
+    mark.get = get;
     if (!mark.host.isConnected) document.documentElement.append(mark.host);
     mark.host.style.display = '';
     if (scroll) { row.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); mark.box.classList.remove('p'); void mark.box.offsetWidth; mark.box.classList.add('p'); }
     if (mark.on) return;
     mark.on = true;
     const step = () => {
-      const r = live && live.marked != null && liveOn() && placeOf(live.marked);
-      if (!r || !r.el.isConnected) { mark.on = false; mark.host.style.display = 'none'; return; }
+      const r = { el: mark.get() };
+      if (!r.el || !r.el.isConnected) { mark.on = false; mark.host.style.display = 'none'; return; }
       const b = r.el.getBoundingClientRect();
       Object.assign(mark.box.style, { left: b.left - 4 + 'px', top: b.top - 4 + 'px', width: b.width + 4 + 'px', height: b.height + 4 + 'px', display: b.width ? '' : 'none' });
       requestAnimationFrame(step);
@@ -2967,12 +2975,61 @@
   setInterval(() => {
     askLive();
     askCasa();
-    if (window === window.top && !document.hidden && liveOn()) { unfold(); goToLine(); }
+    if (window === window.top && !document.hidden && liveOn()) { if (live.at) unfold(pending.line && pending.line.kind, pending.live.market); goToLine(); }
+    if (!liveOn() && spotEl()) return;
     if (!liveOn() || document.hidden) { if (mark) mark.host.style.display = 'none'; return; }
     if (Date.now() - scanAt > 2000) soon();                 // what changes without changing the page (a tab shown, its address)
     if (window === window.top && live.marked != null && (!mark || !mark.on)) showMark(live.marked, false);
   }, 250);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && live) { live.asked = 0; askLive(); soon(); } });
+
+  // ---------- a bet opened from OddsHub: its option framed on the page ----------
+  // As the alerts' ones, with what OddsHub's row says («Over 2.5», «Lakers -5.5», «Monaco to win»):
+  // only that line, in that market and near its fair odds; not sure, no frame. PokerStars' cards
+  // have their own (findCardsMarket).
+  let spot = { key: '', want: null, el: null, why: [], at: 0, cost: 0, went: '' };
+  const spotOn = () => !!(pending && !pending.live && pending.bet && pending.fair > 1 && cfg && cfg.enabled && cfg.overlay !== false && !document.hidden && forThisSite(pending) &&
+    placedFor !== pending.ts && dismissedTs !== pending.ts && pendingAge(pending) <= PENDING_MAX_AGE && !cardsTarget(pending));
+  const spotEl = () => (spotOn() && spot.key.startsWith(pending.ts + '|') && spot.el && spot.el.isConnected ? spot.el : null);
+  function spotWant(p) {
+    // (from «Track bet» the market comes behind the bet: «Lakers -5.5 · Spread»)
+    const [bet, ...more] = String(p.bet).split(' · '), b = OHCheck.parseBet(bet, [p.market, ...more].filter(Boolean).join(' '), p.match);
+    if (b.why) return { why: b.why };
+    const [home, away] = String(p.match).split(/\s+(?:vs?\.?|@|-)\s+/i);
+    const w = { exact: true, tol: 0.1, home, away, period: b.period, stat: b.stat, team: b.team, unit: b.unit, reg: b.reg, fair: p.fair, price: p.price, market: b.period === 'H1' ? 'HT' : '' };
+    if (b.kind === 'ML' || b.kind === 'DNB') return { ...w, kind: 'win', pick: b.pick, dnb: b.kind === 'DNB' };
+    const hdp = b.kind === 'SPREAD' && b.pick === 'away' ? -b.line : b.line;
+    return { ...w, kind: b.kind === 'TOTAL' ? 'total' : 'spread', side: b.pick === 'over' || b.pick === 'home' ? 'a' : 'b', hdp, plain: !b.stat && !b.team && !b.unit && (!b.period || b.period === 'H1'),
+      chances: { [key4(hdp)]: [1 / p.fair, 0] }, casa: p.price > 1 ? [{ hdp, odds: p.price }] : [] };
+  }
+  function findSpot() {
+    if (!spotOn()) { spot.el = null; return; }
+    if (Date.now() - spot.at < Math.max(600, spot.cost * 8)) return;
+    const key = [pending.ts, pending.fair, pending.price].join('|');
+    if (spot.key !== key) Object.assign(spot, { key, want: spotWant(pending), el: null });
+    const w = spot.want, top = window === window.top;
+    if (w.why) { spot.why = [{ hdp: '', odds: '', why: w.why }]; return; }
+    const t0 = performance.now();
+    let r = { rows: [], why: [] };
+    if (top ? onMatchPage(pending) : bothTeams(w)) {
+      if (top && w.plain) unfold(w.kind, w.market);
+      r = w.kind === 'win' ? OHLines.winner(w) : OHLines.scan(w);
+      // one line in view and a slider for the others (Paf, Speedybet): the slider
+      if (!r.rows.length && w.plain) { const s = OHLines.slider(w); if (s) r.rows = [{ el: s.box }]; }
+    } else r.why = [{ hdp: '', odds: '', why: 'no reconozco la página del partido' }];
+    spot.cost = performance.now() - t0; spot.at = Date.now(); spot.why = r.why;
+    spot.el = r.rows.length ? r.rows[0].el : null;
+    if (!spot.el) return;
+    // to it, once for each bet and page; not with the bet in the slip already
+    const page = pending.ts + '|' + location.href, go = spot.went !== page && slipOdds == null;
+    spot.went = page;
+    if (go || !mark || !mark.on) frameOn(spotEl, go);
+  }
+  function bothTeams(w) {
+    const tx = bare((document.body && document.body.textContent) || ''), has = (n) => bare(n).split(/[^a-z0-9]+/).some((x) => x.length >= 4 && tx.includes(x));
+    return /\d[.,]\d/.test(tx) && has(w.home) && has(w.away);
+  }
+  setInterval(() => { try { findSpot(); } catch (e) { spot.el = null; } }, 300);
 
   setInterval(tick, 700);
   // Copying needs a focused window: send the figure again when it gets focus.

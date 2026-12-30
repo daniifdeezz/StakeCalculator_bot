@@ -74,7 +74,7 @@ con OddsHub a la vista; al volver a la pestaña comprueba si ya toca.
 En las filas que juntan PAF, Speedybet y LeoVegas, el botón de cada casa
 lleva su propio resultado.
 
-**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta) y Luckia (2.7.0). Las demás salen
+**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta) Luckia (2.7.0) y PokerStars (2.10.0). Las demás salen
 con `?`, también LeoVegas: es la misma plataforma, pero sus cuotas a menudo son otras. **Mercados:** ganador, empate, empate no válido, hándicap asiático, más/menos
 y totales por equipo, de partido o de una parte, y córners y tarjetas. No los
 de jugadores. Si no reconoce la apuesta o el mercado con seguridad pone `?`,
@@ -92,6 +92,13 @@ partido; si no, `?` y al pasar el ratón se ve el enlace. Si Luckia pone una
 comprobación o rechaza la petición, para 10 minutos; no la salta. Los nombres de
 los mercados de fútbol salen de una página de verdad; los de baloncesto, de sus
 justificantes; los de otros deportes, si no los reconoce, `?`.
+
+**PokerStars** (2.10.0): la misma fuente que lee su página
+(`betting.pokerstars.es`), sin tu cuenta. El enlace de OddsHub dice deporte,
+competición y partido; de sus listas sale el número y de ahí, todos los
+mercados. En las tarjetas «Más», el EV va con el fair de PokerStars. En fútbol y
+balonmano, un «Enfrentamiento directo» sin empate no se da por bueno: `?`. Un
+partido que ya no está en su lista también sale `?`: puede haber empezado.
 
 ## En la ventana Track bet
 - Con EV > 20 %, el campo **Stake** se ajusta solo con la misma regla cada vez
@@ -130,7 +137,17 @@ Al abrir una apuesta desde «📡 Alertas» o «Buscar en OddsHub», la tarjeta 
   leer la página, lo dice y usa las líneas de OddsHub para esa casa. «Copiar boleto
   (diagnóstico)» incluye qué ha leído y qué ha descartado.
 
-Las apuestas abiertas desde OddsHub siguen con la tarjeta de siempre:
+Las apuestas abiertas desde OddsHub siguen con la tarjeta de siempre, y desde la 2.9.0 también
+con el **marco verde** en la página de la casa:
+- Marca la opción de tu apuesta y lleva la página hasta ella, una vez. Sigue ahí si la casa cambia
+  la cuota, y se quita si la línea desaparece, al hacer la apuesta o al cerrar la tarjeta.
+- Ganador, empate, empate no válido, hándicap y más/menos: del partido, de una parte, de un equipo,
+  de córners o de tarjetas. No los de jugadores.
+- Solo si está seguro: esa línea exacta, en ese mercado y con una cuota parecida a la justa. Si no,
+  no marca nada, y «Copiar boleto (diagnóstico)» dice qué ha descartado y por qué.
+- Como en las alertas, despliega la sección del partido en Paf y Speedybet y la lista de líneas en
+  Winamax. Si en Paf o Speedybet la línea está detrás del slider, marca el slider. No pulsa ninguna cuota.
+- Pruebas: `tests_extension/recuadro.test.js`.
 
 ## Tarjeta con la apuesta en la casa
 Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página
@@ -693,6 +710,11 @@ abre una pestaña por alerta, sin límite de 8) y siguen llegando al bot igual.
 - «Solo con valor» oculta el resto; «＋ Pegar alerta» para probar una a mano.
 - Mejor en su propia ventana: en una pestaña de fondo Chrome la frena (lo dice
   arriba).
+- **«Ya no está»** (2.8.0), junto a «Apostar»: quita una cuota que has visto que la
+  casa ya no tiene aunque OddsHub la siga dando. Sale también del mensaje del bot.
+  PAF y Speedybet, que van en la misma fila, se quitan juntas. Si esa casa tiene
+  otra línea con valor, sale esa. Vuelve sola cuando OddsHub da otra cuota para esa
+  línea, o con «Volver a poner».
 
 ## 📡 Leer alertas de Telegram (1.79.0)
 
