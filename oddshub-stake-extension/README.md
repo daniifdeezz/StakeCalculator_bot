@@ -57,6 +57,34 @@ el plan leído.
   esté desactualizado, un mercado tranquilo puede pasar minutos igual. Se
   apaga en Ajustes → General.
 
+## Comprobador de cuotas (2.6.0)
+Cada 3 minutos (se cambia en Configuración → OddsHub) mira en la propia casa si
+la cuota de cada apuesta de la tabla sigue en pie, y lo pone junto a ella:
+- `✓` sigue igual (verde).
+- `▲ 2.15 · EV +9.1%` ha subido. `▼ 1.95 · EV +5.4%` ha bajado: en naranja si
+  aún llega a tu EV mínimo, en rojo si no. El EV es el nuevo, con el fair que
+  tiene OddsHub en ese momento.
+- `✗ ya no está`, `✗ suspendida`, `✗ empezado`.
+- `?` sin comprobar; al pasar el ratón dice por qué.
+
+Abajo a la izquierda sale el resumen; al pulsarlo comprueba al momento. Una
+apuesta que acaba de entrar en la tabla se comprueba enseguida. Solo trabaja
+con OddsHub a la vista; al volver a la pestaña comprueba si ya toca.
+
+En las filas que juntan PAF, Speedybet y LeoVegas, el botón de cada casa
+lleva su propio resultado.
+
+**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta). Las demás salen
+con `?`, también LeoVegas: es la misma plataforma, pero sus cuotas a menudo son otras. **Mercados:** ganador, empate, empate no válido, hándicap asiático, más/menos
+y totales por equipo, de partido o de una parte, y córners y tarjetas. No los
+de jugadores. Si no reconoce la apuesta o el mercado con seguridad pone `?`,
+no «ya no está».
+
+Lee la fuente pública de cuotas que usa la web de la casa: sin tu cuenta, sin
+abrir pestañas y sin tocar el boleto. Agrupa los partidos y, si la casa pide
+esperar, para 10 minutos. Está en `comprobar.js`; pruebas:
+`tests_extension/comprobar.test.js`.
+
 ## En la ventana Track bet
 - Con EV > 20 %, el campo **Stake** se ajusta solo con la misma regla cada vez
   que OddsHub lo rellena. La etiqueta muestra el stake y el dinero

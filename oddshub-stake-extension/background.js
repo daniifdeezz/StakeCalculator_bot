@@ -1,4 +1,4 @@
-importScripts('evmath.js', 'alertcore.js', 'split.js');      // coreOf, ohLookup and Pinnacle's chances, as in the pages
+importScripts('evmath.js', 'alertcore.js', 'split.js', 'comprobar.js');      // coreOf, ohLookup and Pinnacle's chances, as in the pages
 
 // Receives the stake worked out on the bookmaker: stores it for OddsHub's
 // Track bet, copies the amount to the clipboard and shows it on the icon.
@@ -34,6 +34,11 @@ function badge(text, color, title) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return;
+  // OddsHub's table asks whether its bets' odds still stand (comprobar.js).
+  if (msg.type === 'checkOdds') {
+    OHCheck.check(msg.rows || []).then((results) => sendResponse({ results }), (e) => sendResponse({ error: String((e && e.message) || e) }));
+    return true; // async response
+  }
   if (msg.type === 'bookieReading') handleReading(msg.reading);
   // The stake typed in the slip, for the reading of the same link.
   if (msg.type === 'bookieStake') {

@@ -16,7 +16,7 @@
   'use strict';
 
   const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, evMinHigh: 10, oddsWarn: 5, bookieCopy: true, autoTrack: true,
-    cardsRule: true, cardsRuleStake: true };
+    cardsRule: true, cardsRuleStake: true, checkOdds: true, checkMins: 3 };
   let cfg = { ...DEFAULTS };
 
   // OddsHub's staking plan, read from its settings panel (see readPlanPanel).
@@ -439,6 +439,7 @@
         const b = document.createElement('button'), name = x.book.replace(/ ES$/, '');
         b.type = 'button';
         b.setAttribute('data-osc', 'kambi');
+        b.dataset.row = x.id;
         b.setAttribute('data-osc-label', name + (x.price > 1 && x.price !== list[0].price ? ' ' + fmt(x.price) : ''));
         b.title = 'Apostar en ' + name;
         b.setAttribute('aria-label', b.title);
@@ -1633,6 +1634,138 @@
     delete plan.ts;
   }
 
+  // ---------- odds checker ----------
+
+  // Every few minutes (cfg.checkMins) the background worker reads the odds of
+  // the table's bets at their bookmaker (comprobar.js); each "bet at" link
+  // gets the outcome after it, by CSS (the row's own text does not change).
+  // Only with the page in view: coming back to it checks at once if due.
+  // Rows merged into another casa's (mergeKambi) are checked as well: the
+  // casa's button says its own result.
+  const checks = new Map();                 // bet key -> { state, odds, why, ts }
+  let checking = false, nextTry = 0, checkError = '';
+
+  // The bet's market ("ML HT", "Spread"): what its cell says besides the bet.
+  function marketOf(tr, bet) {
+    if (!bet) return '';
+    const cell = [...tr.querySelectorAll('td')].find((td) => td.textContent.replace(/\s+/g, ' ').includes(bet) ||
+      [...td.querySelectorAll('[title]')].some((e) => e.getAttribute('title') === bet));
+    if (!cell) return '';
+    const parts = [], w = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) parts.push(siteText(n).trim());
+    return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').replace(bet, ' ').trim();
+  }
+  // Speedybet's links have no event: another Kambi row of the match has it.
+  const brandHasEvent = (book) => KAMBI_BOOK.test(book || '');
+  function checkRows() {
+    const rows = [];
+    for (const a of document.querySelectorAll('a[data-testid="bet-at"]')) {
+      const tr = a.closest('tr');
+      if (!tr || tr.hasAttribute('data-osc-twin')) continue;
+      const i = betInfo(a), market = marketOf(tr, i.bet), fr = tr.textContent.match(FAIR_RE);
+      rows.push({ a, tr, shown: a.getClientRects().length > 0, price: priceOf(a), fair: fr ? parseNum(fr[1]) : NaN,
+        key: [i.bookName, i.match, i.bet, market].join('|'),
+        send: { book: i.bookName, href: a.href, id: brandHasEvent(i.bookName) ? kambiEventNear(a) : null, match: i.match, bet: i.bet, market } });
+    }
+    return rows;
+  }
+  const ageText = (ts) => { const m = Math.floor((Date.now() - ts) / 60000); return m < 1 ? 'ahora mismo' : 'hace ' + m + ' min'; };
+
+  // What to show for a row, against the price OddsHub has on it now.
+  function verdict(row, r) {
+    if (!r) return null;
+    if (r.state === 'unknown') return { tone: 'none', text: '?', tip: 'Sin comprobar: ' + r.why + '.', kind: 'none' };
+    if (r.state !== 'open') {
+      return { tone: 'bad', kind: 'gone', text: r.state === 'suspended' ? '✗ suspendida' : r.state === 'started' ? '✗ empezado' : '✗ ya no está', tip: 'Comprobado: ' + r.why + '.' };
+    }
+    const ev = row.fair > 1 ? (r.odds / row.fair - 1) * 100 : NaN;
+    const evText = isFinite(ev) ? ' · EV ' + signed(ev, 1) : '';
+    if (!(row.price > 1) || Math.abs(r.odds - row.price) < 0.0055) return { tone: 'ok', kind: 'same', text: '✓', tip: 'La cuota sigue en ' + fmt(r.odds) + '.' };
+    const down = r.odds < row.price;
+    return { tone: !down ? 'ok' : ev >= evMinAt(r.odds) && ev > 0 ? 'mid' : 'bad', kind: down ? 'down' : 'up',
+      text: (down ? '▼ ' : '▲ ') + fmt(r.odds) + evText,
+      tip: 'La casa la tiene ahora a ' + fmt(r.odds) + ' (OddsHub: ' + fmt(row.price) + ').' };
+  }
+  function clearCheck(a) {
+    a.removeAttribute('data-osc-chk'); a.removeAttribute('data-osc-chktone');
+    if (a.hasAttribute('data-osc-chktip')) { a.removeAttribute('title'); a.removeAttribute('data-osc-chktip'); }
+  }
+  function clearChecks() {
+    document.querySelectorAll('[data-osc-chk],[data-osc-chktone]').forEach(clearCheck);
+    document.querySelectorAll('[data-osc="check-bar"]').forEach((b) => b.remove());
+  }
+  const setAttr = (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+
+  function renderChecks() {
+    if (dead || !cfg.enabled || !cfg.checkOdds || !document.body) { clearChecks(); return; }
+    const rows = checkRows();
+    if (!rows.length) { clearChecks(); return; }
+    const n = { same: 0, up: 0, down: 0, gone: 0, none: 0 };
+    let oldest = 0;
+    for (const row of rows) {
+      const r = checks.get(row.key), v = verdict(row, r);
+      const el = row.shown ? row.a : kinButton(row.tr);
+      if (row.shown) { n[v ? v.kind : 'none']++; if (r) oldest = Math.min(oldest || r.ts, r.ts); }
+      if (!el) continue;
+      if (!v) { if (el.hasAttribute('data-osc-chktone')) clearCheck(el); continue; }
+      setAttr(el, 'data-osc-chktone', v.tone);
+      setAttr(el, 'data-osc-chk', v.text);
+      if (row.shown && (!el.title || el.hasAttribute('data-osc-chktip'))) {    // (a button keeps its own title)
+        setAttr(el, 'data-osc-chktip', '1');
+        setAttr(el, 'title', v.tip + ' (' + ageText(r.ts) + ')');
+      }
+    }
+    renderCheckBar(n, oldest);
+    maybeCheck(rows);
+  }
+  // the button of a merged row's casa, in the row that is shown
+  function kinButton(tr) {
+    const id = tr.getAttribute('data-row');
+    return id && tr.hasAttribute('data-osc-kin') ? [...document.querySelectorAll('button[data-osc="kambi"]')].find((b) => b.dataset.row === id) : null;
+  }
+  function renderCheckBar(n, oldest) {
+    let bar = document.querySelector('[data-osc="check-bar"]');
+    if (!bar) {
+      bar = document.createElement('button');
+      bar.type = 'button';
+      bar.setAttribute('data-osc', 'check-bar');
+      bar.title = 'Comprobar ahora las cuotas de la tabla';
+      bar.style.cssText = 'position:fixed;z-index:2147483000;left:12px;bottom:12px;background:#161b22;color:#e6edf3;border:1px solid #30363d;' +
+        'border-radius:999px;padding:7px 13px;font:600 12px sans-serif;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.4);';
+      bar.addEventListener('click', () => { runCheck(checkRows()); renderChecks(); });
+      document.body.appendChild(bar);
+    }
+    const parts = [n.same + (n.same === 1 ? ' sigue' : ' siguen'), n.up && n.up + (n.up === 1 ? ' sube' : ' suben'), n.down && n.down + (n.down === 1 ? ' baja' : ' bajan'),
+      n.gone && n.gone + (n.gone === 1 ? ' ya no está' : ' ya no están'), n.none && n.none + ' sin comprobar'];
+    const text = checking ? 'Comprobando cuotas…' : checkError ? 'Cuotas: ' + checkError + ' ↻'
+      : !oldest ? 'Comprobar cuotas ↻' : 'Cuotas: ' + parts.filter(Boolean).join(' · ') + ' · ' + ageText(oldest) + ' ↻';
+    if (bar.textContent !== text) bar.textContent = text;
+  }
+  // When one is due, all those past half their time go with it; a bet that has
+  // just come in (or into view: the table only holds the rows on screen), soon.
+  function maybeCheck(rows) {
+    if (checking || document.hidden || !(cfg.checkMins > 0) || Date.now() < nextTry) return;
+    const every = cfg.checkMins * 60000, age = (r) => { const c = checks.get(r.key); return c ? Date.now() - c.ts : Infinity; };
+    if (rows.some((r) => age(r) >= every)) runCheck(rows.filter((r) => age(r) >= every / 2));
+  }
+  function runCheck(rows) {
+    if (checking || dead || !rows.length) return;
+    checking = true;
+    const done = (res) => {
+      const ok = !!(res && res.results);
+      checking = false;
+      checkError = ok ? '' : 'no se han podido comprobar';
+      nextTry = Date.now() + (ok ? 5000 : 30000);
+      if (ok) for (const k of Object.keys(res.results)) checks.set(k, res.results[k]);
+      for (const [k, r] of checks) if (Date.now() - r.ts > 60 * 60000) checks.delete(k);
+      schedule();
+    };
+    const send = [...new Map(rows.map((r) => [r.key, { ...r.send, key: r.key, price: r.price }])).values()];
+    try {
+      chrome.runtime.sendMessage({ type: 'checkOdds', rows: send }, (res) => { void chrome.runtime.lastError; done(res); });
+    } catch (e) { done(null); /* orphaned */ }
+  }
+
   // ---------- lifecycle ----------
 
   // After the extension is updated or reloaded, this copy of the script is
@@ -1661,6 +1794,7 @@
   } catch (e) { /* orphaned */ }
 
   function restoreAll() {
+    clearChecks();
     document.querySelectorAll('[data-osc="bets-summary"]').forEach((b) => b.remove());
     document.querySelectorAll('[data-osc-unit]').forEach((c) => { c.removeAttribute('data-osc-unit'); c.removeAttribute('data-osc-unit-old'); });
     document.querySelectorAll('[data-osc-psev],[data-osc-fairps]').forEach(clearCardsEv);
@@ -1698,6 +1832,7 @@
       scan();
       readPlanPanel();
       renderBetsSummary();
+      renderChecks();
     }, 120);
   }
 
@@ -1722,6 +1857,12 @@
       'span[data-osc-fairps]::before{font-size:11px;}' +
       '[data-osc-fairtone=bad]::before{color:#ff4d4d;}' +
       '[data-osc-fairtone=up]::before{color:#2ecc71;}' +
+      '[data-osc-chk]::after{content:attr(data-osc-chk);margin-left:6px;font-size:12px;font-weight:700;white-space:nowrap;}' +
+      'button[data-osc=kambi][data-osc-chk]::after{content:attr(data-osc-label) " " attr(data-osc-chk);margin-left:0;}' +
+      '[data-osc-chktone=ok]::after{color:#2ecc71;}' +
+      '[data-osc-chktone=mid]::after{color:#f5a623;}' +
+      '[data-osc-chktone=bad]::after{color:#ff4d4d;}' +
+      '[data-osc-chktone=none]::after{color:#8b949e;font-weight:500;}' +
       'tr[data-osc-twin],tr[data-osc-kin]{display:none !important;}' +
       'button[data-osc=kambi]{margin-left:6px;padding:1px 7px;border:1px solid currentColor;border-radius:4px;background:none;color:inherit;font:inherit;font-size:12px;opacity:.8;cursor:pointer;white-space:nowrap;}' +
       'button[data-osc=kambi]:hover{opacity:1;}button[data-osc=kambi]::after{content:attr(data-osc-label);}';
@@ -1741,6 +1882,7 @@
     cfg.evMin = num(cfg.evMin, DEFAULTS.evMin);
     cfg.evMinHigh = num(cfg.evMinHigh, DEFAULTS.evMinHigh);
     cfg.oddsWarn = num(cfg.oddsWarn, DEFAULTS.oddsWarn);
+    cfg.checkMins = num(cfg.checkMins, DEFAULTS.checkMins);
     cfg.currency = String(cfg.currency || '').trim().slice(0, 4);
     scan();
     renderBetsSummary();
