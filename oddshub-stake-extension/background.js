@@ -30,8 +30,15 @@ function badge(text, color, title) {
   chrome.action.setTitle({ title: 'OddsHub Stake Cap\n' + title });
 }
 
+importScripts('comprobar.js');
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return;
+  // OddsHub's table asks whether its bets' odds still stand (comprobar.js).
+  if (msg.type === 'checkOdds') {
+    OHCheck.check(msg.rows || []).then((results) => sendResponse({ results }), (e) => sendResponse({ error: String((e && e.message) || e) }));
+    return true; // async response
+  }
   if (msg.type === 'bookieReading') handleReading(msg.reading);
   // The stake typed in the slip, for the reading of the same link.
   if (msg.type === 'bookieStake') {

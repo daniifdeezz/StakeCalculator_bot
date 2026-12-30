@@ -21,6 +21,31 @@ el plan leído.
 - Pasando el ratón por encima se ve el stake original de OddsHub y por qué se
   ha cambiado.
 
+## Comprobador de cuotas (1.61.0)
+Cada 3 minutos (se cambia en Configuración → General) mira en la propia casa si
+la cuota de cada apuesta de la tabla sigue en pie, y lo pone junto a ella:
+- `✓` sigue igual (verde).
+- `▲ 2.15 · EV +9.1%` ha subido. `▼ 1.95 · EV +5.4%` ha bajado: en naranja si
+  aún llega a tu EV mínimo, en rojo si no. El EV es el nuevo, con el fair que
+  tiene OddsHub en ese momento.
+- `✗ ya no está`, `✗ suspendida`, `✗ empezado`.
+- `?` sin comprobar; al pasar el ratón dice por qué.
+
+Abajo a la izquierda sale el resumen; al pulsarlo comprueba al momento. Una
+apuesta que acaba de entrar en la tabla se comprueba enseguida. Solo trabaja
+con OddsHub a la vista; al volver a la pestaña comprueba si ya toca.
+
+**Casas:** PAF, Speedybet y LeoVegas (misma plataforma, Kambi). Las demás salen
+con `?`. **Mercados:** ganador, empate, empate no válido, hándicap asiático, más/menos
+y totales por equipo, de partido o de una parte, y córners y tarjetas. No los
+de jugadores. Si no reconoce la apuesta o el mercado con seguridad pone `?`,
+no «ya no está».
+
+Lee la fuente pública de cuotas que usa la web de la casa: sin tu cuenta, sin
+abrir pestañas y sin tocar el boleto. Agrupa los partidos y, si la casa pide
+esperar, para 10 minutos. Está en `comprobar.js`; pruebas:
+`node --test pruebas/comprobar.test.js`.
+
 ## En la ventana Track bet
 - Con EV > 20 %, el campo **Stake** se ajusta solo con la misma regla cada vez
   que OddsHub lo rellena. La etiqueta muestra el stake y el dinero
@@ -417,7 +442,8 @@ Icono de la extensión → **⚙️ Configuración** (o clic derecho en el icono
 Opciones): todos los ajustes en una página, que se guardan solos al cambiarlos.
 El icono solo tiene el interruptor de encendido, el plan de OddsHub, el último
 stake calculado y los botones de Casas y saldos y Configuración.
-- **General:** extensión activada; abrir Track al pulsar el enlace.
+- **General:** extensión activada; abrir Track al pulsar el enlace; comprobar
+  las cuotas de la tabla y cada cuántos minutos.
 - **Stake:** valor de la unidad (solo si no lo tienes en OddsHub), moneda, EV
   mínimo para apostar (5 % por defecto), EV máximo para el stake (20 %), aviso
   de cuota alta (5). 0 = desactivado.

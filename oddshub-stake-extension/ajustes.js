@@ -5,9 +5,9 @@ const $ = (id) => document.getElementById(id);
 
 // chrome.storage.sync: read by content.js (OddsHub), bookie.js and banners.js (bookmakers).
 const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true, overlay: true, autoCash: true, hideRegBanners: true,
-  cardsRule: true, cardsRuleStake: true, roundEuros: true };
-const SWITCHES = ['enabled', 'autoTrack', 'bookieCopy', 'overlay', 'autoCash', 'hideRegBanners', 'cardsRule', 'cardsRuleStake', 'roundEuros'];
-const NUMBERS = ['unitValue', 'evMin', 'evCap', 'oddsWarn'];
+  cardsRule: true, cardsRuleStake: true, roundEuros: true, checkOdds: true, checkMins: 3 };
+const SWITCHES = ['enabled', 'autoTrack', 'bookieCopy', 'overlay', 'autoCash', 'hideRegBanners', 'cardsRule', 'cardsRuleStake', 'roundEuros', 'checkOdds'];
+const NUMBERS = ['unitValue', 'evMin', 'evCap', 'oddsWarn', 'checkMins'];
 
 let toastTimer = null;
 function toast(text, err) {

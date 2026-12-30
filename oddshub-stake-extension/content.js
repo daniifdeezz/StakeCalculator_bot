@@ -16,7 +16,7 @@
   'use strict';
 
   const DEFAULTS = { unitValue: 0, currency: '€', enabled: true, evCap: 20, evMin: 5, oddsWarn: 5, bookieCopy: true, autoTrack: true,
-    cardsRule: true, cardsRuleStake: true };
+    cardsRule: true, cardsRuleStake: true, checkOdds: true, checkMins: 3 };
   let cfg = { ...DEFAULTS };
 
   // OddsHub's staking plan, read from its settings panel (see readPlanPanel).
@@ -1142,6 +1142,135 @@
     delete plan.ts;
   }
 
+  // ---------- odds checker ----------
+
+  // Every few minutes (cfg.checkMins) the background worker reads the odds of
+  // the table's bets at their bookmaker (comprobar.js); each "bet at" link
+  // gets the outcome after it, by CSS (the row's own text does not change).
+  // Only with the page in view: coming back to it checks at once if due.
+  const checks = new Map();                 // bet key -> { state, odds, why, ts }
+  let checking = false, lastFull = 0, lastTry = 0, checkError = '';
+
+  const ROW_LINK = 'a[data-testid="bet-at"]';
+  const linkPrice = (a) => {
+    const p = a.querySelector('[data-price]');
+    if (p) return parseNum(p.getAttribute('data-price'));
+    const all = (a.textContent.match(/\d+[.,]\d+/g) || []).map(parseNum).filter((x) => x > 1);
+    return all.length ? all[all.length - 1] : NaN;
+  };
+  // The bet's market ("ML HT", "Spread"): what its cell says besides the bet.
+  function marketOf(tr, bet) {
+    if (!bet) return '';
+    const cell = [...tr.querySelectorAll('td')].find((td) => td.textContent.replace(/\s+/g, ' ').includes(bet) ||
+      [...td.querySelectorAll('[title]')].some((e) => e.getAttribute('title') === bet));
+    if (!cell) return '';
+    const parts = [], w = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) parts.push(siteText(n).trim());
+    return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').replace(bet, ' ').trim();
+  }
+  function checkRows() {
+    const rows = [];
+    for (const a of document.querySelectorAll(ROW_LINK)) {
+      const tr = a.closest('tr');
+      if (!tr) continue;
+      const i = betInfo(a), market = marketOf(tr, i.bet), fr = tr.textContent.match(FAIR_RE);
+      rows.push({ a, tr, price: linkPrice(a), fair: fr ? parseNum(fr[1]) : NaN,
+        key: [i.bookName, i.match, i.bet, market].join('|'),
+        send: { book: i.bookName, href: a.href, match: i.match, bet: i.bet, market } });
+    }
+    return rows;
+  }
+  const ageText = (ts) => { const m = Math.floor((Date.now() - ts) / 60000); return m < 1 ? 'ahora mismo' : 'hace ' + m + ' min'; };
+
+  // What to show for a row, against the price OddsHub has on it now.
+  function verdict(row, r) {
+    if (!r) return null;
+    if (r.state === 'unknown') return { tone: 'none', text: '?', tip: 'Sin comprobar: ' + r.why + '.', kind: 'none' };
+    if (r.state !== 'open') {
+      return { tone: 'bad', kind: 'gone', text: r.state === 'suspended' ? '✗ suspendida' : r.state === 'started' ? '✗ empezado' : '✗ ya no está', tip: 'Comprobado: ' + r.why + '.' };
+    }
+    const ev = row.fair > 1 ? (r.odds / row.fair - 1) * 100 : NaN;
+    const evText = isFinite(ev) ? ' · EV ' + signed(ev, 1) : '';
+    if (!(row.price > 1) || Math.abs(r.odds - row.price) < 0.0055) return { tone: 'ok', kind: 'same', text: '✓', tip: 'La cuota sigue en ' + fmt(r.odds) + '.' };
+    const down = r.odds < row.price;
+    return { tone: !down ? 'ok' : ev >= (cfg.evMin || 0) && ev > 0 ? 'mid' : 'bad', kind: down ? 'down' : 'up',
+      text: (down ? '▼ ' : '▲ ') + fmt(r.odds) + evText,
+      tip: 'La casa la tiene ahora a ' + fmt(r.odds) + ' (OddsHub: ' + fmt(row.price) + ').' };
+  }
+  function clearCheck(a) {
+    a.removeAttribute('data-osc-chk'); a.removeAttribute('data-osc-chktone');
+    if (a.hasAttribute('data-osc-chktip')) { a.removeAttribute('title'); a.removeAttribute('data-osc-chktip'); }
+  }
+  function clearChecks() {
+    document.querySelectorAll('[data-osc-chk]').forEach(clearCheck);
+    document.querySelectorAll('[data-osc="check-bar"]').forEach((b) => b.remove());
+  }
+  const setAttr = (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+
+  function renderChecks() {
+    if (dead || !cfg.enabled || !cfg.checkOdds || !document.body) { clearChecks(); return; }
+    const rows = checkRows();
+    if (!rows.length) { clearChecks(); return; }
+    const n = { same: 0, up: 0, down: 0, gone: 0, none: 0 };
+    for (const row of rows) {
+      const r = checks.get(row.key), v = verdict(row, r);
+      if (!v) { clearCheck(row.a); n.none++; continue; }
+      n[v.kind]++;
+      setAttr(row.a, 'data-osc-chk', v.text);
+      setAttr(row.a, 'data-osc-chktone', v.tone);
+      if (!row.a.title || row.a.hasAttribute('data-osc-chktip')) {
+        setAttr(row.a, 'data-osc-chktip', '1');
+        setAttr(row.a, 'title', v.tip + ' (' + ageText(r.ts) + ')');
+      }
+    }
+    renderCheckBar(n);
+    maybeCheck(rows);
+  }
+  function renderCheckBar(n) {
+    let bar = document.querySelector('[data-osc="check-bar"]');
+    if (!bar) {
+      bar = document.createElement('button');
+      bar.type = 'button';
+      bar.setAttribute('data-osc', 'check-bar');
+      bar.title = 'Comprobar ahora las cuotas de la tabla';
+      bar.style.cssText = 'position:fixed;z-index:2147483000;left:12px;bottom:12px;background:#161b22;color:#e6edf3;border:1px solid #30363d;' +
+        'border-radius:999px;padding:7px 13px;font:600 12px sans-serif;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.4);';
+      bar.addEventListener('click', () => { lastFull = 0; runCheck(checkRows(), true); renderChecks(); });
+      document.body.appendChild(bar);
+    }
+    const parts = [n.same + (n.same === 1 ? ' sigue' : ' siguen'), n.up && n.up + (n.up === 1 ? ' sube' : ' suben'), n.down && n.down + (n.down === 1 ? ' baja' : ' bajan'),
+      n.gone && n.gone + (n.gone === 1 ? ' ya no está' : ' ya no están'), n.none && n.none + ' sin comprobar'];
+    const text = checking ? 'Comprobando cuotas…' : checkError ? 'Cuotas: ' + checkError + ' ↻'
+      : !lastFull ? 'Comprobar cuotas ↻' : 'Cuotas: ' + parts.filter(Boolean).join(' · ') + ' · ' + ageText(lastFull) + ' ↻';
+    if (bar.textContent !== text) bar.textContent = text;
+  }
+  // All of them when the time is up; a bet that has just come in, soon.
+  function maybeCheck(rows) {
+    if (checking || document.hidden || !(cfg.checkMins > 0) || Date.now() - lastTry < 20000) return;
+    if (Date.now() - lastFull >= cfg.checkMins * 60000) runCheck(rows, true);
+    else {
+      const fresh = rows.filter((r) => !checks.has(r.key));
+      if (fresh.length) runCheck(fresh, false);
+    }
+  }
+  function runCheck(rows, full) {
+    if (checking || dead || !rows.length) return;
+    checking = true; lastTry = Date.now();
+    const done = (res) => {
+      checking = false;
+      checkError = res && res.results ? '' : 'no se han podido comprobar';
+      if (res && res.results) {
+        if (full) { checks.clear(); lastFull = Date.now(); }
+        for (const k of Object.keys(res.results)) checks.set(k, res.results[k]);
+      }
+      schedule();
+    };
+    const send = [...new Map(rows.map((r) => [r.key, { ...r.send, key: r.key, price: r.price }])).values()];
+    try {
+      chrome.runtime.sendMessage({ type: 'checkOdds', rows: send }, (res) => { void chrome.runtime.lastError; done(res); });
+    } catch (e) { done(null); /* orphaned */ }
+  }
+
   // ---------- lifecycle ----------
 
   // After the extension is updated or reloaded, this copy of the script is
@@ -1170,6 +1299,7 @@
   } catch (e) { /* orphaned */ }
 
   function restoreAll() {
+    clearChecks();
     document.querySelectorAll('[data-osc="bets-summary"]').forEach((b) => b.remove());
     document.querySelectorAll('[data-osc-unit]').forEach((c) => { c.removeAttribute('data-osc-unit'); c.removeAttribute('data-osc-unit-old'); });
     document.querySelectorAll('[data-osc-psev],[data-osc-fairps]').forEach(clearCardsEv);
@@ -1207,6 +1337,7 @@
       scan();
       readPlanPanel();
       renderBetsSummary();
+      renderChecks();
     }, 120);
   }
 
@@ -1230,7 +1361,12 @@
       '[data-osc-fairps]::before{content:attr(data-osc-fairps);font-size:13px;font-weight:800;}' +
       'span[data-osc-fairps]::before{font-size:11px;}' +
       '[data-osc-fairtone=bad]::before{color:#ff4d4d;}' +
-      '[data-osc-fairtone=up]::before{color:#2ecc71;}';
+      '[data-osc-fairtone=up]::before{color:#2ecc71;}' +
+      '[data-osc-chk]::after{content:attr(data-osc-chk);margin-left:6px;font-size:12px;font-weight:700;white-space:nowrap;}' +
+      '[data-osc-chktone=ok]::after{color:#2ecc71;}' +
+      '[data-osc-chktone=mid]::after{color:#f5a623;}' +
+      '[data-osc-chktone=bad]::after{color:#ff4d4d;}' +
+      '[data-osc-chktone=none]::after{color:#8b949e;font-weight:500;}';
     (document.head || document.documentElement).appendChild(style);
   }
 
@@ -1246,6 +1382,7 @@
     cfg.evCap = num(cfg.evCap, DEFAULTS.evCap);
     cfg.evMin = num(cfg.evMin, DEFAULTS.evMin);
     cfg.oddsWarn = num(cfg.oddsWarn, DEFAULTS.oddsWarn);
+    cfg.checkMins = num(cfg.checkMins, DEFAULTS.checkMins);
     cfg.currency = String(cfg.currency || '').trim().slice(0, 4);
     scan();
     renderBetsSummary();
