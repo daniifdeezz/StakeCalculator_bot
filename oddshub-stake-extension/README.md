@@ -130,7 +130,17 @@ Al abrir una apuesta desde «📡 Alertas» o «Buscar en OddsHub», la tarjeta 
   leer la página, lo dice y usa las líneas de OddsHub para esa casa. «Copiar boleto
   (diagnóstico)» incluye qué ha leído y qué ha descartado.
 
-Las apuestas abiertas desde OddsHub siguen con la tarjeta de siempre:
+Las apuestas abiertas desde OddsHub siguen con la tarjeta de siempre, y desde la 2.9.0 también
+con el **marco verde** en la página de la casa:
+- Marca la opción de tu apuesta y lleva la página hasta ella, una vez. Sigue ahí si la casa cambia
+  la cuota, y se quita si la línea desaparece, al hacer la apuesta o al cerrar la tarjeta.
+- Ganador, empate, empate no válido, hándicap y más/menos: del partido, de una parte, de un equipo,
+  de córners o de tarjetas. No los de jugadores.
+- Solo si está seguro: esa línea exacta, en ese mercado y con una cuota parecida a la justa. Si no,
+  no marca nada, y «Copiar boleto (diagnóstico)» dice qué ha descartado y por qué.
+- Como en las alertas, despliega la sección del partido en Paf y Speedybet y la lista de líneas en
+  Winamax. Si en Paf o Speedybet la línea está detrás del slider, marca el slider. No pulsa ninguna cuota.
+- Pruebas: `tests_extension/recuadro.test.js`.
 
 ## Tarjeta con la apuesta en la casa
 Al abrir el enlace de una casa desde OddsHub, abajo a la derecha de la página

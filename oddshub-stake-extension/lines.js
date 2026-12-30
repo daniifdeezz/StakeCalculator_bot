@@ -79,12 +79,90 @@ globalThis.OHLines = (() => {
   const seen = (el) => { if (!el) return false; const r = el.getClientRects(); return r.length > 0 && r[0].width > 0 && (!el.checkVisibility || el.checkVisibility({ visibilityProperty: true, opacityProperty: true })); };
   const words = (name) => strip(name || '').split(/[^a-z0-9]+/).filter((x) => x.length >= 4);
 
+  // ---- a bet opened from OddsHub (want.exact): one line of one market, also of a part, a team,
+  // corners or cards. What a title is, with what the bet is taken out of it: nothing else may be
+  // left. -> true: this market's, false: another's, null: it doesn't say
+  const ORD = { 1: '(?:1|primer[ao]?)', 2: '(?:2|segund[ao])', 3: '(?:3|tercer[ao]?)', 4: '(?:4|cuart[ao])', 5: '(?:5|quint[ao])' };
+  const PART = { H: '(?:mitad|parte|tiempo|half)', Q: '(?:cuarto|quarter)', P: '(?:periodo|period|tercio)', S: 'set' };
+  const partRe = (p) => new RegExp('(?<!\\d)' + ORD[p[1]] + '\\s?\\.?\\s?(?:a|o|er|st|nd|rd|th|ª|º)?\\.?\\s*' + PART[p[0]] + '\\b' + (p[0] === 'H' ? '' : '|\\b' + PART[p[0]] + '\\s?' + p[1] + '\\b') + (p === 'H1' ? '|\\bht\\b|al descanso' : ''), 'g');
+  const STAT = { corners: /corners?|(?:saques?|tiros?) de esquina/g, cards: /tarjetas?|amonestaciones|\bcards?\b/g };
+  const NO_OT = /prorroga no incl|sin prorroga|excl[a-z.]* (?:la )?prorroga/;
+  function trim(t, want) {
+    let r = t, team = null;
+    if (want.period) { const re = partRe(want.period); if (!re.test(r)) return null; r = r.replace(partRe(want.period), ' '); }
+    if (want.stat) { if (r.search(STAT[want.stat]) < 0) return null; r = r.replace(STAT[want.stat], ' '); }
+    if (!want.reg && want.hasOt && NO_OT.test(r)) return null;
+    const { own, his } = sidesOf(want), h = own.some((n) => r.includes(n)) || /\blocal\b|equipo 1\b/.test(r), a = his.some((n) => r.includes(n)) || /\bvisitante\b|equipo 2\b/.test(r);
+    if (h !== a) team = h ? 'home' : 'away';
+    if (want.kind !== 'spread' && team !== (want.team || null)) return null;
+    r = own.concat(his).reduce((s, n) => s.split(n).join(' '), r).replace(/equipo(?: [12]\b)?|\blocal\b|\bvisitante\b|tiempo (?:reglamentario|regular)|\b90 ?min(?:utos)?\b|equipos/g, ' ');
+    const sets = /\bsets?\b/.test(r);
+    if (sets !== (want.unit === 'sets')) return null;
+    return r.replace(/\bsets?\b/g, ' ');
+  }
+  const sidesOf = (want) => { const H = words(want.home), A = words(want.away); return { own: H.filter((x) => !A.includes(x)), his: A.filter((x) => !H.includes(x)) }; };
+  function isTitle(t, want) {
+    const r = trim(t, want);
+    if (r == null || OTHER.test(r) || NOT[want.kind].test(r)) return false;
+    return KIND[want.kind].test(r) || !!want.stat || null;
+  }
+  const saysPart = (t, want) => (want.stat && t.search(STAT[want.stat]) >= 0) || /\bsets?\b/.test(t);
+
+  // Who wins («Lakers to win», «Draw», «Lakers (Draw No Bet)»): the names with their odds, in a
+  // row. want: { kind: 'win', pick: 'home'|'draw'|'away', dnb, fair, price, … } -> { rows: [{ odds, el }], why }
+  const WIN = /ganador|resultado|(?<!\d)1\s?-?\s?x\s?-?\s?2(?!\d)|money\s?line|linea de dinero|cuotas? del partido|\bpartido\b/, DNB = /(?:apuesta |ganador )?sin empate|empate:? (?:no (?:valido|valida|apuesta|accion|bet)|anula|devuel)[a-z]*|empate,? (?:se )?devuel[a-z]*|draw no bet|\bdnb\b/;
+  const WIN_NO = /handicap|total|puntos|goles|doble|exact|correcto|margen|metodo|2 ?up|anticipad|clasific|carrera|especial|combina|llega|remonta|spread|\by\b/;
+  function winner(want, root = document.body) {
+    const out = { rows: [], why: [] };
+    if (!root) return out;
+    const { text, elAt } = read(root), { own, his } = sidesOf(want), names = strip(want.home + ' ' + want.away).split(/[^a-z0-9]+/).filter(Boolean);
+    want = { ...want, hasOt: /prorroga incl|incl[a-z.]* (?:la )?prorroga/.test(text) };
+    const nums = [...text.matchAll(/(?<![\d.,+-])\d{1,3}[.,]\d{1,3}(?![\d.,]|\s?%)/g)].map((m, i, l) => {
+      const from = i ? l[i - 1].index + l[i - 1][0].length : 0, lines = text.slice(Math.max(from, m.index - 400), m.index).split('\n').map((x) => x.trim()).filter((x) => /[a-z0-9]/.test(x)), name = lines.pop() || '';
+      const rest = name.split(/[^a-z0-9]+/).filter((x) => x && !names.includes(x));
+      const h = own.some((n) => name.includes(n)), a = his.some((n) => name.includes(n));
+      const who = /^(?:empate|x|draw)$/.test(name) ? 'draw' : name === '1' ? 'home' : name === '2' ? 'away' : name.length > 60 || rest.some((x) => /^(?:y|o|mas|menos|gana|\d.*)$/.test(x)) || h === a ? null : h ? 'home' : 'away';
+      return { i: m.index, end: m.index + m[0].length, odds: num(m[0]), who, lines };
+    });
+    const found = [];
+    for (let k = 0; k < nums.length; k++) {
+      const three = nums[k + 2] && nums[k].who && nums[k + 1].who === 'draw' && nums[k + 2].who, g = three ? nums.slice(k, k + 3) : nums.slice(k, k + 2);
+      const ends = [g[0].who, (g[g.length - 1] || {}).who].sort().join();
+      if (g.length < 2 || ends !== 'away,home' || g[g.length - 1].i - g[0].end > 200) continue;
+      const me = g.find((x) => x.who === want.pick);
+      const t = [...g[0].lines].reverse().find((x) => WIN.test(x) || DNB.test(x) || WIN_NO.test(x) || OTHER.test(x) || saysPart(x, want)) || '';
+      const no = (why) => { if (out.why.length < 40) out.why.push({ hdp: want.pick, odds: me ? me.odds : g[0].odds, why, title: t }); };
+      k += g.length - 1;
+      if (!me) { no('sin empate'); continue; }
+      let ok = null;
+      if (t) {
+        const r = trim(t.replace(DNB, ' '), want);
+        ok = DNB.test(t) === !!want.dnb && r != null && !WIN_NO.test(r) && !OTHER.test(r.replace(WIN, ' '));
+      } else if (want.period || want.stat || want.dnb) ok = false;
+      if (ok === false) { no('otro mercado'); continue; }
+      const near = want.price > 1 && Math.abs(me.odds - want.price) / want.price <= 0.04;
+      if (ok == null && !near) { no('no sé de qué mercado es'); continue; }
+      const book = g.reduce((s, x) => s + 1 / x.odds, 0);
+      if (!(book > 0.995 && book < 1.25)) { no('las cuotas no cuadran'); continue; }
+      if (Math.abs(1 / me.odds / book - 1 / want.fair) > want.tol) { no('demasiado lejos de la justa'); continue; }
+      const el = elAt(me.i);
+      if (!seen(el)) { no('no se ve'); continue; }
+      const btn = el.closest('button, a, [role="button"], li, label, .odd-button-wrapper');
+      found.push({ odds: me.odds, n: g.length, el: btn && btn.textContent.length < 120 ? btn : el });
+    }
+    // with and without overtime, both there: the bet's own (two ways, unless it is of regular time)
+    const n = want.reg || want.pick === 'draw' ? 3 : 2;
+    out.rows = found.some((x) => x.n === n) ? found.filter((x) => x.n === n) : found;
+    return out;
+  }
+
   // want: { kind: 'total'|'spread', side: 'a'|'b', hdp, market, home, away, chances: {line: [win, push]}, casa: [{hdp, odds}] }
   // -> { rows: [{ hdp, odds, other, el }], why: [{ hdp, odds, why }] }
   function scan(want, root = document.body) {
     const out = { rows: [], why: [] };
     if (!root || !want || !want.kind) return out;
     const { text, elAt } = read(root);
+    if (want.exact) want = { ...want, hasOt: /prorroga incl|incl[a-z.]* (?:la )?prorroga/.test(text) };
     const opts = [];               // { i, end, side, hdp, odds, oi }
     const put = (m, side, hdp, odds, k, line) => { if (odds > 1 && Number.isFinite(hdp)) opts.push({ i: m.index, end: m.index + m[0].length, side, hdp, odds, oi: k, line }); };
     const last = (m, s) => m.index + m[0].lastIndexOf(s);
@@ -140,9 +218,12 @@ globalThis.OHLines = (() => {
       const lines = gap.split('\n').map((x) => x.trim()).filter(Boolean);
       // the nearest piece that says something about a market decides
       let t = o.line || null;
-      for (let k = lines.length - 1; k >= 0 && !t; k--) if (KIND[want.kind].test(lines[k]) || NOT[want.kind].test(lines[k]) || OTHER.test(lines[k]) || HALF1.test(lines[k])) t = lines[k];
+      for (let k = lines.length - 1; k >= 0 && !t; k--) if (KIND[want.kind].test(lines[k]) || NOT[want.kind].test(lines[k]) || OTHER.test(lines[k]) || HALF1.test(lines[k]) || (want.exact && saysPart(lines[k], want))) t = lines[k];
       const bare = names.reduce((s, n) => s.split(n).join(' '), gap.replace(FILL, ' ')).replace(/[^a-z]+/g, ' ').trim();
-      if (t) {
+      if (t && want.exact) {
+        const v = isTitle(t, want);
+        title = { ok: v === true, bad: v === false, id: title.id + 1, text: t };
+      } else if (t) {
         const team = want.kind === 'total' && names.some((n) => t.includes(n)) && !(words(want.home).some((n) => t.includes(n)) && words(want.away).some((n) => t.includes(n)));
         const other = half ? !HALF1.test(t) || /jugador|equipo|corner|tarjeta/.test(t) : OTHER.test(t) || (NOT[want.kind].test(t) && !(want.kind === 'spread' && KIND.spread.test(t)));
         // «Más de»/«puntos» alone may be an option's own word: a title that says nothing against
@@ -169,7 +250,7 @@ globalThis.OHLines = (() => {
       const book = 1 / o.odds + 1 / pair.odds;
       if (book < 0.995 || book > 1.25) { no('las dos cuotas no cuadran'); continue; }
       const p = 1 / o.odds / book, q = pr[0] / (1 - pr[1] || 1);
-      if (Math.abs(p - q) > 0.22) { no('demasiado lejos de Pinnacle'); continue; }
+      if (Math.abs(p - q) > (want.tol || 0.22)) { no('demasiado lejos de Pinnacle'); continue; }
       const btn = el.closest('button, a, [role="button"], li, label, .odd-button-wrapper');
       const row = { hdp: o.hdp, odds: o.odds, other: pair.odds, el: btn && btn.textContent.length < 120 ? btn : el };
       // the same line twice on the page: the lower odds
@@ -271,5 +352,5 @@ globalThis.OHLines = (() => {
     const m = text.match(new RegExp('(?<![\\d.,])' + h + '(?!\\d)')) || text.match(want.kind === 'total' ? /mas de|over/ : /handicap/);
     return m ? text.slice(Math.max(0, m.index - 400), m.index + 900) : '';
   }
-  return { scan, sample, kambi, section, slider, slide, winamax };
+  return { scan, winner, sample, kambi, section, slider, slide, winamax };
 })();

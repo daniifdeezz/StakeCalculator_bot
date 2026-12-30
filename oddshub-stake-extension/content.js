@@ -986,7 +986,7 @@
     }
     const ts = Date.now();
     chrome.storage.local.set({ pendingBet: {
-      ...link, fair: bc.fair, ...info, searchTerms, ts, group: ts, mates: matesOf(el, info.match),
+      ...link, fair: bc.fair, ...info, market: el.closest('tr') ? marketOf(el.closest('tr'), info.bet) : '', searchTerms, ts, group: ts, mates: matesOf(el, info.match),
     } });
     watchRow(el, ts, 'bet:' + (bookie && bookie !== 'kambi' ? bookie : el.host.toLowerCase().split('.').slice(-2)[0]));
     if (bookie === 'pokerstars') pokerLive(el, ts).catch(() => {});
