@@ -108,6 +108,74 @@ test('enlace sin id: busca por los equipos', async () => {
 });
 
 // On OddsHub's table, with the real extension in Chromium.
+
+// Luckia's match page, as it writes it
+const lkPick = (code, odds, name = '', cls = '') => `<div class="lp-offer__pick pick bet-pick ${cls}" data-bet-offer-id="87258063" data-pick="${code}" data-feed-provider-id="1">
+  ${name ? `<div class="lp-offer__pick-heading pick-title"> ${name} </div>` : ''}<div class="lp-offer__pick-content pick-value"> <span class="lp-offer__pick-content-text">${odds}</span> </div> </div>`;
+const lkLine = (l) => `<div class="lp-offer__pick lp-offer__pick-heading"> <div class="lp-offer__pick-heading pick-title"> &nbsp; </div> <div class="lp-offer__sbv-content"> <span class="lp-offer__pick-content-text"> ${l} </span> </div> </div>`;
+const lkMarket = (title, inner) => `<div class="lp-offers__item lp-offer offer-type" data-bettypeid="3000100100000" data-betoffer-rows="1"> <span class="lp-offer__heading-title offer-type-title"> ${title} </span>
+  <div class="lp-offer__content"> <div class="lp-offer__picks-group "> ${inner} </div> </div> </div>`;
+const LK = '<div class="lp-offers__list">' + [
+  lkMarket('1X2', lkPick('1', '5,00', 'Slask Wroclaw') + lkPick('X', '4,00', 'Empate') + lkPick('2', '1,67', 'AS Monaco')),
+  lkMarket('Menos/Más goles', lkLine('1.5') + lkPick('Under', '3,75', 'Menos') + lkPick('Over', '1,26', 'Más') + lkLine('2.5') + lkPick('Under', '1,97') + lkPick('Over', '-', '', 'disabled')),
+  lkMarket('Ganador sin empate', lkPick('1', '3,70', 'Slask Wroclaw') + lkPick('2', '1,23', 'AS Monaco')),
+  lkMarket('1X2 - Hándicap 1:0', lkPick('1', '2,20', 'Slask Wroclaw') + lkPick('X', '3,55', 'Empate') + lkPick('2', '2,61', 'AS Monaco')),
+  lkMarket('Hándicap', lkLine('-0.5') + lkPick('1', '4,40', 'Slask Wroclaw') + lkLine('+0.5') + lkPick('2', '1,18', 'AS Monaco')),
+  lkMarket('1ª Mitad Menos/Más goles (Equipo visitante)', lkLine('0.5') + lkPick('Under', '2,08', 'Menos') + lkPick('Over', '1,66', 'Más')),
+  lkMarket('Menos/Más 3.5 corners - Equipo local', lkPick('Under', '2,08', 'Menos 3.5') + lkPick('Over', '1,67', 'Más 3.5')),
+].join('') + '</div>';
+const LINK = 'https://apuestas.luckia.es/apuestas/eventos/polonia-slask-monaco/12554579/?feedProviderId=1';
+const lk = (k, bet, market, o = {}) => ({ key: k, book: 'Luckia ES', href: LINK, id: null, match: M, bet, market, price: 2, ...o });
+const site = (status, html, url) => {
+  let t = 1e12; const calls = []; C.reset();
+  C.io.now = () => t; C.io.wait = async (ms) => { t += ms; };
+  C.io.fetch = async (u, opt) => { calls.push([u, opt, t]); return { status, ok: status < 400, url: url || u, text: async () => html }; };
+  return calls;
+};
+
+test('Luckia: lee la página del partido', async () => {
+  const calls = site(200, LK);
+  const r = await C.check([lk('ml', 'AS Monaco to win', 'ML'), lk('o', 'Under 2.5', 'Totals'), lk('dnb', 'AS Monaco (Draw No Bet)', 'Draw No Bet'), lk('h', 'AS Monaco +0.5 (Asian Handicap)', 'Spread'),
+    lk('h1', 'Slask Wroclaw -0.5 (Asian Handicap)', 'Spread'), lk('no', 'AS Monaco -0.5 (Asian Handicap)', 'Spread'), lk('sus', 'Over 2.5', 'Totals'), lk('q', 'Over 9.5 Corners', 'Corners Totals')]);
+  assert.deepEqual([r.ml.odds, r.o.odds, r.dnb.odds, r.h.odds, r.h1.odds], [1.67, 1.97, 1.23, 1.18, 4.4]);
+  assert.deepEqual([r.no.state, r.sus.state, r.q.state], ['gone', 'suspended', 'unknown']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1].credentials, 'omit');
+});
+test('Luckia: nombres de mercado', () => {
+  const t = (x) => { const c = C.parseTitle(x); return c && [c.kind, c.period, c.stat, c.team, c.line, c.ot].join(' '); };
+  assert.equal(t('Menos/Más 168.5 puntos (incl. prórroga)'), 'TOTAL    168.5 true');
+  assert.equal(t('Hándicap puntos -1.5 (incl. prórroga)'), 'SPREAD    -1.5 true');
+  assert.equal(t('Ganador del partido (incl. prórroga)'), 'ML     true');
+  assert.equal(t('2ª mitad Hándicap'), 'SPREAD H2    false');
+  assert.equal(t('Menos/Más corners - Equipo visitante'), 'TOTAL  corners away  false');
+  for (const x of ['1X2 - Hándicap 1:0', '1X2 y Menos/Más goles', 'Hándicap 0:1', 'Jugador - Tiros (incl. Prórroga)', 'Doble oportunidad', '1X2 de los primeros 10 minutos del partido', 'Mitad con más goles', 'Corners - 1X2']) assert.equal(C.parseTitle(x), null, x);
+});
+test('Luckia: baloncesto con la línea en el nombre (la del local)', () => {
+  const p = C.luckiaPage(lkMarket('Hándicap puntos 1.5 (incl. prórroga)', lkPick('1', '1,90', 'Lyon') + lkPick('2', '1,80', 'Paris')) + lkMarket('Hándicap puntos', lkLine('0 / -0.5') + lkPick('1', '2,00') + lkPick('2', '1,70')));
+  assert.equal(p.markets.length, 1);                       // the second one's line is not understood
+  assert.deepEqual(p.markets[0].outs.map((o) => [o.pick, o.line]), [['home', 1.5], ['away', -1.5]]);
+  const b = C.parseBet('Paris -1.5 (Asian Handicap)', 'Spread', 'Lyon v Paris');
+  assert.equal(C.seek(b, p.ev.sport, p.markets, 'home', 2).odds, 1.8);
+});
+test('Luckia: enlace sin partido, rechazo, comprobación y otro partido', async () => {
+  let calls = site(200, LK);
+  const r = await C.check([lk('a', 'AS Monaco to win', 'ML', { href: 'https://apuestas.luckia.es/apuestas/' }), lk('b', 'AS Monaco to win', 'ML', { href: 'https://malo.example/apuestas/eventos/x/12554579/' })]);
+  assert.match(r.a.why, /no lleva al partido \(apuestas\.luckia\.es/); assert.equal(r.b.state, 'unknown'); assert.equal(calls.length, 0);
+  for (const [st, html] of [[403, ''], [200, '<title>Just a moment...</title><form id="challenge-form">']]) {
+    calls = site(st, html);
+    assert.equal((await C.check([lk('a', 'AS Monaco to win', 'ML')])).a.state, 'unknown');
+    await C.check([lk('a', 'AS Monaco to win', 'ML')]);
+    assert.equal(calls.length, 1);
+  }
+  site(200, LK, 'https://apuestas.luckia.es/apuestas/');
+  assert.equal((await C.check([lk('a', 'AS Monaco to win', 'ML')])).a.state, 'unknown');
+  site(200, LK);
+  assert.equal((await C.check([lk('a', 'Lyon to win', 'ML', { match: 'Lyon v Paris' })])).a.state, 'unknown');
+  calls = site(200, LK);
+  await C.check([lk('a', 'AS Monaco to win', 'ML'), lk('b', 'AS Monaco to win', 'ML', { href: LINK.replace('12554579', '12554580') })]);
+  assert.ok(calls[1][2] - calls[0][2] >= 3000);
+});
 test('la tabla: marcas, casas juntas en una fila, resumen y apagado', async () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { chromium } = require('playwright');
   const EXT = path.join(__dirname, '../oddshub-stake-extension'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_co_'));

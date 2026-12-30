@@ -5,6 +5,11 @@
 // PAF and Speedybet are the same platform (Kambi) with the same odds: one feed
 // for both. LeoVegas is Kambi too, but its odds are often others: not checked.
 //
+// Luckia has no feed: its match page (apuestas.luckia.es, where OddsHub's link
+// goes) has every market written in it. Read without cookies as well, one page
+// at a time and slower; if the site asks for a pause or for a check of who is
+// there, it stops.
+//
 // Strict on purpose: a bet it does not fully understand, or whose market it
 // cannot find, comes back as "unknown", never as "gone".
 var OHCheck = (() => {
@@ -12,9 +17,9 @@ var OHCheck = (() => {
   const API = 'https://eu.offering-api.kambicdn.com/offering/v2018/';
   const QS = 'lang=en_GB&market=ES';
   // OddsHub's bookmaker name -> its feed.
-  const BRANDS = [[/^(paf|speedybet)\b/i, 'pafes']];
+  const BRANDS = [[/^(paf|speedybet)\b/i, 'pafes'], [/^luckia\b/i, 'luckia']];
   const brandOf = (book) => (BRANDS.find(([re]) => re.test(String(book || '').trim())) || [])[1] || null;
-  const PER_CALL = 4, GAP = 1200, FRESH = 45e3, BACKOFF = 10 * 60e3;
+  const PER_CALL = 4, GAP = 1200, LUCKIA_GAP = 3000, FRESH = 45e3, BACKOFF = 10 * 60e3;
 
   // ---------- names ----------
 
@@ -171,23 +176,30 @@ var OHCheck = (() => {
   // Sports whose default bet includes overtime.
   const WITH_OT = /basketball|hockey|american_football|baseball/i;
 
+  // Kambi's markets -> [{ ...terms, outs: [{ pick, line, odds, open }] }]
+  function kambiMarkets(offers, ev) {
+    return offers.map((bo) => ({ c: parseOffer(bo, ev), bo })).filter((x) => x.c).map(({ c, bo }) => ({ ...c, outs: bo.outcomes.map((o) => ({
+      pick: pickOf(o, ev), line: o.line != null ? o.line / 1000 : null, odds: o.odds ? o.odds / 1000 : null, open: o.status === 'OPEN' && o.odds > 0 })) }));
+  }
+  const find = (b, ev, offers, ours, price) => seek(b, ev.sport, kambiMarkets(offers, ev), ours, price);
+
   // The bet in the event's markets -> { state: open|suspended|gone|unknown, odds, why }
-  function find(b, ev, offers, ours, price) {
+  function seek(b, sport, markets, ours, price) {
     const turned = ours === 'away';
     const pick = turned ? flip(b.pick) : b.pick, team = turned ? flip(b.team) : b.team;
-    const overtime = WITH_OT.test(ev.sport || '') && !b.period && !b.stat && !b.reg && b.pick !== 'draw';
+    const overtime = WITH_OT.test(sport || '') && !b.period && !b.stat && !b.reg && b.pick !== 'draw';
     let market = false;
     const hits = [];
-    for (const bo of offers) {
-      const c = parseOffer(bo, ev);
-      if (!c || c.kind !== b.kind || c.period !== b.period || c.stat !== b.stat || c.team !== team) continue;
+    for (const c of markets) {
+      if (c.kind !== b.kind || c.period !== b.period || c.stat !== b.stat || c.team !== team) continue;
       if (b.unit && c.unit && b.unit !== c.unit) continue;
-      if (overtime ? !c.ot : c.ot) continue;
+      const unsaid = overtime && !c.ot && !c.reg;            // may or may not count overtime
+      if (overtime ? !c.ot && !(unsaid && c.vague) : c.ot) continue;
       market = true;
-      for (const o of bo.outcomes) {
-        if (pickOf(o, ev) !== pick) continue;
-        if (b.line != null && !(o.line != null && Math.abs(o.line / 1000 - b.line) < 1e-6)) continue;
-        hits.push({ odds: o.odds ? o.odds / 1000 : null, open: o.status === 'OPEN' && o.odds > 0, unit: c.unit });
+      for (const o of c.outs) {
+        if (o.pick !== pick) continue;
+        if (b.line != null && !(o.line != null && Math.abs(o.line - b.line) < 1e-6)) continue;
+        hits.push({ odds: o.odds, open: o.open, unit: c.unit, unsaid });
       }
     }
     if (!market) return { state: 'unknown', why: 'no encuentro ese mercado en la casa' };
@@ -196,9 +208,70 @@ var OHCheck = (() => {
     if (!open.length) return { state: 'suspended', why: 'la casa la tiene suspendida' };
     const exact = open.find((h) => same(h.odds, price));
     if (exact) return { state: 'open', odds: exact.odds };
+    if (open.every((h) => h.unsaid)) return { state: 'unknown', why: 'la casa no dice si ese mercado cuenta la prórroga' };
     // Tennis: "-1.5" of games and of sets are two bets.
-    if (!b.unit && new Set(open.map((h) => h.unit)).size > 1) return { state: 'unknown', why: 'no sé si son juegos o sets' };
-    return { state: 'open', odds: Math.max(...open.map((h) => h.odds)) };
+    if (!b.unit && new Set(open.map((h) => h.unit)).size > 1) return { state: 'unknown', why: 'la casa tiene dos mercados parecidos y no sé cuál es' };
+    return { state: 'open', odds: Math.max(...open.filter((h) => !h.unsaid).map((h) => h.odds)) };
+  }
+
+  // ---------- Luckia's match page ----------
+
+  // A market's title ("Menos/Más 168.5 puntos (incl. prórroga)", "2ª mitad
+  // Hándicap", "Menos/Más corners - Equipo local"), in the same terms, or null.
+  function parseTitle(title) {
+    let t = fold(title.replace(/ª|º/g, 'a')).replace(/\s+/g, ' ').trim();
+    const c = { kind: null, period: '', stat: '', team: null, unit: '', ot: false, reg: false, vague: true, line: null };
+    t = t.replace(/\((incl\.?|incluida|incluyendo|con) (la )?(prorroga|entradas? extras?)( y (penaltis|penalties))?\)/g, () => { c.ot = true; return ' '; })
+      .replace(/\((tiempo (regular|reglamentario)|sin prorroga)\)/g, () => { c.reg = true; return ' '; })
+      .replace(/\(jugadores en juego\)/g, ' ')
+      .replace(/(?:- )?\(?equipo (local|visitante)\)?/, (_, w) => { c.team = w === 'local' ? 'home' : 'away'; return ' '; }).trim();
+    let m = t.match(/^(?:(\d)a? (mitad|parte|cuarto|periodo|set)|(cuarto|periodo|set) (\d))\b ?-? ?/);
+    if (m) {
+      c.period = { mitad: 'H', parte: 'H', cuarto: 'Q', periodo: 'P', set: 'S' }[m[2] || m[3]] + (m[1] || m[4]);
+      t = t.slice(m[0].length);
+    }
+    if ((m = t.match(/[+-]?\d+(?:[.,]\d+)?(?![\dx:])/)) && !/1x2/.test(t)) { c.line = parseFloat(m[0].replace(',', '.')); t = t.replace(m[0], ' '); }
+    t = t.replace(/\s+/g, ' ').replace(/^- | -$/g, '').trim();
+    if (/^(1x2|ganador( del partido)?)$/.test(t) && !c.team && c.line == null) return { ...c, kind: 'ML', reg: c.reg || t === '1x2' };
+    if (t === 'ganador sin empate' && !c.team && c.line == null) return { ...c, kind: 'DNB' };
+    if ((m = t.match(/^handicap(?: (?:de )?(puntos|goles|juegos|sets|carreras))?$/)) && !c.team) return { ...c, kind: 'SPREAD', unit: { juegos: 'games', sets: 'sets' }[m[1]] || '' };
+    if ((m = t.match(/^(?:menos\/mas|mas\/menos)(?: (?:de )?(puntos|goles|juegos|sets|carreras|corners|tarjetas|puntos tarjetas))?$/))) {
+      const w = m[1] || '';
+      return { ...c, kind: 'TOTAL', stat: w === 'corners' ? 'corners' : /tarjetas/.test(w) ? 'cards' : '', unit: { juegos: 'games', sets: 'sets', tarjetas: 'cards', 'puntos tarjetas': 'points' }[w] || '' };
+    }
+    return null;
+  }
+  const words = (h) => h.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#x([0-9a-f]+);/gi, (_, x) => String.fromCodePoint(parseInt(x, 16)))
+    .replace(/&#(\d+);/g, (_, x) => String.fromCodePoint(+x)).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/\s+/g, ' ').trim();
+  const dec = (t) => (/^[+-]?\d+(?:[.,]\d+)?$/.test(t) ? parseFloat(t.replace(',', '.')) : NaN);
+  // (a worker has no DOMParser: by the page's own marks, in their order)
+  //   .offer-type [.offer-type-title  .lp-offer__sbv-content "2.5"  .bet-pick[data-pick] [.pick-title .pick-value "1,97"] …]
+  function luckiaPage(html) {
+    const markets = [], sides = {}, titles = [];
+    for (const part of String(html).split(/(?=<div[^>]*\bdata-bettypeid=)/i).filter((x) => /^<div[^>]*\bdata-bettypeid=/i.test(x))) {
+      const title = words((part.match(/offer-type-title[^>]*>([\s\S]*?)<\/span>/) || [])[1] || '');
+      titles.push(title);
+      const c = title && parseTitle(title), outs = [];
+      let line = null;
+      for (const piece of part.split(/(?=<div[^>]*class="[^"]*(?:lp-offer__sbv-content|bet-pick)\b)/).filter((x) => /^<div[^>]*class="[^"]*(?:sbv-content|bet-pick)\b/.test(x))) {
+        const tag = piece.slice(0, piece.indexOf('>') + 1), texts = [...piece.matchAll(/pick-content-text[^>]*>([\s\S]*?)<\/span>/g)].map((m) => words(m[1]));
+        if (/lp-offer__sbv-content/.test(tag)) { line = dec(texts[0] || ''); continue; }
+        const code = (tag.match(/data-pick="([^"]*)"/) || [])[1], name = words((piece.match(/pick-title[^>]*>([\s\S]*?)<\/div>/) || [])[1] || '');
+        const pick = { 1: 'home', 2: 'away', X: 'draw', Over: 'over', Under: 'under' }[code] || null;
+        if (name && c && c.kind !== 'TOTAL' && (pick === 'home' || pick === 'away') && !/^[12]$/.test(name)) sides[pick] = sides[pick] || name.replace(/\s*\([+-]?[\d.,]+\)$/, '');
+        const odds = dec(texts[0] || '');
+        // the line: the one written before the pick; one in the title is the home team's
+        const own = line != null ? line : c && c.line != null ? (c.kind === 'SPREAD' && pick === 'away' ? -c.line : c.line) : null;
+        if (c && c.kind === 'SPREAD') line = null;             // each team has its own
+        outs.push({ pick, line: own, odds: odds > 1 ? odds : null, open: odds > 1 && !/\b(disabled|blocked|suspended|locked|inactive|closed)\b/i.test(tag) });
+      }
+      // one pick or line not understood: the market is not read, rather than said to be gone
+      if (c && outs.length && outs.every((o) => o.pick && (c.kind === 'ML' || c.kind === 'DNB' || Number.isFinite(o.line)))) markets.push({ ...c, outs });
+    }
+    // the page does not name its sport: by its markets
+    const all = fold(titles.join(' | '));
+    const sport = /cuarto|puntos \(|puntos$|triples|rebotes/.test(all.replace(/puntos tarjetas/g, '')) ? 'BASKETBALL' : /periodo/.test(all) ? 'ICE_HOCKEY' : /carreras|entradas? extra/.test(all) ? 'BASEBALL' : '';
+    return { ev: sides.home && sides.away ? { homeName: sides.home, awayName: sides.away, sport } : null, markets, any: titles.length > 0 };
   }
 
   // ---------- requests ----------
@@ -206,19 +279,45 @@ var OHCheck = (() => {
   const cache = new Map();                                  // brand|event -> { ts, ev, offers }
   const found = new Map();                                  // brand|match -> { ts, id }
   const io = { fetch: (...a) => fetch(...a), wait: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now() };
-  let pausedTo = 0, lastCall = 0;
+  const house = { kambi: { paused: 0, last: 0, gap: GAP }, luckia: { paused: 0, last: 0, gap: LUCKIA_GAP } };
   class Wait extends Error {}
 
-  async function get(path, term) {
-    if (io.now() < pausedTo) throw new Wait('la casa pide esperar');
-    const gap = lastCall + GAP - io.now();
+  async function ask(h, url) {
+    if (io.now() < h.paused) throw new Wait('la casa pide esperar');
+    const gap = h.last + h.gap - io.now();
     if (gap > 0) await io.wait(gap);
-    lastCall = io.now();
-    const r = await io.fetch(API + path + '?' + QS + (term ? '&term=' + encodeURIComponent(term) : ''), { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
-    if (r.status === 404) return null;                      // "No bet offers found"
-    if (r.status === 429 || r.status === 403) { pausedTo = io.now() + BACKOFF; throw new Wait('la casa pide esperar'); }
-    if (!r.ok) throw new Error('la casa responde ' + r.status);
-    return r.json();
+    h.last = io.now();
+    const r = await io.fetch(url, { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    if (r.status === 429 || r.status === 403 || r.status === 503) { h.paused = io.now() + BACKOFF; throw new Wait('la casa pide esperar'); }
+    if (r.status !== 404 && !r.ok) throw new Error('la casa responde ' + r.status);
+    return r;
+  }
+  async function get(path, term) {
+    const r = await ask(house.kambi, API + path + '?' + QS + (term ? '&term=' + encodeURIComponent(term) : ''));
+    return r.status === 404 ? null : r.json();              // 404: "No bet offers found"
+  }
+
+  // Luckia: OddsHub's own link, if it goes to a match (its number is what counts:
+  // the site itself writes the name in more than one way)
+  function luckiaLink(href) {
+    let u;
+    try { u = new URL(href); } catch (e) { return null; }
+    if (!/^(apuestas|www)\.luckia\.es$/i.test(u.hostname)) return null;
+    const m = u.pathname.match(/^\/apuestas\/(?:[\w%.-]+\/)*[\w%.-]+\/(\d{5,})\/?$/);
+    return m && /\/eventos\//.test(u.pathname) ? { id: m[1], url: 'https://apuestas.luckia.es' + u.pathname.replace(/\/?$/, '/') + (/feedProviderId=\d+/.test(u.search) ? '?' + u.search.match(/feedProviderId=\d+/)[0] : '') } : null;
+  }
+  async function loadLuckia(list) {
+    for (const x of new Map(list.map((y) => [y.id, y])).values()) {
+      const key = 'luckia|' + x.id, old = cache.get(key);
+      if (old && old.ts > io.now() - FRESH) continue;
+      const r = await ask(house.luckia, x.url);
+      if (r.status === 404) { cache.set(key, { ts: io.now(), ev: null, markets: [] }); continue; }
+      if (r.url && !r.url.includes('/' + x.id)) { cache.set(key, { ts: io.now(), why: 'la casa ya no abre ese partido' }); continue; }
+      const html = await r.text(), p = luckiaPage(html);
+      // a page that is not the match's (a check of who is there, or drawn another way)
+      if (!p.any && /challenge-form|cf-chl|just a moment/i.test(html)) { house.luckia.paused = io.now() + BACKOFF; throw new Wait('la casa pide esperar'); }
+      cache.set(key, p.ev ? { ts: io.now(), ev: p.ev, markets: p.markets } : { ts: io.now(), why: p.any ? 'no leo los equipos en la casa' : 'la página del partido no trae cuotas' });
+    }
   }
 
   async function load(brand, ids) {
@@ -264,23 +363,28 @@ var OHCheck = (() => {
       if (!brand) { out[r.key] = { state: 'unknown', why: 'casa que aún no compruebo', house: false }; continue; }
       const b = parseBet(r.bet, r.market, r.match);
       if (b.why) { out[r.key] = { state: 'unknown', why: b.why }; continue; }
+      if (brand === 'luckia') {
+        const l = luckiaLink(r.href);
+        if (l) todo.push({ r, b, brand, ...l }); else out[r.key] = { state: 'unknown', why: 'el enlace de OddsHub no lleva al partido (' + String(r.href || 'sin enlace').replace(/^https?:\/\//, '').slice(0, 90) + ')' };
+        continue;
+      }
       todo.push({ r, b, brand, id: r.id || (String(r.href || '').match(/(?:^|\D)(1\d{9})(?!\d)/) || [])[1] || null });
     }
     const fail = (list, e) => {
       const why = e instanceof Wait ? e.message : /^la casa/.test(e.message) ? e.message : 'no he podido conectar con la casa';
       for (const x of list) if (!out[x.r.key]) out[x.r.key] = { state: 'unknown', why };
     };
-    for (const brand of new Set(todo.map((x) => x.brand))) {
+    await Promise.all([...new Set(todo.map((x) => x.brand))].map(async (brand) => {
       const mine = todo.filter((x) => x.brand === brand);
       try {
-        for (const x of mine) if (!x.id) { x.id = await search(brand, x.r.match); x.byName = true; }
-        await load(brand, [...new Set(mine.map((x) => x.id).filter(Boolean))]);
+        if (brand === 'luckia') await loadLuckia(mine);
+        else {
+          for (const x of mine) if (!x.id) { x.id = await search(brand, x.r.match); x.byName = true; }
+          await load(brand, [...new Set(mine.map((x) => x.id).filter(Boolean))]);
+        }
       } catch (e) { fail(mine.filter((x) => !x.id || !((cache.get(brand + '|' + x.id) || { ts: 0 }).ts > io.now() - FRESH)), e); }
-      for (const x of mine) {
-        if (out[x.r.key]) continue;
-        out[x.r.key] = judge(x, brand);
-      }
-    }
+      for (const x of mine) if (!out[x.r.key]) out[x.r.key] = judge(x, brand);
+    }));
     for (const k of Object.keys(out)) out[k].ts = io.now();
     return out;
   }
@@ -288,13 +392,14 @@ var OHCheck = (() => {
     if (!x.id) return { state: 'unknown', why: 'no encuentro el partido en la casa' };
     const c = cache.get(brand + '|' + x.id);
     if (!c) return { state: 'unknown', why: 'no he podido leer el partido' };
+    if (c.why) return { state: 'unknown', why: c.why };
     if (!c.ev) return { state: 'gone', why: 'la casa ya no ofrece el partido' };
     if (c.ev.state && c.ev.state !== 'NOT_STARTED') return { state: 'started', why: 'el partido ya ha empezado' };
     const ours = orient(teamsOf(x.r.match), c.ev, x.byName);
     if (!ours) return { state: 'unknown', why: 'los equipos no cuadran con los de la casa' };
-    return find(x.b, c.ev, c.offers, ours, x.r.price);
+    return c.markets ? seek(x.b, c.ev.sport, c.markets, ours, x.r.price) : find(x.b, c.ev, c.offers, ours, x.r.price);
   }
 
-  return { check, parseBet, parseOffer, find, orient, alike, brandOf, same, io, reset: () => { cache.clear(); found.clear(); pausedTo = 0; lastCall = 0; } };
+  return { check, parseBet, parseOffer, find, seek, parseTitle, luckiaPage, luckiaLink, orient, alike, brandOf, same, io, reset: () => { cache.clear(); found.clear(); for (const h of Object.values(house)) h.paused = h.last = 0; } };
 })();
 if (typeof module !== 'undefined') module.exports = OHCheck;
