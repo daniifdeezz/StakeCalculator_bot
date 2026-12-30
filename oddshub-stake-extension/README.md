@@ -74,7 +74,7 @@ con OddsHub a la vista; al volver a la pestaña comprueba si ya toca.
 En las filas que juntan PAF, Speedybet y LeoVegas, el botón de cada casa
 lleva su propio resultado.
 
-**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta). Las demás salen
+**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta) y Luckia (2.7.0). Las demás salen
 con `?`, también LeoVegas: es la misma plataforma, pero sus cuotas a menudo son otras. **Mercados:** ganador, empate, empate no válido, hándicap asiático, más/menos
 y totales por equipo, de partido o de una parte, y córners y tarjetas. No los
 de jugadores. Si no reconoce la apuesta o el mercado con seguridad pone `?`,
@@ -84,6 +84,14 @@ Lee la fuente pública de cuotas que usa la web de la casa: sin tu cuenta, sin
 abrir pestañas y sin tocar el boleto. Agrupa los partidos y, si la casa pide
 esperar, para 10 minutos. Está en `comprobar.js`; pruebas:
 `tests_extension/comprobar.test.js`.
+
+**Luckia** no tiene fuente pública: se lee la página del partido
+(`apuestas.luckia.es/apuestas/eventos/<nombre>/<número>/`), sin tu cuenta, de
+una en una y con 3 s entre cada una. Solo si el enlace de OddsHub lleva al
+partido; si no, `?` y al pasar el ratón se ve el enlace. Si Luckia pone una
+comprobación o rechaza la petición, para 10 minutos; no la salta. Los nombres de
+los mercados de fútbol salen de una página de verdad; los de baloncesto, de sus
+justificantes; los de otros deportes, si no los reconoce, `?`.
 
 ## En la ventana Track bet
 - Con EV > 20 %, el campo **Stake** se ajusta solo con la misma regla cada vez
