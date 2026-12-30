@@ -358,12 +358,32 @@ function applySlip(c, rows) {
     return m ? [m] : [];
   }));
 }
+// «Ya no está»: a casa's price that you have seen is not there any more, while OddsHub still gives
+// it. Out of the card (and of the bot's message) until OddsHub gives another price for it, or
+// takes it off itself. c.off: slipKey -> the price taken out
+const twinOf = (r, x) => bookKey(r.book) === bookKey(x.book) && r.market === x.market && r.hdp === x.hdp && r.side === x.side;   // «Betfair ES», «Betfair Sportsbook»
+function dropOff(c, rows) {
+  if (!c.off) return rows;
+  for (const k of Object.keys(c.off)) if (!rows.some((r) => slipKey(r) === k && Math.abs(r.odds - c.off[k]) < 1e-9)) delete c.off[k];
+  return rows.filter((r) => !(slipKey(r) in c.off));
+}
+function takeOff(c, group) {
+  const raw = c.rawRows || [];
+  c.off = c.off || {};
+  for (const r of group) {
+    const o = raw.find((x) => slipKey(x) === (r.from || slipKey(r)));
+    if (o) for (const x of raw) if (twinOf(x, o)) c.off[slipKey(x)] = x.odds;
+  }
+  redo(c);
+}
+function redo(c) { settle(c); render(c); toBot(c); }
+const isOff = (c) => !!c.off && Object.keys(c.off).length > 0;
 function settle(c) {
   const was = inFeed(c);
-  c.rows = applySlip(c, c.rawRows || []);
+  c.rows = applySlip(c, dropOff(c, c.rawRows || []));
   c.pick = pickRows(c.rows, c.side.market, c.side.side, SHOW_EV);
   if (c.pick.best.length) { c.hadValue = true; c.valueAt = Date.now(); if (!was && !c.gone && !c.placed) ring(); }
-  c.state = !c.pick.hasLine ? 'sinlinea' : c.pick.best.length ? 'valor'
+  c.state = !c.pick.hasLine && !isOff(c) ? 'sinlinea' : c.pick.best.length ? 'valor'
     : c.hadValue ? 'sinvalor-ya' : Date.now() - c.got < WAIT_VALUE ? 'esperando' : 'sinvalor';
   if (c.state === 'sinlinea' || c.state === 'sinvalor') c.done = true;
   if (Date.now() >= c.until) c.done = true;
@@ -561,11 +581,15 @@ function body(c) {
         '<span class="ln">' + esc(rowName(c, r)) + ' <b>@' + n2(r.odds) + '</b>' + movedTxt(r) + '</span>' +
         '<span class="ev">' + (r.how === 'modelo' ? '≈' : '') + pctTxt(r.ev) + '</span>' +
         '<span class="st">' + (st ? st.eur + ' €' : unit > 0 ? '0 €' : '–') + '</span>' +
-        '<span class="gos">' + go + '</span></div>';
+        '<span class="gos">' + go + '<button class="off" data-off="' + c.id + '" data-i="' + pk.best.indexOf(r) + '" title="Quita esta cuota de la alerta. Vuelve sola si OddsHub da otra cuota.">Ya no está</button></span></div>';
     }).join('');
   }
   const note = { sinlinea: 'Sin línea en tus casas', esperando: '⏳ Esperando valor…', sinvalor: 'Sin valor', 'sinvalor-ya': 'Ya sin valor' }[c.state];
   if (note) h += '<div class="note">' + note + '</div>';
+  if (isOff(c)) {
+    const off = joinKambi((c.rawRows || []).filter((r) => slipKey(r) in c.off).filter((r, i, l) => l.findIndex((x) => twinOf(x, r)) === i));
+    h += '<div class="note">Quitadas: ' + off.map(([r, ...same]) => esc([r, ...same].map((x) => shortBook(x.book)).join(' · ') + ' ' + rowName(c, r)) + ' @' + n2(r.odds)).join(', ') + ' <button data-on="' + c.id + '">Volver a poner</button></div>';
+  }
   if (pk && pk.weak.length && c.state !== 'sinlinea') {
     const weak = joinKambi(pk.weak);
     h += '<details class="weak" data-card="' + c.id + '"' + (c.weakOpen ? ' open' : '') + '><summary>Sin valor (' + weak.length + ')</summary>' + weak.map(([r, ...same]) =>
@@ -684,6 +708,14 @@ document.addEventListener('click', (e) => {
     markPlaced(c, c.went || whoOf(c), ts ? { ts } : {});
     return;
   }
+  const f = e.target.closest('[data-off]');
+  if (f) {
+    const c = cards.find((k) => k.id === f.dataset.off), r = c && c.pick && c.pick.best[+f.dataset.i];
+    if (r) takeOff(c, joinKambi(c.pick.best).find((l) => l.includes(r)));
+    return;
+  }
+  const n = e.target.closest('[data-on]');
+  if (n) { const c = cards.find((k) => k.id === n.dataset.on); if (c) { c.off = null; redo(c); } return; }
   const g = e.target.closest('[data-save]');
   if (g) { const m = bets.find((k) => k.id === g.dataset.save); if (m) openForm(m); return; }
   const u = e.target.closest('[data-unmark]');

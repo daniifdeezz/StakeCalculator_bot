@@ -693,6 +693,11 @@ abre una pestaña por alerta, sin límite de 8) y siguen llegando al bot igual.
 - «Solo con valor» oculta el resto; «＋ Pegar alerta» para probar una a mano.
 - Mejor en su propia ventana: en una pestaña de fondo Chrome la frena (lo dice
   arriba).
+- **«Ya no está»** (2.8.0), junto a «Apostar»: quita una cuota que has visto que la
+  casa ya no tiene aunque OddsHub la siga dando. Sale también del mensaje del bot.
+  PAF y Speedybet, que van en la misma fila, se quitan juntas. Si esa casa tiene
+  otra línea con valor, sale esa. Vuelve sola cuando OddsHub da otra cuota para esa
+  línea, o con «Volver a poner».
 
 ## 📡 Leer alertas de Telegram (1.79.0)
 

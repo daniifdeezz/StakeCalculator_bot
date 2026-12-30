@@ -238,6 +238,46 @@ test('«📡 Alertas»: marca lo guardado, «Quitar marca» lo quita del tracker
   assert.deepEqual(errs, []);
 });
 
+test('«Ya no está» quita esa cuota de la alerta hasta que OddsHub da otra', async () => {
+  const a = await ctx.newPage(), errs = [];
+  a.on('pageerror', (e) => errs.push(e.message));
+  await a.goto(`chrome-extension://${id}/alertas.html`);
+  await a.evaluate(async (t) => {
+    window.chime = () => {};
+    window.sent = []; window.toBot = (c) => { sent.push(c.rows.filter((r) => r.side === 'a').map((r) => r.book).sort()); };
+    window.casas = { 'Winamax ES': 2.4, 'PAF ES': 2.3, 'Speedybet ES': 2.3 };
+    window.ohLookup = async () => { const at = new Date().toISOString(), k = (h, x) => ({ name: 'Spread', updatedAt: at, lines: [{ hdp: h, a: x, b: 1.5 }] });
+      return { event: { id: 90, home: 'Dubai', away: 'Panathinaikos', sport: 'basketball', league: 'Euro', status: 'live', date: at }, at: Date.now(), searched: [], others: [],
+        books: { Pinnacle: [{ name: 'Spread', updatedAt: at, lines: [{ hdp: 2.5, a: 1.9, b: 1.9 }] }], ...Object.fromEntries(Object.entries(casas).map(([b, x]) => [b, [k(2.5, x)]])) } }; };
+    window.again = async () => { const c = cards[0]; while (c.busy) await new Promise((r) => setTimeout(r, 20)); await refresh(c); };
+    add(t, Date.now(), false, 'BetAlert LIVE'); for (let i = 0; i < 60 && cards.some((x) => !x.r); i++) await new Promise((r) => setTimeout(r, 100));
+  }, ALERT);
+  const casasOf = () => a.locator('#feed .bet .bk').allTextContents(), off = (b) => a.locator('#feed .bet', { hasText: b }).locator('[data-off]').click();
+  const now = () => a.evaluate(() => [cards[0].state, cards[0].done, sent.at(-1)]);
+  assert.deepEqual(await casasOf(), ['Winamax', 'PAF · Speedybet']);
+  if (process.env.SHOTS) for (const [n, w] of [['ancha', 1000], ['movil', 390]]) { await a.setViewportSize({ width: w, height: 700 }); await a.screenshot({ path: process.env.SHOTS + '/off-' + n + '.png' }); }
+  // Kambi's two casas go together, also out of the bot's message; read again with the same price: still out
+  await off('PAF');
+  assert.deepEqual([await casasOf(), await now()], [['Winamax'], ['valor', false, ['Winamax ES']]]);
+  if (process.env.SHOTS) { await a.setViewportSize({ width: 1000, height: 700 }); await a.screenshot({ path: process.env.SHOTS + '/off-quitada.png' }); }
+  await a.evaluate(() => again());
+  assert.deepEqual(await casasOf(), ['Winamax']);
+  assert.match(await a.textContent('#feed'), /Quitadas: PAF · Speedybet \+2,5 @2,30/);
+  // the last one too: the alert is still followed
+  await off('Winamax');
+  assert.deepEqual([await casasOf(), await now()], [[], ['sinvalor-ya', false, []]]);
+  // another price at OddsHub: back; the others, not
+  await a.evaluate(() => { casas['Winamax ES'] = 2.5; return again(); });
+  assert.deepEqual([await casasOf(), await now()], [['Winamax'], ['valor', false, ['Winamax ES']]]);
+  await a.locator('[data-on]').click();
+  assert.deepEqual([await casasOf(), await a.locator('[data-on]').count()], [['Winamax', 'PAF · Speedybet'], 0]);
+  // OddsHub takes it off and gives it again: it's there again
+  await off('Winamax');
+  await a.evaluate(async () => { delete casas['Winamax ES']; await again(); casas['Winamax ES'] = 2.5; await again(); });
+  assert.deepEqual(await casasOf(), ['Winamax', 'PAF · Speedybet']);
+  assert.deepEqual(errs, []);
+});
+
 test('El stake, con la regla de /stake del bot', async () => {
   await post('/_test/stake', ['banca 500', 'live 30%', 'tramos live 8:4 15:9', 'min 5']);
   const a = await ctx.newPage();
