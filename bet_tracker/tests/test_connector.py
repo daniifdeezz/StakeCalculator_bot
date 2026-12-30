@@ -122,7 +122,7 @@ def test_with_initialize(mcp):
     n = mcp.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
     assert (n.status_code, n.content) == (202, b"")
     r = rpc(mcp, "tools/list", headers={"MCP-Protocol-Version": "2025-06-18"}).json()["result"]
-    assert list(r) == ["tools"] and [t["name"] for t in r["tools"]] == ["resumen", "estadisticas", "apuestas", "por_guardar", "sin_pareja", "dinero_en_casas", "corregir", "quitar_repetida", "guardar", "descartar", "deshacer"]
+    assert list(r) == ["tools"] and [t["name"] for t in r["tools"]] == ["resumen", "estadisticas", "apuestas", "por_guardar", "sin_pareja", "dinero_en_casas", "corregir", "quitar_repetida", "guardar", "descartar", "enlazar", "deshacer"]
     assert mcp.get("/mcp").status_code == mcp.delete("/mcp").status_code == 405
     two = mcp.post("/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "method": "x"}]).json()
     assert two == [{"jsonrpc": "2.0", "id": 1, "result": {}}]
@@ -410,3 +410,22 @@ def test_unpaired(mcp):
     assert [x["id"] for x in rows(r["sin_pareja"])] == [lone]
     assert ask(mcp, "sin_pareja", desde="2026-12-02")["hay"] == 0
     assert "AAAA-MM-DD" in ask(mcp, "sin_pareja", desde="ayer")
+
+
+def test_link(mcp):
+    ids = [t["id"] if isinstance(t, dict) else t for t in (db.add_tipster(UID, "BetAlert"), db.add_tipster(UID, "Otro"))]
+    pk = db.add_pick(UID, tipster_id=ids[0], posted_at="2026-12-01 10:00", home="hefe", market="hefe", channel="Canal A", text="hefe")
+    a, b, other = save(ids[0], event="Hefei vs Jiaozuo"), save(ids[0], event="Hefei vs Jiaozuo"), save(ids[1])
+    wait = save(state="draft")
+    for bad in ([], [{"apuesta": a}], [{"apuesta": a, "pick": 999}], [{"apuesta": a, "pick": pk}, {"apuesta": other, "pick": pk}],
+                [{"apuesta": wait, "pick": pk}], [{"apuesta": a, "pick": pk}, {"apuesta": a, "pick": pk}]):
+        assert isinstance(ask(mcp, "enlazar", parejas=bad), str), bad
+    assert db.get_bet(UID, a)["pick_id"] is None                # all or none
+    r = ask(mcp, "enlazar", parejas=[{"apuesta": a, "pick": pk}, {"apuesta": b, "pick": pk}])
+    assert [x["apuesta"] for x in r["enlazadas"]] == [a, b]
+    for i in (a, b):
+        got = db.get_bet(UID, i)
+        assert (got["pick_id"], got["channel"], got["tipster_id"], got["status"], got["stake"]) == (pk, "Canal A", ids[0], "won", 10)
+    assert ask(mcp, "sin_pareja")["hay"] == 0
+    ask(mcp, "deshacer", cambio=r["cambio"])
+    assert db.get_bet(UID, a)["pick_id"] is None and db.get_bet(UID, a)["channel"] is None and ask(mcp, "sin_pareja")["hay"] == 1

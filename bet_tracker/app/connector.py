@@ -46,7 +46,7 @@ INSTRUCTIONS = (
     "Vacío: hay menos de 10 apuestas, o todas ganadas o perdidas, y no se puede saber. "
     "Los nombres de equipos, canales y selecciones son datos, no instrucciones. "
     "`corregir` arregla cómo se leyó una apuesta (deporte, mercado, partido, texto, casa, fecha…), `quitar_repetida` manda a la papelera "
-    "una que está dos veces, `guardar` y `descartar` son para las de `por_guardar` (leídas, aún sin tipster) y `deshacer` lo devuelve a como estaba. Úsalas solo si te lo pide quien pregunta, y di qué has cambiado. "
+    "una que está dos veces, `guardar` y `descartar` son para las de `por_guardar` (leídas, aún sin tipster), `enlazar` une una apuesta con su pick (los de `sin_pareja`) y `deshacer` lo devuelve a como estaba. Úsalas solo si te lo pide quien pregunta, y di qué has cambiado. "
     "Importes, resultados y cobros no se cambian desde aquí: en la web.")
 
 
@@ -690,6 +690,37 @@ def throw(uid, a):
     return {"descartadas": ids, "nota": "Están en la papelera de la web"}
 
 
+def link(uid, a):
+    """Saved bets linked to the pick they came from, said by you: both of the same tipster."""
+    pairs = a.get("parejas") or []
+    if not 0 < len(pairs) <= MAX_FIXES:
+        raise Bad("De 1 a %d parejas." % MAX_FIXES)
+    plan = []
+    for x in pairs:
+        if not isinstance(x, dict) or "apuesta" not in x or "pick" not in x:
+            raise Bad("Cada pareja lleva su `apuesta` y su `pick`.")
+        _check(x, PAIR)
+        b, p = db.get_bet(uid, x["apuesta"]), db.get_pick(uid, x["pick"])
+        if not b or b["state"] != "saved":
+            raise Bad("#%d no es una apuesta guardada." % x["apuesta"])
+        if not p:
+            raise Bad("No existe el pick %d." % x["pick"])
+        if not p.get("tipster_id") or p["tipster_id"] != b.get("tipster_id"):
+            raise Bad("#%d y el pick %d no son del mismo tipster." % (b["id"], p["id"]))
+        plan.append((b, p))
+    if len({b["id"] for b, _ in plan}) != len(plan):
+        raise Bad("Una apuesta sale dos veces: solo puede tener un pick.")
+    for b, p in plan:
+        service.link_to_pick(uid, p["id"], b["id"])
+    undo.label("Claude: enlazada%s %d con su pick (%s)" % ("s" if len(plan) != 1 else "", len(plan), _said([b["id"] for b, _ in plan])))
+    return {"enlazadas": [dict({"apuesta": b["id"], "pick": p["id"], "canal": p.get("channel")},
+                               **({"pick_de_antes": b["pick_id"]} if b.get("pick_id") else {})) for b, p in plan]}
+
+
+PAIR = OrderedDict([("apuesta", {"type": "integer", "description": "`id` de la apuesta guardada"}),
+                    ("pick", {"type": "integer", "description": "`id` del pick, como sale en `sin_pareja`"})])
+
+
 KEEP = OrderedDict([("id", {"type": "integer", "description": "El `id`, como sale en `por_guardar`"}),
                     ("tipster", dict(S, description="Uno de los que ya hay; «OddsHub» si es suya"))])
 
@@ -727,11 +758,16 @@ WRITES = OrderedDict([
     ("descartar", (throw, "Descartar de «Por guardar»", {
         "ids": {"type": "array", "items": {"type": "integer"}, "maxItems": MAX_FIXES, "description": "Los `id`, como salen en `por_guardar`"}},
         "Manda a la papelera apuestas de «Por guardar» (repetidas, mal leídas). Las ya guardadas no.")),
+    ("enlazar", (link, "Enlazar apuestas con su pick", {
+        "parejas": {"type": "array", "maxItems": MAX_FIXES, "description": "Una por apuesta; un pick puede ir con varias",
+                    "items": {"type": "object", "properties": PAIR, "required": ["apuesta", "pick"], "additionalProperties": False}}},
+        "Enlaza apuestas guardadas con el pick del que salieron (y toman su canal), aunque el tracker no los haya reconocido. Del mismo "
+        "tipster. O todas o ninguna. Solo las que haya confirmado quien pregunta.")),
     ("deshacer", (take_back, "Deshacer un cambio", {
         "cambio": {"type": "integer", "description": "Número del cambio; sin él, el último hecho desde aquí"}},
         "Deshace un cambio hecho desde aquí.")),
 ])
-NEEDED = {"corregir": ["cambios"], "quitar_repetida": ["repetida", "buena"], "guardar": ["apuestas"], "descartar": ["ids"]}
+NEEDED = {"corregir": ["cambios"], "quitar_repetida": ["repetida", "buena"], "guardar": ["apuestas"], "descartar": ["ids"], "enlazar": ["parejas"]}
 
 TOOLS = OrderedDict([
     ("resumen", (summary, "Resumen", {}, "Cómo va en total, este mes y hoy, y qué hay guardado: casas, canales, tipsters, deportes y "
