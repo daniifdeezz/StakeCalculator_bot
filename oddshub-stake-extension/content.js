@@ -1657,13 +1657,19 @@
   }
   // Speedybet's links have no event: another Kambi row of the match has it.
   const brandHasEvent = (book) => KAMBI_BOOK.test(book || '');
+  // PokerStars counts cards its own way: the EV of its «Más» goes with that fair, as in the row's own mark
+  function fairFor(i, fair) {
+    if (cfg.cardsRule === false || !(fair > 1) || !/pokerstars/i.test(i.bookName || '') || typeof OHCards === 'undefined') return fair;
+    const ct = OHCards.parse(i.bet || ''), f = ct && OHCards.fair(ct.side, ct.line, ct.team, fair);
+    return f && ct.side === 'over' && f > fair ? f : fair;
+  }
   function checkRows() {
     const rows = [];
     for (const a of document.querySelectorAll('a[data-testid="bet-at"]')) {
       const tr = a.closest('tr');
       if (!tr || tr.hasAttribute('data-osc-twin')) continue;
       const i = betInfo(a), market = marketOf(tr, i.bet), fr = tr.textContent.match(FAIR_RE);
-      rows.push({ a, tr, shown: a.getClientRects().length > 0, price: priceOf(a), fair: fr ? parseNum(fr[1]) : NaN,
+      rows.push({ a, tr, shown: a.getClientRects().length > 0, price: priceOf(a), fair: fairFor(i, fr ? parseNum(fr[1]) : NaN),
         key: [i.bookName, i.match, i.bet, market].join('|'),
         send: { book: i.bookName, href: a.href, id: brandHasEvent(i.bookName) ? kambiEventNear(a) : null, match: i.match, bet: i.bet, market } });
     }

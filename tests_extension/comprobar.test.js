@@ -176,24 +176,93 @@ test('Luckia: enlace sin partido, rechazo, comprobación y otro partido', async 
   await C.check([lk('a', 'AS Monaco to win', 'ML'), lk('b', 'AS Monaco to win', 'ML', { href: LINK.replace('12554579', '12554580') })]);
   assert.ok(calls[1][2] - calls[0][2] >= 3000);
 });
+// PokerStars' feed, as its page reads it
+const PS_HREF = 'https://www.pokerstars.es/apuestas-deportivas/eventos-deportivos/futbol/inglaterra-championship/slask-wroclaw-as-monaco';
+function psFeed(markets, { sport = 1, at = 2e12, live = false } = {}) {
+  const E = '1-5026270', scommessaMap = {}, infoAggiuntivaMap = {};
+  markets.forEach(([market, info, outs, st = 1], n) => {
+    scommessaMap[E + '-' + n] = { key: E + '-' + n, descrizione: market, stato: 1 };
+    infoAggiuntivaMap[E + '-' + n + '-0'] = { key: E + '-' + n + '-0', descrizione: info, soglia: '', stato: st, esitoList: outs.map(([descrizione, quota], k) => ({ codiceEsito: k + 1, descrizione, quota, stato: 1 })) };
+  });
+  const a = { key: E, descrizione: 'Slask Wroclaw - AS Monaco', data: new Date(at).toISOString(), live, codiceDisciplina: sport, firstCompetitor: { description: 'Slask Wroclaw' }, secondCompetitor: { description: 'AS Monaco' } };
+  return (u) => (/alberaturaPrematch/.test(u) ? { disciplinaMap: { 1: { descrizione: 'FÚTBOL' }, 6: { descrizione: 'HOCKEY SOBRE HIELO' } },
+    manifestazioneMap: { '6-9': { key: '6-9', codiceDisciplina: 6, descrizione: 'Inglaterra - Championship' }, '1-1': { key: '1-1', codiceDisciplina: 1, descrizione: ' Inglaterra - Championship' } } }
+    : /schedaManifestazione\/0\/1-1\?/.test(u) ? { avvenimentoFeList: [a] } : /v1\/eventDetail\/1-5026270\?/.test(u) ? { avvenimentoFe: a, scommessaMap, infoAggiuntivaMap } : {});
+}
+const OU = (a, b) => [['MENOS DE', a], ['MÁS DE', b]];
+const PS_FOOT = [['RESULTADO DEL PARTIDO', 'RESULTADO DEL PARTIDO', [['1', 500], ['X', 400], ['2', 167]]], ['ENFRENTAMIENTO DIRECTO', 'ENFRENTAMIENTO DIRECTO', [['1', 300], ['2', 125]]],
+  ['MÁS/MENOS DE', 'MÁS/MENOS DE 2.5', OU(197, 181)], ['MÁS/MENOS DE', 'MÁS/MENOS DE 3.5', OU(140, 280), 2],
+  ['MÁS/MENOS DE PUNTOS POR TARJETAS', 'MÁS/MENOS DE 4.5 PUNTOS POR TARJETAS (MÁX. 2 POR JUGADOR)', OU(185, 190)],
+  ['EQUIPO 1: PUNTOS POR TARJETAS', 'EQUIPO 1: MÁS/MENOS DE 2.5 PUNTOS POR TARJETAS (MÁX. 2 POR JUGADOR)', OU(130, 325)],
+  ['MÁS/MENOS DE CÓRNERS', 'MÁS/MENOS DE 9.5 CÓRNERS', OU(190, 185)], ['TIEMPO 1 - MÁS/MENOS', 'MÁS/MENOS DE 0.5 - TIEMPO 1', OU(300, 136)]];
+const psRow = (key, bet, market, o = {}) => ({ key, book: 'PokerStars ES', href: PS_HREF, match: M, bet, market, price: 2, ...o });
+function psSite(answer, status = 200) {
+  let t = 1e12; const calls = []; C.reset();
+  C.io.now = () => t; C.io.wait = async (ms) => { t += ms; };
+  C.io.fetch = async (u, opt) => { calls.push([u, opt]); return { status, ok: status < 400, url: u, text: async () => JSON.stringify(answer(u)) }; };
+  return { calls, later: (ms) => { t += ms; } };
+}
+
+test('PokerStars: del enlace al partido, y sus mercados', async () => {
+  const f = psSite(psFeed(PS_FOOT));
+  const r = await C.check([psRow('ml', 'AS Monaco to win', 'ML'), psRow('x', 'Draw', 'ML'), psRow('o', 'Over 2.5', 'Totals'), psRow('s', 'Over 3.5', 'Totals'), psRow('gone', 'Over 5.5', 'Totals'),
+    psRow('c', 'Over 4.5 Bookings', 'Bookings Totals'), psRow('ct', 'Slask Wroclaw Over 2.5 Bookings', 'Bookings Team Totals'), psRow('k', 'Under 9.5 Corners', 'Corners Totals'), psRow('ht', 'Over 0.5 (1st Half)', 'Totals HT'), psRow('q', 'AS Monaco (Draw No Bet)', 'Draw No Bet')]);
+  assert.deepEqual(['ml', 'x', 'o', 'c', 'ct', 'k', 'ht'].map((k) => r[k].odds), [1.67, 4, 1.81, 1.9, 3.25, 1.9, 1.36]);
+  assert.deepEqual([r.s.state, r.gone.state, r.q.state], ['suspended', 'gone', 'unknown']);
+  assert.equal(f.calls.length, 3);
+  assert.ok(f.calls.every(([u, o]) => o.credentials === 'omit' && u.startsWith('https://betting.pokerstars.es/')));
+  f.later(180e3); await C.check([psRow('ml', 'AS Monaco to win', 'ML')]);
+  assert.equal(f.calls.length, 4);                         // the lists are kept
+});
+test('PokerStars: nombres de mercado', () => {
+  const t = (i, m = i, sp = 'FOOTBALL') => { const c = C.psTitle(i, m, sp); return c && [c.kind, c.period, c.stat, c.team, c.line].join(' '); };
+  assert.equal(t('ENFRENTAMIENTO DIRECTO CON HÁNDICAP (-27.5)', undefined, 'BASKETBALL'), 'SPREAD    -27.5');
+  assert.equal(t('MÁS/MENOS DE 168.5', 'MÁS/MENOS DE', 'BASKETBALL'), 'TOTAL    168.5');
+  assert.equal(t('GANADOR - RESULTADO', undefined, 'BASKETBALL'), 'ML    ');
+  assert.equal(t('PERIODO 1: (3 OPCIONES)', 'PERIODO 4 - RESULTADO', 'ICE_HOCKEY'), 'ML P1   ');
+  assert.equal(t('MÁS/MENOS DE 1.5 PRIMER TIEMPO', 'MÁS/MENOS DE'), 'TOTAL H1   1.5');
+  assert.equal(t('MÁS/MENOS DE 3 TIEMPO 2'), 'TOTAL H2   3');
+  for (const [i, m, sp] of [['MÁS/MENOS DE 1.5', 'TOTAL DE GOLES EN EL PERIODO - MÁS/MENOS DE', 'ICE_HOCKEY'], ['MÁS/MENOS DE 40.5 - PERIODO 1', '', 'BASKETBALL'], ['MÁS/MENOS DE 1.5', 'GOLES EQUIPO LOCAL'], ['MÁS/MENOS DE 4.5', 'TARJETAS'],
+    ['MÁS/MENOS DE 1.5', 'TIROS A PUERTA JUGADOR'], ['DOBLE OPORTUNIDAD', 'DOBLE OPORTUNIDAD'], ['1X2 Y MÁS/MENOS DE 2.5', ''], ['PRIMER GOLEADOR', '']]) assert.equal(t(i, m, sp), null, i + ' / ' + m);
+});
+test('PokerStars: hándicap (la línea es la del local) y prórroga', () => {
+  const p = C.psEvent(psFeed([['HÁNDICAP', 'ENFRENTAMIENTO DIRECTO CON HÁNDICAP (23.5)', [['1', 190], ['2', 180]]], ['H', '(3 OPCIONES) HÁNDICAP (1)', [['1', 148], ['X', 650], ['2', 310]]]], { sport: 2 })('/v1/eventDetail/1-5026270?'));
+  assert.equal(p.markets.length, 1);
+  const go2 = (bet) => C.seek(C.parseBet(bet, 'Spread', M), p.ev.sport, p.markets, 'home', 2);
+  assert.equal(go2('AS Monaco -23.5 (Asian Handicap)').odds, 1.8);
+  assert.equal(go2('AS Monaco +23.5 (Asian Handicap)').state, 'gone');
+  // hockey: with a draw it is regular time; without, the whole match
+  const h = C.psEvent(psFeed([['RESULTADO DEL PARTIDO - HOCKEY SOBRE HIELO', 'RESULTADO DEL PARTIDO - HOCKEY SOBRE HIELO', [['1', 130], ['X', 550], ['2', 750]]], ['ENFRENTAMIENTO DIRECTO', 'ENFRENTAMIENTO DIRECTO', [['1', 118], ['2', 425]]]], { sport: 6 })('/v1/eventDetail/1-5026270?'));
+  const ml = (bet, mk) => C.seek(C.parseBet(bet, mk, M), h.ev.sport, h.markets, 'home', 2).odds;
+  assert.equal(ml('AS Monaco to win', 'ML'), 4.25); assert.equal(ml('AS Monaco to win (Regulation Time)', 'ML Regulation'), 7.5);
+});
+test('PokerStars: sin partido, empezado, otro enlace y rechazo', async () => {
+  const one = async (o) => (await C.check([psRow('a', 'AS Monaco to win', 'ML', o)])).a;
+  psSite(psFeed(PS_FOOT)); assert.match((await one({ href: PS_HREF.replace('slask-wroclaw-as-monaco', 'lyon-paris'), match: 'Lyon v Paris', bet: 'Lyon to win' })).why, /por jugar/);
+  psSite(psFeed(PS_FOOT, { at: 1 })); assert.equal((await one()).state, 'started');
+  let f = psSite(psFeed(PS_FOOT)); assert.match((await one({ href: 'https://www.pokerstars.es/sports/' })).why, /no lleva al partido/); assert.equal(f.calls.length, 0);
+  f = psSite(() => ({}), 403); assert.equal((await one()).state, 'unknown'); await one(); assert.equal(f.calls.length, 1);
+});
 test('la tabla: marcas, casas juntas en una fila, resumen y apagado', async () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { chromium } = require('playwright');
   const EXT = path.join(__dirname, '../oddshub-stake-extension'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt_co_'));
   const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, args: ['--disable-extensions-except=' + EXT, '--load-extension=' + EXT, '--no-proxy-server'] });
   try {
     const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-    await sw.evaluate(([ev, offers]) => {
+    await sw.evaluate(([ev, offers, ps]) => {
       self.asked = []; OHCheck.io.wait = async () => {};
       OHCheck.io.fetch = async (u) => {
+        const own = /pokerstars/.test(u) && Object.keys(ps).find((k) => u.includes(k));
+        if (own) return { status: 200, ok: true, url: u, text: async () => JSON.stringify(ps[own]) };
         self.asked.push(u);
         return { status: 200, ok: true, json: async () => ({ events: [ev], betOffers: offers }) };
       };
-    }, [ev, FOOT]);
-    const HREF = { 'PAF ES': 'https://www.paf.es/apuestas#event/1027960786', 'LeoVegas ES': 'https://www.leovegas.com/es-es/apuestas#event/1027960786', 'Speedybet ES': 'https://www.speedybet.es/', 'Betfair ES': 'https://www.betfair.es/' };
+    }, [ev, FOOT, Object.fromEntries(['alberaturaPrematch', 'schedaManifestazione/0/1-1?', 'v1/eventDetail/1-5026270?'].map((k) => [k, psFeed(PS_FOOT)('/' + k)]))]);
+    const HREF = { 'PAF ES': 'https://www.paf.es/apuestas#event/1027960786', 'LeoVegas ES': 'https://www.leovegas.com/es-es/apuestas#event/1027960786', 'Speedybet ES': 'https://www.speedybet.es/', 'Betfair ES': 'https://www.betfair.es/', 'PokerStars ES': PS_HREF };
     const tr = (bet, mk, book, price, fair) => `<tr data-row="77|${mk}|${bet}|${book}" data-event-id="77"><td><button aria-label="Report price for ${M}">!</button>${M}</td><td><span title="${bet}">${bet}</span><span>${mk}</span></td>` +
       `<td><a data-testid="bet-at" href="${HREF[book]}" aria-label="Open bet at ${book}, opens in new tab">${book} <b data-price="${price}">${price}</b></a></td><td>fair ${fair}</td><td><button aria-label="Track: ${bet} at ${book}">+</button></td></tr>`;
     const body = '<table>' + [['AS Monaco to win', 'ML', 'PAF ES', 2.55, 2.3], ['AS Monaco to win', 'ML', 'Speedybet ES', 2.5, 2.3], ['AS Monaco to win', 'ML', 'LeoVegas ES', 2.4, 2.3], ['Slask Wroclaw to win', 'ML', 'Speedybet ES', 2.5, 2.2],
-      ['Draw', 'ML', 'PAF ES', 3.8, 3.4], ['Under 7.5', 'Totals', 'PAF ES', 2, 1.8], ['AS Monaco (Draw No Bet)', 'Draw No Bet', 'Betfair ES', 2, 1.8]].map((r) => tr(...r)).join('') + '</table>';
+      ['Draw', 'ML', 'PAF ES', 3.8, 3.4], ['Under 7.5', 'Totals', 'PAF ES', 2, 1.8], ['AS Monaco (Draw No Bet)', 'Draw No Bet', 'Betfair ES', 2, 1.8], ['Over 4.5 Bookings', 'Bookings Totals', 'PokerStars ES', 2, 1.8]].map((r) => tr(...r)).join('') + '</table>';
     await ctx.route(/^https?:\/\//, (r) => r.fulfill({ contentType: /\/api\//.test(r.request().url()) ? 'application/json' : 'text/html; charset=utf-8', body: /\/api\//.test(r.request().url()) ? '[]' : body }));
     const p = await ctx.newPage(), errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
@@ -201,11 +270,14 @@ test('la tabla: marcas, casas juntas en una fila, resumen y apagado', async () =
     const bar = p.locator('[data-osc="check-bar"]');
     await p.waitForFunction(() => /^Cuotas:/.test((document.querySelector('[data-osc="check-bar"]') || {}).textContent || ''), null, { timeout: 10000 });
     const marks = await p.$$eval('tr', (l) => l.filter((t) => t.getClientRects().length).map((t) => { const a = t.querySelector('a'); return a.dataset.oscChk + ' ' + a.dataset.oscChktone; }));
+    // cards: with PokerStars' fair, not OddsHub's (+5.6%)
+    const psFair = new Function(fs.readFileSync(path.join(EXT, 'cardsrule.js'), 'utf8') + ';return OHCards')().fair('over', '4.5', false, 1.8), cardsEv = ((e) => (e < 0 ? '' : '+') + e.toFixed(1) + '%')((1.9 / psFair - 1) * 100);
+    assert.ok(psFair > 1.8);
     // 2.38 at 2.2: +8.2%, over the 5%. 3.65 at 3.4: +7.4%, under the 10% asked over odds of 3
-    assert.deepEqual(marks, ['✓ ok', '▼ 2.38 · EV +8.2% mid', '▼ 3.65 · EV +7.4% bad', '✗ ya no está bad', '? none']);
+    assert.deepEqual(marks, ['✓ ok', '▼ 2.38 · EV +8.2% mid', '▼ 3.65 · EV +7.4% bad', '✗ ya no está bad', '? none', '▼ 1.9 · EV ' + cardsEv + ' bad']);
     const kin = await p.$$eval('button[data-osc="kambi"]', (l) => l.map((b) => [b.dataset.oscLabel, b.dataset.oscChk, b.dataset.oscChktone, b.title]));
     assert.deepEqual(kin, [['Speedybet 2.5', '▲ 2.55 · EV +10.9%', 'ok', 'Apostar en Speedybet'], ['LeoVegas 2.4', '?', 'none', 'Apostar en LeoVegas']]);      // LeoVegas: not PAF's odds
-    assert.equal(await bar.textContent(), 'Cuotas: 1 sigue · 2 bajan · 1 ya no está · 1 sin comprobar · ahora mismo ↻');
+    assert.equal(await bar.textContent(), 'Cuotas: 1 sigue · 3 bajan · 1 ya no está · 1 sin comprobar · ahora mismo ↻');
     assert.equal((await sw.evaluate(() => self.asked)).length, 1);      // one for PAF and Speedybet, no search for the link without event
     await sw.evaluate(() => chrome.storage.sync.set({ checkOdds: false }));
     await p.waitForFunction(() => !document.querySelector('[data-osc="check-bar"],[data-osc-chk],[data-osc-chktone]'), null, { timeout: 5000 });

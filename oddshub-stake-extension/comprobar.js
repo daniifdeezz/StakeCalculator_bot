@@ -10,6 +10,10 @@
 // at a time and slower; if the site asks for a pause or for a check of who is
 // there, it stops.
 //
+// PokerStars: the feed its own page reads (betting.pokerstars.es), also without
+// cookies. OddsHub's link names the competition and the match; the feed's lists
+// give their numbers.
+//
 // Strict on purpose: a bet it does not fully understand, or whose market it
 // cannot find, comes back as "unknown", never as "gone".
 var OHCheck = (() => {
@@ -17,7 +21,7 @@ var OHCheck = (() => {
   const API = 'https://eu.offering-api.kambicdn.com/offering/v2018/';
   const QS = 'lang=en_GB&market=ES';
   // OddsHub's bookmaker name -> its feed.
-  const BRANDS = [[/^(paf|speedybet)\b/i, 'pafes'], [/^luckia\b/i, 'luckia']];
+  const BRANDS = [[/^(paf|speedybet)\b/i, 'pafes'], [/^luckia\b/i, 'luckia'], [/^pokerstars\b/i, 'pokerstars']];
   const brandOf = (book) => (BRANDS.find(([re]) => re.test(String(book || '').trim())) || [])[1] || null;
   const PER_CALL = 4, GAP = 1200, LUCKIA_GAP = 3000, FRESH = 45e3, BACKOFF = 10 * 60e3;
 
@@ -193,8 +197,9 @@ var OHCheck = (() => {
     for (const c of markets) {
       if (c.kind !== b.kind || c.period !== b.period || c.stat !== b.stat || c.team !== team) continue;
       if (b.unit && c.unit && b.unit !== c.unit) continue;
-      const unsaid = overtime && !c.ot && !c.reg;            // may or may not count overtime
-      if (overtime ? !c.ot && !(unsaid && c.vague) : c.ot) continue;
+      // may or may not count overtime. «only»: the casa has just the one, so it is OddsHub's
+      const unsaid = overtime && !c.ot && !c.reg && !c.only;
+      if (overtime ? !c.ot && !c.only && !(unsaid && c.vague) : c.ot) continue;
       market = true;
       for (const o of c.outs) {
         if (o.pick !== pick) continue;
@@ -274,12 +279,82 @@ var OHCheck = (() => {
     return { ev: sides.home && sides.away ? { homeName: sides.home, awayName: sides.away, sport } : null, markets, any: titles.length > 0 };
   }
 
+  // ---------- PokerStars' feed ----------
+
+  const PS_API = 'https://betting.pokerstars.es/api/lettura-palinsesto-sport/palinsesto/prematch/';
+  const PS_SPORT = { 1: 'FOOTBALL', 2: 'BASKETBALL', 3: 'TENNIS', 5: 'VOLLEYBALL', 6: 'ICE_HOCKEY', 10: 'AMERICAN_FOOTBALL', 17: 'HANDBALL', 45: 'BASEBALL' };
+  const slug = (t) => fold(t).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+  // A line's title («MÁS/MENOS DE 4.5», «EQUIPO 1: MÁS/MENOS DE 2.5 PUNTOS POR
+  // TARJETAS (MÁX. 2 POR JUGADOR)», «ENFRENTAMIENTO DIRECTO CON HÁNDICAP (23.5)»,
+  // «MÁS/MENOS DE 1.5 - PERIODO 1») and its market's -> the same terms, or null.
+  function psTitle(info, market, sport) {
+    const flat = (x) => fold(String(x || '').replace(/ª|º/g, 'a')).replace(/\(max\. ?\d por jugador\)/g, ' ').replace(/\s+/g, ' ').trim();
+    let t = flat(info);
+    const all = flat(market) + ' | ' + t;
+    const c = { kind: null, period: '', stat: '', team: null, unit: '', ot: false, reg: false, vague: true, only: false, line: null };
+    if (/jugador|minuto|asist|tiro|remate|falta|saque|fuera de juego|parada|primer[oa]? (?!tiempo|mitad|parte)|ultimo|exact|par\/|impar|combo| y | o |margen|rojas?\b/.test(all)) return null;
+    if (/tiempo reglamentario|sin prorroga/.test(all)) c.reg = true;
+    if (/prorroga/.test(all.replace(/sin prorroga/g, ''))) c.ot = true;
+    t = t.replace(/\(?(incl\S*|con|sin) (la )?prorroga\)?|\(?tiempo reglamentario\)?|\(3 opciones\)/g, ' ')
+      .replace(/\bequipo ([12])\b/, (_, n) => { c.team = n === '1' ? 'home' : 'away'; return ' '; });
+    t = t.replace(/\b(primer|segund)[oa]? (tiempo|mitad|parte)\b/, (_, n, w) => w + (n === 'primer' ? ' 1' : ' 2'));
+    const PART = { periodo: sport === 'ICE_HOCKEY' ? 'P' : null, cuarto: 'Q', tiempo: 'H', mitad: 'H', parte: 'H', set: 'S' };
+    let odd = false;
+    const part = (word, n) => { const k = PART[word]; if (!k) odd = true; c.period = k + n; return ' '; };
+    // «1.5 TIEMPO 1»: the number after the word first; the one before only if there is none, and never a line's decimals
+    t = t.replace(/\b(periodo|cuarto|tiempo|mitad|parte|set) ([1-5])\b(?![.,]\d)/, (_, w, n) => part(w, n));
+    if (!c.period) t = t.replace(/(?<![\d.,])([1-5])a? (periodo|cuarto|tiempo|mitad|parte|set)\b/, (_, n, w) => part(w, n));
+    if (odd) return null;
+    // whatever the market's own name says has to be in the line's title too
+    if (/\b(periodo|cuarto|mitad|parte|set)\b|\btiempo\b(?! reglam)/.test(all) && !c.period) return null;
+    if (/equipo|local|visitante/.test(all) && !c.team) return null;
+    c.stat = /corner/.test(all) ? 'corners' : /tarjeta/.test(all) ? 'cards' : '';
+    if (c.stat && !(c.stat === 'corners' ? /corner/ : /tarjeta/).test(t)) return null;
+    c.unit = c.stat ? '' : /\bjuegos\b/.test(all) ? 'games' : /\bsets\b/.test(all) ? 'sets' : '';
+    const n = t.match(/[+-]?\d+(?:[.,]\d+)?/);
+    if (n) { c.line = parseFloat(n[0].replace(',', '.')); t = t.replace(n[0], ' '); }
+    t = t.replace(/[():]/g, ' ').replace(/(^|\s)-(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/^(total (de )?(goles|puntos|juegos|sets|carreras) )?(mas\/menos|menos\/mas)( de)?( (goles|puntos|juegos|sets|carreras|corners?|corneres|tarjetas|puntos por tarjetas))?$/.test(t)) return c.line > 0 ? { ...c, kind: 'TOTAL' } : null;
+    if (/^((enfrentamiento directo|ganador|resultado) con )?handicap( (de )?(puntos|juegos|sets|goles|asiatico))?$/.test(t)) return c.line != null && !c.team ? { ...c, kind: 'SPREAD' } : null;
+    if (c.line != null || c.team || c.stat || /handicap/.test(all)) return null;
+    if (/^(enfrentamiento directo|ganador|ganador resultado|resultado|resultado final|resultado( final)? 1x2|1x2|(resultado|ganador) del partido)( (futbol|baloncesto|tenis|voleibol|hockey sobre hielo|balonmano|beisbol))?$/.test(t)
+      || (!t && c.period && /resultado|ganador/.test(all))) return { ...c, kind: 'ML' };
+    if (/^(ganador sin empate|empate no valido|empate no valida|apuesta sin empate|empate anula( apuesta)?|empate devuelve( apuesta)?|empate reembolso|draw no bet)$/.test(t)) return { ...c, kind: 'DNB' };
+    return null;
+  }
+  function psEvent(d) {
+    const a = d && d.avvenimentoFe;
+    if (!a || !a.firstCompetitor || !a.secondCompetitor) return null;
+    const sport = PS_SPORT[a.codiceDisciplina] || '';
+    const ev = { homeName: a.firstCompetitor.description, awayName: a.secondCompetitor.description, sport, state: a.live || Date.parse(a.data) <= io.now() ? 'STARTED' : 'NOT_STARTED' };
+    const markets = [], ot = WITH_OT.test(sport);
+    for (const i of Object.values(d.infoAggiuntivaMap || {})) {
+      const m = (d.scommessaMap || {})[String(i.key).split('-').slice(0, 3).join('-')];
+      const c = m && psTitle(i.descrizione, m.descrizione, sport), list = i.esitoList || [];
+      if (!c) continue;
+      const picks = list.map((e) => { const t = fold(e.descrizione).trim(); return { 1: 'home', x: 'draw', 2: 'away' }[t] || (/^mas( de)?$/.test(t) ? 'over' : /^menos( de)?$/.test(t) ? 'under' : null); });
+      const three = picks.includes('draw'), want = c.kind === 'TOTAL' ? ['over', 'under'] : three ? ['away', 'draw', 'home'] : ['away', 'home'];
+      if (String([...picks].sort()) !== String(want)) continue;
+      if (three && c.kind !== 'ML') continue;                // a handicap with a draw is another bet
+      if (c.kind === 'ML' && !three && /FOOTBALL|HANDBALL/.test(sport) && sport !== 'AMERICAN_FOOTBALL') continue; // what a draw does there, it doesn't say
+      if (c.line != null && i.soglia && !same(parseFloat(i.soglia), c.line)) continue;
+      if (three) c.reg = true; else if (ot && !c.reg) c.only = true;
+      markets.push({ ...c, outs: list.map((e, k) => ({ pick: picks[k], line: c.line == null ? null : c.kind === 'SPREAD' && picks[k] === 'away' ? -c.line : c.line,
+        odds: e.quota > 100 ? e.quota / 100 : null, open: e.quota > 100 && [m.stato, i.stato, e.stato].every((s) => s === 1) })) });
+    }
+    // two that read the same with other odds (one with overtime?): neither is «the only one»
+    const name = (c) => [c.kind, c.period, c.stat, c.team, c.unit, c.line].join('|');
+    for (const c of markets) if (c.only && markets.some((o) => o !== c && !o.reg && name(o) === name(c))) c.only = false;
+    return { ev, markets };
+  }
+
   // ---------- requests ----------
 
   const cache = new Map();                                  // brand|event -> { ts, ev, offers }
   const found = new Map();                                  // brand|match -> { ts, id }
   const io = { fetch: (...a) => fetch(...a), wait: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now() };
-  const house = { kambi: { paused: 0, last: 0, gap: GAP }, luckia: { paused: 0, last: 0, gap: LUCKIA_GAP } };
+  const house = { kambi: { paused: 0, last: 0, gap: GAP }, luckia: { paused: 0, last: 0, gap: LUCKIA_GAP }, pokerstars: { paused: 0, last: 0, gap: GAP } };
   class Wait extends Error {}
 
   async function ask(h, url) {
@@ -317,6 +392,51 @@ var OHCheck = (() => {
       // a page that is not the match's (a check of who is there, or drawn another way)
       if (!p.any && /challenge-form|cf-chl|just a moment/i.test(html)) { house.luckia.paused = io.now() + BACKOFF; throw new Wait('la casa pide esperar'); }
       cache.set(key, p.ev ? { ts: io.now(), ev: p.ev, markets: p.markets } : { ts: io.now(), why: p.any ? 'no leo los equipos en la casa' : 'la página del partido no trae cuotas' });
+    }
+  }
+
+  // PokerStars: ".../eventos-deportivos/<sport>/<competition>/<match>" -> its number
+  function psLink(href) {
+    let u;
+    try { u = new URL(href); } catch (e) { return null; }
+    const m = /(^|\.)pokerstars\.es$/i.test(u.hostname) && u.pathname.toLowerCase().match(/^\/apuestas-deportivas\/(?:en-directo\/)?eventos-deportivos\/([\w-]+)\/([\w-]+)\/([\w-]+)\/?$/);
+    return m ? { sport: m[1], comp: m[2], slug: m[3], id: m.slice(1).join('/') } : null;
+  }
+  const lists = new Map();                                  // PokerStars' lists -> { ts, ... }
+  async function psAsk(path) {
+    const r = await ask(house.pokerstars, PS_API + path + 'offerId=0');
+    if (r.status === 404) return null;
+    try { return JSON.parse(await r.text()); } catch (e) { throw new Error('la casa responde otra cosa'); }
+  }
+  async function psList(key, path, keep, has, pick) {
+    const old = lists.get(key), age = old ? io.now() - old.ts : Infinity;
+    if (age < keep && (has(old.data) || age < 5 * 60e3)) return old.data;
+    const data = pick(await psAsk(path));
+    lists.set(key, { ts: io.now(), data });
+    return data;
+  }
+  async function psKeyOf(x) {
+    const comps = await psList('comps', 'alberaturaPrematch?', 6 * 3600e3, (l) => l.some((c) => c.sport === x.sport && c.slug === x.comp), (d) => {
+      const sports = (d && d.disciplinaMap) || {};
+      return Object.values((d && d.manifestazioneMap) || {}).map((c) => ({ key: c.key, slug: slug(c.descrizione), sport: slug((sports[c.codiceDisciplina] || {}).descrizione || '') }));
+    });
+    for (const c of comps.filter((y) => y.sport === x.sport && y.slug === x.comp)) {
+      const evs = await psList('evs|' + c.key, 'schedaManifestazione/0/' + c.key + '?', 30 * 60e3, (l) => l.some((e) => e.slug === x.slug), (d) => ((d && d.avvenimentoFeList) || []).map((e) => ({ key: e.key, slug: slug(e.descrizione),
+        homeName: (e.firstCompetitor || {}).description || '', awayName: (e.secondCompetitor || {}).description || '' })));
+      const t = teamsOf(x.r.match), near = t ? evs.filter((e) => orient(t, e, true) === 'home') : [];
+      const hit = evs.find((e) => e.slug === x.slug) || (near.length === 1 ? near[0] : null);
+      if (hit) return hit.key;
+    }
+    return null;
+  }
+  async function loadPoker(list) {
+    for (const x of new Map(list.map((y) => [y.id, y])).values()) {
+      const key = 'pokerstars|' + x.id, old = cache.get(key);
+      if (old && old.ts > io.now() - FRESH) continue;
+      const id = await psKeyOf(x), GONE = 'PokerStars ya no lo tiene entre los partidos por jugar';
+      if (!id) { cache.set(key, { ts: io.now(), why: GONE }); continue; }
+      const p = psEvent(await psAsk('v1/eventDetail/' + id + '?metaTplEnabled=true&'));
+      cache.set(key, p ? { ts: io.now(), ...p } : { ts: io.now(), why: GONE });
     }
   }
 
@@ -363,8 +483,8 @@ var OHCheck = (() => {
       if (!brand) { out[r.key] = { state: 'unknown', why: 'casa que aún no compruebo', house: false }; continue; }
       const b = parseBet(r.bet, r.market, r.match);
       if (b.why) { out[r.key] = { state: 'unknown', why: b.why }; continue; }
-      if (brand === 'luckia') {
-        const l = luckiaLink(r.href);
+      if (brand === 'luckia' || brand === 'pokerstars') {
+        const l = brand === 'luckia' ? luckiaLink(r.href) : psLink(r.href);
         if (l) todo.push({ r, b, brand, ...l }); else out[r.key] = { state: 'unknown', why: 'el enlace de OddsHub no lleva al partido (' + String(r.href || 'sin enlace').replace(/^https?:\/\//, '').slice(0, 90) + ')' };
         continue;
       }
@@ -378,6 +498,7 @@ var OHCheck = (() => {
       const mine = todo.filter((x) => x.brand === brand);
       try {
         if (brand === 'luckia') await loadLuckia(mine);
+        else if (brand === 'pokerstars') await loadPoker(mine);
         else {
           for (const x of mine) if (!x.id) { x.id = await search(brand, x.r.match); x.byName = true; }
           await load(brand, [...new Set(mine.map((x) => x.id).filter(Boolean))]);
@@ -400,6 +521,6 @@ var OHCheck = (() => {
     return c.markets ? seek(x.b, c.ev.sport, c.markets, ours, x.r.price) : find(x.b, c.ev, c.offers, ours, x.r.price);
   }
 
-  return { check, parseBet, parseOffer, find, seek, parseTitle, luckiaPage, luckiaLink, orient, alike, brandOf, same, io, reset: () => { cache.clear(); found.clear(); for (const h of Object.values(house)) h.paused = h.last = 0; } };
+  return { check, parseBet, parseOffer, find, seek, parseTitle, luckiaPage, luckiaLink, psTitle, psEvent, psLink, orient, alike, brandOf, same, io, reset: () => { cache.clear(); found.clear(); lists.clear(); for (const h of Object.values(house)) h.paused = h.last = 0; } };
 })();
 if (typeof module !== 'undefined') module.exports = OHCheck;

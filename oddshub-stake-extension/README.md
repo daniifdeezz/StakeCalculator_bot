@@ -74,7 +74,7 @@ con OddsHub a la vista; al volver a la pestaña comprueba si ya toca.
 En las filas que juntan PAF, Speedybet y LeoVegas, el botón de cada casa
 lleva su propio resultado.
 
-**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta) y Luckia (2.7.0). Las demás salen
+**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta) Luckia (2.7.0) y PokerStars (2.10.0). Las demás salen
 con `?`, también LeoVegas: es la misma plataforma, pero sus cuotas a menudo son otras. **Mercados:** ganador, empate, empate no válido, hándicap asiático, más/menos
 y totales por equipo, de partido o de una parte, y córners y tarjetas. No los
 de jugadores. Si no reconoce la apuesta o el mercado con seguridad pone `?`,
@@ -92,6 +92,13 @@ partido; si no, `?` y al pasar el ratón se ve el enlace. Si Luckia pone una
 comprobación o rechaza la petición, para 10 minutos; no la salta. Los nombres de
 los mercados de fútbol salen de una página de verdad; los de baloncesto, de sus
 justificantes; los de otros deportes, si no los reconoce, `?`.
+
+**PokerStars** (2.10.0): la misma fuente que lee su página
+(`betting.pokerstars.es`), sin tu cuenta. El enlace de OddsHub dice deporte,
+competición y partido; de sus listas sale el número y de ahí, todos los
+mercados. En las tarjetas «Más», el EV va con el fair de PokerStars. En fútbol y
+balonmano, un «Enfrentamiento directo» sin empate no se da por bueno: `?`. Un
+partido que ya no está en su lista también sale `?`: puede haber empezado.
 
 ## En la ventana Track bet
 - Con EV > 20 %, el campo **Stake** se ajusta solo con la misma regla cada vez
