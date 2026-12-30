@@ -343,6 +343,28 @@ test('Tabla de OddsHub: Paf y Speedybet son una fila, con el botón de la otra; 
   assert.deepEqual(oh.errs, []);
 });
 
+test('Tabla de OddsHub: la misma apuesta repetida muchas veces, un botón por casa; en otro partido, es otra', async () => {
+  const oh = await start();
+  const seen = () => oh.evaluate(() => [...document.querySelectorAll('tr[data-row]')].filter((r) => r.checkVisibility()).map((r) => [(r.dataset.m || '') + r.dataset.row.split('|').pop(), ...[...r.querySelectorAll('button[data-osc-label]')].map((b) => b.dataset.oscLabel)]));
+  await until(seen, (x) => x.length === 2, 'dos filas');
+  // OddsHub piles copies up, one of them with an old price
+  await oh.evaluate(() => {
+    const body = document.querySelector('tr[data-row]').parentElement, kambi = [...document.querySelectorAll('tr[data-row]')].filter((r) => /PAF|Speedybet/.test(r.dataset.row));
+    const copy = (r) => { const c = r.cloneNode(true); c.querySelectorAll('[data-osc]').forEach((e) => e.remove()); for (const k of ['data-osc-kin', 'data-osc-dup', 'data-osc-dupn']) c.removeAttribute(k); return c; };
+    for (let i = 0; i < 20; i++) for (const r of kambi) { const c = copy(r); if (i === 9) { const a = c.querySelector('a'); a.dataset.price = '9.00'; a.textContent = a.textContent.replace(/[\d.]+$/, '9.00'); } body.append(c); }
+    for (const r of kambi) { const c = copy(r); c.dataset.m = 'otro '; c.querySelector('[aria-label^="Price for"]').setAttribute('aria-label', 'Price for Otro v Rival'); c.insertCell(0).textContent = 'Otro v Rival'; body.append(c); }
+  });
+  await oh.waitForTimeout(1500);
+  const rows = await seen();
+  if (SHOTS) await oh.screenshot({ path: SHOTS + '/repetidas.png' });
+  assert.deepEqual(rows, [['PAF ES', 'Speedybet 2.4'], ['Codere ES'], ['otro PAF ES', 'Speedybet 2.4']]);
+  await Promise.all([ctx.waitForEvent('page'), oh.locator('button[title="Apostar en Speedybet"]').first().click()]);
+  await until(() => sw.evaluate(async () => (await chrome.storage.local.get('pendingBet')).pendingBet), (x) => x && x.bookName === 'Speedybet ES', 'la apuesta');
+  const p = await sw.evaluate(async () => (await chrome.storage.local.get('pendingBet')).pendingBet);
+  assert.deepEqual([p.bookName, p.price, p.mates.map((m) => m.bookName)], ['Speedybet ES', 2.4, ['PAF ES', 'Codere ES']]);
+  assert.deepEqual(oh.errs, []);
+});
+
 const next = (p) => p.evaluate(() => document.querySelector('#osc-card').shadowRoot.querySelector('.next').innerText.split('\n').filter(Boolean));
 async function second(p, name) {
   const [tab] = await Promise.all([ctx.waitForEvent('page'), p.evaluate((n) => [...document.querySelector('#osc-card').shadowRoot.querySelectorAll('.next button')].find((b) => b.textContent.startsWith(n)).click(), name)]);

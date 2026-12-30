@@ -411,13 +411,21 @@
   const rowLink = (tr) => tr.querySelector('a[data-testid="bet-at"]');
   const rowParts = (tr) => { const id = tr.getAttribute('data-row'), cut = id.lastIndexOf('|'); return { id, bet: id.slice(0, cut), book: id.slice(cut + 1) }; };
   const priceIn = (a) => parseNum(a.getAttribute('data-price') || (a.querySelector('[data-price]') || a).getAttribute('data-price') || (a.textContent.match(/\d+[.,]\d+/g) || []).pop() || '');
+  // OddsHub may list the same bet at the same casa many times: its first row counts, the rest are
+  // hidden (repeated). The same id in another match (two duels of one skier) is another bet.
+  const casaOf = (book) => book.replace(/ ES$/i, '').toLowerCase();
+  const matchIn = (tr) => { for (const e of tr.querySelectorAll('[aria-label]')) { const m = e.getAttribute('aria-label').match(/price for (.+)$/i); if (m) return m[1].trim(); } return ''; };
+  let repeated = new Set(), kinButtons = new Map();        // rows not counted; merged row -> its casa's button
   function mergeKambi(rows) {
-    const bets = new Map(), others = new Map(), hidden = new Set();
+    const bets = new Map(), others = new Map(), hidden = new Set(), copies = new Set(), buttons = new Map();
     for (const tr of rows) {
       const p = rowParts(tr), a = !tr.hasAttribute('data-osc-twin') && KAMBI_BOOK.test(p.book) && rowLink(tr);
       if (!a) continue;
-      if (!bets.has(p.bet)) bets.set(p.bet, []);
-      bets.get(p.bet).push({ tr, a, ...p, price: priceIn(a) || 0 });
+      const bet = p.bet + '\n' + matchIn(tr);
+      if (!bets.has(bet)) bets.set(bet, []);
+      const list = bets.get(bet);
+      if (list.some((x) => casaOf(x.book) === casaOf(p.book))) { copies.add(tr); hidden.add(tr); continue; }
+      list.push({ tr, a, ...p, price: priceIn(a) || 0 });
     }
     for (const list of bets.values()) {
       if (list.length < 2) continue;
@@ -430,7 +438,8 @@
       const list = others.get(tr), was = tr.querySelector('span[data-osc="kambi"]');
       if (!list) { if (was) was.remove(); continue; }
       const key = list.map((x) => x.id + '@' + x.price).join('/');
-      if (was && was.dataset.key === key && was.previousElementSibling === list[0].a) continue;
+      const known = (box) => [...box.children].forEach((b, i) => { b.oscRow = list[i + 1].tr; buttons.set(b.oscRow, b); });
+      if (was && was.dataset.key === key && was.previousElementSibling === list[0].a) { known(was); continue; }
       if (was) was.remove();
       const box = document.createElement('span');
       box.setAttribute('data-osc', 'kambi');
@@ -445,13 +454,16 @@
         b.setAttribute('aria-label', b.title);
         b.addEventListener('click', (e) => {
           e.preventDefault(); e.stopPropagation();
-          const there = [...document.querySelectorAll('tr[data-row]')].find((r) => r.getAttribute('data-row') === x.id), a = there && rowLink(there);
+          const there = b.oscRow && b.oscRow.isConnected ? b.oscRow : [...document.querySelectorAll('tr[data-row]')].find((r) => r.getAttribute('data-row') === x.id && matchIn(r) === matchIn(x.tr));
+          const a = there && rowLink(there);
           if (a) a.click();
         });
         box.append(b);
       }
+      known(box);
       list[0].a.insertAdjacentElement('afterend', box);
     }
+    repeated = copies; kinButtons = buttons;
   }
   // the ES row's link: its twin's match (888sport.com is then sent to 888sport.es)
   function twinLink(el) {
@@ -955,10 +967,10 @@
   function matesOf(el, match) {
     const tr = el.closest('tr[data-row]');
     if (!tr) return [];
-    const me = rowParts(tr), out = [];
+    const me = rowParts(tr), here = matchIn(tr), out = [];
     for (const r of document.querySelectorAll('tr[data-row]')) {
-      const p = rowParts(r), a = p.bet === me.bet && p.id !== me.id && !r.hasAttribute('data-osc-twin') && rowLink(r);
-      if (!a || !/^https?:/i.test(a.href)) continue;
+      const p = rowParts(r), a = p.bet === me.bet && p.id !== me.id && !r.hasAttribute('data-osc-twin') && !repeated.has(r) && matchIn(r) === here && rowLink(r);
+      if (!a || out.some((x) => x.bookName === p.book) || !/^https?:/i.test(a.href)) continue;
       twinLink(a); fixLink(a);
       out.push({ ...linkInfo(a, match), bookName: p.book });
     }
@@ -1667,7 +1679,7 @@
     const rows = [];
     for (const a of document.querySelectorAll('a[data-testid="bet-at"]')) {
       const tr = a.closest('tr');
-      if (!tr || tr.hasAttribute('data-osc-twin')) continue;
+      if (!tr || tr.hasAttribute('data-osc-twin') || repeated.has(tr)) continue;
       const i = betInfo(a), market = marketOf(tr, i.bet), fr = tr.textContent.match(FAIR_RE);
       rows.push({ a, tr, shown: a.getClientRects().length > 0, price: priceOf(a), fair: fairFor(i, fr ? parseNum(fr[1]) : NaN),
         key: [i.bookName, i.match, i.bet, market].join('|'),
@@ -1726,8 +1738,7 @@
   }
   // the button of a merged row's casa, in the row that is shown
   function kinButton(tr) {
-    const id = tr.getAttribute('data-row');
-    return id && tr.hasAttribute('data-osc-kin') ? [...document.querySelectorAll('button[data-osc="kambi"]')].find((b) => b.dataset.row === id) : null;
+    return kinButtons.get(tr) || null;
   }
   function renderCheckBar(n, oldest) {
     let bar = document.querySelector('[data-osc="check-bar"]');
