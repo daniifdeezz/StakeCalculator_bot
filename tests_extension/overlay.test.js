@@ -32,6 +32,10 @@ before(async () => {
   // the card's shadow root open, to look inside
   const b = path.join(dir, 'ext/bookie.js');
   fs.writeFileSync(b, fs.readFileSync(b, 'utf8').replace("host.attachShadow({ mode: 'closed' });\n    root.innerHTML = `<style>${CSS}", "host.attachShadow({ mode: 'open' }); host.id = 'osc-card';\n    root.innerHTML = `<style>${CSS}"));
+  // and the green frame's
+  const src = fs.readFileSync(b, 'utf8'), fr = "const root = host.attachShadow({ mode: 'closed' });\n      root.innerHTML = '<style>div{";
+  assert.ok(src.includes(fr));
+  fs.writeFileSync(b, src.replace(fr, "const root = host.attachShadow({ mode: 'open' }); host.id = 'osc-mark';\n      root.innerHTML = '<style>div{"));
   ctx = await chromium.launchPersistentContext(path.join(dir, 'p'), { channel: 'chromium', headless: true, viewport: { width: 1000, height: 760 }, deviceScaleFactor: SHOTS ? 2 : 1,
     args: ['--disable-extensions-except=' + dir + '/ext', '--load-extension=' + dir + '/ext', '--no-proxy-server'] });
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
@@ -122,6 +126,14 @@ test('Lee las líneas de la página, marca la de más valor y sigue los cambios 
   oh.scores = { home: 54, away: 51 };
 });
 
+// the text in the green frame, and whether it is in view
+const framed = (p) => p.evaluate(() => {
+  const h = document.querySelector('#osc-mark'), d = h && h.style.display !== 'none' && h.shadowRoot.querySelector('div');
+  if (!d || d.style.display === 'none') return null;
+  const r = d.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !e || r.top < 0 || r.bottom > innerHeight ? 'fuera de la vista' : (e.closest('button, .odd-button-wrapper') || e).innerText.replace(/\s+/g, ' ').trim();
+});
+async function frames(p, want, what) { let v; for (const t = Date.now(); Date.now() - t < 9000;) { v = await framed(p); if (want.test(String(v))) return; await p.waitForTimeout(100); } assert.fail(what + ': ' + v); }
 test('Elegir una línea: su stake, y no toca nada en la casa', async () => {
   const p = await open(MARKET);
   await p.evaluate(() => { window.hits = 0; document.querySelector('#t').addEventListener('click', () => window.hits++); });
@@ -509,4 +521,27 @@ test('OddsHub pide esperar desde el principio: dice qué apuesta es, y va con lo
   await p.close();
   oh.fail = 0;
   for (const o of ctx.pages()) if (/oddshub/.test(o.url())) await o.reload();
+});
+
+test('Los recuadros verdes: la mejor línea, a la vista; sin valor, la que abriste; y tu scroll es tuyo', async () => {
+  let p = await open('<div style="height:1500px"></div>' + MARKET + '<div style="height:1500px"></div>');
+  let c = await until(p, (x) => best(x), 'la mejor');
+  await frames(p, new RegExp(best(c).replace('Más ', 'Más de ')), 'la mejor');
+  await p.waitForTimeout(900);
+  await p.evaluate(() => scrollTo(0, 0));
+  // the odds move, none is worth it: the one opened (177,5), without moving the page
+  await p.evaluate(() => { for (const [i, o] of ['1,60', '1,66', '1,72'].entries()) { const l = document.querySelectorAll('#t .l')[i].querySelectorAll('b'); l[0].textContent = o; l[1].textContent = '2,05'; } });
+  c = await until(p, (x) => x.rows.length === 3 && !best(x), 'sin valor');
+  await p.waitForTimeout(1000);
+  assert.equal(await p.evaluate(() => scrollY), 0);
+  await p.evaluate(() => document.querySelector('#t').scrollIntoView({ block: 'center' }));
+  await frames(p, /Más de 177,5 ?1,60/, 'la que abriste');
+  assert.deepEqual(p.errs, []); await p.close();
+  // Winamax opens its list first: the page goes to the line after that
+  p = await real(WINA, 'Totals', 'a');
+  c = await until(p, (x) => x.rows.length >= 5 && best(x), 'la lista');
+  await p.waitForTimeout(2500);
+  c = await card(p);
+  await frames(p, new RegExp(best(c).replace('Más ', '')), 'Winamax');
+  assert.deepEqual(p.errs, []); await p.close();
 });

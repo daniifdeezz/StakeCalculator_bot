@@ -111,7 +111,7 @@ for (const [host, [key, name, url, recibo]] of Object.entries(RECIBOS)) test('El
 });
 
 test('Otra alerta del mismo partido y línea: lo recuerda y pide su stake entero; la misma en otra casa, lo que falta', async () => {
-  const at = async (key) => { const p = await casa('www.codere.es', { alert: { text: ALERT, channel: '', key } }); await until(async () => /→ /.test(await card(p).locator('.res').textContent()), 'su stake'); await p.waitForTimeout(400);
+  const at = async (key) => { const p = await casa('www.codere.es', { alert: { text: ALERT, channel: '', key } }); await until(async () => /EV \+17%/.test(await card(p).locator('.res').textContent()), 'su stake, con la cuota ya leída en la página'); await p.waitForTimeout(400);
     const out = [await card(p).locator('.res').textContent(), await card(p).locator('.split').textContent()]; if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/otra-' + key.slice(3) + '.png' }); assert.deepEqual(p.errs, []); await p.close(); return out; };
   const [whole, none] = await at('90|y');
   assert.equal(none, '');

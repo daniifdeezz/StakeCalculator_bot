@@ -55,10 +55,10 @@ const framed = (p) => p.evaluate(() => {
   const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), b = e && (e.closest('button, a, li, label, .odd-button-wrapper, [role=button]') || e);
   return b && r.top >= 0 && r.bottom <= innerHeight ? b.innerText.replace(/\s+/g, ' ').trim() : 'fuera de la vista';
 });
-async function open(k, bet, market, price, fair, change) {
+async function open(k, bet, market, price, fair, change, alert) {
   const g = PAGES[k], host = new URL(g.url).host;
   await sw.evaluate(async (p) => { await chrome.storage.local.clear(); await chrome.storage.local.set({ pendingBet: { ...p, ts: Date.now() } }); },
-    { bookie: k === 'foot' ? 'luckia' : k, host, href: g.url, eventId: (g.url.match(/\d{7,}/) || [null])[0], bookName: g.book, match: g.match, bet, market, price, fair });
+    { bookie: k === 'foot' ? 'luckia' : k, host, href: g.url, eventId: (g.url.match(/\d{7,}/) || [null])[0], bookName: g.book, match: g.match, bet, market, price, fair, ...alert });
   const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
   if (change) await p.addInitScript(`addEventListener('DOMContentLoaded', () => (${change})())`);
   await p.goto(g.url);
@@ -110,6 +110,17 @@ test('Lo que no está o no es seguro, sin recuadro', () => all([
   ['foot', 'Slask Wroclaw to win', 'ML', 1.3, 1.3, null],                  // far from its fair odds
   ['foot', 'Slask Wroclaw to win (2nd half)', 'ML', 2.4, 2.4, null],
 ]));
+test('Desde una alerta, sin valor y sin respuesta de OddsHub: la línea que abriste, a la vista', async () => {
+  for (const [k, market, side, hdp, want] of [['betfair', 'Totals', 'a', 146.5, /1\.80/], ['retabet', 'Spread', 'b', -8.5, /1,86/], ['sportium', 'Totals', 'b', 156.5, /1\.75/], ['kambi', 'Totals', 'a', 173.5, /1\.77/]]) {
+    const g = PAGES[k], [home, away] = g.match.split(' v '), kind = market === 'Totals' ? 'total' : 'spread', fairs = {}; for (let h = hdp - 5; h <= hdp + 5; h += 0.5) fairs[h] = 1.95;
+    const p = await open(k, 'x', '', 1.8, 1.95, null, { live: { id: 5, home, away, sport: 'basketball', on: true, market, side, hdp, scores: null, clock: 'Q3' }, line: { kind, side, hdp, goals: false, fairs },
+      rule: { kelly: 0.15, tiers: [[8, 2], [15, 3], [30, 5]], minEv: 8, unit: 10, push: 0 } });
+    let v; for (const t = Date.now(); Date.now() - t < 8000 && !want.test(String(v));) { v = await framed(p); await p.waitForTimeout(100); }
+    assert.match(String(v), want, k);
+    assert.deepEqual(p.errs, []);
+    await p.close();
+  }
+});
 test('Desde OddsHub: con un clic; sigue los cambios de la casa y se quita si la apuesta ya no está', async () => {
   OH = '<title>OddsHub</title><table>' + tr(PAGES.foot, 'AS Monaco to win', 'ML', 2.55, 2.4) + '</table>';
   await sw.evaluate(() => chrome.storage.local.clear());

@@ -2759,13 +2759,13 @@
     clearTimeout(scanTimer); scanTimer = null;
     if (document.hidden || !liveOn()) return;
     const top = window === window.top, L = pending.live, kind = pending.line && pending.line.kind;
-    if (!kind || (top && !live.chances)) return;
+    if (!kind) return;
     if (!top && !/\d[.,]\d/.test((document.body && document.body.textContent) || '')) return;
     const chances = {};
-    for (const [k, f] of Object.entries((!top && frameFairs) || pending.line.fairs || {})) if (f > 1) chances[k] = [1 / f, 0];
+    for (const [k, f] of Object.entries((!top && frameFairs) || (pending.line && pending.line.fairs) || {})) if (f > 1) chances[k] = [1 / f, 0];
     const t0 = performance.now();
     let rows = [], why = [];
-    if (!top || onMatchPage(pending)) ({ rows, why } = OHLines.scan({ kind, side: L.side, hdp: L.hdp, market: L.market, home: L.home, away: L.away, chances: top ? live.chances : chances, casa: live.casa }));
+    if (!top || onMatchPage(pending)) ({ rows, why } = OHLines.scan({ kind, side: L.side, hdp: L.hdp, market: L.market, home: L.home, away: L.away, chances: (top && live.chances) || chances, casa: live.casa }));
     scanCost = performance.now() - t0; scanAt = Date.now();
     live.why = why; live.els = rows;
     if (!top) {
@@ -2898,8 +2898,14 @@
           tag: b && !fromPage() ? 'La mejor según OddsHub' : b ? (slip != null && me ? 'Apuesta a esta · en tu boleto' : r.far ? 'Apuesta a esta · ' + farTxt(r) : 'Apuesta a esta') : me ? (slip != null ? 'En tu boleto' : r.far ? 'Elegida por ti · ' + farTxt(r) : 'Elegida por ti') : '',
           title: r.fair ? 'Justa ' + comma(r.fair) + (r.exact ? ' (Pinnacle tiene esta línea)' : ' (calculada con las líneas de Pinnacle)') : '' };
       }) });
-    const h = live.over != null ? live.over : mine != null ? mine : best ? best.hdp : null;
-    if (h !== live.marked) markLine(h, false, true);
+    // no line worth it: the one you opened, as with OddsHub's bets (the card says it has no value)
+    const h = live.over != null ? live.over : mine != null ? mine : best ? best.hdp : placedFor !== p.ts ? p.live.hdp : null;
+    // the page goes to it once (and to the first one with value, if it comes later); not with the bet
+    // in the slip, nor to a line you chose or point at, nor while Winamax's list is being opened
+    const page = location.href + (best ? '|best' : ''), busy = opening && opening.key === p.ts + '|' + location.href && unfolded !== opening.key;
+    const go = !busy && live.went !== page && live.went !== location.href + '|best' && h != null && live.over == null && mine == null && slipOdds == null && live.rows.some((r) => same(r.hdp, h));
+    if (go) live.went = page;
+    if (h !== live.marked || go) markLine(h, go, true);
   }
   // a line clicked in the card: its stake, and the page goes to it (you press it there)
   function pickLine(hdp) {

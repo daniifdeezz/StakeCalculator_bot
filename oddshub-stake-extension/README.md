@@ -74,7 +74,7 @@ con OddsHub a la vista; al volver a la pestaña comprueba si ya toca.
 En las filas que juntan PAF, Speedybet y LeoVegas, el botón de cada casa
 lleva su propio resultado.
 
-**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta) Luckia (2.7.0) y PokerStars (2.10.0). Las demás salen
+**Casas:** PAF y Speedybet (mismas cuotas, una sola consulta), Luckia (2.7.0) y PokerStars (2.10.0). Las demás salen
 con `?`, también LeoVegas: es la misma plataforma, pero sus cuotas a menudo son otras. **Mercados:** ganador, empate, empate no válido, hándicap asiático, más/menos
 y totales por equipo, de partido o de una parte, y córners y tarjetas. No los
 de jugadores. Si no reconoce la apuesta o el mercado con seguridad pone `?`,
@@ -131,6 +131,9 @@ Al abrir una apuesta desde «📡 Alertas» o «Buscar en OddsHub», la tarjeta 
   se vuelve a leer al momento.
 - **Al pulsar una línea**, calcula su stake y te lleva a ella en la página (con un marco verde).
   No pulsa ni cambia nada en la casa. Si la metes en el boleto, manda la línea del boleto.
+- **El marco verde sale solo** (2.11.0): en la línea de más valor o, si ninguna llega al EV mínimo,
+  en la que abriste (la tarjeta sigue diciendo que no apuestes). La página baja hasta ella una vez.
+  Antes, sin valor, no marcaba nada; y si estaba fuera de la pantalla, no se veía.
 - **Deja de recomendar** si los datos tienen más de 20 s (en directo) o la casa cierra el mercado.
 - Una línea solo cuenta si su título es el de ese mercado (ni mitades, ni equipos, ni córners…),
   están los dos lados y sus cuotas cuadran entre sí, con Pinnacle y con las demás líneas. Si no puede
